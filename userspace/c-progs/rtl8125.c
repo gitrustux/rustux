@@ -374,6 +374,16 @@ static void rx_drain(void) {
     }
 }
 
+// Frames the card has sent: their slots free again. Returns whether one is
+// still waiting (the card's). Called with the lock held
+static int tx_reclaim(void) {
+    while (tx_busy[tx_clean] && !(txr[tx_clean].opts1 & DESC_OWN)) {
+        tx_busy[tx_clean] = 0;
+        tx_clean = (tx_clean + 1) % NTX;
+    }
+    return tx_busy[tx_clean] && (txr[tx_clean].opts1 & DESC_OWN);
+}
+
 static void transmit(const uint8_t *frame, uint32_t len) {
     if (len > BUFSZ || len < 14) return;
     pthread_mutex_lock(&lock);
@@ -434,6 +444,12 @@ static void *irq_thread(void *arg) {
         if (cause) wr32(INTR_STATUS, cause);
         pthread_mutex_lock(&lock);
         rx_drain();
+        // The card can miss a doorbell when frames come close together (it
+        // found the ring empty and went idle: TxDescUnavail): ring it again
+        // while one waits, as Linux's r8169 does ("TxPoll requests are lost
+        // when the Tx packets are too close"). Without it the RTL8126
+        // stopped sending on the hardware (2026-11-29)
+        if (tx_reclaim()) wr16(TX_POLL_8125, 1);
         pthread_mutex_unlock(&lock);
         if (cause & (INT_RX_OVF | INT_FIFO_OVF)) printf("rtl8125 %s: receive overflow (%08x)\n", where, cause);
         uint64_t now = rx_clock_get_monotonic();
@@ -476,6 +492,7 @@ static void *watchdog(void *arg) {
     (void)arg;
     uint64_t last_loops = irq_loops, last_rx = rx_frames, quiet_tx = 0, quiet_s = 0;
     int idle_s = 0, tx_stuck_s = 0;
+    uint32_t last_oldest = NTX;
     for (;;) {
         sleep_us(1000000);
         uint64_t loops = irq_loops;
@@ -483,14 +500,13 @@ static void *watchdog(void *arg) {
         last_loops = loops;
         if (idle_s >= 5) stuck("the interrupt thread has not run for 5 s");
         pthread_mutex_lock(&lock);
-        while (tx_busy[tx_clean] && !(txr[tx_clean].opts1 & DESC_OWN)) {
-            tx_busy[tx_clean] = 0;
-            tx_clean = (tx_clean + 1) % NTX;
-        }
-        int pending = tx_busy[tx_clean] && (txr[tx_clean].opts1 & DESC_OWN);
+        int pending = tx_reclaim();
+        uint32_t oldest = tx_clean;
         pthread_mutex_unlock(&lock);
         int up = link_up == 1;
-        tx_stuck_s = pending && up ? tx_stuck_s + 1 : 0;
+        // The same frame waiting a whole second (not just a busy ring)
+        tx_stuck_s = pending && up && oldest == last_oldest ? tx_stuck_s + 1 : 0;
+        last_oldest = oldest;
         if (tx_stuck_s >= 3) stuck("a frame given to it 3 s ago was not sent");
         uint64_t rx = rx_frames;
         if (rx != last_rx || !up) {

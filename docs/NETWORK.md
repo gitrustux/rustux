@@ -130,10 +130,16 @@ family:** tested on the hardware only (`dmesg | grep rtl8125`).
 stopped after a while (from minutes to at once): every unicast frame lost,
 pings to the router too, while the link stayed up; restarting the driver
 (`kill` of its process, which devmgr starts again) brought it back at once.
-Its cause is not known yet (the card, a lost interrupt thread, or ASPM: Linux
-turns ASPM off for most of this family because of hangs). Until it is, a
-watchdog thread checks once a second that the interrupt thread runs (5 s),
-that the oldest frame given to the card was sent (3 s, with a link), and
+The watchdog's first log on the PC showed the cause: the card stopped
+**sending**, the oldest frame given to it still its own after 3 s, its
+transmitter idle (TxDescUnavail in IntrStatus 0x85). Realtek's chips can
+miss a doorbell (`TxPoll`) when frames come close together; Linux's r8169
+rings it again from its completion handler while frames wait ("TxPoll
+requests are lost when the Tx packets are too close"). So does this driver
+now, on its interrupt thread (every millisecond at least) while a frame
+waits (2026-11-29, `_stepUI4d`). The watchdog stays: a thread of its own
+checks once a second that the interrupt thread runs (5 s),
+that the oldest frame given to the card was sent (the same frame waiting 3 s, with a link), and
 that something comes in (15 s with a link, while 5 or more frames were
 sent: a LAN answers ARP at least); if not, it logs `the card is stuck (...)`
 with the rings' positions and descriptors and the card's registers, and
