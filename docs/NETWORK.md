@@ -126,6 +126,20 @@ loads a PHY firmware patch (`rtl_nic/rtl8126a-*.fw`) when it has one and
 works without it; this driver loads none. **QEMU emulates no card of this
 family:** tested on the hardware only (`dmesg | grep rtl8125`).
 
+**The watchdog** (2026-11-29). On the desktop PC's RTL8126 the network
+stopped after a while (from minutes to at once): every unicast frame lost,
+pings to the router too, while the link stayed up; restarting the driver
+(`kill` of its process, which devmgr starts again) brought it back at once.
+Its cause is not known yet (the card, a lost interrupt thread, or ASPM: Linux
+turns ASPM off for most of this family because of hangs). Until it is, a
+watchdog thread checks once a second that the interrupt thread runs (5 s),
+that the oldest frame given to the card was sent (3 s, with a link), and
+that something comes in (15 s with a link, while 5 or more frames were
+sent: a LAN answers ARP at least); if not, it logs `the card is stuck (...)`
+with the rings' positions and descriptors and the card's registers, and
+ends; devmgr starts it again within a second. `dmesg | grep stuck` shows
+each time.
+
 ## netd
 
 `/bin/netd` (`rust/netd`, Rust, on [smoltcp](https://github.com/smoltcp-rs/smoltcp)

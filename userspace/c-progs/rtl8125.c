@@ -127,6 +127,10 @@ static uint8_t tx_busy[NTX];
 static uint8_t mac[6];
 static int link_up;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+// For the watchdog (2026-11-29): the card stopped answering on the
+// hardware after a while (every frame lost until the driver was restarted)
+static volatile uint64_t rx_frames, tx_frames, irq_loops;
+static uint32_t tx_clean;
 static rx_handle_t netd;
 
 static uint8_t rd8(uint32_t o) { return *(volatile uint8_t *)(regs + o); }
@@ -364,6 +368,7 @@ static void rx_drain(void) {
         // A whole frame in one buffer, without an error; the length counts the FCS
         if ((o & DESC_FIRST) && (o & DESC_LAST) && !(o & RX_RES) && len > 4 && len - 4 <= RX_NETDEV_MAX_FRAME)
             send_netd(RX_NETDEV_FRAME, 0, (const void *)(rx_bufs.va + (uint64_t)rx_next * BUFSZ), len - 4);
+        rx_frames++;
         rx_give(rx_next);
         rx_next = (rx_next + 1) % NRX;
     }
@@ -389,6 +394,7 @@ static void transmit(const uint8_t *frame, uint32_t len) {
     d->opts1 = DESC_OWN | DESC_FIRST | DESC_LAST | (tx_next == NTX - 1 ? DESC_END : 0) | len;
     tx_busy[tx_next] = 1;
     tx_next = (tx_next + 1) % NTX;
+    tx_frames++;
     rx_dma_barrier();
     wr16(TX_POLL_8125, 1);
     pthread_mutex_unlock(&lock);
@@ -421,6 +427,7 @@ static void *irq_thread(void *arg) {
     (void)arg;
     uint64_t last = 0, started = 0, next_report = 0;
     for (;;) {
+        irq_loops++;
         if (polling) sleep_us(1000);
         else rx_drv_wait_irq(irq, 1);
         uint32_t cause = rd32(INTR_STATUS);
@@ -443,6 +450,55 @@ static void *irq_thread(void *arg) {
                 uint64_t since = now - started;
                 next_report = now + (since < 40000000000ull ? since : 120000000000ull);
             }
+        }
+    }
+    return 0;
+}
+
+// The watchdog: a thread of its own, so it also sees the interrupt thread
+// stop. Once a second: has the interrupt thread run, has the card sent
+// what it was given (the oldest frame given to it still the card's after
+// 3 s, with a link), does anything come in (frames sent for 15 s with a
+// link and none received: a LAN always answers something, ARP at least)?
+// If not, it logs the state and ends the driver; devmgr starts it again
+// (what restarting it by hand did: the card worked again at once)
+static void stuck(const char *why) {
+    printf("rtl8125 %s: the card is stuck (%s): restarting the driver. rx %llu frames, next %u (%08x %08x), tx %llu frames, "
+           "next %u, oldest %u (%08x), ChipCmd %02x IntrStatus %08x IntrMask %08x RxConfig %08x PHYstatus %04x\n",
+           where, why, (unsigned long long)rx_frames, rx_next, rxr[rx_next].opts1, rxr[(rx_next + 1) % NRX].opts1,
+           (unsigned long long)tx_frames, tx_next, tx_clean, txr[tx_clean].opts1, rd8(CHIP_CMD), rd32(INTR_STATUS),
+           rd32(INTR_MASK), rd32(RX_CONFIG), rd16(PHY_STATUS));
+    fflush(stdout);
+    exit(3);
+}
+
+static void *watchdog(void *arg) {
+    (void)arg;
+    uint64_t last_loops = irq_loops, last_rx = rx_frames, quiet_tx = 0, quiet_s = 0;
+    int idle_s = 0, tx_stuck_s = 0;
+    for (;;) {
+        sleep_us(1000000);
+        uint64_t loops = irq_loops;
+        idle_s = loops == last_loops ? idle_s + 1 : 0;
+        last_loops = loops;
+        if (idle_s >= 5) stuck("the interrupt thread has not run for 5 s");
+        pthread_mutex_lock(&lock);
+        while (tx_busy[tx_clean] && !(txr[tx_clean].opts1 & DESC_OWN)) {
+            tx_busy[tx_clean] = 0;
+            tx_clean = (tx_clean + 1) % NTX;
+        }
+        int pending = tx_busy[tx_clean] && (txr[tx_clean].opts1 & DESC_OWN);
+        pthread_mutex_unlock(&lock);
+        int up = link_up == 1;
+        tx_stuck_s = pending && up ? tx_stuck_s + 1 : 0;
+        if (tx_stuck_s >= 3) stuck("a frame given to it 3 s ago was not sent");
+        uint64_t rx = rx_frames;
+        if (rx != last_rx || !up) {
+            last_rx = rx;
+            quiet_s = 0;
+            quiet_tx = tx_frames;
+        } else if (++quiet_s >= 15 && tx_frames - quiet_tx >= 5) {
+            stuck("nothing received for 15 s while sending");
         }
     }
     return 0;
@@ -490,6 +546,8 @@ int main(int argc, char **argv) {
 
     pthread_t t;
     if (pthread_create(&t, 0, irq_thread, 0) != 0) return fail("no thread");
+    pthread_t w;
+    if (pthread_create(&w, 0, watchdog, 0) != 0) return fail("no thread");
 
     // netd: connect (and again if it goes away); frames to send from it
     static char buf[sizeof(rx_netdev_msg_t) + RX_NETDEV_MAX_FRAME + 64];
