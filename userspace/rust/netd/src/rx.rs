@@ -12,6 +12,7 @@ pub type Handle = u32;
 
 pub const OK: i64 = 0;
 pub const ERR_SHOULD_WAIT: i64 = -13;
+pub const ERR_TIMED_OUT: i64 = -12;
 pub const CHANNEL_READABLE: u32 = 1 << 0;
 pub const WRITABLE: u32 = 1 << 1;
 pub const PEER_CLOSED: u32 = 1 << 2;

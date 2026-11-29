@@ -416,13 +416,32 @@ if bar is not None:
     back = wait_colour(0xC87828, 30000, 60)
     snap('heavy3')
     check(back >= 30000, 'Back shows the heavy page again (%d pixels of its pictures)' % back)
-    n = console('ps | grep -E "PID|netsurf|netd"; free', 3)
+    n = console('ps | grep -E "PID|netsurf|netd"; free; echo SOCKETS; ss | wc -l', 3)
     print(log()[n:][-1500:])
     if blue < 50000 or back < 30000:
         n = console('tail -25 /tmp/ns4.log', 3)
         print(log()[n:][-3000:])
 mon('sendkey alt-f4')
 time.sleep(2)
+
+# 8. Hundreds of sockets open at once (a browser on a heavy site holds
+# many): netd must still answer every program (2026-11-29: past about 510
+# sockets its wait had more than the kernel's 1024 items and failed, so it
+# read no request: every name lookup failed, "Couldn't resolve hostname")
+t0 = time.time()
+n = console('sockhold 1000 10.0.2.2 %s 240 > /tmp/hold.log 2>&1 & until grep -q open /tmp/hold.log; do sleep 1; done; cat /tmp/hold.log' % HK, 3)
+held = wait(r'sockhold: \d+ open', 200, n)
+print('  (opened in %d s)' % (time.time() - t0))
+check(held is not None and held.group(0) == 'sockhold: 1000 open', 'a program holds 1000 sockets open (%s)' % (held.group(0) if held else 'no answer'))
+n = console('host after.rx.test; echo HOST-$((40+3))', 3)
+wait(r'HOST-43', 40, n)
+out = log()[n:]
+check(re.search(r'after\.rx\.test has address 10\.0\.2\.2', out) is not None, 'meanwhile (2000 handles in netd), a name is still looked up')
+n = console('curl -s http://after.rx.test:%s/after.html | head -c 200; echo; echo CURL-$((40+4))' % HK, 3)
+wait(r'CURL-44', 60, n)
+check('2468ac' in log()[n:].lower(), 'and a web page is fetched')
+n = console('ss | wc -l; ps | grep netd; dmesg | grep -i -E "fault|panic" | tail -5; logs -u netd | tail -8', 4)
+print(log()[n:][-2500:])
 console('cp /tmp/resolv.keep /etc/resolv.conf')
 
 n = console('cat /tmp/ns.log /tmp/ns2.log | head -20; echo END-$((40+2))', 3)

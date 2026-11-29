@@ -124,7 +124,7 @@ The C header `<rustux/syscalls.h>` (`userspace/libc/include/rustux/`) defines th
 | Error Code | Value | Description |
 |------------|-------|-------------|
 | `ERR_INVALID_ARGS` | 1 | Invalid argument, or a user pointer that is unmapped, read-only when written, or not in the lower half |
-| `ERR_NO_MEMORY` | 2 | Out of memory, or the handle table is full (1024 handles) |
+| `ERR_NO_MEMORY` | 2 | Out of memory, or the handle table is full (16384 handles; 1024 until 2026-11-29) |
 | `ERR_NOT_IMPLEMENTED` | 3 | Syscall is still a stub |
 | `ERR_ACCESS_DENIED` | 4 | The handle lacks a required right |
 | `ERR_NOT_FOUND` | 5 | Resource not found |
@@ -633,7 +633,7 @@ Deadline resolution is the 10 ms scheduler tick.
 | `EVENTPAIR_CREATE` | 0x24 | Create an event pair | ✅ |
 | `OBJECT_SIGNAL` | 0x25 | Set/clear signals on an object | ✅ |
 | `OBJECT_WAIT_ONE` | 0x26 | Wait on one object | ✅ |
-| `OBJECT_WAIT_MANY` | 0x27 | Wait on up to 1024 objects | ✅ |
+| `OBJECT_WAIT_MANY` | 0x27 | Wait on up to 16384 objects | ✅ |
 | `OBJECT_SIGNAL_PEER` | 0x28 | Set/clear signals on the peer of a pair | ✅ |
 | `OBJECT_GET_TYPE` | 0x29 | Object type of a handle | ✅ |
 | `SOCKET_CREATE` | 0x2A | Create a socket (byte stream, two endpoints) | ✅ |
@@ -691,7 +691,7 @@ typedef struct {
 } rx_wait_item_t;
 ```
 
-Waits until any item has one of its `waitfor` signals. `count` is 1–1024
+Waits until any item has one of its `waitfor` signals. `count` is 1–16384 (1024 until 2026-11-29)
 (the filesystem service waits on every open connection at once).
 Every item's `pending` is filled in on return (including on `ERR_TIMED_OUT`).
 

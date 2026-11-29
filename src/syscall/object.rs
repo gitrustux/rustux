@@ -243,7 +243,7 @@ pub fn sys_object_wait_one(args: SyscallArgs) -> SyscallRet {
 
 /// Most items in one object_wait_many (the filesystem service waits on
 /// every open connection)
-pub const MAX_WAIT_ITEMS: usize = 1024;
+pub const MAX_WAIT_ITEMS: usize = 16384; // 1024 until 2026-11-29 (netd waits on two items a socket)
 
 /// object_wait_many(*items, count, deadline_ns) — items are
 /// `{ u32 handle; u32 waitfor; u32 pending; }`; `pending` is filled in

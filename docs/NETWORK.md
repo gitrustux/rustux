@@ -207,6 +207,20 @@ it resolve through `getaddrinfo`. The resolver's state is per thread
 at once, and a shared copy was rewritten under another lookup; the
 sockets' per-thread receive buffer is freed when the thread ends.
 
+**Many sockets** (2026-11-29). netd holds two handles for each socket (its
+control channel and its data socket) and waits on both. Until then the
+kernel allowed 1024 handles a process and 1024 items a wait, so past about
+510 sockets (a browser on heavy sites, which can now open 1024 files)
+netd's wait failed at once and it read no request, from any program: every
+name lookup failed ("Couldn't resolve hostname", the update check's
+"Temporary failure in name resolution"), or it could not make a handle for
+memory and ended. The kernel now allows 16384 of each; netd takes at most
+`MAX_SOCKS` (2048) sockets for all programs together and refuses more (the
+program's `socket()` fails; logged once), and logs a failed wait. The
+browser test holds 1000 sockets open (`sockhold`) and looks a name up and
+fetches a page meanwhile. If lookups fail again: `ss | wc -l` and
+`logs -u netd`.
+
 ### The control protocol: /svc/net
 
 Text, one request per message, the answer one message whose last line is

@@ -76,7 +76,7 @@ struct Slot {
 }
 
 /// Maximum handles per process
-pub const MAX_HANDLES: usize = 1024;
+pub const MAX_HANDLES: usize = 16384; // 1024 until 2026-11-29: netd holds two a socket, and ran out past ~510
 
 /// A process's handles
 pub struct HandleTable {

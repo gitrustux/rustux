@@ -427,6 +427,8 @@ pub struct Netd {
     pub next_sock: u64,
     pub next_port: u16,
     fw: Rc<RefCell<fw::Firewall>>,
+    pub socks_full_logged: bool,
+    wait_failed_logged: bool,
 }
 
 fn reply(ch: rx::Handle, text: &str) {
@@ -1210,6 +1212,8 @@ fn main() {
         next_sock: 1,
         next_port: 49152,
         fw: firewall.clone(),
+        socks_full_logged: false,
+        wait_failed_logged: false,
     };
     n.sync_lo();
     n.write_resolv();
@@ -1285,7 +1289,18 @@ fn main() {
                 add(&mut items, &mut what, s.data, sig, Waiting::SockData(s.id));
             }
         }
-        rx::wait_many(&mut items, deadline);
+        let r = rx::wait_many(&mut items, deadline);
+        if r < 0 && r != rx::ERR_TIMED_OUT {
+            // Nothing was waited on: say so once (it read no request while
+            // this lasted: 2026-11-29, more items than the kernel took)
+            if !n.wait_failed_logged {
+                n.wait_failed_logged = true;
+                log(&format!("netd: waiting on {} handles failed ({}); sockets: {}", items.len(), r, n.socks.len()));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        } else {
+            n.wait_failed_logged = false;
+        }
         let mut gone_links = Vec::new();
         let mut gone_clients = Vec::new();
         for (k, w) in what.iter().enumerate() {

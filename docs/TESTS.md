@@ -825,7 +825,7 @@ scrollbar); a heavy page (160 pictures from 40 host names, each looked
 up through a DNS server the script runs on the host, `*.rx.test`, over
 connections kept open; `HEAVY_HOSTS=300` for more names), then another
 site typed into the same window, then Back (2026-11-27: after a heavy site
-the browser resolved nothing more on the hardware). About 8 minutes. The network test also checks
+the browser resolved nothing more on the hardware); then 1000 sockets held open by `sockhold` while a name is looked up and a page fetched (2026-11-29: netd stopped answering past about 510 sockets, `docs/NETWORK.md`). About 10 minutes. The network test also checks
 libcurl with `curltest` (an unknown CA refused, HTTPS with `--cacert`,
 HTTP by name through its resolver thread).
 

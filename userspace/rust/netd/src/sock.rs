@@ -362,7 +362,24 @@ fn drop_sock(n: &mut Netd, id: u64) {
     }
 }
 
+/// Most sockets at once, for every program together (each holds two of
+/// netd's handles and up to 128 KiB of buffers); past it a new socket is
+/// refused (its channel closed: the program's socket() fails) instead of
+/// netd running out of handles or memory (2026-11-29)
+pub const MAX_SOCKS: usize = 2048;
+
 pub fn new_connection(n: &mut Netd, ctl: rx::Handle) {
+    if n.socks.len() >= MAX_SOCKS {
+        rx::close(ctl);
+        if !n.socks_full_logged {
+            n.socks_full_logged = true;
+            crate::log(&format!("netd: {} sockets open: new ones refused until some close", MAX_SOCKS));
+        }
+        return;
+    }
+    if n.socks_full_logged && n.socks.len() < MAX_SOCKS * 3 / 4 {
+        n.socks_full_logged = false;
+    }
     let id = n.next_sock;
     n.next_sock += 1;
     n.socks.push(new_sock(id, ctl));
