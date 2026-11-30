@@ -145,7 +145,20 @@ PCIe link: Link Control (PCIe capability + 0x10) bits 0-1 (L0s, L1) and
 bit 8 (clock power management), besides the chip's Config2/Config5 bits
 this driver already cleared. It does now, at start (`ASPM off: link
 control X -> Y` in `dmesg`), and the stuck line shows the link control
-(2026-11-30, `_stepUI4e`). The watchdog stays: a thread of its own
+(2026-11-30, `_stepUI4e`). ASPM was already off (link control 0x0040)
+and the card still stopped. So the driver's start was compared line by line
+with r8169's for the RTL8126A (Linux's `RTL_GIGA_MAC_VER_70`, XID 0x64a)
+and brought in line (`_stepUI4f`): `rtl_hw_init_8125` (out of the
+firmware's out-of-band mode, the link list FIFO), Config3's Rdy_to_L23 off,
+register 0xD8 bit 1 off, MAC OCP 0xE614 = 0x0400 in 0x0700 (this driver
+had the RTL8127's 0x0F00), 0xE056 bits 4-7 clear, 0xEA1C bits 8-9 clear,
+the extended tally counter, the receive pause slot, `rtl_enable_exit_l1`
+(MAC OCP 0xC0AC 0x1F80: which events wake the chip from its L1 state, the
+transmit doorbell among them) and **Energy-Efficient Ethernet's transmit
+low-power idle off** (MAC OCP 0xE040 bits 0-1; Linux turns it on or off at
+each link change, this driver did neither, so it ran as the firmware left
+it) with its idle timer set as Linux sets it. The stuck line shows 0xE040
+and 0xC0AC. The watchdog stays: a thread of its own
 checks once a second that the interrupt thread runs (5 s),
 that the oldest frame given to the card was sent (the same frame waiting 3 s, with a link), and
 that something comes in (15 s with a link, while 5 or more frames were

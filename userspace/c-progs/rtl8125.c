@@ -52,6 +52,7 @@
 #define CFG9346       0x50
 #define CONFIG1       0x52
 #define CONFIG2       0x53
+#define CONFIG3       0x54
 #define CONFIG5       0x56
 #define PHY_STATUS    0x6C
 #define PMCH          0x6F
@@ -65,6 +66,8 @@
 #define RX_DESC_LO    0xE4
 #define RX_DESC_HI    0xE8
 #define MISC          0xF0
+#define MCU           0xD3
+#define EEE_TXIDLE_TIMER_8125 0x6048
 #define RSS_CTRL_8125 0x4500
 #define Q_NUM_CTRL_8125 0x4800
 #define MAC0_BKP      0x19E0
@@ -82,6 +85,7 @@
 #define ACCEPT_BCAST  0x08
 #define RX_FETCH_DFLT_8125 (8u << 27)
 #define RX_DMA_BURST  (7u << 8)
+#define RX_PAUSE_SLOT_ON (1u << 11) // 8125B and later
 #define TX_DMA_BURST  (7u << 8)
 #define TX_IFG        (3u << 24)
 #define TX_AUTO_FIFO  (1u << 7)
@@ -257,11 +261,22 @@ static int reset(void) {
     if (rd8(CHIP_CMD) & CMD_RESET) return -1;
     // The PLL powered up
     wr8(PMCH, (uint8_t)(rd8(PMCH) | 0xC0));
+    // Linux's rtl_hw_init_8125: out of the firmware's out-of-band mode, the
+    // link list's FIFO set up (2026-11-30: brought in line with r8169)
+    wr8(MCU, (uint8_t)(rd8(MCU) & ~0x80));                 // NOW_IS_OOB
+    mac_ocp_mod(0xE8DE, 0x4000, 0x0000);
+    for (int k = 0; k < 42 && !(rd8(MCU) & 0x02); k++) sleep_us(100); // LINK_LIST_RDY
+    mac_ocp_wr(0xC0AA, 0x07D0);
+    mac_ocp_wr(0xC0A6, 0x0150);
+    mac_ocp_wr(0xC01E, 0x5555);
+    for (int k = 0; k < 42 && !(rd8(MCU) & 0x02); k++) sleep_us(100);
     return 0;
 }
 
-// Linux's rtl_hw_start_8125_common, without the power saving (EEE, ASPM)
+// Linux's rtl_hw_start_8125_common (checked line by line against r8169_main.c
+// of 2026-11 for the RTL8126A, Linux's RTL_GIGA_MAC_VER_70, on 2026-11-30)
 static void start_common(void) {
+    wr8(CONFIG3, (uint8_t)(rd8(CONFIG3) & ~0x02));          // Rdy_to_L23 off
     wr16(0x382, 0x221B);
     wr32(RSS_CTRL_8125, 0);
     wr16(Q_NUM_CTRL_8125, 0);
@@ -273,15 +288,21 @@ static void start_common(void) {
     mac_ocp_mod(0xD3E4, 0x00FF, 0x0000);
     mac_ocp_mod(0xE860, 0x0000, 0x0080);
     mac_ocp_mod(0xEB58, 0x0001, 0x0000);          // the classic descriptor format
-    if (is8126) mac_ocp_mod(0xE614, 0x0F00, 0x0F00);
-    else mac_ocp_mod(0xE614, 0x0700, 0x0400);
-    mac_ocp_mod(0xE63E, 0x0C30, 0x0020);
+    if (is8126) wr8(0xD8, (uint8_t)(rd8(0xD8) & ~0x02));
+    // 0x0F00 is the RTL8127's (this driver had it for the 8126 until 2026-11-30)
+    if (is8126) mac_ocp_mod(0xE614, 0x0700, 0x0400);
+    else if (xid == 0x641) mac_ocp_mod(0xE614, 0x0700, 0x0200); // 8125B
+    else mac_ocp_mod(0xE614, 0x0700, 0x0300);
+    if (xid == 0x641) mac_ocp_mod(0xE63E, 0x0C30, 0x0000);
+    else mac_ocp_mod(0xE63E, 0x0C30, 0x0020);
     mac_ocp_mod(0xC0B4, 0x0000, 0x000C);
     mac_ocp_mod(0xEB6A, 0x00FF, 0x0033);
     mac_ocp_mod(0xEB50, 0x03E0, 0x0040);
-    mac_ocp_mod(0xE056, 0x00F0, 0x0030);
+    mac_ocp_mod(0xE056, 0x00F0, 0x0000);
     mac_ocp_mod(0xE040, 0x1000, 0x0000);
     mac_ocp_mod(0xEA1C, 0x0003, 0x0001);
+    if (is8126) mac_ocp_mod(0xEA1C, 0x0300, 0x0000);
+    else mac_ocp_mod(0xEA1C, 0x0004, 0x0000);
     mac_ocp_mod(0xE0C0, 0x4F0F, 0x4403);
     mac_ocp_mod(0xE052, 0x0080, 0x0068);
     mac_ocp_mod(0xD430, 0x0FFF, 0x047F);
@@ -341,7 +362,17 @@ static int start(void) {
     for (uint32_t r = 0xA00; r < (is8126 ? 0xA80u : 0xB00u); r += 4) wr32(r, 0);
     wr8(INT_CFG0_8125, 0);
     wr16(INT_CFG1_8125, 0);
+    // Energy-Efficient Ethernet: the transmitter's idle timer as Linux sets
+    // it, and its low-power idle (LPI) off: this driver does not negotiate
+    // EEE, and left on by the firmware it is the likely reason the RTL8126
+    // stopped sending (its doorbell unanswered, 2026-11-29/30)
+    wr16(EEE_TXIDLE_TIMER_8125, 1500 + 14 + 0x20);
+    mac_ocp_mod(0xE040, 0x0003, 0x0000);
+    mac_ocp_mod(0xEA84, 0x0000, 0x0003);          // the extended tally counter
     start_common();
+    // Linux's rtl_enable_exit_l1: what wakes the chip from its L1 state,
+    // the transmit doorbell (txdma_poll, bit 10) among them
+    mac_ocp_mod(0xC0AC, 0x0000, 0x1F80);
     wr16(RX_MAX_SIZE, BUFSZ);
     wr32(TX_DESC_HI, (uint32_t)(tx_ring.pa >> 32));
     wr32(TX_DESC_LO, (uint32_t)tx_ring.pa);
@@ -350,7 +381,7 @@ static int start(void) {
     wr8(CFG9346, CFG_LOCK);
     rd8(CHIP_CMD);
     wr8(CHIP_CMD, CMD_TX_EN | CMD_RX_EN);
-    wr32(RX_CONFIG, RX_FETCH_DFLT_8125 | RX_DMA_BURST | ACCEPT_MY | ACCEPT_MULTI | ACCEPT_BCAST);
+    wr32(RX_CONFIG, RX_FETCH_DFLT_8125 | RX_DMA_BURST | (xid != 0x609 ? RX_PAUSE_SLOT_ON : 0) | ACCEPT_MY | ACCEPT_MULTI | ACCEPT_BCAST);
     wr32(TX_CONFIG, TX_DMA_BURST | TX_IFG | TX_AUTO_FIFO);
     // Every multicast address: IPv6's neighbour discovery needs them
     wr32(MAR0, 0xFFFFFFFFu);
@@ -507,10 +538,10 @@ static void aspm_off(void) {
 // (what restarting it by hand did: the card worked again at once)
 static void stuck(const char *why) {
     printf("rtl8125 %s: the card is stuck (%s): restarting the driver. rx %llu frames, next %u (%08x %08x), tx %llu frames, "
-           "next %u, oldest %u (%08x), ChipCmd %02x IntrStatus %08x IntrMask %08x RxConfig %08x PHYstatus %04x LinkControl %04x\n",
+           "next %u, oldest %u (%08x), ChipCmd %02x IntrStatus %08x IntrMask %08x RxConfig %08x PHYstatus %04x LinkControl %04x E040 %04x C0AC %04x\n",
            where, why, (unsigned long long)rx_frames, rx_next, rxr[rx_next].opts1, rxr[(rx_next + 1) % NRX].opts1,
            (unsigned long long)tx_frames, tx_next, tx_clean, txr[tx_clean].opts1, rd8(CHIP_CMD), rd32(INTR_STATUS),
-           rd32(INTR_MASK), rd32(RX_CONFIG), rd16(PHY_STATUS), link_control());
+           rd32(INTR_MASK), rd32(RX_CONFIG), rd16(PHY_STATUS), link_control(), mac_ocp_rd(0xE040), mac_ocp_rd(0xC0AC));
     fflush(stdout);
     exit(3);
 }
