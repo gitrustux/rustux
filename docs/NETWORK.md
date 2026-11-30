@@ -137,7 +137,15 @@ miss a doorbell (`TxPoll`) when frames come close together; Linux's r8169
 rings it again from its completion handler while frames wait ("TxPoll
 requests are lost when the Tx packets are too close"). So does this driver
 now, on its interrupt thread (every millisecond at least) while a frame
-waits (2026-11-29, `_stepUI4d`). The watchdog stays: a thread of its own
+waits (2026-11-29, `_stepUI4d`). That did not help: the next log showed the
+same (the frame the card's, IntrStatus 0x80, however often the doorbell
+rang). What Linux's r8169 also does for this family, against the same
+symptom ("transmit queue timed out"), is turn ASPM off in the device's own
+PCIe link: Link Control (PCIe capability + 0x10) bits 0-1 (L0s, L1) and
+bit 8 (clock power management), besides the chip's Config2/Config5 bits
+this driver already cleared. It does now, at start (`ASPM off: link
+control X -> Y` in `dmesg`), and the stuck line shows the link control
+(2026-11-30, `_stepUI4e`). The watchdog stays: a thread of its own
 checks once a second that the interrupt thread runs (5 s),
 that the oldest frame given to the card was sent (the same frame waiting 3 s, with a link), and
 that something comes in (15 s with a link, while 5 or more frames were

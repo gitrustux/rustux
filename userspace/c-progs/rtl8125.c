@@ -471,6 +471,33 @@ static void *irq_thread(void *arg) {
     return 0;
 }
 
+// ASPM and clock power management off in the card's PCIe link (its Link
+// Control, PCIe capability + 0x10: bits 0-1 L0s/L1, bit 8 clock PM), as
+// Linux's r8169 does for this family: with them on, the chips stop sending
+// ("transmit queue timed out" on Linux). The chip's own bits (Config2,
+// Config5) are cleared in start(). On the desktop PC's RTL8126 the card
+// stopped sending after a while with its link up (2026-11-29/30)
+static uint8_t pcie_cap;
+
+static uint16_t link_control(void) {
+    return pcie_cap ? (uint16_t)rx_drv_cfg_read(dev, (uint16_t)(pcie_cap + 0x10), 2) : 0;
+}
+
+static void aspm_off(void) {
+    pcie_cap = rx_drv_find_cap(dev, 0x10, 0);
+    if (!pcie_cap) {
+        printf("rtl8125 %s: no PCIe capability; ASPM left as it is\n", where);
+        return;
+    }
+    uint16_t lc = link_control();
+    uint16_t nlc = (uint16_t)(lc & ~0x0103u);
+    if (nlc != lc && rx_drv_cfg_write(dev, (uint16_t)(pcie_cap + 0x10), 2, nlc) < 0) {
+        printf("rtl8125 %s: could not turn ASPM off (link control %04x)\n", where, lc);
+        return;
+    }
+    printf("rtl8125 %s: ASPM off: link control %04x -> %04x\n", where, lc, link_control());
+}
+
 // The watchdog: a thread of its own, so it also sees the interrupt thread
 // stop. Once a second: has the interrupt thread run, has the card sent
 // what it was given (the oldest frame given to it still the card's after
@@ -480,10 +507,10 @@ static void *irq_thread(void *arg) {
 // (what restarting it by hand did: the card worked again at once)
 static void stuck(const char *why) {
     printf("rtl8125 %s: the card is stuck (%s): restarting the driver. rx %llu frames, next %u (%08x %08x), tx %llu frames, "
-           "next %u, oldest %u (%08x), ChipCmd %02x IntrStatus %08x IntrMask %08x RxConfig %08x PHYstatus %04x\n",
+           "next %u, oldest %u (%08x), ChipCmd %02x IntrStatus %08x IntrMask %08x RxConfig %08x PHYstatus %04x LinkControl %04x\n",
            where, why, (unsigned long long)rx_frames, rx_next, rxr[rx_next].opts1, rxr[(rx_next + 1) % NRX].opts1,
            (unsigned long long)tx_frames, tx_next, tx_clean, txr[tx_clean].opts1, rd8(CHIP_CMD), rd32(INTR_STATUS),
-           rd32(INTR_MASK), rd32(RX_CONFIG), rd16(PHY_STATUS));
+           rd32(INTR_MASK), rd32(RX_CONFIG), rd16(PHY_STATUS), link_control());
     fflush(stdout);
     exit(3);
 }
@@ -546,6 +573,7 @@ int main(int argc, char **argv) {
     if (!regs) return fail("cannot map the registers (BAR 2)");
     if (rx_drv_bti(dev, &bti) < 0) return fail("no BTI");
     rx_drv_bus_master(dev, 1);
+    aspm_off();
     xid = (rd32(TX_CONFIG) >> 20) & 0xFCF;
     if (xid == 0xFCF) return fail("the registers read as all ones (the card is not answering)");
     if (reset() < 0) return fail("the card did not come out of reset");
