@@ -661,7 +661,7 @@ int main(int argc, char **argv) {
         else printf("hda %s: codec %d (%s %08x): no analog outputs\n", where, c, vendor_name(vid), vid);
     }
     if (!found) {
-        printf("hda %s: nothing to play on here (HDMI and DisplayPort sound are not supported yet)\n", where);
+        printf("hda %s: a controller for HDMI and DisplayPort sound only (a graphics card's), not supported yet: left unused, sound plays on the others\n", where);
         // Stay, so devmgr does not start it again and again
         for (;;) sleep_us(3600000000ull);
     }

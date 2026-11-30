@@ -416,7 +416,8 @@ fn main() {
                     }
                 }
                 enter |= submitted;
-                let h = (ui.remaining_height() / ui.scale - 92.0).max(80.0);
+                // 4 more for the space under the session's buttons (2026-11-30)
+                let h = (ui.remaining_height() / ui.scale - 96.0).max(80.0);
                 let labels: Vec<String> = shown.iter().map(|x| hit_label(&list, x)).collect();
                 ui.row(|ui| {
                     if query.trim().is_empty() {
@@ -485,6 +486,8 @@ fn main() {
                         }
                     }
                 });
+                // Not flush with the window's bottom edge
+                ui.space(4.0);
             });
         });
         if enter {
