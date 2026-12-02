@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 pub use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
-use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Rect as SkRect};
+use tiny_skia::{FillRule, GradientStop, LinearGradient, Mask, Paint, PathBuilder, Point, Rect as SkRect, SpreadMode};
 
 /// A colour, 0xRRGGBB
 pub type Color = u32;
@@ -242,6 +242,32 @@ impl Canvas {
     pub fn fill_path_evenodd(&mut self, path: &tiny_skia::Path, c: Color) {
         let p = paint(c);
         self.pixmap.fill_path(path, &p, FillRule::EvenOdd, Transform::identity(), self.clip.as_ref().map(|(_, m)| m));
+    }
+
+    /// A path filled (even-odd) with a gradient from `a` at its top to `b`
+    /// at its bottom (one colour when they are the same)
+    pub fn fill_path_evenodd_gradient(&mut self, path: &tiny_skia::Path, a: Color, b: Color) {
+        if a == b {
+            return self.fill_path_evenodd(path, a);
+        }
+        let bounds = path.bounds();
+        let col = |c: Color| tiny_skia::Color::from_rgba8((c >> 16) as u8, (c >> 8) as u8, c as u8, 255);
+        let shader = LinearGradient::new(
+            Point::from_xy(bounds.left(), bounds.top()),
+            Point::from_xy(bounds.right(), bounds.bottom()),
+            vec![GradientStop::new(0.0, col(a)), GradientStop::new(1.0, col(b))],
+            SpreadMode::Pad,
+            Transform::identity(),
+        );
+        match shader {
+            Some(sh) => {
+                let mut p = Paint::default();
+                p.shader = sh;
+                p.anti_alias = true;
+                self.pixmap.fill_path(path, &p, FillRule::EvenOdd, Transform::identity(), self.clip.as_ref().map(|(_, m)| m));
+            }
+            None => self.fill_path_evenodd(path, a),
+        }
     }
 
     /// Text with its top at y; returns the width drawn

@@ -3184,7 +3184,7 @@ static void show_welcome(void) {
     printf("\n" ANSI_MAGENTA
            "╔════════════════════════════════════════════════════════════════╗\n"
            "║                                                                ║\n"
-           "║                    Welcome to Rustux OS                        ║\n"
+           "║                    Welcome to Rustica OS                       ║\n"
            "║                                                                ║\n"
            "║  Type 'help' for available commands                            ║\n"
            "║                                                                ║\n"

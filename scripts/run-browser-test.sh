@@ -411,7 +411,7 @@ if not wait(r'rustux.*:.*/root.* > ', 150):
     sys.exit(1)
 # The desktop's panel (the fox button) before anything else
 end = time.time() + 120
-while time.time() < end and count(0xFF6500, (0, SH - 30, 50, SH)) < 40:
+while time.time() < end and count(0x6E89F8, (0, SH - 30, 50, SH)) < 40:  # the fox of BlackFox
     time.sleep(2)
 time.sleep(10)
 
@@ -488,7 +488,7 @@ gaps = []
 for y in range(300, 600, 50):
     row = [(data[3 * (y * w + x)] << 16) | (data[3 * (y * w + x) + 1] << 8) | data[3 * (y * w + x) + 2] for x in range(w)]
     last = max([x for x in range(w) if row[x] == 0xAB12CD] or [0])
-    border = next((x for x in range(last + 1, w) if abs((row[x] >> 16) - 0xFF) < 12 and abs(((row[x] >> 8) & 255) - 0x65) < 30 and (row[x] & 255) < 40), None)
+    border = next((x for x in range(last + 1, w) if abs((row[x] >> 16) - 0xBD) < 24 and abs(((row[x] >> 8) & 255) - 0x93) < 30 and abs((row[x] & 255) - 0xF9) < 24), None)  # the focused window's border: BlackFox's primary #BD93F9
     if last and border:
         gaps.append(border - last - 1)
 check(gaps and max(gaps) <= 22, 'a page whose body scrolls has one scrollbar, the window\'s (%s px from the page to the border)' % gaps)

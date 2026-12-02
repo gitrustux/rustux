@@ -584,6 +584,35 @@ static void seed_file(const char *p, const char *data, size_t n, uint32_t mode) 
     rx_handle_close(c);
 }
 
+// A file of /etc that belongs to the system image, not to the machine's
+// settings (os-release: the version and codename): the image's copy is put
+// on the disk whenever the disk's differs, so a system updated in place
+// says what it runs (2026-12-02: the codename BlackFox)
+static int image_owned(const char *name) {
+    return !strcmp(name, "os-release");
+}
+
+static void refresh_file(const char *p, const char *data, size_t n, uint32_t mode) {
+    rx_handle_t c, s;
+    uint32_t t;
+    int same = 0;
+    if (rx_channel_create(0, &c, &s) == RX_OK) {
+        uint32_t f[2] = { O_RDONLY, 0 };
+        if (forward(root, RX_FS_OP_OPEN, f, sizeof f, p, strlen(p), s, (char *)&t, sizeof t, 0) == 0) {
+            static char cur[RX_FS_MAX_IO];
+            size_t got = 0;
+            uint32_t want = n < RX_FS_MAX_IO ? (uint32_t)n + 1 : RX_FS_MAX_IO;
+            if (n < RX_FS_MAX_IO && forward_ch(c, RX_FS_OP_READ, &want, 4, 0, 0, 0, cur, sizeof cur, &got) == 0)
+                same = got == n && !memcmp(cur, data, n);
+        }
+        rx_handle_close(c);
+    }
+    if (same) return;
+    uint32_t fl = 0;
+    forward(root, RX_FS_OP_UNLINK, &fl, 4, p, strlen(p), 0, 0, 0, 0);
+    seed_file(p, data, n, mode);
+}
+
 // The boot image's etc/ directory `d` (and what is in it) at `p` on the disk
 static void seed_tree(const struct node *d, const char *p) {
     seed_mkdir(p, 0755);
@@ -616,6 +645,10 @@ static void seed_root(void) {
         if (f->type == RX_FS_TYPE_DIR) {
             if (fresh || forward(root, RX_FS_OP_LSTAT_AT, 0, 0, p, strlen(p), 0, (char *)&pa, sizeof pa, 0) == -ENOENT)
                 seed_tree(f, p);
+            continue;
+        }
+        if (f->type == RX_FS_TYPE_FILE && image_owned(f->name)) {
+            refresh_file(p, f->rodata, f->size, etc_mode(f->name));
             continue;
         }
         if (!fresh || f->type != RX_FS_TYPE_FILE || !strcmp(f->name, "mtab")) continue;

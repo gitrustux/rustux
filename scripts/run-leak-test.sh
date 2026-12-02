@@ -150,7 +150,7 @@ def near(c, want, tol=40):
 def key(k):
     mon('sendkey ' + k)
 
-ACCENT, LOCKBOX, TOAST = 0xFF6500, 0x202024, 0x202024  # the Rustica theme (ACCENT: the fox)
+ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x16141E, 0x16141E  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
 
 def wait_pixel(x, y, want, t, tol=8):
     end = time.time() + t

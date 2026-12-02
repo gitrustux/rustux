@@ -64,12 +64,17 @@ pub struct Theme {
     pub secondary: Color,
     /// The 16 ANSI colours for terminals (normal, then bright)
     pub ansi: [Color; 16],
+    /// The fox (the menu button, FoxDen's icon), from its top-left to its
+    /// bottom-right: `fox` and `fox-end` (the same colour: no gradient)
+    /// (2026-12-02: the fox follows the theme)
+    pub fox: Color,
+    pub fox_end: Color,
 }
 
 /// The tokens of a theme file, in their order
-pub const TOKENS: [&str; 16] = [
+pub const TOKENS: [&str; 18] = [
     "bg", "surface", "surface-raised", "surface-hover", "border", "text", "text-muted", "primary", "primary-hover",
-    "accent", "selection", "success", "warning", "danger", "info", "taskbar",
+    "accent", "selection", "success", "warning", "danger", "info", "taskbar", "fox", "fox-end",
 ];
 
 /// Rustica, the default (also built in, should its file be missing)
@@ -98,6 +103,8 @@ pub const RUSTICA: Theme = Theme {
         0x2B292B, 0xFF3333, 0x55C878, 0xFFB347, 0x65BDEB, 0xD96BA0, 0x5FC4C4, 0xE8E2DC, //
         0x858585, 0xFF5A5F, 0x8BE0A4, 0xFFD08A, 0x8FD3F5, 0xF08CC0, 0x8AE0E0, 0xFFFFFF,
     ],
+    fox: 0xFF6500,
+    fox_end: 0xFF6500,
 };
 
 /// Dracula (built in too: the server console's default)
@@ -126,13 +133,48 @@ pub const DRACULA: Theme = Theme {
         0x21222C, 0xFF5555, 0x50FA7B, 0xF1FA8C, 0xBD93F9, 0xFF79C6, 0x8BE9FD, 0xF8F8F2, //
         0x6272A4, 0xFF6E6E, 0x69FF94, 0xFFFFA5, 0xD6ACFF, 0xFF92DF, 0xA4FFFF, 0xFFFFFF,
     ],
+    fox: 0xBD93F9,
+    fox_end: 0xFF79C6,
+};
+
+/// BlackFox, the default since 2026-12-02 (also built in): Dracula's text
+/// and accents on near-black, as the black fox wallpaper; its fox from
+/// magenta to cyan as the wallpaper's
+pub const BLACKFOX: Theme = Theme {
+    name: "blackfox",
+    label: "BlackFox",
+    background: 0x0B0A10,
+    surface: 0x16141E,
+    surface_hi: 0x201D2B,
+    surface_hover: 0x2A2638,
+    text: 0xF8F8F2,
+    dim: 0xA09CB3,
+    accent: 0xBD93F9,
+    accent_hover: 0xD0ADFF,
+    accent_text: 0x0B0A10,
+    selection: 0x3D2C63,
+    border: 0x2E2A3D,
+    danger: 0xFF5555,
+    good: 0x50FA7B,
+    warning: 0xF1FA8C,
+    info: 0x8BE9FD,
+    taskbar: 0x0F0D16,
+    highlight: 0xD0ADFF,
+    secondary: 0xFF79C6,
+    ansi: [
+        0x16141E, 0xFF5555, 0x50FA7B, 0xF1FA8C, 0xBD93F9, 0xFF79C6, 0x8BE9FD, 0xF8F8F2, //
+        0x6E6A86, 0xFF6E6E, 0x69FF94, 0xFFFFA5, 0xD6ACFF, 0xFF92DF, 0xA4FFFF, 0xFFFFFF,
+    ],
+    fox: 0xE040FB,
+    fox_end: 0x29B6F6,
 };
 
 /// The built-in themes (their files are the ones used; these if missing)
-pub const THEMES: [Theme; 2] = [RUSTICA, DRACULA];
+pub const THEMES: [Theme; 3] = [BLACKFOX, RUSTICA, DRACULA];
 
 /// The system's themes, in the order Settings shows them
-pub const SYSTEM_THEMES: [&str; 5] = ["rustica", "dracula", "forest", "arctic", "sakura"];
+/// (BlackFox, the default, first: 2026-12-02)
+pub const SYSTEM_THEMES: [&str; 6] = ["blackfox", "rustica", "dracula", "forest", "arctic", "sakura"];
 
 /// Where the system's theme files are
 pub const THEME_DIR: &str = "/usr/share/rustica/themes";
@@ -206,6 +248,8 @@ impl Theme {
             "danger" => self.danger,
             "info" => self.info,
             "taskbar" => self.taskbar,
+            "fox" => self.fox,
+            "fox-end" => self.fox_end,
             _ => {
                 let i: usize = token.strip_prefix("ansi")?.parse().ok()?;
                 *self.ansi.get(i)?
@@ -233,6 +277,8 @@ impl Theme {
             "danger" => self.danger = c,
             "info" => self.info = c,
             "taskbar" => self.taskbar = c,
+            "fox" => self.fox = c,
+            "fox-end" => self.fox_end = c,
             _ => {
                 if let Some(i) = token.strip_prefix("ansi").and_then(|n| n.parse::<usize>().ok()) {
                     if i < 16 {
@@ -258,6 +304,7 @@ impl Theme {
         let mut t = RUSTICA;
         t.name = leak(name);
         t.label = t.name;
+        let (mut fox, mut fox_end) = (false, false);
         for line in text.lines() {
             let line = line.trim();
             if line.starts_with('#') {
@@ -272,7 +319,17 @@ impl Theme {
                 }
             } else if let Some(c) = hex(v) {
                 t.set(k, c);
+                fox |= k == "fox";
+                fox_end |= k == "fox-end";
             }
+        }
+        // A theme from before the fox had colours (a user's own): its
+        // primary colour, in one
+        if !fox {
+            t.fox = t.accent;
+        }
+        if !fox_end {
+            t.fox_end = t.fox;
         }
         t.derive();
         t
@@ -312,7 +369,7 @@ pub fn theme_named(name: &str) -> Theme {
             }
         }
     }
-    THEMES.iter().copied().find(|t| t.name == name).unwrap_or(RUSTICA)
+    THEMES.iter().copied().find(|t| t.name == name).unwrap_or(BLACKFOX)
 }
 
 /// The theme an appearance event names: its colours as sent, else by name
@@ -358,7 +415,7 @@ pub fn list_themes() -> Vec<(String, String, bool)> {
 /// The theme to draw in: RUSTICA_THEME_COLORS (a theme file's text) with
 /// RUSTICA_THEME (its name; appctl sets them for sandboxed apps), else
 /// theme= in ~/.config/rustica.conf, else in /etc/rustica/appearance, else
-/// Rustica. Windows then hear of changes from the compositor.
+/// BlackFox. Windows then hear of changes from the compositor.
 pub fn current_theme() -> Theme {
     if let Ok(t) = std::env::var("RUSTICA_THEME") {
         if let Ok(c) = std::env::var("RUSTICA_THEME_COLORS") {
@@ -427,14 +484,15 @@ pub enum Icon {
     Speaker(u8, bool),
 }
 
-/// The Rustica fox's outline and eyes, in a 261x254 box
+/// The fox's outline and eyes, in a 261x254 box
 /// (/usr/share/rustica/fox.svg)
 pub const FOX_OUTLINE: [(f32, f32); 12] = [
     (38.0, 0.0), (105.0, 51.0), (156.0, 51.0), (223.0, 0.0), (223.0, 98.0), (261.0, 134.0),
     (181.0, 188.0), (140.0, 254.0), (121.0, 254.0), (80.0, 188.0), (0.0, 134.0), (38.0, 98.0),
 ];
 pub const FOX_EYES: [[(f32, f32); 3]; 2] = [[(76.0, 124.0), (108.0, 129.0), (110.0, 156.0)], [(185.0, 124.0), (153.0, 129.0), (151.0, 156.0)]];
-/// Its colour in every theme (the brand's orange)
+/// The Rustica theme's fox (the brand's orange); every theme has its own
+/// since 2026-12-02 (`Theme::fox`, `fox_end`)
 pub const FOX_COLOR: Color = 0xFF6500;
 
 /// The fox filled into a square of side sz at x, y
@@ -1793,7 +1851,7 @@ impl Ui {
             }
             Icon::Fox => {
                 if let Some(p) = fox_path(x, y, sz) {
-                    self.canvas.fill_path_evenodd(&p, FOX_COLOR);
+                    self.canvas.fill_path_evenodd_gradient(&p, th.fox, th.fox_end);
                 }
             }
             Icon::Home => {

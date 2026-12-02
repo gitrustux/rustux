@@ -195,7 +195,7 @@ def wait_pixel(x, y, want, t, tol=8):
 
 # The desktop takes the keyboard when it comes up: wait for it (the
 # panel's fox button)
-check(wait_pixel(25, 787, 0xFF6500, 90), 'the desktop starts at boot')
+check(wait_pixel(25, 787, 0x6E89F8, 90), 'the desktop starts at boot')  # the fox of BlackFox
 time.sleep(3)
 C, H = 'org.rustica.calculator', 'org.test.homeapp'
 NAMES['\\'] = 'backslash'

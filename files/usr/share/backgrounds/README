@@ -1,7 +1,11 @@
 Rustica's wallpapers, in QOI (qoiformat.org), the format the compositor
 reads. Any of them goes with any theme (Settings > Appearance).
 
-  rustica-fox.qoi            Rustica fox, the default, landscape screens
+  blackfox.qoi               the black fox, the default (2026-12-02),
+                             landscape screens (1672x941)
+  blackfox-portrait.qoi      the same, portrait screens and the mobile
+                             edition (941x1672)
+  rustica-fox.qoi            Rustica fox (the default until 2026-12-02), landscape screens
                              (1672x941)
   rustica-fox-portrait.qoi   the same, portrait screens and the mobile
                              edition (529x941)
@@ -11,6 +15,6 @@ reads. Any of them goes with any theme (Settings > Appearance).
   sakura.qoi                 cherry blossom under the moon (1000x667)
 
 The pictures were given to the project by its owner (the fox 2026-11-24,
-replaced and joined by the others 2026-11-25) and turned into QOI with
+replaced and joined by the others 2026-11-25, the black fox 2026-12-02) and turned into QOI with
 scripts/make-wallpaper.py. Settings > Appearance turns another picture
 (PNG, JPEG or QOI) into ~/.config/rustica/wallpaper.qoi.

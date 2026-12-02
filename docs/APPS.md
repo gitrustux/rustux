@@ -137,7 +137,7 @@ server): in a user's session Files shows mount's error.
 | Updates | the system's and the apps' updates found by the installer service, Install (package step E6) | `/var/lib/rpg/updates` (`updates`) |
 | Apps | each installed app: version, what it takes up, a checkbox per permission it asks for, Open, In FoxDen, Remove (FoxDen step FD6, `FOXDEN.md`) | `~/.config/apps/permissions`, the user's (`appctl`); `rpg remove` |
 | Default apps | the web browser: the installed apps and application files in the `WebBrowser` category; "Web Browser", Files' web pages and links open in it (`BROWSER.md`, 2026-11-26) | `~/.config/rustica/defaults` (`browser=`), the user's |
-| About | Rustica's version and codename (`/etc/os-release`: Rustica 0.1, RedFox), the kernel, the computer's name, processors, memory, graphics, how long it has run | |
+| About | Rustica's version and codename (`/etc/os-release`: Rustica 0.1, BlackFox; RedFox until 2026-12-02), the kernel, the computer's name, processors, memory, graphics, how long it has run | |
 
 The user's own settings are written directly. The system's are root's: in
 root's session Settings runs the commands itself; in another user's it

@@ -1,4 +1,4 @@
-# Rustica: the desktop's default: fiery orange, fox red, near-black. A Rustica color theme: key=#RRGGBB lines
+# Rustica: fiery orange, fox red, near-black (the desktop's default until 2026-12-02). A Rustica color theme: key=#RRGGBB lines
 # (docs/SESSION.md "Themes"); ~/.config/rustica/themes/NAME.theme for
 # a user's own
 name=Rustica
@@ -18,6 +18,9 @@ warning=#FFB347
 danger=#FF3333
 info=#65BDEB
 taskbar=#151416
+# The fox (the menu button, FoxDen), its top-left then bottom-right
+fox=#FF6500
+fox-end=#FF6500
 # The terminal's 16 colors (normal, then bright)
 ansi0=#2B292B
 ansi1=#FF3333

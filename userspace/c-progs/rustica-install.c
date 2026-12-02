@@ -198,12 +198,17 @@ static void ask_password(const char *who, char *out, size_t cap) {
 // ---- screens and menus (2026-11-26) ----
 //
 // Each question is a screen of its own in the boot menu's style (rboot): a
-// red frame with the name, what is asked, then the choices, numbered: a
+// frame in BlackFox's pink (red until 2026-12-02) with the name, what is asked, then the choices, numbered: a
 // number picks one at once (lists up to 9), or the arrows and Enter. Long
 // lists (the time zones) filter as you type; Enter takes the one
 // highlighted. Text questions (names, passwords) and the two safety
 // confirmations stay typed. Without a terminal (input from a pipe) the
 // numbered list is printed and a number read.
+
+// BlackFox's colours (2026-12-02): the frame pink #FF79C6, the chosen
+// line white on violet #6A3FB0
+#define C_FRAME "\033[38;2;255;121;198m"
+#define C_CHOSEN "\033[97;48;2;106;63;176m"
 
 typedef struct {
     char label[96];
@@ -241,7 +246,7 @@ static void screen(const char *name) {
     printf("\033[0m\033[2J\033[H");
     char line[512];
     // ╭───╮ / │ R U S T I C A          Install · NAME │ / ╰───╯
-    printf("\033[1;%dH\033[31m╭", L);
+    printf("\033[1;%dH" C_FRAME "╭", L);
     for (int i = 0; i < W - 2; i++) printf("─");
     printf("╮");
     snprintf(line, sizeof line, "Install Rustica  ·  %s", name);
@@ -249,7 +254,7 @@ static void screen(const char *name) {
     for (const char *c = line; *c; c++) if ((*c & 0xC0) != 0x80) ll++;
     int gap = W - 4 - 13 - ll;
     if (gap < 1) gap = 1;
-    printf("\033[2;%dH│ \033[1;97mR U S T I C A\033[0m%*s\033[37m%s\033[31m │", L, gap, "", line);
+    printf("\033[2;%dH│ \033[1;97mR U S T I C A\033[0m%*s\033[37m%s" C_FRAME " │", L, gap, "", line);
     printf("\033[3;%dH╰", L);
     for (int i = 0; i < W - 2; i++) printf("─");
     printf("╯\033[0m\033[6;%dH", L);
@@ -425,7 +430,7 @@ static int menu(const char *prompt, item_t *it, int n, int def) {
             snprintf(num, sizeof num, "%d", vis[i] + 1);
             int on = vis[i] == sel;
             printf("\033[%d;%dH", row, L);
-            if (on) printf("\033[97;41m");
+            if (on) printf(C_CHOSEN);
             else if (t->off) printf("\033[90m");
             printf("  %3s  %-*.*s", num, W - 7, W - 7, t->label);
             printf("\033[0m");

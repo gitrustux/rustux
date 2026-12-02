@@ -23,11 +23,11 @@
 
 enum {
     TH_BG, TH_SURFACE, TH_RAISED, TH_HOVER, TH_BORDER, TH_TEXT, TH_MUTED, TH_PRIMARY, TH_PRIMARY_HOVER,
-    TH_ACCENT, TH_SELECTION, TH_SUCCESS, TH_WARNING, TH_DANGER, TH_INFO, TH_TASKBAR, TH_N
+    TH_ACCENT, TH_SELECTION, TH_SUCCESS, TH_WARNING, TH_DANGER, TH_INFO, TH_TASKBAR, TH_FOX, TH_FOX_END, TH_N
 };
 static const char *const theme_tokens[TH_N] = {
     "bg", "surface", "surface-raised", "surface-hover", "border", "text", "text-muted", "primary", "primary-hover",
-    "accent", "selection", "success", "warning", "danger", "info", "taskbar",
+    "accent", "selection", "success", "warning", "danger", "info", "taskbar", "fox", "fox-end",
 };
 
 typedef struct {
@@ -39,13 +39,22 @@ typedef struct {
 
 #define THEME_DIR "/usr/share/rustica/themes"
 
-// Rustica, should its file be missing
-static const theme_t theme_builtin = {
+// Rustica: what a theme file lacks comes from it
+static const theme_t theme_base = {
     "rustica", "Rustica",
     { 0x101010, 0x202024, 0x2B292B, 0x383438, 0x49302A, 0xFFFFFF, 0x858585, 0xFF6500, 0xFF812B, 0xD71920, 0x57230F,
-      0x55C878, 0xFFB347, 0xFF3333, 0x65BDEB, 0x151416 },
+      0x55C878, 0xFFB347, 0xFF3333, 0x65BDEB, 0x151416, 0xFF6500, 0xFF6500 },
     { 0x2B292B, 0xFF3333, 0x55C878, 0xFFB347, 0x65BDEB, 0xD96BA0, 0x5FC4C4, 0xE8E2DC, 0x858585, 0xFF5A5F, 0x8BE0A4,
       0xFFD08A, 0x8FD3F5, 0xF08CC0, 0x8AE0E0, 0xFFFFFF },
+};
+
+// BlackFox, the default (2026-12-02), should its file be missing
+static const theme_t theme_builtin = {
+    "blackfox", "BlackFox",
+    { 0x0B0A10, 0x16141E, 0x201D2B, 0x2A2638, 0x2E2A3D, 0xF8F8F2, 0xA09CB3, 0xBD93F9, 0xD0ADFF, 0xFF79C6, 0x3D2C63,
+      0x50FA7B, 0xF1FA8C, 0xFF5555, 0x8BE9FD, 0x0F0D16, 0xE040FB, 0x29B6F6 },
+    { 0x16141E, 0xFF5555, 0x50FA7B, 0xF1FA8C, 0xBD93F9, 0xFF79C6, 0x8BE9FD, 0xF8F8F2, 0x6E6A86, 0xFF6E6E, 0x69FF94,
+      0xFFFFA5, 0xD6ACFF, 0xFF92DF, 0xA4FFFF, 0xFFFFFF },
 };
 
 // A name a theme may have: a-z, 0-9 and -, at most 15
@@ -56,9 +65,11 @@ __attribute__((unused)) static int theme_name_ok(const char *n) {
     return 1;
 }
 
-// A file's text into t (tokens it lacks stay Rustica's)
+// A file's text into t (tokens it lacks stay Rustica's; a fox it lacks is
+// its primary colour, in one: a user's theme from before 2026-12-02)
 __attribute__((unused)) static void theme_parse(theme_t *t, const char *name, const char *text) {
-    *t = theme_builtin;
+    *t = theme_base;
+    int fox = 0, fox_end = 0;
     snprintf(t->name, sizeof t->name, "%s", name);
     snprintf(t->label, sizeof t->label, "%s", name);
     const char *p = text;
@@ -82,7 +93,11 @@ __attribute__((unused)) static void theme_parse(theme_t *t, const char *name, co
                     unsigned long c = strtoul(v, &end, 16);
                     if (end - v == 6) {
                         for (int i = 0; i < TH_N; i++)
-                            if (!strcmp(line, theme_tokens[i])) t->c[i] = (uint32_t)c;
+                            if (!strcmp(line, theme_tokens[i])) {
+                                t->c[i] = (uint32_t)c;
+                                fox |= i == TH_FOX;
+                                fox_end |= i == TH_FOX_END;
+                            }
                         if (!strncmp(line, "ansi", 4) && isdigit((unsigned char)line[4])) {
                             int i = atoi(line + 4);
                             if (i >= 0 && i < 16) t->ansi[i] = (uint32_t)c;
@@ -94,6 +109,8 @@ __attribute__((unused)) static void theme_parse(theme_t *t, const char *name, co
         p += n;
         if (*p) p++;
     }
+    if (!fox) t->c[TH_FOX] = t->c[TH_PRIMARY];
+    if (!fox_end) t->c[TH_FOX_END] = t->c[TH_FOX];
 }
 
 // Read a theme file from fd (closed) into t; 0, or -1

@@ -153,7 +153,7 @@ BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 
 def wallpaper(x, y, W=1280, H=800):
     # compositor.c's make_gradient(), the same integer arithmetic: the
-    # Rustica theme's gradient (the test sets wallpaper=gradient)
+    # Rustica theme's gradient (the test sets theme=rustica, wallpaper=gradient)
     top, bot, acc = 0x101010, 0x202024, 0xFF6500
     rad = H * 10 // 14
     r2 = rad * rad
@@ -173,7 +173,7 @@ def wallpaper(x, y, W=1280, H=800):
     d = BAYER[y & 3][x & 3] * 16 + 8
     return ((r + d) >> 8) << 16 | ((gg + d) >> 8) << 8 | ((b + d) >> 8)
 
-TITLE, TITLE_OFF = 0x202024, 0x18181A  # the Rustica theme
+TITLE, TITLE_OFF = 0x202024, 0x18181A  # the Rustica theme (the test sets it)
 
 def px_is(px, x, y, want, what):
     got = px(x, y)

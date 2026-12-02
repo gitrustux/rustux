@@ -654,7 +654,7 @@ static void damage_cursor(void) {
 
 // ---- appearance ----
 
-static char wall_choice[256] = "rustica"; // rustica, gradient, or a file of the user's
+static char wall_choice[256] = "blackfox"; // blackfox, rustica, another of the system's, gradient, or a file of the user's
 static uid_t session_uid = (uid_t)-1;
 
 // A QOI image (qoiformat.org) as 0x00RRGGBB; its size in *w, *h. The file
@@ -798,10 +798,19 @@ static void make_wallpaper(void) {
         if (wall_choice[0] == '/') {
             fd = open_users(wall_choice);
         } else if (theme_name_ok(wall_choice) && strcmp(wall_choice, "rustica")) {
-            // The system's others (2026-11-25): dracula, forest, arctic, sakura
+            // The system's others (2026-11-25): blackfox (2026-12-02),
+            // dracula, forest, arctic, sakura; NAME-portrait.qoi on a tall
+            // screen where there is one
             char p[96];
-            snprintf(p, sizeof p, "/usr/share/backgrounds/%s.qoi", wall_choice);
-            fd = open(p, O_RDONLY);
+            fd = -1;
+            if (H > W) {
+                snprintf(p, sizeof p, "/usr/share/backgrounds/%s-portrait.qoi", wall_choice);
+                fd = open(p, O_RDONLY);
+            }
+            if (fd < 0) {
+                snprintf(p, sizeof p, "/usr/share/backgrounds/%s.qoi", wall_choice);
+                fd = open(p, O_RDONLY);
+            }
         } else {
             fd = open(H > W ? "/usr/share/backgrounds/rustica-fox-portrait.qoi" : "/usr/share/backgrounds/rustica-fox.qoi",
                       O_RDONLY);
@@ -1085,7 +1094,7 @@ static void load_appearance(int force) {
     } else {
         conf_size = -1;
     }
-    char theme[32] = "rustica", wall[256] = "rustica";
+    char theme[32] = "blackfox", wall[256] = "blackfox";
     idle_minutes = 15;
     idle_lock = 0;
     snprintf(saver_kind, sizeof saver_kind, "blank");
@@ -1098,7 +1107,7 @@ static void load_appearance(int force) {
         read_appearance(fd, theme, sizeof theme, wall, sizeof wall);
         close(fd);
     }
-    // The theme: the user's own file of that name, the system's, else Rustica
+    // The theme: the user's own file of that name, the system's, else BlackFox
     theme_t nt = theme_builtin;
     int found = 0;
     if (theme_name_ok(theme) && conf_path[0]) {

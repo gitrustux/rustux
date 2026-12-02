@@ -5,7 +5,8 @@
 // https://opensource.org/licenses/MIT
 
 // theme: the colour theme (2026-11-24; five themes and your own since
-// 2026-11-25: Rustica, Dracula, Forest, Arctic, Sakura).
+// 2026-11-25: Rustica, Dracula, Forest, Arctic, Sakura; BlackFox, the
+// desktop's default, since 2026-12-02).
 //
 //   theme                     what the console and your desktop use
 //   theme list                the themes (the system's, then your own)
@@ -16,7 +17,8 @@
 //   theme --desktop NAME      the desktop only (as Settings > Appearance;
 //                             your own themes too)
 //
-// The server's console starts in Dracula and the desktop in Rustica.
+// The server's console starts in Dracula and the desktop in BlackFox
+// (Rustica until 2026-12-02).
 
 #include <errno.h>
 #include <stdlib.h>
@@ -27,7 +29,7 @@
 
 static int desktop_theme(char *out, size_t n) {
     const char *home = getenv("HOME");
-    snprintf(out, n, "rustica");
+    snprintf(out, n, "blackfox");
     char p[512], line[256];
     snprintf(p, sizeof p, "%s/.config/rustica.conf", home ? home : "/root");
     const char *files[] = { "/etc/rustica/appearance", p };

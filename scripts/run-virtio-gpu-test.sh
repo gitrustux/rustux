@@ -161,7 +161,7 @@ def near(c, want, tol=40):
 def key(k):
     mon('sendkey ' + k)
 
-ACCENT, LOCKBOX, TOAST = 0xFF6500, 0x202024, 0x202024  # the Rustica theme (ACCENT: the fox)
+ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x16141E, 0x16141E  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
 
 def wait_pixel(x, y, want, t, tol=8):
     end = time.time() + t
@@ -248,7 +248,7 @@ if NAME == 'vga':
     time.sleep(3)
     px = screen()
     check(px.size == (1600, 900), 'the screen is 1600x900 (%dx%d)' % px.size)
-    check(near(px(25, 887), ACCENT, 8) and near(px(1595, 882), 0x151416, 8), 'the desktop follows: the panel across 1600 pixels at the new bottom')
+    check(near(px(25, 887), ACCENT, 8) and near(px(1595, 882), 0x0F0D16, 8), 'the desktop follows: the panel across 1600 pixels at the new bottom')
 
 elif NAME == 'heads':
     check(wait(r'virtio-gpu: screen 1280x800 \(1 head\)', 30) is not None, 'two heads, the second off at first')
@@ -262,7 +262,7 @@ elif NAME == 'heads':
     p0 = lambda x, y: int.from_bytes(d0[3 * (y * w0 + x):3 * (y * w0 + x) + 3], 'big')
     p1 = lambda x, y: int.from_bytes(d1[3 * (y * w1 + x):3 * (y * w1 + x) + 3], 'big')
     check((w0, h0, w1, h1) == (1280, 800, 800, 600), 'head 0 is 1280x800, head 1 800x600 (%dx%d, %dx%d)' % (w0, h0, w1, h1))
-    check(near(p0(25, 787), ACCENT, 8) and near(p0(1275, 782), 0x151416, 8), 'the panel on the first head, its width')
+    check(near(p0(25, 787), ACCENT, 8) and near(p0(1275, 782), 0x0F0D16, 8), 'the panel on the first head, its width')
     lit = sum(1 for x in range(0, 800, 40) for y in range(0, 600, 40) if not near(p1(x, y), 0, 8))
     check(lit >= 10, 'the second head shows its part of the wallpaper (%d points not black)' % lit)
 

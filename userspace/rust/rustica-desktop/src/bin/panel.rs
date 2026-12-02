@@ -222,8 +222,9 @@ struct Launcher {
 }
 
 /// Where an app's icon is: an installed app's manifest (Icon:, in its
-/// folder), or a .app file's icon= (2026-11-27); FoxDen and programs
-/// without one show their name
+/// folder), or a .app file's icon= (2026-11-27), where `theme:fox` is the
+/// fox in the theme's colours (FoxDen, 2026-12-02); programs without one
+/// show their name
 fn icon_path(key: &str) -> Option<String> {
     if key.is_empty() || key.contains('/') {
         return None;
@@ -247,7 +248,22 @@ struct Icons {
 }
 
 impl Icons {
-    fn get(&mut self, key: &str, size: u32) -> Option<rustica_ui::gfx::Pixmap> {
+    fn get(&mut self, key: &str, size: u32, th: &rustica_ui::Theme) -> Option<rustica_ui::gfx::Pixmap> {
+        // The theme's fox: drawn for these colours (a theme change draws it again)
+        if icon_path(key).as_deref() == Some("theme:fox") {
+            let k = (format!("{key}#{:06X}{:06X}", th.fox, th.fox_end), size);
+            if let Some(p) = self.scaled.get(&k) {
+                return p.clone();
+            }
+            let mut c = rustica_ui::gfx::Canvas::new(size, size);
+            let pad = size as f32 * 0.08;
+            if let Some(path) = rustica_ui::ui::fox_path(pad, pad, size as f32 - 2.0 * pad) {
+                c.fill_path_evenodd_gradient(&path, th.fox, th.fox_end);
+            }
+            let p = Some(c.pixmap);
+            self.scaled.insert(k, p.clone());
+            return p;
+        }
         let k = (key.to_string(), size);
         if let Some(p) = self.scaled.get(&k) {
             return p.clone();
@@ -505,7 +521,7 @@ fn main() {
         let mut shown_icons = std::collections::HashMap::new();
         for k in launchers.iter().map(|l| l.key.as_str()).chain(wins.iter().map(|w| w.app.as_str())) {
             if !shown_icons.contains_key(k) {
-                if let Some(p) = icons.get(k, isz) {
+                if let Some(p) = icons.get(k, isz, &th) {
                     shown_icons.insert(k.to_string(), p);
                 }
             }

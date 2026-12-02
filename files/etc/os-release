@@ -1,7 +1,7 @@
 NAME="Rustica"
-VERSION="0.1 (RedFox)"
+VERSION="0.1 (BlackFox)"
 ID=rustica
 VERSION_ID=0.1
-VERSION_CODENAME=redfox
-PRETTY_NAME="Rustica 0.1 (RedFox)"
+VERSION_CODENAME=blackfox
+PRETTY_NAME="Rustica 0.1 (BlackFox)"
 HOME_URL="https://rustux.com"

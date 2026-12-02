@@ -167,7 +167,7 @@ def near(c, want, tol=40):
 def key(k):
     mon('sendkey ' + k)
 
-ACCENT, LOCKBOX, TOAST = 0xFF6500, 0x202024, 0x202024  # the Rustica theme (ACCENT: the fox)
+ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x16141E, 0x16141E  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
 
 def wait_pixel(x, y, want, t, tol=8):
     end = time.time() + t
@@ -205,7 +205,7 @@ console('terminal &', 8)
 type_('echo term-$((40+2)) > /tmp/term.txt\n')
 time.sleep(2)
 px = screen()
-check(near(px(300, 300), 0x101010, 4), 'Terminal: a window with the terminal background')
+check(near(px(300, 300), 0x0B0A10, 4), 'Terminal: a window with the terminal background')
 key('ctrl-shift-t')
 time.sleep(5)
 type_('echo tab2 > /tmp/tab2.txt; exit\n')
@@ -258,7 +258,7 @@ time.sleep(2)
 keys('alt-ret')
 time.sleep(2)
 px = screen()
-check(near(px(470, 200), 0x202024, 6), 'Files: the properties dialog')
+check(near(px(470, 200), 0x16141E, 6), 'Files: the properties dialog')
 keys('ret')
 # A text file: Enter opens it in the Text Editor; type, save
 keys('home', 'ret')                 # docs

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Rustux OS - Live USB Image Build Script
+# Rustica OS - Live USB Image Build Script
 #
-# Creates a bootable UEFI disk image for Rustux OS kernel.
+# Creates a bootable UEFI disk image of Rustica OS (on the Rustux kernel).
 # This is a UEFI application that boots directly without GRUB.
 #
 # Usage:
@@ -166,7 +166,7 @@ create_disk_image() {
 main() {
     echo "╔═══════════════════════════════════════════════════════════╗"
     echo "║                                                           ║"
-    echo "║              Rustux OS Live Image Build v${VERSION}            ║"
+    echo "║             Rustica OS Live Image Build v${VERSION}            ║"
     echo "║                                                           ║"
     echo "║              Direct UEFI Boot (No GRUB)                   ║"
     echo "║                                                           ║"

@@ -1,21 +1,22 @@
 #!/bin/bash
 # The appearance test (2026-11-24, docs/TESTS.md; five themes, the fox and
-# themes of the user's own 2026-11-25): themes, wallpapers and the live
+# themes of the user's own 2026-11-25; BlackFox the default and the fox in
+# each theme's colours 2026-12-02): themes, wallpapers and the live
 # session's login. Boots the desktop in QEMU and checks:
-#   1. the Rustica theme, the fox wallpaper and the fox menu button by
-#      default;
+#   1. the BlackFox theme, the black fox wallpaper and the fox menu button
+#      (magenta to cyan) by default;
 #   2. a right click on the wallpaper opens the desktop's menu; Change
 #      background... opens Settings > Appearance, with a card for each of
-#      the five themes;
-#   3. there, Dracula then Forest: the windows' title bars and the panel
-#      change at once (the fox stays orange); a theme of the user's own
+#      the six themes;
+#   3. there, Dracula then Forest: the windows' title bars, the panel and
+#      the fox change at once (the fox in each theme's colours); a theme of the user's own
 #      (a name, the background by hex code) is saved and used; the Arctic
 #      wallpaper with it (any wallpaper with any theme); a picture of the
 #      user's, its path typed in the picture field, becomes the wallpaper
 #      (as QOI); `settings --wallpaper FILE` (Files > Set as wallpaper)
 #      does the same;
-#   4. `theme` at the console: lists the five and the user's own; the
-#      desktop back to Rustica, and the console's own colours to Sakura
+#   4. `theme` at the console: lists the six and the user's own; the
+#      desktop to Rustica (the fox orange), and the console's own colours to Sakura
 #      (OSC sequences), kept for root in /etc/console-theme;
 #   5. Log out on the live system: the login offers "Continue as root",
 #      which needs no password.
@@ -162,8 +163,9 @@ def near(c, want, tol=40):
 def key(k):
     mon('sendkey ' + k)
 
-FOX = 0xFF6500                          # the fox, in every theme
-SURFACE, TASKBAR = 0x202024, 0x151416   # Rustica's
+FOX = 0x6E89F8                          # BlackFox's fox at its middle (magenta to cyan)
+ORANGE = 0xFF6500                       # Rustica's fox
+SURFACE, TASKBAR = 0x16141E, 0x0F0D16   # BlackFox's
 
 def wait_pixel(x, y, want, t, tol=8):
     end = time.time() + t
@@ -185,15 +187,17 @@ if not wait(r'rustux.*:.*/root.* > ', 120):
 def rbutton(down):
     qmp_events([{'type': 'btn', 'data': {'down': down, 'button': 'right'}}])
 
-def reds_of(px):
-    return sum(1 for y in range(100, 700, 20) for x in range(300, 1200, 20) if (px(x, y) >> 16) > 0xB0 and (px(x, y) >> 8 & 255) < 0x80)
+def violets_of(px):
+    # the black fox's violet and magenta: red and blue high, green low
+    return sum(1 for y in range(100, 700, 20) for x in range(300, 1200, 20)
+               if (px(x, y) >> 16) > 0x70 and (px(x, y) & 255) > 0xB0 and (px(x, y) >> 8 & 255) < 0x60)
 
-# 1. Rustica, the fox wallpaper and the fox button
-check(wait_pixel(25, 787, FOX, 90, 12), 'Rustica: the fox on the panel\'s menu button')
-check(wait_panel(TASKBAR, 10), 'Rustica: the panel in its taskbar colour (%06x)' % screen()(700, 796))
+# 1. BlackFox, the black fox wallpaper and the fox button
+check(wait_pixel(25, 787, FOX, 90, 12), 'BlackFox: the fox on the panel\'s menu button, magenta to cyan (%06x)' % screen()(25, 787))
+check(wait_panel(TASKBAR, 10), 'BlackFox: the panel in its taskbar colour (%06x)' % screen()(700, 796))
 px = screen()
-reds = reds_of(px)
-check(reds > 100, 'the fox wallpaper (%d red points)' % reds)
+violets = violets_of(px)
+check(violets > 60, 'the black fox wallpaper (%d violet points)' % violets)
 
 # a picture for later, at the console
 key('ctrl-alt-f1')
@@ -215,23 +219,24 @@ check(near(px(1000, 204), SURFACE, 6) and near(px(1000, 240), SURFACE, 6), 'a ri
 to(960, 278)
 time.sleep(0.5)
 px = screen()
-check(near(px(1050, 278), 0x57230F, 10), 'the item under the pointer is highlighted (%06x)' % px(1050, 278))
+check(near(px(1050, 278), 0x3D2C63, 10), 'the item under the pointer is highlighted (%06x)' % px(1050, 278))
 button(True)
 button(False)
 time.sleep(6)
 # Settings > Appearance at 40,40: a card for each theme
-CARDS = {'rustica': (323, 197), 'dracula': (511, 197), 'forest': (699, 197), 'arctic': (323, 317), 'sakura': (511, 317)}
+CARDS = {'blackfox': (323, 197), 'rustica': (511, 197), 'dracula': (699, 197), 'forest': (323, 317), 'arctic': (511, 317), 'sakura': (699, 317)}
 px = screen()
-P5 = [(246, 153), (434, 153), (622, 153), (246, 273), (434, 273)]
-check(all(near(px(*p), c, 3) for p, c in zip(P5, (0x101010, 0x282A36, 0x101B17, 0x101923, 0x1D1520))),
-      'Settings > Appearance: the five themes\' previews (%s)' % ' '.join('%06x' % px(*p) for p in P5))
+P6 = [(246, 153), (434, 153), (622, 153), (246, 273), (434, 273), (622, 273)]
+check(all(near(px(*p), c, 3) for p, c in zip(P6, (0x0B0A10, 0x101010, 0x282A36, 0x101B17, 0x101923, 0x1D1520))),
+      'Settings > Appearance: the six themes\' previews (%s)' % ' '.join('%06x' % px(*p) for p in P6))
 
 # 3. Dracula, Forest, a theme of our own, a wallpaper, a picture of ours
 click(*CARDS['dracula'])
 check(wait_panel(0x21232E, 10), 'Dracula: the panel changes at once')
 px = screen()
 check(any(near(px(x, y), 0x343746, 2) for x in range(60, 700, 4) for y in range(42, 62, 2)), 'Dracula: the Settings window\'s title bar')
-check(near(px(25, 787), FOX, 12), 'Dracula: the fox stays orange')
+f = px(25, 787)
+check((f >> 16) > 0xB0 and (f & 255) > 0xC0 and not near(f, FOX, 12), 'Dracula: the fox in Dracula\'s violet and pink (%06x)' % f)
 click(*CARDS['forest'])
 check(wait_panel(0x0C1511, 10), 'Forest: the panel changes at once')
 px = screen()
@@ -254,13 +259,20 @@ click(626, 156)                          # Save and use it
 time.sleep(4)
 px = screen()
 check(any(near(px(x, y), 0x0A1410, 2) for x in range(240, 840, 8) for y in range(70, 560, 8)), 'our own theme is in use (its background)')
+# Down to the wallpapers (a third row of themes: 2026-12-02)
+to(540, 400)
+for _ in range(6):
+    qmp_events([{'type': 'btn', 'data': {'down': True, 'button': 'wheel-down'}}])
+    qmp_events([{'type': 'btn', 'data': {'down': False, 'button': 'wheel-down'}}])
+    time.sleep(0.3)
+time.sleep(2)
 # A wallpaper of the others: Arctic (blues), any with any theme
-click(571, 505)
+click(675, 283)
 time.sleep(5)
 px = screen()
 blues = sum(1 for y in range(640, 760, 10) for x in range(880, 1270, 20) if (px(x, y) & 255) > 0x90 and (px(x, y) >> 16) < 0x60)
 check(blues > 20, 'the Arctic wallpaper with our own theme (%d blue points)' % blues)
-click(400, 571)                          # the picture field
+click(400, 388)                          # the picture field
 type_('/root/Pictures/shot.png\n')
 time.sleep(6)
 
@@ -274,20 +286,21 @@ px = screen()
 check(near(px(1270, 790), 0x1D1520, 4), 'theme --console sakura: the console\'s background (%06x)' % px(1270, 790))
 key('ctrl-alt-f7')
 time.sleep(3)
-check(wait_panel(TASKBAR, 10), 'theme --desktop rustica: the panel Rustica\'s again')
+check(wait_panel(0x151416, 10), 'theme --desktop rustica: the panel Rustica\'s')
 px = screen()
-reds = reds_of(px)
-check(reds < 50, 'the wallpaper is the picture now, not the fox (%d red points)' % reds)
+check(near(px(25, 787), ORANGE, 12), 'Rustica: the fox orange (%06x)' % px(25, 787))
+violets = violets_of(px)
+check(violets < 50, 'the wallpaper is the picture now, not the fox (%d violet points)' % violets)
 
 # 5. Log out on the live system (the power button, its menu's Log out)
 click(1252, 782)
 time.sleep(3)
 click(1145, 525)
-check(wait_pixel(SW // 2, 20, 0x101010, 15, 2), 'Log out: the login')
+check(wait_pixel(SW // 2, 20, 0x0B0A10, 15, 2), 'Log out: the login (in the system\'s theme, BlackFox)')
 time.sleep(2)
 key('shift-tab')
 key('ret')
-check(wait_pixel(25, 787, FOX, 30, 12), 'Continue as root: back in, no password')
+check(wait_pixel(25, 787, ORANGE, 30, 12), 'Continue as root: back in, no password (Rustica, as root chose)')
 
 key('ctrl-alt-f1')
 time.sleep(1)
@@ -302,7 +315,7 @@ check(re.search(r'compositor: appearance: theme forest', out) is not None, 'then
 check('settings: saved the theme night-moss' in out and re.search(r'compositor: appearance: theme night-moss, wallpaper', out) is not None, 'our own theme saved (night-moss) and used by the compositor')
 check('name=Night Moss' in out and 'bg=#0A1410' in out, 'its file: the name and the background')
 check(re.search(r'settings: wallpaper arctic', out) is not None and re.search(r'compositor: wallpaper arctic \(1044x860\)', out) is not None, 'the Arctic wallpaper')
-check(all(t in out for t in ('\narctic', '\ndracula', '\nforest', '\nrustica', '\nsakura', 'night-moss (yours)')), 'theme list: the five and ours')
+check(all(t in out for t in ('\narctic', '\nblackfox', '\ndracula', '\nforest', '\nrustica', '\nsakura', 'night-moss (yours)')), 'theme list: the six and ours')
 check(len(re.findall(r'settings: wallpaper /root/\.config/rustica/wallpaper-\d+\.qoi', out)) >= 2, 'the picture became ~/.config/rustica/wallpaper-*.qoi, from the field and from settings --wallpaper')
 check('set-from-files' in out, 'settings --wallpaper succeeded')
 check(re.search(r'compositor: wallpaper /root/\.config/rustica/wallpaper-\d+\.qoi \(1280x800\)', out) is not None, 'the compositor shows it (1280x800)')

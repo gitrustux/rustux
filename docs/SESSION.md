@@ -115,17 +115,18 @@ Ctrl+Alt+F1 throughout.
   `RX_WINDOW_NOTIFY` from any client), the lock screen, tiling, the
   desktop's own menu when `desk` is not running.
 
-## Appearance (2026-11-24; themes 2026-11-25)
+## Appearance (2026-11-24; themes 2026-11-25; BlackFox 2026-12-02)
 
 ### Themes
 
-Five themes come with the system, each a file of **semantic tokens** in
+Six themes come with the system, each a file of **semantic tokens** in
 `/usr/share/rustica/themes/NAME.theme`; users make their own in
 Settings > Appearance, kept in `~/.config/rustica/themes/NAME.theme`:
 
 | Theme | Background | Surface | Primary | Accent | Panel |
 |---|---|---|---|---|---|
-| **Rustica** (the desktop's default) | `#101010` | `#202024` | `#FF6500` | `#D71920` | `#151416` |
+| **BlackFox** (the desktop's default since 2026-12-02) | `#0B0A10` | `#16141E` | `#BD93F9` | `#FF79C6` | `#0F0D16` |
+| **Rustica** (the default until 2026-12-02) | `#101010` | `#202024` | `#FF6500` | `#D71920` | `#151416` |
 | **Dracula** (the server console's default) | `#282A36` | `#343746` | `#BD93F9` | `#FF79C6` | `#21232E` |
 | **Forest** | `#101B17` | `#192720` | `#4F9D69` | `#C5A66A` | `#0C1511` |
 | **Arctic** | `#101923` | `#192A3A` | `#69C9E8` | `#A9DFF2` | `#0B141D` |
@@ -135,8 +136,11 @@ A theme file is `key=#RRGGBB` lines (`#` comments) with `name=` (what
 people see) and these tokens: `bg`, `surface`, `surface-raised`,
 `surface-hover`, `border`, `text`, `text-muted`, `primary`,
 `primary-hover`, `accent`, `selection`, `success`, `warning`, `danger`,
-`info`, `taskbar` (the panel), and `ansi0`-`ansi15` (the terminals' 16
-colours, normal then bright). A token a file lacks is Rustica's. Its name
+`info`, `taskbar` (the panel), `fox` and `fox-end` (the fox, from its
+top-left to its bottom-right: one colour when the two are the same; since
+2026-12-02), and `ansi0`-`ansi15` (the terminals' 16 colours, normal then
+bright). A token a file lacks is Rustica's, but a missing `fox` is the
+theme's `primary` (a user's theme made before the fox had colours). Its name
 (the file's) is a-z, 0-9 and `-`, at most 15. What is worked out rather
 than given: the text on primary buttons (white if its contrast with the
 primary colour is 2.9:1 or more, else the background) and the keyboard
@@ -151,8 +155,9 @@ focus ring (`primary-hover`).
   to `bg`, the focused border `primary`, the close button `danger`,
   menus `surface` with `surface-hover`, the lock screen and
   notifications `surface`), and the console (`theme --console`: `text`,
-  `bg` and the 16 ANSI colours). Rustica (and Dracula in rustica-ui) is
-  built in too, should a file be missing.
+  `bg` and the 16 ANSI colours). BlackFox (and Rustica and Dracula in
+  rustica-ui) is built in too, should a file be missing; an unknown name
+  is BlackFox.
 - **Where it is chosen:** `theme=` in `~/.config/rustica.conf`, else in
   `/etc/rustica/appearance`; a user's own theme file of a name comes
   before the system's. Settings > Appearance > Themes shows a card per
@@ -180,19 +185,26 @@ focus ring (`primary-hover`).
   theme's name cannot be taken.
 - **The fox:** `/usr/share/rustica/fox.svg` (and `fox-outline.svg`), drawn
   by the panel's menu button (rustica-ui `Icon::Fox`, `FOX_OUTLINE`,
-  `FOX_EYES`) and in the theme previews, is the brand's orange `#FF6500`
-  in every theme.
+  `FOX_EYES`), FoxDen's icon on the panel (`icon=theme:fox` in its `.app`
+  file) and the theme previews, in the theme's `fox` to `fox-end` (since
+  2026-12-02; the brand's orange `#FF6500` in every theme before):
+  BlackFox's magenta to cyan, as its wallpaper, Rustica's orange,
+  Dracula's violet to pink, the others' primary to accent. The theme
+  editor has it beside the other tokens. Apps' own icons keep their
+  colours.
 
 ### Wallpapers
 
-Separate from the theme (any wallpaper with any theme): the Rustica fox
-(the default; a portrait cut on screens taller than wide), Dracula
+Separate from the theme (any wallpaper with any theme): the black fox
+(BlackFox, the default since 2026-12-02; a portrait cut on screens taller
+than wide, and for the mobile edition), the Rustica fox (also with a
+portrait cut), Dracula
 (liquid violet), Forest (a forest at night), Arctic (aurora over ice),
 Sakura (cherry blossom), all QOI in `/usr/share/backgrounds/` (made with
 `scripts/make-wallpaper.py`); a gradient in the theme's colours; or a
 picture of the user's.
 
-- Where it is set: `wallpaper=` (`rustica`, `dracula`, `forest`,
+- Where it is set: `wallpaper=` (`blackfox`, `rustica`, `dracula`, `forest`,
   `arctic`, `sakura`, `gradient`, or a QOI file of the user's) in
   `~/.config/rustica.conf`, else in `/etc/rustica/appearance`. Settings >
   Appearance writes it: a button per wallpaper, or a picture (PNG, JPEG or

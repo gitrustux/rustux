@@ -1,0 +1,41 @@
+# BlackFox: the desktop's default since 2026-12-02: Dracula's text and accents on near-black, as the black fox wallpaper. A Rustica color theme: key=#RRGGBB lines
+# (docs/SESSION.md "Themes"); ~/.config/rustica/themes/NAME.theme for
+# a user's own
+name=BlackFox
+bg=#0B0A10
+surface=#16141E
+surface-raised=#201D2B
+surface-hover=#2A2638
+border=#2E2A3D
+text=#F8F8F2
+text-muted=#A09CB3
+primary=#BD93F9
+primary-hover=#D0ADFF
+accent=#FF79C6
+selection=#3D2C63
+success=#50FA7B
+warning=#F1FA8C
+danger=#FF5555
+info=#8BE9FD
+taskbar=#0F0D16
+# The fox (the menu button, FoxDen), its top-left then bottom-right:
+# magenta to cyan, as the wallpaper's
+fox=#E040FB
+fox-end=#29B6F6
+# The terminal's 16 colors (normal, then bright)
+ansi0=#16141E
+ansi1=#FF5555
+ansi2=#50FA7B
+ansi3=#F1FA8C
+ansi4=#BD93F9
+ansi5=#FF79C6
+ansi6=#8BE9FD
+ansi7=#F8F8F2
+ansi8=#6E6A86
+ansi9=#FF6E6E
+ansi10=#69FF94
+ansi11=#FFFFA5
+ansi12=#D6ACFF
+ansi13=#FF92DF
+ansi14=#A4FFFF
+ansi15=#FFFFFF

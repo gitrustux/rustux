@@ -38,7 +38,10 @@ the disk and survive reboots; names the disk has for fsd's directories
 (a `/bin` of its own) are hidden. When it is mounted, `fsd` creates
 `/etc`, `/root`, `/home` and `/var` on it if missing, copies the files of
 `/boot/etc` that `/etc` lacks (changed settings are kept), and makes
-`/etc/mtab` a link to `/run/mtab`. `poweroff` and `reboot` write every
+`/etc/mtab` a link to `/run/mtab`. `/etc/os-release` is the system
+image's, not a setting: it is written from `/boot/etc` at every start when
+the disk's differs (2026-12-02), so an updated system names its version
+and codename. `poweroff` and `reboot` write every
 filesystem out and mark it clean (`RX_FS_OP_SHUTDOWN_ALL`), the root last.
 
 The kernel command line is the UEFI load options (a boot manager's entry;

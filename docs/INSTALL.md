@@ -17,7 +17,7 @@ the console (`svc isolate multi-user`).
 ## What it asks
 
 Each question is a screen of its own in the boot menu's style
-(2026-11-26): the red frame with the step's name, the question, then the
+(2026-11-26): the frame (BlackFox's pink since 2026-12-02, red before) with the step's name, the question, then the
 choices numbered. A number picks one at once, or the arrows and Enter;
 choices that cannot be taken here are shown dimmed with the reason (no
 GPT, too little free space, no earlier Rustica, a disk too small). The

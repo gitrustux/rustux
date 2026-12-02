@@ -641,6 +641,12 @@ fn set_menu_y(n: usize, rows: usize) -> usize {
     y
 }
 
+// BlackFox's colours (2026-12-02; red before) in the firmware's sixteen:
+// the frame and the countdown's bar pink-violet, the chosen entry on
+// violet, the countdown's words cyan, as the black fox wallpaper
+const FRAME: Color = Color::LightMagenta;
+const SELECTED: Color = Color::Magenta;
+
 fn draw(entries: &[Entry], sel: usize, top: usize, rows: usize, cols: usize, status: &str) {
     color(Color::LightGray, Color::Black);
     system::with_stdout(|o| {
@@ -656,20 +662,20 @@ fn draw(entries: &[Entry], sel: usize, top: usize, rows: usize, cols: usize, sta
         let l = (inner - n) / 2;
         format!("{}{}", " ".repeat(l), pad(t, inner - l))
     };
-    color(Color::Red, Color::Black);
+    color(FRAME, Color::Black);
     at(x, y + 1);
     put(&format!("\u{250C}{}\u{2510}", "\u{2500}".repeat(inner)));
     at(x, y + 2);
     put("\u{2502}");
     color(Color::White, Color::Black);
     put(&centre("R U S T I C A"));
-    color(Color::Red, Color::Black);
+    color(FRAME, Color::Black);
     put("\u{2502}");
     at(x, y + 3);
     put("\u{2502}");
     color(Color::DarkGray, Color::Black);
-    put(&centre(&format!("RedFox  \u{00B7}  {}", VERSION)));
-    color(Color::Red, Color::Black);
+    put(&centre(&format!("BlackFox  \u{00B7}  {}", VERSION)));
+    color(FRAME, Color::Black);
     put("\u{2502}");
     at(x, y + 4);
     put(&format!("\u{2514}{}\u{2518}", "\u{2500}".repeat(inner)));
@@ -683,7 +689,7 @@ fn draw(entries: &[Entry], sel: usize, top: usize, rows: usize, cols: usize, sta
         let num = if k < 9 { format!("{}", k + 1) } else { " ".to_string() };
         let line = pad(&format!("  {}   {}", num, e.title), w);
         if k == sel {
-            color(Color::White, Color::Red);
+            color(Color::White, SELECTED);
         } else if e.bad {
             color(Color::DarkGray, Color::Black);
         } else {
@@ -727,7 +733,7 @@ fn countdown_line(title: &str, left: u32, total: u32, rows: usize, cols: usize) 
     at(0, row.saturating_sub(1));
     put(&pad("", cols.saturating_sub(1)));
     at(x + 1, row.saturating_sub(1));
-    color(Color::Yellow, Color::Black);
+    color(Color::LightCyan, Color::Black);
     put(&pad(
         &format!("No choice in {} second{}: {} starts by itself.", left, if left == 1 { "" } else { "s" }, title),
         w.saturating_sub(1),
@@ -738,7 +744,7 @@ fn countdown_line(title: &str, left: u32, total: u32, rows: usize, cols: usize) 
     color(Color::LightGray, Color::Black);
     put(&pad("", cols.saturating_sub(1)));
     at(x + 1, row);
-    color(Color::Red, Color::Black);
+    color(FRAME, Color::Black);
     put(&"\u{2588}".repeat(full));
     color(Color::DarkGray, Color::Black);
     put(&"\u{2591}".repeat(bar - full));

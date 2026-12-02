@@ -179,7 +179,7 @@ fn appearance_key(key: &str) -> String {
     };
     find(&sys::config_dir().join("rustica.conf"))
         .or_else(|| find(std::path::Path::new("/etc/rustica/appearance")))
-        .unwrap_or_else(|| "rustica".into())
+        .unwrap_or_else(|| "blackfox".into())
 }
 
 /// The pictures in ~/Pictures (and ~), for the wallpaper
@@ -452,13 +452,21 @@ struct Pending {
 }
 
 /// The system's wallpapers (/usr/share/backgrounds), any with any theme
-const WALLPAPERS: [(&str, &str); 6] =
-    [("rustica", "Rustica fox"), ("dracula", "Dracula"), ("forest", "Forest"), ("arctic", "Arctic"), ("sakura", "Sakura"), ("gradient", "Gradient")];
+const WALLPAPERS: [(&str, &str); 7] = [
+    ("blackfox", "BlackFox"),
+    ("rustica", "Rustica fox"),
+    ("dracula", "Dracula"),
+    ("forest", "Forest"),
+    ("arctic", "Arctic"),
+    ("sakura", "Sakura"),
+    ("gradient", "Gradient"),
+];
 
 /// What each token of a theme is, for people
-const TOKEN_NAMES: [&str; 16] = [
+const TOKEN_NAMES: [&str; 18] = [
     "Background", "Surface", "Raised surface", "Surface under the pointer", "Border", "Text", "Muted text", "Primary",
-    "Primary under the pointer", "Accent", "Selection", "Success", "Warning", "Danger", "Information", "Panel",
+    "Primary under the pointer", "Accent", "Selection", "Success", "Warning", "Danger", "Information", "Panel", "Fox",
+    "Fox, its other end",
 ];
 
 /// A theme being made or changed (Settings > Appearance)
@@ -506,7 +514,7 @@ fn theme_preview(ui: &mut Ui, r: rustica_ui::gfx::Rect, t: &rustica_ui::Theme, l
     let ph = (a.h * 0.16).max(u(8.0));
     ui.canvas.fill_rect(Rect::new(a.x, a.y + a.h - ph, a.w, ph), t.taskbar);
     if let Some(f) = rustica_ui::ui::fox_path(a.x + k3, a.y + a.h - ph + ph * 0.15, ph * 0.7) {
-        ui.canvas.fill_path_evenodd(&f, rustica_ui::ui::FOX_COLOR);
+        ui.canvas.fill_path_evenodd_gradient(&f, t.fox, t.fox_end);
     }
     // A window: title bar, text lines, a selected row, a primary button, the accent
     let w = Rect::new(a.x + a.w * 0.12, a.y + a.h * 0.12, a.w * 0.76, a.h * 0.68 - ph * 0.5);
@@ -773,7 +781,7 @@ impl Settings {
         let unq = |s: &str| s.trim_matches('"').to_string();
         let mut a = Vec::new();
         a.push(("Operating system".into(), unq(os.get("PRETTY_NAME").map(|s| s.as_str()).unwrap_or("Rustica"))));
-        a.push(("Codename".into(), unq(os.get("VERSION_CODENAME").map(|s| s.as_str()).unwrap_or("redfox"))));
+        a.push(("Codename".into(), unq(os.get("VERSION_CODENAME").map(|s| s.as_str()).unwrap_or("blackfox"))));
         let kernel = sys::run("/bin/uname", &["-srv"]).or_else(|_| sys::run("/bin/coreutils", &["uname", "-srv"])).unwrap_or_default();
         a.push(("Kernel".into(), kernel.trim().to_string()));
         a.push(("Computer name".into(), read_first_line("/etc/hostname")));
@@ -947,8 +955,8 @@ impl Settings {
                 let _ = std::fs::remove_file(d.join(format!("{}.theme", self.theme)));
             }
             say(&format!("deleted the theme {}", self.theme));
-            // Back to the system's theme of that name, if there is one, else Rustica
-            let back = if rustica_ui::SYSTEM_THEMES.contains(&self.theme.as_str()) { self.theme.clone() } else { "rustica".to_string() };
+            // Back to the system's theme of that name, if there is one, else BlackFox
+            let back = if rustica_ui::SYSTEM_THEMES.contains(&self.theme.as_str()) { self.theme.clone() } else { "blackfox".to_string() };
             ui.theme = rustica_ui::theme_named(&back);
             self.set_appearance("theme", &back);
             self.theme = back;
@@ -957,14 +965,30 @@ impl Settings {
         ui.space(8.0);
         ui.label("Wallpaper (any with any theme)");
         let mut wall = None;
-        ui.row(|ui| {
-            for (name, label) in WALLPAPERS {
-                let pressed = if self.wallpaper == name { ui.primary_button(label) } else { ui.button(label) };
-                if pressed {
-                    wall = Some(name.to_string());
-                }
+        // As many buttons to a row as fit (2026-12-02: seven of them ran
+        // past the window's edge)
+        let room = ui.available_width();
+        let mut rows: Vec<Vec<(&str, &str)>> = vec![Vec::new()];
+        let mut used = 0.0;
+        for (name, label) in WALLPAPERS {
+            let w = ui.text_width(label) + ui.u(40.0);
+            if used + w > room && !rows.last().unwrap().is_empty() {
+                rows.push(Vec::new());
+                used = 0.0;
             }
-        });
+            used += w;
+            rows.last_mut().unwrap().push((name, label));
+        }
+        for row in rows {
+            ui.row(|ui| {
+                for (name, label) in row {
+                    let pressed = if self.wallpaper == name { ui.primary_button(label) } else { ui.button(label) };
+                    if pressed {
+                        wall = Some(name.to_string());
+                    }
+                }
+            });
+        }
         ui.dim_label("Or a picture of yours (PNG, JPEG or QOI), from any folder:");
         let mut use_path: Option<std::path::PathBuf> = None;
         ui.row(|ui| {

@@ -160,7 +160,14 @@ def near(c, want, tol=40):
 def key(k):
     mon('sendkey ' + k)
 
-ACCENT, LOCKBOX, TOAST = 0xFF6500, 0x202024, 0x202024  # the Rustica theme (ACCENT: the fox)
+ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x16141E, 0x16141E  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
+PRIMARY = 0xBD93F9  # BlackFox's primary
+
+
+def is_fox(c):
+    # a point of BlackFox's fox anywhere on its gradient (magenta #E040FB to
+    # cyan #29B6F6): blue high, green under it
+    return (c & 255) > 0xE0 and (c >> 8 & 255) < 0xC8
 
 def wait_pixel(x, y, want, t, tol=8):
     end = time.time() + t
@@ -212,7 +219,7 @@ n0 = len(log())
 
 # 1. The desktop's icons
 px = screen()
-check(any(near(px(x, y), ACCENT, 30) for x in range(30, 80, 2) for y in range(14, 60, 2)), 'the Home icon, top left')
+check(any(near(px(x, y), PRIMARY, 40) or is_fox(px(x, y)) for x in range(30, 80, 2) for y in range(14, 60, 2)), 'the Home icon, top left')
 console('mkdir -p /root/Desktop/Projects; echo hi > /root/Desktop/notes.txt')
 time.sleep(3)
 px = screen()
@@ -226,7 +233,7 @@ rbutton(True)
 rbutton(False)
 time.sleep(1.5)
 px = screen()
-check(near(px(700, 310), 0x202024, 12), 'a right click on the desktop: its menu (%06x)' % px(700, 310))
+check(near(px(700, 310), 0x16141E, 12), 'a right click on the desktop: its menu (%06x)' % px(700, 310))
 click(680, 318)
 time.sleep(3)
 
@@ -305,7 +312,7 @@ def fox_in(x0, y0, x1, y1, t):
     end = time.time() + t
     while True:
         px = screen()
-        n = sum(1 for x in range(x0, x1, 2) for y in range(y0, y1, 2) if near(px(x, y), ACCENT, 12))
+        n = sum(1 for x in range(x0, x1, 2) for y in range(y0, y1, 2) if is_fox(px(x, y)))
         if n >= 20 or time.time() >= end:
             return n
         time.sleep(1)

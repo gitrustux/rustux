@@ -1,6 +1,7 @@
 # The system-wide appearance of the desktop (each user's
-# ~/.config/rustica.conf comes first): theme=rustica|dracula|forest|
-# arctic|sakura (or a user's own, ~/.config/rustica/themes/NAME.theme),
-# wallpaper=rustica|dracula|forest|arctic|sakura|gradient|/path/file.qoi
-theme=rustica
-wallpaper=rustica
+# ~/.config/rustica.conf comes first): theme=blackfox|rustica|dracula|
+# forest|arctic|sakura (or a user's own, ~/.config/rustica/themes/NAME.theme),
+# wallpaper=blackfox|rustica|dracula|forest|arctic|sakura|gradient|/path/file.qoi
+# BlackFox is the default since 2026-12-02 (Rustica before)
+theme=blackfox
+wallpaper=blackfox

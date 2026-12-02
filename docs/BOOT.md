@@ -88,7 +88,9 @@ OsIndications bit and restarts.
 
 ## The menu
 
-A framed header (Rustica, the release, rboot's version), then the entries
+A framed header (Rustica, the release's codename BlackFox, rboot's version;
+in BlackFox's colours since 2026-12-02: the frame and the countdown's bar
+pink-violet, the chosen entry on violet, the countdown's words cyan), then the entries
 numbered 1, 2, 3, ... (2026-11-26). A number key (1-9) starts that entry
 at once; Up/Down, Home/End choose and Enter starts; `e` edits the command
 line of this start only (Enter starts, Esc cancels); `d` makes the

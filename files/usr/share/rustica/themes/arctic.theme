@@ -18,6 +18,9 @@ warning=#F0C978
 danger=#F07883
 info=#76B9F0
 taskbar=#0B141D
+# The fox (the menu button, FoxDen), its top-left then bottom-right
+fox=#69C9E8
+fox-end=#A9DFF2
 # The terminal's 16 colors (normal, then bright)
 ansi0=#23384A
 ansi1=#F07883

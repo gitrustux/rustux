@@ -156,7 +156,7 @@ def near(c, want, tol=40):
 def key(k):
     mon('sendkey ' + k)
 
-ACCENT, LOCKBOX, TOAST = 0xFF6500, 0x202024, 0x202024  # the Rustica theme (ACCENT: the fox)
+ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x16141E, 0x16141E  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
 
 def wait_pixel(x, y, want, t, tol=8):
     end = time.time() + t
@@ -174,20 +174,20 @@ if not wait(r'rustux.*:.*/root.* > ', 120):
 # 1. The desktop at boot
 check(wait_pixel(25, 787, ACCENT, 90), 'the desktop starts at boot: the panel (Applications)')
 px = screen()
-check(not near(px(640, 300), 0x101010, 2), 'the wallpaper (%06x)' % px(640, 300))
+check(not near(px(640, 300), 0x0B0A10, 2), 'the wallpaper (%06x)' % px(640, 300))
 
 # 2. The launcher
 click(25, 782)
-check(wait_pixel(160, 90, 0x202024, 20), 'Apps opens the menu (its Files favorite; %06x)' % screen()(160, 90))
+check(wait_pixel(160, 90, 0x16141E, 20), 'Apps opens the menu (its Files favorite; %06x)' % screen()(160, 90))
 click(25, 782)
 time.sleep(3)
-check(not near(screen()(160, 90), 0x202024, 2), 'Apps again closes the menu (%06x)' % screen()(160, 90))
+check(not near(screen()(160, 90), 0x16141E, 2), 'Apps again closes the menu (%06x)' % screen()(160, 90))
 key('meta_l')
-check(wait_pixel(160, 90, 0x202024, 20), 'the Super key alone opens the menu (%06x)' % screen()(160, 90))
+check(wait_pixel(160, 90, 0x16141E, 20), 'the Super key alone opens the menu (%06x)' % screen()(160, 90))
 key('ret')
 time.sleep(4)
 px = screen()
-check(not near(px(160, 90), 0x202024, 2) or not near(px(160, 140), 0x101010, 30), 'Enter starts an application and closes the launcher')
+check(not near(px(160, 90), 0x16141E, 2) or not near(px(160, 140), 0x0B0A10, 30), 'Enter starts an application and closes the launcher')
 
 # 2b. The panel's icons and pinning (2026-11-27): Files and Terminal
 # pinned with their icons (FoxDen by its name); Settings started from the
@@ -258,7 +258,7 @@ check(near(px(SW - 16 - 320 + 200, 30), TOAST, 4), 'the notification, top right'
 click(1252, 782)
 time.sleep(3)
 click(1145, 525)
-check(wait_pixel(SW // 2, 20, 0x101010, 15, 2), 'Log out: the graphical login, full screen')
+check(wait_pixel(SW // 2, 20, 0x0B0A10, 15, 2), 'Log out: the graphical login, full screen')
 time.sleep(2)
 type_('alice')
 key('tab')
