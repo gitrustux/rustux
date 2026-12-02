@@ -590,3 +590,25 @@ html_forms_get_control_for_node(struct form *forms, dom_node *node)
 
 	return ctl;
 }
+
+
+/* documented in private.h */
+struct form_control *
+html_get_control_for_node(html_content *c, dom_node *node)
+{
+	struct form_control *ctl = NULL;
+	void *old;
+
+	if (dom_node_get_user_data(node,
+			corestring_dom___ns_key_form_control_node_data,
+			(void *) &ctl) == DOM_NO_ERR && ctl != NULL) {
+		return ctl;
+	}
+	ctl = html_forms_get_control_for_node(c->forms, node);
+	if (ctl != NULL) {
+		dom_node_set_user_data(node,
+				corestring_dom___ns_key_form_control_node_data,
+				ctl, NULL, &old);
+	}
+	return ctl;
+}

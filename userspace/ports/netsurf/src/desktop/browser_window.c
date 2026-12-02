@@ -26,6 +26,7 @@
 
 #include "utils/config.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -4607,6 +4608,12 @@ browser_window_console_log(struct browser_window *bw,
 	default:
 		/* Unreachable */
 		break;
+	}
+
+	/* Rustica: NetSurf's log is compiled out and the framebuffer frontend
+	 * shows no console: scripts' console output on stderr (2026-12-02) */
+	if (src == BW_CS_SCRIPT_CONSOLE) {
+		fprintf(stderr, "netsurf: console: %.*s\n", (int)msglen, msg);
 	}
 
 	guit->window->console_log(root->window, src, msg, msglen, flags);

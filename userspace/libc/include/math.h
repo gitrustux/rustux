@@ -39,6 +39,8 @@ double ceil(double x);
 double trunc(double x);
 double round(double x);
 double sqrt(double x);
+double cbrt(double x);
+float cbrtf(float x);
 double fmod(double x, double y);
 double exp(double x);
 double exp2(double x);

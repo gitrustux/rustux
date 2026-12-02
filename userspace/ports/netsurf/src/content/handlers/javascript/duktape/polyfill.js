@@ -101,3 +101,222 @@ DOMTokenList.prototype.toString = function () {
 
 // Inherit the same toString for settable lists
 DOMSettableTokenList.prototype.toString = DOMTokenList.prototype.toString;
+
+// Rustica (2026-11-30, W2a): what most scripts use and NetSurf's bindings
+// lack, in ECMAScript 5 (Duktape): querySelector(All), getElementsByClassName,
+// matches, closest, children, remove, requestAnimationFrame, and
+// localStorage and sessionStorage (in memory: kept for the page only)
+(function () {
+  // Each definition on its own: one that fails (a name the bindings
+  // already define, say) must not take the others, or the page's
+  // scripts, with it
+  var global = (function () { return this; })();
+  // The generated bindings define every name in the IDL, unimplemented ones
+  // as stubs returning undefined: replaced, as configurable properties
+  function def(obj, name, value) {
+    try {
+      if (obj) Object.defineProperty(obj, name, { value: value, writable: true, configurable: true });
+    } catch (e) {}
+  }
+  function getter(obj, name, get) {
+    try {
+      if (obj) Object.defineProperty(obj, name, { get: get, configurable: true });
+    } catch (e) {}
+  }
+  function elementsUnder(root, out, test) {
+    var e = root.firstElementChild;
+    while (e) {
+      if (!test || test(e)) out.push(e);
+      elementsUnder(e, out, test);
+      e = e.nextElementSibling;
+    }
+    return out;
+  }
+  function listOf(arr) {
+    arr.item = function (i) { return i < this.length ? this[i] : null; };
+    return arr;
+  }
+  function hasClass(e, c) {
+    var cn = e.className;
+    return typeof cn === 'string' && (' ' + cn.replace(/[\t\r\n\f]/g, ' ') + ' ').indexOf(' ' + c + ' ') >= 0;
+  }
+
+  // A selector: groups of compounds joined by combinators
+  function parse(sel) {
+    var groups = [], cur = [], comp = null, i = 0, n = sel.length, comb = null;
+    function newComp() { comp = { tag: null, id: null, cls: [], attrs: [], pseudo: [], comb: comb }; comb = null; cur.push(comp); }
+    function ident() {
+      var m = /^(?:\\.|[\w -￿-])+/.exec(sel.slice(i));
+      if (!m) throw new Error('querySelector: bad selector: ' + sel);
+      i += m[0].length;
+      return m[0].replace(/\\(.)/g, '$1');
+    }
+    while (i < n) {
+      var ch = sel.charAt(i);
+      if (/\s/.test(ch)) {
+        while (i < n && /\s/.test(sel.charAt(i))) i++;
+        if (comp && i < n && ',>+~'.indexOf(sel.charAt(i)) < 0) { comb = ' '; comp = null; }
+        continue;
+      }
+      if (ch === ',') { groups.push(cur); cur = []; comp = null; comb = null; i++; continue; }
+      if (ch === '>' || ch === '+' || ch === '~') { comb = ch; comp = null; i++; continue; }
+      if (!comp) newComp();
+      if (ch === '*') { i++; continue; }
+      if (ch === '#') { i++; comp.id = ident(); continue; }
+      if (ch === '.') { i++; comp.cls.push(ident()); continue; }
+      if (ch === '[') {
+        var end = sel.indexOf(']', i);
+        var body = sel.slice(i + 1, end); i = end + 1;
+        var m = /^\s*([\w-:]+)\s*(?:([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]*)))?\s*$/.exec(body);
+        if (!m) throw new Error('querySelector: bad selector: ' + sel);
+        comp.attrs.push({ name: m[1], op: m[2], val: m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : m[5]) });
+        continue;
+      }
+      if (ch === ':') {
+        i++; if (sel.charAt(i) === ':') i++;
+        var name = ident(), arg = null;
+        if (sel.charAt(i) === '(') {
+          var depth = 1, j = i + 1;
+          while (j < n && depth) { if (sel.charAt(j) === '(') depth++; else if (sel.charAt(j) === ')') depth--; j++; }
+          arg = sel.slice(i + 1, j - 1); i = j;
+        }
+        comp.pseudo.push({ name: name.toLowerCase(), arg: arg });
+        continue;
+      }
+      comp.tag = ident().toUpperCase();
+    }
+    groups.push(cur);
+    return groups;
+  }
+
+  function attrOk(e, a) {
+    if (!e.hasAttribute(a.name)) return false;
+    if (!a.op) return true;
+    var v = e.getAttribute(a.name) || '', w = a.val;
+    switch (a.op) {
+      case '=': return v === w;
+      case '~=': return (' ' + v + ' ').indexOf(' ' + w + ' ') >= 0;
+      case '|=': return v === w || v.indexOf(w + '-') === 0;
+      case '^=': return w !== '' && v.indexOf(w) === 0;
+      case '$=': return w !== '' && v.slice(-w.length) === w;
+      case '*=': return w !== '' && v.indexOf(w) >= 0;
+    }
+    return false;
+  }
+  function index(e, fromEnd) {
+    var k = 1, s = fromEnd ? e.nextElementSibling : e.previousElementSibling;
+    while (s) { k++; s = fromEnd ? s.nextElementSibling : s.previousElementSibling; }
+    return k;
+  }
+  function nth(arg, k) {
+    arg = arg.replace(/\s/g, '').toLowerCase();
+    if (arg === 'odd') return k % 2 === 1;
+    if (arg === 'even') return k % 2 === 0;
+    var m = /^([+-]?\d*)n([+-]\d+)?$/.exec(arg);
+    if (!m) return k === parseInt(arg, 10);
+    var a = m[1] === '' || m[1] === '+' ? 1 : (m[1] === '-' ? -1 : parseInt(m[1], 10));
+    var b = m[2] ? parseInt(m[2], 10) : 0;
+    return a === 0 ? k === b : (k - b) / a >= 0 && (k - b) % a === 0;
+  }
+  function compOk(e, c) {
+    if (c.tag && e.nodeName.toUpperCase() !== c.tag) return false;
+    if (c.id && e.id !== c.id) return false;
+    for (var i = 0; i < c.cls.length; i++) if (!hasClass(e, c.cls[i])) return false;
+    for (i = 0; i < c.attrs.length; i++) if (!attrOk(e, c.attrs[i])) return false;
+    for (i = 0; i < c.pseudo.length; i++) {
+      var p = c.pseudo[i];
+      switch (p.name) {
+        case 'first-child': if (e.previousElementSibling) return false; break;
+        case 'last-child': if (e.nextElementSibling) return false; break;
+        case 'only-child': if (e.previousElementSibling || e.nextElementSibling) return false; break;
+        case 'nth-child': if (!nth(p.arg, index(e, false))) return false; break;
+        case 'nth-last-child': if (!nth(p.arg, index(e, true))) return false; break;
+        case 'not': if (matchesSel(e, p.arg)) return false; break;
+        case 'checked': if (!e.hasAttribute('checked') && !e.hasAttribute('selected')) return false; break;
+        case 'disabled': if (!e.hasAttribute('disabled')) return false; break;
+        case 'enabled': if (e.hasAttribute('disabled')) return false; break;
+        case 'empty': if (e.firstChild) return false; break;
+        case 'root': if (e.parentNode !== e.ownerDocument) return false; break;
+        default: return false; // hover, focus and the rest: not known here
+      }
+    }
+    return true;
+  }
+  function chainOk(e, chain, k) {
+    if (!compOk(e, chain[k])) return false;
+    if (k === 0) return true;
+    var comb = chain[k].comb, p;
+    if (comb === '>') { p = e.parentNode; return !!(p && p.nodeType === 1 && chainOk(p, chain, k - 1)); }
+    if (comb === '+') { p = e.previousElementSibling; return !!(p && chainOk(p, chain, k - 1)); }
+    if (comb === '~') {
+      for (p = e.previousElementSibling; p; p = p.previousElementSibling) if (chainOk(p, chain, k - 1)) return true;
+      return false;
+    }
+    for (p = e.parentNode; p && p.nodeType === 1; p = p.parentNode) if (chainOk(p, chain, k - 1)) return true;
+    return false;
+  }
+  var cache = {};
+  function compiled(sel) {
+    if (!cache.hasOwnProperty(sel)) cache[sel] = parse(sel);
+    return cache[sel];
+  }
+  function matchesSel(e, sel) {
+    var g = compiled(sel);
+    for (var i = 0; i < g.length; i++) if (g[i].length && chainOk(e, g[i], g[i].length - 1)) return true;
+    return false;
+  }
+  function qsa(root, sel) { return listOf(elementsUnder(root, [], function (e) { return matchesSel(e, sel); })); }
+  function qs(root, sel) {
+    var found = null;
+    (function walk(r) {
+      for (var e = r.firstElementChild; e && !found; e = e.nextElementSibling) {
+        if (matchesSel(e, sel)) found = e; else walk(e);
+      }
+    })(root);
+    return found;
+  }
+  function byClass(root, names) {
+    var want = String(names).split(/\s+/).filter(function (s) { return s; });
+    return listOf(elementsUnder(root, [], function (e) {
+      for (var i = 0; i < want.length; i++) if (!hasClass(e, want[i])) return false;
+      return want.length > 0;
+    }));
+  }
+  function docRoot(d) { return { firstElementChild: d.documentElement }; }
+
+  var EP = global.Element && global.Element.prototype;
+  var DP = global.Document && global.Document.prototype;
+  def(EP, 'querySelectorAll', function (s) { return qsa(this, s); });
+  def(EP, 'querySelector', function (s) { return qs(this, s); });
+  def(EP, 'getElementsByClassName', function (c) { return byClass(this, c); });
+  def(EP, 'matches', function (s) { return matchesSel(this, s); });
+  def(EP, 'closest', function (s) {
+    for (var e = this; e && e.nodeType === 1; e = e.parentNode) if (matchesSel(e, s)) return e;
+    return null;
+  });
+  getter(EP, 'children', function () {
+    var a = []; for (var e = this.firstElementChild; e; e = e.nextElementSibling) a.push(e); return listOf(a);
+  });
+  getter(EP, 'tagName', function () { return this.nodeName.toUpperCase(); });
+  def(EP, 'remove', function () { if (this.parentNode) this.parentNode.removeChild(this); });
+  def(DP, 'querySelectorAll', function (s) { return qsa(docRoot(this), s); });
+  def(DP, 'querySelector', function (s) { return qs(docRoot(this), s); });
+  def(DP, 'getElementsByClassName', function (c) { return byClass(docRoot(this), c); });
+
+  if (typeof global.requestAnimationFrame !== 'function' || global.requestAnimationFrame(function () {}) === undefined) {
+    def(global, 'requestAnimationFrame', function (f) {
+      return global.setTimeout(function () { f(new Date().getTime()); }, 16);
+    });
+    def(global, 'cancelAnimationFrame', function (id) { global.clearTimeout(id); });
+  }
+
+  function MemoryStorage() { this._d = {}; }
+  MemoryStorage.prototype.getItem = function (k) { k = String(k); return this._d.hasOwnProperty(k) ? this._d[k] : null; };
+  MemoryStorage.prototype.setItem = function (k, v) { this._d[String(k)] = String(v); };
+  MemoryStorage.prototype.removeItem = function (k) { delete this._d[String(k)]; };
+  MemoryStorage.prototype.clear = function () { this._d = {}; };
+  MemoryStorage.prototype.key = function (i) { var k = Object.keys(this._d); return i < k.length ? k[i] : null; };
+  getter(MemoryStorage.prototype, 'length', function () { return Object.keys(this._d).length; });
+  if (!global.localStorage) def(global, 'localStorage', new MemoryStorage());
+  if (!global.sessionStorage) def(global, 'sessionStorage', new MemoryStorage());
+})();

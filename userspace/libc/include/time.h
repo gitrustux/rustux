@@ -42,6 +42,7 @@ struct tm *localtime(const time_t *t);
 time_t mktime(struct tm *tm);
 time_t timegm(struct tm *tm);
 size_t strftime(char *restrict s, size_t max, const char *restrict fmt, const struct tm *restrict tm);
+char *strptime(const char *restrict s, const char *restrict fmt, struct tm *restrict tm);
 char *asctime_r(const struct tm *restrict tm, char *restrict buf);
 char *ctime_r(const time_t *t, char *buf);
 char *asctime(const struct tm *tm);

@@ -34,6 +34,8 @@
 #include "utils/corestrings.h"
 #include "utils/http.h"
 #include "utils/libdom.h"
+#include <dom/walk.h>
+#include "css/select.h"
 #include "utils/log.h"
 #include "utils/messages.h"
 #include "utils/talloc.h"
@@ -51,6 +53,7 @@
 #include "content/content_factory.h"
 #include "content/textsearch.h"
 #include "desktop/selection.h"
+#include "desktop/frames.h"
 #include "desktop/scrollbar.h"
 #include "desktop/textarea.h"
 #include "netsurf/bitmap.h"
@@ -488,6 +491,9 @@ html_create_html_data(html_content *c, const http_parameter *params)
 	c->bw = NULL;
 	c->frameset = NULL;
 	c->iframe = NULL;
+	c->relayout_pending = false;
+	c->relayout_cost = 0;
+	c->relayout_after = 0;
 	c->page = NULL;
 	c->font_func = guit->layout;
 	c->drag_type = HTML_DRAG_NONE;
@@ -1195,6 +1201,197 @@ static void html_free_layout(html_content *htmlc)
 	}
 }
 
+
+/*
+ * Rebuilding the box tree of a document changed after it was laid out
+ * (Rustica, 2026-11-30). NetSurf built the box tree once, so a script that
+ * changed the document afterwards (an attribute, an element added or
+ * removed, text) changed nothing on the screen. Now each such change
+ * schedules a rebuild: the old box tree goes (what pointed into it first:
+ * the objects, image maps, iframes' windows, form controls, focus and
+ * selection), a new one is made from the document at once, laid out and
+ * redrawn. Changes come in bursts, so a rebuild waits a little and then
+ * covers them all; rebuilds are at least three times their own cost apart.
+ */
+
+/** The window whose current content this is, or NULL */
+static struct browser_window *html_own_window(html_content *htmlc)
+{
+	struct hlcache_handle *h;
+
+	if (htmlc->bw == NULL || htmlc->page != NULL) {
+		return NULL;
+	}
+	h = browser_window_get_content(htmlc->bw);
+	if (h == NULL || hlcache_handle_get_content(h) != &htmlc->base) {
+		return NULL;
+	}
+	return htmlc->bw;
+}
+
+static enum dom_walk_cmd html_relayout_forget_cb(enum dom_walk_stage stage,
+		dom_node_type type, dom_node *node, void *pw)
+{
+	if (stage == DOM_WALK_STAGE_ENTER && type == DOM_ELEMENT_NODE) {
+		nscss_forget_node_data(node);
+	}
+	return DOM_WALK_CMD_CONTINUE;
+}
+
+static void html_relayout_done(html_content *htmlc, bool success)
+{
+	htmlc->box_conversion_context = NULL;
+	if (!success) {
+		NSLOG(netsurf, ERROR, "rebuilding the box tree failed");
+	}
+}
+
+static void html_relayout(void *p)
+{
+	html_content *htmlc = p;
+	struct browser_window *bw;
+	struct form_control *focus_gadget = NULL, *selection_gadget = NULL;
+	struct content_html_object *object;
+	struct form *f;
+	struct form_control *ctl;
+	dom_node *html;
+	uint64_t ms_before, ms_after;
+	nserror err;
+	bool iframes_kept = true;
+
+	htmlc->relayout_pending = false;
+
+	if (htmlc->layout == NULL || htmlc->box_conversion_context != NULL ||
+	    htmlc->frameset != NULL || htmlc->reflowing ||
+	    htmlc->base.locked ||
+	    (content__get_status(&htmlc->base) != CONTENT_STATUS_READY &&
+	     content__get_status(&htmlc->base) != CONTENT_STATUS_DONE)) {
+		return;
+	}
+	if (dom_document_get_document_element(htmlc->document,
+			(void *) &html) != DOM_NO_ERR || html == NULL) {
+		return;
+	}
+
+	nsu_getmonotonic_ms(&ms_before);
+	bw = html_own_window(htmlc);
+
+	/* What points into the old box tree */
+	if (bw != NULL) {
+		browser_window_unlink_iframes(bw);
+	}
+	if (htmlc->focus_type == HTML_FOCUS_TEXTAREA &&
+	    htmlc->focus_owner.textarea != NULL) {
+		focus_gadget = htmlc->focus_owner.textarea->gadget;
+	}
+	if (htmlc->selection_type == HTML_SELECTION_TEXTAREA &&
+	    htmlc->selection_owner.textarea != NULL) {
+		selection_gadget = htmlc->selection_owner.textarea->gadget;
+	}
+	if (htmlc->selection_type == HTML_SELECTION_SELF) {
+		selection_clear(htmlc->sel, false);
+	}
+	htmlc->drag_type = HTML_DRAG_NONE;
+	htmlc->drag_owner.no_owner = true;
+	if (htmlc->visible_select_menu != NULL) {
+		form_free_select_menu(htmlc->visible_select_menu);
+		htmlc->visible_select_menu = NULL;
+	}
+	for (f = htmlc->forms; f != NULL; f = f->prev) {
+		for (ctl = f->controls; ctl != NULL; ctl = ctl->next) {
+			ctl->box = NULL;
+		}
+	}
+	/* Objects still loading count as active fetches: they go with the
+	 * old boxes, and the rebuilt boxes fetch them again (from the cache) */
+	for (object = htmlc->object_list; object != NULL;
+	     object = object->next) {
+		if (object->content != NULL && object->box != NULL &&
+		    content_get_status(object->content) != CONTENT_STATUS_DONE &&
+		    htmlc->base.active > 0) {
+			htmlc->base.active--;
+		}
+	}
+	html_object_free_objects(htmlc);
+	imagemap_destroy(htmlc);
+	htmlc->iframe = NULL; /* talloc'd in the box tree's context */
+
+	html_free_layout(htmlc);
+	htmlc->bctx = NULL;
+	htmlc->layout = NULL;
+
+	/* Style selection starts afresh: libcss's data on each element goes */
+	nscss_forget_node_data(html);
+	libdom_treewalk(DOM_WALK_ENABLE_ENTER, html_relayout_forget_cb, html, NULL);
+
+	/* The new box tree */
+	err = dom_to_box_now(html, htmlc, html_relayout_done);
+	dom_node_unref(html);
+	if (err != NSERROR_OK || htmlc->layout == NULL) {
+		NSLOG(netsurf, ERROR, "no box tree after a document change");
+		return;
+	}
+	if (imagemap_extract(htmlc) != NSERROR_OK) {
+		NSLOG(netsurf, ERROR, "image maps not extracted after a document change");
+	}
+
+	if (bw != NULL) {
+		iframes_kept = browser_window_relink_iframes(bw);
+		if (!iframes_kept) {
+			browser_window_destroy_iframes(bw);
+		}
+	}
+
+	content__reformat(&htmlc->base, false, htmlc->base.available_width,
+			htmlc->base.available_height);
+
+	if (bw != NULL && !iframes_kept) {
+		browser_window_create_iframes(bw);
+	}
+
+	/* Pointing at the new boxes */
+	if (focus_gadget != NULL && focus_gadget->box != NULL) {
+		htmlc->focus_owner.textarea = focus_gadget->box;
+	} else if (htmlc->focus_type != HTML_FOCUS_SELF) {
+		htmlc->focus_type = HTML_FOCUS_SELF;
+		htmlc->focus_owner.self = true;
+	}
+	if (selection_gadget != NULL && selection_gadget->box != NULL) {
+		htmlc->selection_owner.textarea = selection_gadget->box;
+	} else if (htmlc->selection_type != HTML_SELECTION_SELF &&
+		   htmlc->selection_type != HTML_SELECTION_NONE) {
+		htmlc->selection_type = HTML_SELECTION_NONE;
+		htmlc->selection_owner.none = true;
+	}
+
+	content__request_redraw(&htmlc->base, 0, 0,
+			htmlc->base.width, htmlc->base.height);
+
+	nsu_getmonotonic_ms(&ms_after);
+	htmlc->relayout_cost = ms_after - ms_before;
+	htmlc->relayout_after = ms_after + 3 * htmlc->relayout_cost;
+	NSLOG(netsurf, INFO, "box tree rebuilt after a document change in %u ms",
+	      (unsigned int)htmlc->relayout_cost);
+}
+
+/* exported function documented in html/private.h */
+void html_schedule_relayout(html_content *htmlc)
+{
+	uint64_t now;
+	int delay = 50;
+
+	if (htmlc->relayout_pending || htmlc->layout == NULL ||
+	    !htmlc->had_initial_layout || htmlc->frameset != NULL) {
+		return;
+	}
+	nsu_getmonotonic_ms(&now);
+	if (htmlc->relayout_after > now + delay) {
+		delay = (int)(htmlc->relayout_after - now);
+	}
+	htmlc->relayout_pending = true;
+	guit->misc->schedule(delay, html_relayout, htmlc);
+}
+
 /**
  * Destroy a CONTENT_HTML and free all resources it owns.
  */
@@ -1205,6 +1402,11 @@ static void html_destroy(struct content *c)
 	struct form *f, *g;
 
 	NSLOG(netsurf, INFO, "content %p", c);
+
+	if (html->relayout_pending) {
+		guit->misc->schedule(-1, html_relayout, html);
+		html->relayout_pending = false;
+	}
 
 	/* If we're still converting a layout, cancel it */
 	if (html->box_conversion_context != NULL) {

@@ -694,7 +694,69 @@ dom_default_action_DOMNodeInserted_cb(struct dom_event *evt, void *pw)
 			}
 		}
 	}
+	if ((exc == DOM_NO_ERR) && (type == DOM_ELEMENT_NODE ||
+				    type == DOM_TEXT_NODE)) {
+		/* Laid out already: the layout follows (Rustica) */
+		html_schedule_relayout(htmlc);
+	}
 	dom_node_unref(node);
+}
+
+
+/**
+ * Callback for the end of DOMNodeRemoved, DOMAttrModified and
+ * DOMCharacterDataModified: a document changed after it was laid out is
+ * laid out again (Rustica, 2026-11-30; NetSurf's box tree was static). Not
+ * for a form control's own value, checked or selected attribute, which the
+ * control shows without a new layout
+ */
+static void
+dom_default_action_mutation_cb(struct dom_event *evt, void *pw)
+{
+	html_content *htmlc = pw;
+	dom_event_target *node = NULL;
+	dom_string *type = NULL;
+	bool skip = false;
+
+	if (htmlc->layout == NULL) {
+		return;
+	}
+	if (dom_event_get_type(evt, &type) == DOM_NO_ERR && type != NULL &&
+	    dom_string_isequal(type, corestring_dom_DOMAttrModified)) {
+		dom_string *name = NULL;
+		if (dom_mutation_event_get_attr_name(
+				(dom_mutation_event *) evt, &name) == DOM_NO_ERR &&
+		    name != NULL) {
+			skip = dom_string_caseless_isequal(name,
+					corestring_dom_value) ||
+			       dom_string_caseless_isequal(name,
+					corestring_dom_checked) ||
+			       dom_string_caseless_isequal(name,
+					corestring_dom_selected);
+			dom_string_unref(name);
+		}
+	}
+	if (type != NULL) {
+		dom_string_unref(type);
+	}
+	if (skip && dom_event_get_target(evt, &node) == DOM_NO_ERR &&
+	    node != NULL) {
+		dom_html_element_type tag = DOM_HTML_ELEMENT_TYPE__UNKNOWN;
+		dom_node_type nt;
+		if (dom_node_get_node_type(node, &nt) != DOM_NO_ERR ||
+		    nt != DOM_ELEMENT_NODE ||
+		    dom_html_element_get_tag_type(node, &tag) != DOM_NO_ERR ||
+		    (tag != DOM_HTML_ELEMENT_TYPE_INPUT &&
+		     tag != DOM_HTML_ELEMENT_TYPE_TEXTAREA &&
+		     tag != DOM_HTML_ELEMENT_TYPE_SELECT &&
+		     tag != DOM_HTML_ELEMENT_TYPE_OPTION)) {
+			skip = false;
+		}
+		dom_node_unref(node);
+	}
+	if (!skip) {
+		html_schedule_relayout(htmlc);
+	}
 }
 
 
@@ -775,6 +837,10 @@ html_dom_event_fetcher(dom_string *type,
 			return dom_default_action_DOMNodeInserted_cb;
 		} else if (dom_string_isequal(type, corestring_dom_DOMSubtreeModified)) {
 			return dom_default_action_DOMSubtreeModified_cb;
+		} else if (dom_string_isequal(type, corestring_dom_DOMNodeRemoved) ||
+			   dom_string_isequal(type, corestring_dom_DOMAttrModified) ||
+			   dom_string_isequal(type, corestring_dom_DOMCharacterDataModified)) {
+			return dom_default_action_mutation_cb;
 		}
 	} else if (phase == DOM_DEFAULT_ACTION_FINISHED) {
 		return dom_default_action_finished_cb;

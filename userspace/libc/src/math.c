@@ -324,6 +324,19 @@ double atan2(double y, double x) {
 #endif
 
 float sqrtf(float x) { return (float)sqrt(x); }
+// The cube root: an estimate from the exponent, then Newton's steps
+// (2026-11-30, for Duktape's Math.cbrt)
+double cbrt(double x) {
+    if (x == 0 || x != x || x == __builtin_inf() || x == -__builtin_inf()) return x;
+    double a = x < 0 ? -x : x;
+    int e;
+    double m = frexp(a, &e);                  // a = m * 2^e, m in [0.5, 1)
+    while (e % 3) { m *= 2; e--; }            // e a multiple of 3, m in [0.5, 4)
+    double y = ldexp(0.6 + 0.4 * m, e / 3);   // within a few percent
+    for (int i = 0; i < 6; i++) y = y - (y * y * y - a) / (3 * y * y);
+    return x < 0 ? -y : y;
+}
+float cbrtf(float x) { return (float)cbrt(x); }
 float logf(float x) { return (float)log(x); }
 float log10f(float x) { return (float)log10(x); }
 float log2f(float x) { return (float)log2(x); }

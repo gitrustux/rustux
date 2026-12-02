@@ -59,6 +59,22 @@ nserror browser_window_invalidate_iframe(struct browser_window *bw);
 nserror browser_window_destroy_iframes(struct browser_window *bw);
 
 /**
+ * Detach a window's iframes from its content's boxes, before the content
+ * rebuilds its box tree (Rustica, 2026-11-30: a document changed by
+ * JavaScript after it was laid out)
+ */
+void browser_window_unlink_iframes(struct browser_window *bw);
+
+/**
+ * Attach a window's iframes to its content's rebuilt boxes, before they are
+ * laid out (the layout places them): when the content still has the same
+ * iframes, in the same order with the same URLs, which are then kept, not
+ * fetched again. Returns false, linking nothing, when they differ: the
+ * caller destroys them and creates them again once laid out
+ */
+bool browser_window_relink_iframes(struct browser_window *bw);
+
+/**
  * Create and open a frameset for a browser window.
  *
  * \param[in,out] bw The browser window to create the frameset for

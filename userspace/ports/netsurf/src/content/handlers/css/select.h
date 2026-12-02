@@ -44,6 +44,12 @@ typedef struct nscss_select_ctx
 css_stylesheet *nscss_create_inline_style(const uint8_t *data, size_t len,
 		const char *charset, const char *url, bool allow_quirks);
 
+/**
+ * Forget the style selection data libcss keeps on a node, before a box tree
+ * is built again from a changed document (Rustica, 2026-11-30)
+ */
+void nscss_forget_node_data(dom_node *n);
+
 css_select_results *nscss_get_style(nscss_select_ctx *ctx, dom_node *n,
 		const css_media *media,
 		const css_unit_ctx *unit_len_ctx,

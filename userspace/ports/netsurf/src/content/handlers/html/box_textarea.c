@@ -279,6 +279,12 @@ bool box_textarea_create_textarea(html_content *html,
 			gadget->type == GADGET_TEXTBOX ||
 			gadget->type == GADGET_PASSWORD);
 
+	/* A box tree rebuilt (Rustica, 2026-11-30): the control keeps its
+	 * text area, and what was typed into it */
+	if (gadget->data.text.ta != NULL) {
+		return true;
+	}
+
 	if (gadget->type == GADGET_TEXTAREA) {
 		dom_html_text_area_element *textarea =
 				(dom_html_text_area_element *) node;

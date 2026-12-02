@@ -29,6 +29,7 @@
 #include "utils/errors.h"
 #include "utils/talloc.h"
 #include "utils/nsurl.h"
+#include "utils/corestrings.h"
 #include "netsurf/types.h"
 #include "netsurf/mouse.h"
 #include "desktop/scrollbar.h"
@@ -66,6 +67,17 @@ static int box_talloc_destructor(struct box *b)
 	lwc_string_unref(b->id);
 
 	if (b->node != NULL) {
+		/* The node no longer leads to this box (its box tree can be
+		 * rebuilt while the document lives on: Rustica, 2026-11-30) */
+		struct box *now = NULL;
+		if (dom_node_get_user_data(b->node,
+				corestring_dom___ns_key_box_node_data,
+				(void *) &now) == DOM_NO_ERR && now == b) {
+			void *old;
+			dom_node_set_user_data(b->node,
+					corestring_dom___ns_key_box_node_data,
+					NULL, NULL, &old);
+		}
 		dom_node_unref(b->node);
 	}
 

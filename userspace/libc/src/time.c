@@ -464,3 +464,107 @@ pid_t getpid(void) {
     if (rx_object_get_info(rx_proc_self, RX_INFO_HANDLE_BASIC, &b, sizeof b, 0, 0) != RX_OK) return -1;
     return (pid_t)b.koid;
 }
+
+// strptime: the POSIX conversions in the C locale (2026-11-30, for NetSurf's
+// Duktape (%c) and its cookies (%s)): %a %A %b %B %h %c %C %d %e %D %H %I
+// %j %m %M %n %t %p %r %R %s %S %T %y %Y %z %Z %%, a space for any amount of
+// white space. Fields not in the format are left as they are; %j, %y and %C
+// set only what they name. Returns the first character not parsed, or NULL
+static const char *sp_num(const char *s, int min, int max, int width, int *out) {
+    int v = 0, n = 0, neg = 0;
+    while (isspace((unsigned char)*s)) s++;
+    if (min < 0 && (*s == '-' || *s == '+')) neg = *s++ == '-';
+    while (n < width && *s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0'), n++;
+    if (!n) return 0;
+    if (neg) v = -v;
+    if (v < min || v > max) return 0;
+    *out = v;
+    return s;
+}
+
+static const char *sp_name(const char *s, const char *const *names, int count, int *out) {
+    while (isspace((unsigned char)*s)) s++;
+    for (int i = 0; i < count; i++) {
+        size_t full = strlen(names[i]);
+        if (strncasecmp(s, names[i], full) == 0) { *out = i; return s + full; }
+        if (strncasecmp(s, names[i], 3) == 0) { *out = i; return s + 3; }
+    }
+    return 0;
+}
+
+char *strptime(const char *restrict s, const char *restrict fmt, struct tm *restrict tm) {
+    int v, pm = -1, century = -1, year2 = -1;
+    while (*fmt && s) {
+        if (isspace((unsigned char)*fmt)) {
+            while (isspace((unsigned char)*s)) s++;
+            fmt++;
+            continue;
+        }
+        if (*fmt != '%') {
+            if (*s++ != *fmt++) return 0;
+            continue;
+        }
+        fmt++;
+        if (*fmt == 'E' || *fmt == 'O') fmt++;
+        switch (*fmt++) {
+        case 'a': case 'A': s = sp_name(s, wday_names, 7, &tm->tm_wday); break;
+        case 'b': case 'B': case 'h': s = sp_name(s, mon_names, 12, &tm->tm_mon); break;
+        case 'c': s = strptime(s, "%a %b %e %H:%M:%S %Y", tm); break;
+        case 'C': if ((s = sp_num(s, 0, 99, 2, &v))) century = v; break;
+        case 'd': case 'e': s = sp_num(s, 1, 31, 2, &tm->tm_mday); break;
+        case 'D': s = strptime(s, "%m/%d/%y", tm); break;
+        case 'H': s = sp_num(s, 0, 23, 2, &tm->tm_hour); break;
+        case 'I': if ((s = sp_num(s, 1, 12, 2, &v))) tm->tm_hour = v % 12; break;
+        case 'j': if ((s = sp_num(s, 1, 366, 3, &v))) tm->tm_yday = v - 1; break;
+        case 'm': if ((s = sp_num(s, 1, 12, 2, &v))) tm->tm_mon = v - 1; break;
+        case 'M': s = sp_num(s, 0, 59, 2, &tm->tm_min); break;
+        case 'n': case 't': while (isspace((unsigned char)*s)) s++; break;
+        case 'p':
+            while (isspace((unsigned char)*s)) s++;
+            if (strncasecmp(s, "AM", 2) == 0) pm = 0, s += 2;
+            else if (strncasecmp(s, "PM", 2) == 0) pm = 1, s += 2;
+            else s = 0;
+            break;
+        case 'r': s = strptime(s, "%I:%M:%S %p", tm); break;
+        case 'R': s = strptime(s, "%H:%M", tm); break;
+        case 's': {
+            while (isspace((unsigned char)*s)) s++;
+            char *end;
+            long long t = strtoll(s, &end, 10);
+            if (end == s) return 0;
+            time_t tt = (time_t)t;
+            if (!localtime_r(&tt, tm)) return 0;
+            s = end;
+            break;
+        }
+        case 'S': s = sp_num(s, 0, 61, 2, &tm->tm_sec); break;
+        case 'T': s = strptime(s, "%H:%M:%S", tm); break;
+        case 'y': if ((s = sp_num(s, 0, 99, 2, &v))) year2 = v; break;
+        case 'Y': if ((s = sp_num(s, -9999, 99999, 5, &v))) tm->tm_year = v - 1900; break;
+        case 'z':
+            while (isspace((unsigned char)*s)) s++;
+            if (*s == 'Z') { s++; break; }
+            if (*s != '+' && *s != '-') return 0;
+            s++;
+            for (int i = 0; i < 4; i++) {
+                if (*s == ':' && i == 2) s++;
+                if (*s < '0' || *s > '9') return 0;
+                s++;
+            }
+            break;
+        case 'Z': while (*s && (isalpha((unsigned char)*s))) s++; break;
+        case '%': if (*s++ != '%') return 0; break;
+        default: return 0;
+        }
+    }
+    if (!s) return 0;
+    if (pm == 1) tm->tm_hour = tm->tm_hour % 12 + 12;
+    else if (pm == 0) tm->tm_hour %= 12;
+    if (year2 >= 0) {
+        int c = century >= 0 ? century : (year2 < 69 ? 20 : 19);
+        tm->tm_year = c * 100 + year2 - 1900;
+    } else if (century >= 0) {
+        tm->tm_year = century * 100 - 1900;
+    }
+    return (char *)s;
+}

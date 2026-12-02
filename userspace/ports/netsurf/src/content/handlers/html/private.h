@@ -210,6 +210,13 @@ typedef struct html_content {
 	 */
 	struct form_control *visible_select_menu;
 
+	/** A rebuild of the box tree is scheduled (the document changed
+	 *  after it was laid out: Rustica, 2026-11-30) */
+	bool relayout_pending;
+	/** What the last rebuild took, and when the next may start (ms) */
+	uint64_t relayout_cost;
+	uint64_t relayout_after;
+
 } html_content;
 
 /**
@@ -227,6 +234,12 @@ extern bool html_redraw_debug;
  * \param box The box to redraw.
  */
 void html__redraw_a_box(html_content *htmlc, struct box *box);
+
+/**
+ * The document changed after it was laid out: rebuild its box tree soon
+ * (Rustica, 2026-11-30)
+ */
+void html_schedule_relayout(html_content *htmlc);
 
 
 /**
@@ -316,6 +329,13 @@ dom_hubbub_error html_process_script(void *ctx, dom_node *node);
 
 /* in html/forms.c */
 struct form *html_forms_get_forms(const char *docenc, dom_html_document *doc);
+/**
+ * The form control of a DOM node: the one it had (kept on the node, so a
+ * rebuilt box tree finds it, in a form or not), or a new one. Rustica,
+ * 2026-11-30
+ */
+struct form_control *html_get_control_for_node(struct html_content *c, struct dom_node *node);
+
 struct form_control *html_forms_get_control_for_node(struct form *forms,
 		dom_node *node);
 

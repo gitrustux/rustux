@@ -74,6 +74,43 @@ def png(c):
 open('$W/www/img.png', 'wb').write(png((200, 120, 40)))
 "
 echo '<html><body style="background:#2468ac;margin:0"><h1>After</h1></body></html>' > "$W/www/after.html"
+# JavaScript (2026-11-30, W2a): a script that runs as the page is parsed
+# (the box turns green), what most scripts use that NetSurf's bindings lack
+# (the polyfills: querySelector and the rest; a blue box), a timer that adds
+# an element (purple), a click handler (the green box turns red)
+cat > "$W/www/js.html" <<'JS'
+<!doctype html><html><head><title>Scripted</title></head><body style="margin:0">
+<div id="a" style="height:240px;background:#ffffff">No script ran</div>
+<div class="box other"><p>One</p><p>Two <span data-k="v">here</span></p><p>Three</p></div>
+<div id="c" style="height:20px">querySelector not run</div>
+<script>
+var t = document.querySelector('div.box > p:nth-child(2) span[data-k=v]');
+localStorage.setItem('k', 'stored');
+if (t && document.querySelectorAll('.box p').length === 3 && document.getElementsByClassName('box other').length === 1 &&
+    t.closest('.box') === document.querySelector('.box') && t.matches('p span') && localStorage.getItem('k') === 'stored' &&
+    document.querySelector('.box').children.length === 3) {
+    document.getElementById('c').setAttribute('style', 'height:120px;background:#2050d0');
+}
+try {
+    var b = document.querySelector('.box');
+    console.log('querySelector checks: ' + [!!t, document.querySelectorAll('.box p').length,
+        document.getElementsByClassName('box other').length, !!t && t.closest('.box') === b,
+        !!t && t.matches('p span'), localStorage.getItem('k'), b ? b.children.length : -1].join(' '));
+} catch (e) { console.log('querySelector checks failed: ' + e); }
+</script>
+<script>
+var a = document.getElementById('a');
+a.setAttribute('style', 'height:240px;background:#208040');
+a.textContent = 'Script ran';
+a.addEventListener('click', function () { a.setAttribute('style', 'height:240px;background:#c02040'); });
+setTimeout(function () {
+    var d = document.createElement('div');
+    d.setAttribute('style', 'height:160px;background:#8020c0');
+    document.body.appendChild(d);
+}, 500);
+</script>
+</body></html>
+JS
 SUM=$(sha256sum < "$W/www/big.zip" | cut -d' ' -f1)
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Rustica browser test CA" \
     -keyout "$W/ca.key" -out "$W/www/ca.pem" 2>/dev/null
@@ -444,7 +481,25 @@ n = console('ss | wc -l; ps | grep netd; dmesg | grep -i -E "fault|panic" | tail
 print(log()[n:][-2500:])
 console('cp /tmp/resolv.keep /etc/resolv.conf')
 
-n = console('cat /tmp/ns.log /tmp/ns2.log | head -20; echo END-$((40+2))', 3)
+# 9. JavaScript (2026-11-30, W2a: NetSurf's Duktape, on by default; the box
+# tree rebuilt when a script changes the document after it was laid out)
+console('browser http://10.0.2.2:%s/js.html > /tmp/ns5.log 2>&1 &' % HP)
+desktop()
+green = wait_colour(0x208040, 30000, 60)
+check(green >= 30000, 'JavaScript: a script run as the page loads changes an element (%d pixels of #208040)' % green)
+qsel = wait_colour(0x2050D0, 30000, 10)
+check(qsel >= 30000, 'querySelector, querySelectorAll, getElementsByClassName, closest, matches, children, localStorage (%d pixels of #2050d0)' % qsel)
+purple = wait_colour(0x8020C0, 20000, 30)
+check(purple >= 20000, 'a timer adds an element to the page (%d pixels of #8020c0)' % purple)
+at = find(0x208040, (0, 0, SW, SH))
+if at:
+    click(at[0] + 100, at[1] + 100)
+red = wait_colour(0xC02040, 30000, 30)
+check(red >= 30000, 'a click handler runs (%d pixels of #c02040)' % red)
+mon('sendkey alt-f4')
+time.sleep(2)
+
+n = console('cat /tmp/ns.log /tmp/ns2.log /tmp/ns5.log | head -30; echo END-$((40+2))', 3)
 wait(r'END-42', 30, n)
 out = log()[n:]
 check(not re.search(r'FAULT|panic|Segmentation', out), 'nothing went wrong in NetSurf\'s output')

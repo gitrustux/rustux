@@ -15,7 +15,7 @@ nsfb
 nsqt
 nsmonkey
 nsdebug
-Makefile.config
+# Makefile.config is ours, committed (Rustica: it was left out until 2026-12-02)
 NetSurf.exe
 netsurf-installer.exe
 NetSurf.app

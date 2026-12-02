@@ -89,6 +89,13 @@ nserror dom_to_box(struct dom_node *n, struct html_content *c, box_construct_com
  */
 nserror cancel_dom_to_box(void *box_conversion_context);
 
+/**
+ * Construct a box tree from a DOM tree at once, without yielding: for
+ * rebuilding the box tree of a document changed after it was laid out
+ * (Rustica, 2026-11-30). \a cb is called before this returns.
+ */
+nserror dom_to_box_now(struct dom_node *n, struct html_content *c, box_construct_complete_cb cb);
+
 
 /**
  * Retrieve the box for a dom node, if there is one

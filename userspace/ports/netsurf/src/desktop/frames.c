@@ -304,6 +304,61 @@ void browser_window_recalculate_iframes(struct browser_window *bw)
 
 
 /* exported function documented in desktop/frames.h */
+void browser_window_unlink_iframes(struct browser_window *bw)
+{
+	int i;
+
+	for (i = 0; i < bw->iframe_count; i++) {
+		if (bw->iframes[i].box != NULL) {
+			bw->iframes[i].box->iframe = NULL;
+			bw->iframes[i].box = NULL;
+		}
+	}
+}
+
+
+/* exported function documented in desktop/frames.h */
+bool browser_window_relink_iframes(struct browser_window *bw)
+{
+	struct content_html_iframe *iframe = NULL, *cur;
+	int count = 0;
+	int index;
+
+	if (content_get_type(bw->current_content) == CONTENT_HTML) {
+		iframe = html_get_iframe(bw->current_content);
+	}
+	for (cur = iframe; cur != NULL; cur = cur->next) {
+		count++;
+	}
+
+	/* The same iframes: the same number, each with its window's URL */
+	if (count != bw->iframe_count) {
+		return false;
+	}
+	for (index = 0, cur = iframe; cur != NULL; cur = cur->next, index++) {
+		struct browser_window *w = &bw->iframes[index];
+		nsurl *now = NULL;
+		if (w->current_content != NULL) {
+			now = hlcache_handle_get_url(w->current_content);
+		} else if (w->loading_content != NULL) {
+			now = hlcache_handle_get_url(w->loading_content);
+		}
+		if (cur->url == NULL || now == NULL ||
+		    !nsurl_compare(cur->url, now, NSURL_COMPLETE)) {
+			return false;
+		}
+	}
+
+	/* Linked again; the layout places them */
+	for (index = 0, cur = iframe; cur != NULL; cur = cur->next, index++) {
+		bw->iframes[index].box = cur->box;
+		cur->box->iframe = &bw->iframes[index];
+	}
+	return true;
+}
+
+
+/* exported function documented in desktop/frames.h */
 nserror browser_window_destroy_iframes(struct browser_window *bw)
 {
 	int i;

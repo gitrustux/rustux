@@ -1,14 +1,15 @@
 diff -ruN nsclean/Makefile.config rustica/Makefile.config
---- upstream/Makefile.config	1969-12-31 18:00:00.000000000 -0600
-+++ rustica/Makefile.config	2026-11-26 21:58:32.163369718 -0600
-@@ -0,0 +1,32 @@
+--- nsclean/Makefile.config
++++ rustica/Makefile.config
+@@ -0,0 +1,33 @@
 +# NetSurf on Rustux (2026-11-26, phase W): the framebuffer frontend on
 +# libnsfb's Rustica surface (a compositor window), FreeType fonts (Noto),
-+# libcurl with mbedTLS; no JavaScript yet (duktape needs nsgenbind)
++# libcurl with mbedTLS; JavaScript with Duktape (2026-11-30, W2a; nsgenbind from
++# ../tools/nsgenbind, built by recipe.sh for the build machine)
 +override TARGET := framebuffer
 +override NETSURF_FB_FRONTEND := rustica
 +override NETSURF_FB_FONTLIB := freetype
-+override NETSURF_USE_DUKTAPE := NO
++override NETSURF_USE_DUKTAPE := YES
 +override NETSURF_USE_OPENSSL := NO
 +override NETSURF_USE_JPEGXL := NO
 +override NETSURF_USE_WEBP := NO
@@ -34,9 +35,52 @@ diff -ruN nsclean/Makefile.config rustica/Makefile.config
 +override NETSURF_FB_FONT_MONOSPACE_BOLD := NotoSansMono-Bold.ttf
 +override NETSURF_FB_FONT_CURSIVE := NotoSerif-Italic.ttf
 +override NETSURF_FB_FONT_FANTASY := NotoSans-Bold.ttf
+diff -ruN nsclean/content/handlers/css/select.c rustica/content/handlers/css/select.c
+--- nsclean/content/handlers/css/select.c
++++ rustica/content/handlers/css/select.c
+@@ -1749,6 +1749,23 @@
+ 	return CSS_OK;
+ }
+ 
++/* exported function documented in css/select.h */
++void nscss_forget_node_data(dom_node *n)
++{
++	void *data = NULL, *old;
++
++	if (dom_node_get_user_data(n, corestring_dom___ns_key_libcss_node_data,
++			&data) != DOM_NO_ERR || data == NULL) {
++		return;
++	}
++	if (dom_node_set_user_data(n, corestring_dom___ns_key_libcss_node_data,
++			NULL, NULL, &old) != DOM_NO_ERR) {
++		return;
++	}
++	css_libcss_node_data_handler(&selection_handler, CSS_NODE_DELETED,
++			NULL, n, NULL, data);
++}
++
+ css_error get_libcss_node_data(void *pw, void *node, void **libcss_node_data)
+ {
+ 	dom_node *n = node;
+diff -ruN nsclean/content/handlers/css/select.h rustica/content/handlers/css/select.h
+--- nsclean/content/handlers/css/select.h
++++ rustica/content/handlers/css/select.h
+@@ -44,6 +44,12 @@
+ css_stylesheet *nscss_create_inline_style(const uint8_t *data, size_t len,
+ 		const char *charset, const char *url, bool allow_quirks);
+ 
++/**
++ * Forget the style selection data libcss keeps on a node, before a box tree
++ * is built again from a changed document (Rustica, 2026-11-30)
++ */
++void nscss_forget_node_data(dom_node *n);
++
+ css_select_results *nscss_get_style(nscss_select_ctx *ctx, dom_node *n,
+ 		const css_media *media,
+ 		const css_unit_ctx *unit_len_ctx,
 diff -ruN nsclean/content/handlers/html/box.h rustica/content/handlers/html/box.h
---- upstream/content/handlers/html/box.h	2026-11-26 16:11:59.233468094 -0600
-+++ rustica/content/handlers/html/box.h	2026-11-26 21:51:41.338652711 -0600
+--- nsclean/content/handlers/html/box.h
++++ rustica/content/handlers/html/box.h
 @@ -88,7 +88,8 @@
  	REPLACE_DIM = 1 << 9,	/* replaced element has given dimensions */
  	IFRAME      = 1 << 10,	/* box contains an iframe */
@@ -48,9 +92,18 @@ diff -ruN nsclean/content/handlers/html/box.h rustica/content/handlers/html/box.
  
  
 diff -ruN nsclean/content/handlers/html/box_construct.c rustica/content/handlers/html/box_construct.c
---- upstream/content/handlers/html/box_construct.c	2026-11-26 16:11:59.233481348 -0600
-+++ rustica/content/handlers/html/box_construct.c	2026-11-26 21:51:41.342880416 -0600
-@@ -545,6 +545,21 @@
+--- nsclean/content/handlers/html/box_construct.c
++++ rustica/content/handlers/html/box_construct.c
+@@ -62,6 +62,8 @@
+ 	box_construct_complete_cb cb;	/**< Callback to invoke on completion */
+ 
+ 	int *bctx;			/**< talloc context */
++
++	bool sync;			/**< All at once, no yielding */
+ };
+ 
+ /**
+@@ -545,6 +547,21 @@
  	if (props.node_is_root)
  		ctx->root_box = box;
  
@@ -72,9 +125,82 @@ diff -ruN nsclean/content/handlers/html/box_construct.c rustica/content/handlers
  	/* Deal with colspan/rowspan */
  	err = dom_element_get_attribute(ctx->n, corestring_dom_colspan, &s);
  	if (err != DOM_NO_ERR)
+@@ -1308,7 +1325,7 @@
+ 			free(ctx);
+ 			return;
+ 		}
+-	} while (++num_processed < max_processed_before_yield);
++	} while (ctx->sync || ++num_processed < max_processed_before_yield);
+ 
+ 	/* More work to do: schedule a continuation */
+ 	guit->misc->schedule(0, (void *)convert_xml_to_box, ctx);
+@@ -1344,6 +1361,7 @@
+ 	ctx->root_box = NULL;
+ 	ctx->cb = cb;
+ 	ctx->bctx = c->bctx;
++	ctx->sync = false;
+ 
+ 	*box_conversion_context = ctx;
+ 
+@@ -1351,6 +1369,38 @@
+ }
+ 
+ 
++/* exported function documented in html/box_construct.h */
++nserror
++dom_to_box_now(dom_node *n, html_content *c, box_construct_complete_cb cb)
++{
++	struct box_construct_ctx *ctx;
++
++	if (c->bctx == NULL) {
++		c->bctx = talloc_zero(0, int);
++		if (c->bctx == NULL) {
++			return NSERROR_NOMEM;
++		}
++	}
++
++	ctx = malloc(sizeof(*ctx));
++	if (ctx == NULL) {
++		return NSERROR_NOMEM;
++	}
++
++	ctx->content = c;
++	ctx->n = dom_node_ref(n);
++	ctx->root_box = NULL;
++	ctx->cb = cb;
++	ctx->bctx = c->bctx;
++	ctx->sync = true;
++
++	/* Runs to the end; cb is called and ctx freed before it returns */
++	convert_xml_to_box(ctx);
++
++	return NSERROR_OK;
++}
++
++
+ /* exported function documented in html/box_construct.h */
+ nserror cancel_dom_to_box(void *box_conversion_context)
+ {
+diff -ruN nsclean/content/handlers/html/box_construct.h rustica/content/handlers/html/box_construct.h
+--- nsclean/content/handlers/html/box_construct.h
++++ rustica/content/handlers/html/box_construct.h
+@@ -89,6 +89,13 @@
+  */
+ nserror cancel_dom_to_box(void *box_conversion_context);
+ 
++/**
++ * Construct a box tree from a DOM tree at once, without yielding: for
++ * rebuilding the box tree of a document changed after it was laid out
++ * (Rustica, 2026-11-30). \a cb is called before this returns.
++ */
++nserror dom_to_box_now(struct dom_node *n, struct html_content *c, box_construct_complete_cb cb);
++
+ 
+ /**
+  * Retrieve the box for a dom node, if there is one
 diff -ruN nsclean/content/handlers/html/box_inspect.c rustica/content/handlers/html/box_inspect.c
---- upstream/content/handlers/html/box_inspect.c	2026-11-26 16:11:59.233508449 -0600
-+++ rustica/content/handlers/html/box_inspect.c	2026-11-26 21:51:41.341721118 -0600
+--- nsclean/content/handlers/html/box_inspect.c
++++ rustica/content/handlers/html/box_inspect.c
 @@ -167,7 +167,7 @@
  		*physically = true;
  		return true;
@@ -115,8 +241,8 @@ diff -ruN nsclean/content/handlers/html/box_inspect.c rustica/content/handlers/h
  bool box_hscrollbar_present(const struct box * const box)
  {
 diff -ruN nsclean/content/handlers/html/box_inspect.h rustica/content/handlers/html/box_inspect.h
---- upstream/content/handlers/html/box_inspect.h	2026-11-26 16:11:59.233524773 -0600
-+++ rustica/content/handlers/html/box_inspect.h	2026-11-26 21:51:41.338984552 -0600
+--- nsclean/content/handlers/html/box_inspect.h
++++ rustica/content/handlers/html/box_inspect.h
 @@ -103,6 +103,14 @@
   */
  bool box_vscrollbar_present(const struct box *box);
@@ -132,9 +258,450 @@ diff -ruN nsclean/content/handlers/html/box_inspect.h rustica/content/handlers/h
  
  /**
   * Determine if a box has a horizontal scrollbar.
+diff -ruN nsclean/content/handlers/html/box_manipulate.c rustica/content/handlers/html/box_manipulate.c
+--- nsclean/content/handlers/html/box_manipulate.c
++++ rustica/content/handlers/html/box_manipulate.c
+@@ -29,6 +29,7 @@
+ #include "utils/errors.h"
+ #include "utils/talloc.h"
+ #include "utils/nsurl.h"
++#include "utils/corestrings.h"
+ #include "netsurf/types.h"
+ #include "netsurf/mouse.h"
+ #include "desktop/scrollbar.h"
+@@ -66,6 +67,17 @@
+ 	lwc_string_unref(b->id);
+ 
+ 	if (b->node != NULL) {
++		/* The node no longer leads to this box (its box tree can be
++		 * rebuilt while the document lives on: Rustica, 2026-11-30) */
++		struct box *now = NULL;
++		if (dom_node_get_user_data(b->node,
++				corestring_dom___ns_key_box_node_data,
++				(void *) &now) == DOM_NO_ERR && now == b) {
++			void *old;
++			dom_node_set_user_data(b->node,
++					corestring_dom___ns_key_box_node_data,
++					NULL, NULL, &old);
++		}
+ 		dom_node_unref(b->node);
+ 	}
+ 
+diff -ruN nsclean/content/handlers/html/box_special.c rustica/content/handlers/html/box_special.c
+--- nsclean/content/handlers/html/box_special.c
++++ rustica/content/handlers/html/box_special.c
+@@ -801,7 +801,7 @@
+ {
+ 	struct form_control *gadget;
+ 
+-	gadget = html_forms_get_control_for_node(content->forms, n);
++	gadget = html_get_control_for_node(content, n);
+ 	if (!gadget)
+ 		return false;
+ 
+@@ -1241,7 +1241,7 @@
+ 	nsurl *url;
+ 	nserror error;
+ 
+-	gadget = html_forms_get_control_for_node(content->forms, n);
++	gadget = html_get_control_for_node(content, n);
+ 	if (gadget == NULL) {
+ 		return false;
+ 	}
+@@ -1670,7 +1670,7 @@
+ 	dom_node *next, *next2;
+ 	dom_exception err;
+ 
+-	gadget = html_forms_get_control_for_node(content->forms, n);
++	gadget = html_get_control_for_node(content, n);
+ 	if (gadget == NULL)
+ 		return false;
+ 
+@@ -1827,7 +1827,7 @@
+ 			bool *convert_children)
+ {
+ 	/* Get the form_control for the DOM node */
+-	box->gadget = html_forms_get_control_for_node(content->forms, n);
++	box->gadget = html_get_control_for_node(content, n);
+ 	if (box->gadget == NULL)
+ 		return false;
+ 
+diff -ruN nsclean/content/handlers/html/box_textarea.c rustica/content/handlers/html/box_textarea.c
+--- nsclean/content/handlers/html/box_textarea.c
++++ rustica/content/handlers/html/box_textarea.c
+@@ -279,6 +279,12 @@
+ 			gadget->type == GADGET_TEXTBOX ||
+ 			gadget->type == GADGET_PASSWORD);
+ 
++	/* A box tree rebuilt (Rustica, 2026-11-30): the control keeps its
++	 * text area, and what was typed into it */
++	if (gadget->data.text.ta != NULL) {
++		return true;
++	}
++
+ 	if (gadget->type == GADGET_TEXTAREA) {
+ 		dom_html_text_area_element *textarea =
+ 				(dom_html_text_area_element *) node;
+diff -ruN nsclean/content/handlers/html/dom_event.c rustica/content/handlers/html/dom_event.c
+--- nsclean/content/handlers/html/dom_event.c
++++ rustica/content/handlers/html/dom_event.c
+@@ -694,11 +694,73 @@
+ 			}
+ 		}
+ 	}
++	if ((exc == DOM_NO_ERR) && (type == DOM_ELEMENT_NODE ||
++				    type == DOM_TEXT_NODE)) {
++		/* Laid out already: the layout follows (Rustica) */
++		html_schedule_relayout(htmlc);
++	}
+ 	dom_node_unref(node);
+ }
+ 
+ 
+ /**
++ * Callback for the end of DOMNodeRemoved, DOMAttrModified and
++ * DOMCharacterDataModified: a document changed after it was laid out is
++ * laid out again (Rustica, 2026-11-30; NetSurf's box tree was static). Not
++ * for a form control's own value, checked or selected attribute, which the
++ * control shows without a new layout
++ */
++static void
++dom_default_action_mutation_cb(struct dom_event *evt, void *pw)
++{
++	html_content *htmlc = pw;
++	dom_event_target *node = NULL;
++	dom_string *type = NULL;
++	bool skip = false;
++
++	if (htmlc->layout == NULL) {
++		return;
++	}
++	if (dom_event_get_type(evt, &type) == DOM_NO_ERR && type != NULL &&
++	    dom_string_isequal(type, corestring_dom_DOMAttrModified)) {
++		dom_string *name = NULL;
++		if (dom_mutation_event_get_attr_name(
++				(dom_mutation_event *) evt, &name) == DOM_NO_ERR &&
++		    name != NULL) {
++			skip = dom_string_caseless_isequal(name,
++					corestring_dom_value) ||
++			       dom_string_caseless_isequal(name,
++					corestring_dom_checked) ||
++			       dom_string_caseless_isequal(name,
++					corestring_dom_selected);
++			dom_string_unref(name);
++		}
++	}
++	if (type != NULL) {
++		dom_string_unref(type);
++	}
++	if (skip && dom_event_get_target(evt, &node) == DOM_NO_ERR &&
++	    node != NULL) {
++		dom_html_element_type tag = DOM_HTML_ELEMENT_TYPE__UNKNOWN;
++		dom_node_type nt;
++		if (dom_node_get_node_type(node, &nt) != DOM_NO_ERR ||
++		    nt != DOM_ELEMENT_NODE ||
++		    dom_html_element_get_tag_type(node, &tag) != DOM_NO_ERR ||
++		    (tag != DOM_HTML_ELEMENT_TYPE_INPUT &&
++		     tag != DOM_HTML_ELEMENT_TYPE_TEXTAREA &&
++		     tag != DOM_HTML_ELEMENT_TYPE_SELECT &&
++		     tag != DOM_HTML_ELEMENT_TYPE_OPTION)) {
++			skip = false;
++		}
++		dom_node_unref(node);
++	}
++	if (!skip) {
++		html_schedule_relayout(htmlc);
++	}
++}
++
++
++/**
+  * callback for DOMSubtreeModified end type
+  */
+ static void
+@@ -775,6 +837,10 @@
+ 			return dom_default_action_DOMNodeInserted_cb;
+ 		} else if (dom_string_isequal(type, corestring_dom_DOMSubtreeModified)) {
+ 			return dom_default_action_DOMSubtreeModified_cb;
++		} else if (dom_string_isequal(type, corestring_dom_DOMNodeRemoved) ||
++			   dom_string_isequal(type, corestring_dom_DOMAttrModified) ||
++			   dom_string_isequal(type, corestring_dom_DOMCharacterDataModified)) {
++			return dom_default_action_mutation_cb;
+ 		}
+ 	} else if (phase == DOM_DEFAULT_ACTION_FINISHED) {
+ 		return dom_default_action_finished_cb;
+diff -ruN nsclean/content/handlers/html/forms.c rustica/content/handlers/html/forms.c
+--- nsclean/content/handlers/html/forms.c
++++ rustica/content/handlers/html/forms.c
+@@ -590,3 +590,25 @@
+ 
+ 	return ctl;
+ }
++
++
++/* documented in private.h */
++struct form_control *
++html_get_control_for_node(html_content *c, dom_node *node)
++{
++	struct form_control *ctl = NULL;
++	void *old;
++
++	if (dom_node_get_user_data(node,
++			corestring_dom___ns_key_form_control_node_data,
++			(void *) &ctl) == DOM_NO_ERR && ctl != NULL) {
++		return ctl;
++	}
++	ctl = html_forms_get_control_for_node(c->forms, node);
++	if (ctl != NULL) {
++		dom_node_set_user_data(node,
++				corestring_dom___ns_key_form_control_node_data,
++				ctl, NULL, &old);
++	}
++	return ctl;
++}
+diff -ruN nsclean/content/handlers/html/html.c rustica/content/handlers/html/html.c
+--- nsclean/content/handlers/html/html.c
++++ rustica/content/handlers/html/html.c
+@@ -34,6 +34,8 @@
+ #include "utils/corestrings.h"
+ #include "utils/http.h"
+ #include "utils/libdom.h"
++#include <dom/walk.h>
++#include "css/select.h"
+ #include "utils/log.h"
+ #include "utils/messages.h"
+ #include "utils/talloc.h"
+@@ -51,6 +53,7 @@
+ #include "content/content_factory.h"
+ #include "content/textsearch.h"
+ #include "desktop/selection.h"
++#include "desktop/frames.h"
+ #include "desktop/scrollbar.h"
+ #include "desktop/textarea.h"
+ #include "netsurf/bitmap.h"
+@@ -488,6 +491,9 @@
+ 	c->bw = NULL;
+ 	c->frameset = NULL;
+ 	c->iframe = NULL;
++	c->relayout_pending = false;
++	c->relayout_cost = 0;
++	c->relayout_after = 0;
+ 	c->page = NULL;
+ 	c->font_func = guit->layout;
+ 	c->drag_type = HTML_DRAG_NONE;
+@@ -1195,6 +1201,197 @@
+ 	}
+ }
+ 
++
++/*
++ * Rebuilding the box tree of a document changed after it was laid out
++ * (Rustica, 2026-11-30). NetSurf built the box tree once, so a script that
++ * changed the document afterwards (an attribute, an element added or
++ * removed, text) changed nothing on the screen. Now each such change
++ * schedules a rebuild: the old box tree goes (what pointed into it first:
++ * the objects, image maps, iframes' windows, form controls, focus and
++ * selection), a new one is made from the document at once, laid out and
++ * redrawn. Changes come in bursts, so a rebuild waits a little and then
++ * covers them all; rebuilds are at least three times their own cost apart.
++ */
++
++/** The window whose current content this is, or NULL */
++static struct browser_window *html_own_window(html_content *htmlc)
++{
++	struct hlcache_handle *h;
++
++	if (htmlc->bw == NULL || htmlc->page != NULL) {
++		return NULL;
++	}
++	h = browser_window_get_content(htmlc->bw);
++	if (h == NULL || hlcache_handle_get_content(h) != &htmlc->base) {
++		return NULL;
++	}
++	return htmlc->bw;
++}
++
++static enum dom_walk_cmd html_relayout_forget_cb(enum dom_walk_stage stage,
++		dom_node_type type, dom_node *node, void *pw)
++{
++	if (stage == DOM_WALK_STAGE_ENTER && type == DOM_ELEMENT_NODE) {
++		nscss_forget_node_data(node);
++	}
++	return DOM_WALK_CMD_CONTINUE;
++}
++
++static void html_relayout_done(html_content *htmlc, bool success)
++{
++	htmlc->box_conversion_context = NULL;
++	if (!success) {
++		NSLOG(netsurf, ERROR, "rebuilding the box tree failed");
++	}
++}
++
++static void html_relayout(void *p)
++{
++	html_content *htmlc = p;
++	struct browser_window *bw;
++	struct form_control *focus_gadget = NULL, *selection_gadget = NULL;
++	struct content_html_object *object;
++	struct form *f;
++	struct form_control *ctl;
++	dom_node *html;
++	uint64_t ms_before, ms_after;
++	nserror err;
++	bool iframes_kept = true;
++
++	htmlc->relayout_pending = false;
++
++	if (htmlc->layout == NULL || htmlc->box_conversion_context != NULL ||
++	    htmlc->frameset != NULL || htmlc->reflowing ||
++	    htmlc->base.locked ||
++	    (content__get_status(&htmlc->base) != CONTENT_STATUS_READY &&
++	     content__get_status(&htmlc->base) != CONTENT_STATUS_DONE)) {
++		return;
++	}
++	if (dom_document_get_document_element(htmlc->document,
++			(void *) &html) != DOM_NO_ERR || html == NULL) {
++		return;
++	}
++
++	nsu_getmonotonic_ms(&ms_before);
++	bw = html_own_window(htmlc);
++
++	/* What points into the old box tree */
++	if (bw != NULL) {
++		browser_window_unlink_iframes(bw);
++	}
++	if (htmlc->focus_type == HTML_FOCUS_TEXTAREA &&
++	    htmlc->focus_owner.textarea != NULL) {
++		focus_gadget = htmlc->focus_owner.textarea->gadget;
++	}
++	if (htmlc->selection_type == HTML_SELECTION_TEXTAREA &&
++	    htmlc->selection_owner.textarea != NULL) {
++		selection_gadget = htmlc->selection_owner.textarea->gadget;
++	}
++	if (htmlc->selection_type == HTML_SELECTION_SELF) {
++		selection_clear(htmlc->sel, false);
++	}
++	htmlc->drag_type = HTML_DRAG_NONE;
++	htmlc->drag_owner.no_owner = true;
++	if (htmlc->visible_select_menu != NULL) {
++		form_free_select_menu(htmlc->visible_select_menu);
++		htmlc->visible_select_menu = NULL;
++	}
++	for (f = htmlc->forms; f != NULL; f = f->prev) {
++		for (ctl = f->controls; ctl != NULL; ctl = ctl->next) {
++			ctl->box = NULL;
++		}
++	}
++	/* Objects still loading count as active fetches: they go with the
++	 * old boxes, and the rebuilt boxes fetch them again (from the cache) */
++	for (object = htmlc->object_list; object != NULL;
++	     object = object->next) {
++		if (object->content != NULL && object->box != NULL &&
++		    content_get_status(object->content) != CONTENT_STATUS_DONE &&
++		    htmlc->base.active > 0) {
++			htmlc->base.active--;
++		}
++	}
++	html_object_free_objects(htmlc);
++	imagemap_destroy(htmlc);
++	htmlc->iframe = NULL; /* talloc'd in the box tree's context */
++
++	html_free_layout(htmlc);
++	htmlc->bctx = NULL;
++	htmlc->layout = NULL;
++
++	/* Style selection starts afresh: libcss's data on each element goes */
++	nscss_forget_node_data(html);
++	libdom_treewalk(DOM_WALK_ENABLE_ENTER, html_relayout_forget_cb, html, NULL);
++
++	/* The new box tree */
++	err = dom_to_box_now(html, htmlc, html_relayout_done);
++	dom_node_unref(html);
++	if (err != NSERROR_OK || htmlc->layout == NULL) {
++		NSLOG(netsurf, ERROR, "no box tree after a document change");
++		return;
++	}
++	if (imagemap_extract(htmlc) != NSERROR_OK) {
++		NSLOG(netsurf, ERROR, "image maps not extracted after a document change");
++	}
++
++	if (bw != NULL) {
++		iframes_kept = browser_window_relink_iframes(bw);
++		if (!iframes_kept) {
++			browser_window_destroy_iframes(bw);
++		}
++	}
++
++	content__reformat(&htmlc->base, false, htmlc->base.available_width,
++			htmlc->base.available_height);
++
++	if (bw != NULL && !iframes_kept) {
++		browser_window_create_iframes(bw);
++	}
++
++	/* Pointing at the new boxes */
++	if (focus_gadget != NULL && focus_gadget->box != NULL) {
++		htmlc->focus_owner.textarea = focus_gadget->box;
++	} else if (htmlc->focus_type != HTML_FOCUS_SELF) {
++		htmlc->focus_type = HTML_FOCUS_SELF;
++		htmlc->focus_owner.self = true;
++	}
++	if (selection_gadget != NULL && selection_gadget->box != NULL) {
++		htmlc->selection_owner.textarea = selection_gadget->box;
++	} else if (htmlc->selection_type != HTML_SELECTION_SELF &&
++		   htmlc->selection_type != HTML_SELECTION_NONE) {
++		htmlc->selection_type = HTML_SELECTION_NONE;
++		htmlc->selection_owner.none = true;
++	}
++
++	content__request_redraw(&htmlc->base, 0, 0,
++			htmlc->base.width, htmlc->base.height);
++
++	nsu_getmonotonic_ms(&ms_after);
++	htmlc->relayout_cost = ms_after - ms_before;
++	htmlc->relayout_after = ms_after + 3 * htmlc->relayout_cost;
++	NSLOG(netsurf, INFO, "box tree rebuilt after a document change in %u ms",
++	      (unsigned int)htmlc->relayout_cost);
++}
++
++/* exported function documented in html/private.h */
++void html_schedule_relayout(html_content *htmlc)
++{
++	uint64_t now;
++	int delay = 50;
++
++	if (htmlc->relayout_pending || htmlc->layout == NULL ||
++	    !htmlc->had_initial_layout || htmlc->frameset != NULL) {
++		return;
++	}
++	nsu_getmonotonic_ms(&now);
++	if (htmlc->relayout_after > now + delay) {
++		delay = (int)(htmlc->relayout_after - now);
++	}
++	htmlc->relayout_pending = true;
++	guit->misc->schedule(delay, html_relayout, htmlc);
++}
++
+ /**
+  * Destroy a CONTENT_HTML and free all resources it owns.
+  */
+@@ -1206,6 +1403,11 @@
+ 
+ 	NSLOG(netsurf, INFO, "content %p", c);
+ 
++	if (html->relayout_pending) {
++		guit->misc->schedule(-1, html_relayout, html);
++		html->relayout_pending = false;
++	}
++
+ 	/* If we're still converting a layout, cancel it */
+ 	if (html->box_conversion_context != NULL) {
+ 		if (cancel_dom_to_box(html->box_conversion_context) != NSERROR_OK) {
 diff -ruN nsclean/content/handlers/html/layout.c rustica/content/handlers/html/layout.c
---- upstream/content/handlers/html/layout.c	2026-11-26 16:11:59.233901889 -0600
-+++ rustica/content/handlers/html/layout.c	2026-11-26 21:51:41.341306303 -0600
+--- nsclean/content/handlers/html/layout.c
++++ rustica/content/handlers/html/layout.c
 @@ -1177,7 +1177,7 @@
  					box->border[TOP].width ||
  					box->padding[TOP] ||
@@ -218,9 +785,53 @@ diff -ruN nsclean/content/handlers/html/layout.c rustica/content/handlers/html/l
  				CSS_OVERFLOW_HIDDEN)
  			continue;
  
+diff -ruN nsclean/content/handlers/html/private.h rustica/content/handlers/html/private.h
+--- nsclean/content/handlers/html/private.h
++++ rustica/content/handlers/html/private.h
+@@ -210,6 +210,13 @@
+ 	 */
+ 	struct form_control *visible_select_menu;
+ 
++	/** A rebuild of the box tree is scheduled (the document changed
++	 *  after it was laid out: Rustica, 2026-11-30) */
++	bool relayout_pending;
++	/** What the last rebuild took, and when the next may start (ms) */
++	uint64_t relayout_cost;
++	uint64_t relayout_after;
++
+ } html_content;
+ 
+ /**
+@@ -228,6 +235,12 @@
+  */
+ void html__redraw_a_box(html_content *htmlc, struct box *box);
+ 
++/**
++ * The document changed after it was laid out: rebuild its box tree soon
++ * (Rustica, 2026-11-30)
++ */
++void html_schedule_relayout(html_content *htmlc);
++
+ 
+ /**
+  * Complete conversion of an HTML document
+@@ -316,6 +329,13 @@
+ 
+ /* in html/forms.c */
+ struct form *html_forms_get_forms(const char *docenc, dom_html_document *doc);
++/**
++ * The form control of a DOM node: the one it had (kept on the node, so a
++ * rebuilt box tree finds it, in a form or not), or a new one. Rustica,
++ * 2026-11-30
++ */
++struct form_control *html_get_control_for_node(struct html_content *c, struct dom_node *node);
++
+ struct form_control *html_forms_get_control_for_node(struct form *forms,
+ 		dom_node *node);
+ 
 diff -ruN nsclean/content/handlers/html/redraw.c rustica/content/handlers/html/redraw.c
---- upstream/content/handlers/html/redraw.c	2026-11-26 16:11:59.234071504 -0600
-+++ rustica/content/handlers/html/redraw.c	2026-11-26 21:51:41.342198046 -0600
+--- nsclean/content/handlers/html/redraw.c
++++ rustica/content/handlers/html/redraw.c
 @@ -1254,8 +1254,8 @@
  		return true;
  
@@ -232,9 +843,386 @@ diff -ruN nsclean/content/handlers/html/redraw.c rustica/content/handlers/html/r
  	}
  
  	/* avoid trivial FP maths */
+diff -ruN nsclean/content/handlers/javascript/duktape/dukky.c rustica/content/handlers/javascript/duktape/dukky.c
+--- nsclean/content/handlers/javascript/duktape/dukky.c
++++ rustica/content/handlers/javascript/duktape/dukky.c
+@@ -25,6 +25,7 @@
+  */
+ 
+ #include <stdint.h>
++#include <stdio.h>
+ #include <nsutils/time.h>
+ 
+ #include "netsurf/inttypes.h"
+@@ -859,6 +860,9 @@
+ 	duk_dup_top(ctx);
+ 	/* ..., errobj, errobj */
+ 	NSLOG(jserrors, WARNING, "Uncaught error in JS: %s", duk_safe_to_stacktrace(ctx, -1));
++	/* Rustica: NetSurf's log is compiled out; scripts' errors on stderr
++	 * (2026-12-02) */
++	fprintf(stderr, "netsurf: JavaScript error: %s\n", duk_safe_to_string(ctx, -1));
+ 	/* ..., errobj, errobj.stackstring */
+ 	duk_pop(ctx);
+ 	/* ..., errobj */
+diff -ruN nsclean/content/handlers/javascript/duktape/polyfill.js rustica/content/handlers/javascript/duktape/polyfill.js
+--- nsclean/content/handlers/javascript/duktape/polyfill.js
++++ rustica/content/handlers/javascript/duktape/polyfill.js
+@@ -100,4 +100,223 @@
+ }
+ 
+ // Inherit the same toString for settable lists
+-DOMSettableTokenList.prototype.toString = DOMTokenList.prototype.toString;
+\ No newline at end of file
++DOMSettableTokenList.prototype.toString = DOMTokenList.prototype.toString;
++
++// Rustica (2026-11-30, W2a): what most scripts use and NetSurf's bindings
++// lack, in ECMAScript 5 (Duktape): querySelector(All), getElementsByClassName,
++// matches, closest, children, remove, requestAnimationFrame, and
++// localStorage and sessionStorage (in memory: kept for the page only)
++(function () {
++  // Each definition on its own: one that fails (a name the bindings
++  // already define, say) must not take the others, or the page's
++  // scripts, with it
++  var global = (function () { return this; })();
++  // The generated bindings define every name in the IDL, unimplemented ones
++  // as stubs returning undefined: replaced, as configurable properties
++  function def(obj, name, value) {
++    try {
++      if (obj) Object.defineProperty(obj, name, { value: value, writable: true, configurable: true });
++    } catch (e) {}
++  }
++  function getter(obj, name, get) {
++    try {
++      if (obj) Object.defineProperty(obj, name, { get: get, configurable: true });
++    } catch (e) {}
++  }
++  function elementsUnder(root, out, test) {
++    var e = root.firstElementChild;
++    while (e) {
++      if (!test || test(e)) out.push(e);
++      elementsUnder(e, out, test);
++      e = e.nextElementSibling;
++    }
++    return out;
++  }
++  function listOf(arr) {
++    arr.item = function (i) { return i < this.length ? this[i] : null; };
++    return arr;
++  }
++  function hasClass(e, c) {
++    var cn = e.className;
++    return typeof cn === 'string' && (' ' + cn.replace(/[\t\r\n\f]/g, ' ') + ' ').indexOf(' ' + c + ' ') >= 0;
++  }
++
++  // A selector: groups of compounds joined by combinators
++  function parse(sel) {
++    var groups = [], cur = [], comp = null, i = 0, n = sel.length, comb = null;
++    function newComp() { comp = { tag: null, id: null, cls: [], attrs: [], pseudo: [], comb: comb }; comb = null; cur.push(comp); }
++    function ident() {
++      var m = /^(?:\\.|[\w -￿-])+/.exec(sel.slice(i));
++      if (!m) throw new Error('querySelector: bad selector: ' + sel);
++      i += m[0].length;
++      return m[0].replace(/\\(.)/g, '$1');
++    }
++    while (i < n) {
++      var ch = sel.charAt(i);
++      if (/\s/.test(ch)) {
++        while (i < n && /\s/.test(sel.charAt(i))) i++;
++        if (comp && i < n && ',>+~'.indexOf(sel.charAt(i)) < 0) { comb = ' '; comp = null; }
++        continue;
++      }
++      if (ch === ',') { groups.push(cur); cur = []; comp = null; comb = null; i++; continue; }
++      if (ch === '>' || ch === '+' || ch === '~') { comb = ch; comp = null; i++; continue; }
++      if (!comp) newComp();
++      if (ch === '*') { i++; continue; }
++      if (ch === '#') { i++; comp.id = ident(); continue; }
++      if (ch === '.') { i++; comp.cls.push(ident()); continue; }
++      if (ch === '[') {
++        var end = sel.indexOf(']', i);
++        var body = sel.slice(i + 1, end); i = end + 1;
++        var m = /^\s*([\w-:]+)\s*(?:([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]*)))?\s*$/.exec(body);
++        if (!m) throw new Error('querySelector: bad selector: ' + sel);
++        comp.attrs.push({ name: m[1], op: m[2], val: m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : m[5]) });
++        continue;
++      }
++      if (ch === ':') {
++        i++; if (sel.charAt(i) === ':') i++;
++        var name = ident(), arg = null;
++        if (sel.charAt(i) === '(') {
++          var depth = 1, j = i + 1;
++          while (j < n && depth) { if (sel.charAt(j) === '(') depth++; else if (sel.charAt(j) === ')') depth--; j++; }
++          arg = sel.slice(i + 1, j - 1); i = j;
++        }
++        comp.pseudo.push({ name: name.toLowerCase(), arg: arg });
++        continue;
++      }
++      comp.tag = ident().toUpperCase();
++    }
++    groups.push(cur);
++    return groups;
++  }
++
++  function attrOk(e, a) {
++    if (!e.hasAttribute(a.name)) return false;
++    if (!a.op) return true;
++    var v = e.getAttribute(a.name) || '', w = a.val;
++    switch (a.op) {
++      case '=': return v === w;
++      case '~=': return (' ' + v + ' ').indexOf(' ' + w + ' ') >= 0;
++      case '|=': return v === w || v.indexOf(w + '-') === 0;
++      case '^=': return w !== '' && v.indexOf(w) === 0;
++      case '$=': return w !== '' && v.slice(-w.length) === w;
++      case '*=': return w !== '' && v.indexOf(w) >= 0;
++    }
++    return false;
++  }
++  function index(e, fromEnd) {
++    var k = 1, s = fromEnd ? e.nextElementSibling : e.previousElementSibling;
++    while (s) { k++; s = fromEnd ? s.nextElementSibling : s.previousElementSibling; }
++    return k;
++  }
++  function nth(arg, k) {
++    arg = arg.replace(/\s/g, '').toLowerCase();
++    if (arg === 'odd') return k % 2 === 1;
++    if (arg === 'even') return k % 2 === 0;
++    var m = /^([+-]?\d*)n([+-]\d+)?$/.exec(arg);
++    if (!m) return k === parseInt(arg, 10);
++    var a = m[1] === '' || m[1] === '+' ? 1 : (m[1] === '-' ? -1 : parseInt(m[1], 10));
++    var b = m[2] ? parseInt(m[2], 10) : 0;
++    return a === 0 ? k === b : (k - b) / a >= 0 && (k - b) % a === 0;
++  }
++  function compOk(e, c) {
++    if (c.tag && e.nodeName.toUpperCase() !== c.tag) return false;
++    if (c.id && e.id !== c.id) return false;
++    for (var i = 0; i < c.cls.length; i++) if (!hasClass(e, c.cls[i])) return false;
++    for (i = 0; i < c.attrs.length; i++) if (!attrOk(e, c.attrs[i])) return false;
++    for (i = 0; i < c.pseudo.length; i++) {
++      var p = c.pseudo[i];
++      switch (p.name) {
++        case 'first-child': if (e.previousElementSibling) return false; break;
++        case 'last-child': if (e.nextElementSibling) return false; break;
++        case 'only-child': if (e.previousElementSibling || e.nextElementSibling) return false; break;
++        case 'nth-child': if (!nth(p.arg, index(e, false))) return false; break;
++        case 'nth-last-child': if (!nth(p.arg, index(e, true))) return false; break;
++        case 'not': if (matchesSel(e, p.arg)) return false; break;
++        case 'checked': if (!e.hasAttribute('checked') && !e.hasAttribute('selected')) return false; break;
++        case 'disabled': if (!e.hasAttribute('disabled')) return false; break;
++        case 'enabled': if (e.hasAttribute('disabled')) return false; break;
++        case 'empty': if (e.firstChild) return false; break;
++        case 'root': if (e.parentNode !== e.ownerDocument) return false; break;
++        default: return false; // hover, focus and the rest: not known here
++      }
++    }
++    return true;
++  }
++  function chainOk(e, chain, k) {
++    if (!compOk(e, chain[k])) return false;
++    if (k === 0) return true;
++    var comb = chain[k].comb, p;
++    if (comb === '>') { p = e.parentNode; return !!(p && p.nodeType === 1 && chainOk(p, chain, k - 1)); }
++    if (comb === '+') { p = e.previousElementSibling; return !!(p && chainOk(p, chain, k - 1)); }
++    if (comb === '~') {
++      for (p = e.previousElementSibling; p; p = p.previousElementSibling) if (chainOk(p, chain, k - 1)) return true;
++      return false;
++    }
++    for (p = e.parentNode; p && p.nodeType === 1; p = p.parentNode) if (chainOk(p, chain, k - 1)) return true;
++    return false;
++  }
++  var cache = {};
++  function compiled(sel) {
++    if (!cache.hasOwnProperty(sel)) cache[sel] = parse(sel);
++    return cache[sel];
++  }
++  function matchesSel(e, sel) {
++    var g = compiled(sel);
++    for (var i = 0; i < g.length; i++) if (g[i].length && chainOk(e, g[i], g[i].length - 1)) return true;
++    return false;
++  }
++  function qsa(root, sel) { return listOf(elementsUnder(root, [], function (e) { return matchesSel(e, sel); })); }
++  function qs(root, sel) {
++    var found = null;
++    (function walk(r) {
++      for (var e = r.firstElementChild; e && !found; e = e.nextElementSibling) {
++        if (matchesSel(e, sel)) found = e; else walk(e);
++      }
++    })(root);
++    return found;
++  }
++  function byClass(root, names) {
++    var want = String(names).split(/\s+/).filter(function (s) { return s; });
++    return listOf(elementsUnder(root, [], function (e) {
++      for (var i = 0; i < want.length; i++) if (!hasClass(e, want[i])) return false;
++      return want.length > 0;
++    }));
++  }
++  function docRoot(d) { return { firstElementChild: d.documentElement }; }
++
++  var EP = global.Element && global.Element.prototype;
++  var DP = global.Document && global.Document.prototype;
++  def(EP, 'querySelectorAll', function (s) { return qsa(this, s); });
++  def(EP, 'querySelector', function (s) { return qs(this, s); });
++  def(EP, 'getElementsByClassName', function (c) { return byClass(this, c); });
++  def(EP, 'matches', function (s) { return matchesSel(this, s); });
++  def(EP, 'closest', function (s) {
++    for (var e = this; e && e.nodeType === 1; e = e.parentNode) if (matchesSel(e, s)) return e;
++    return null;
++  });
++  getter(EP, 'children', function () {
++    var a = []; for (var e = this.firstElementChild; e; e = e.nextElementSibling) a.push(e); return listOf(a);
++  });
++  getter(EP, 'tagName', function () { return this.nodeName.toUpperCase(); });
++  def(EP, 'remove', function () { if (this.parentNode) this.parentNode.removeChild(this); });
++  def(DP, 'querySelectorAll', function (s) { return qsa(docRoot(this), s); });
++  def(DP, 'querySelector', function (s) { return qs(docRoot(this), s); });
++  def(DP, 'getElementsByClassName', function (c) { return byClass(docRoot(this), c); });
++
++  if (typeof global.requestAnimationFrame !== 'function' || global.requestAnimationFrame(function () {}) === undefined) {
++    def(global, 'requestAnimationFrame', function (f) {
++      return global.setTimeout(function () { f(new Date().getTime()); }, 16);
++    });
++    def(global, 'cancelAnimationFrame', function (id) { global.clearTimeout(id); });
++  }
++
++  function MemoryStorage() { this._d = {}; }
++  MemoryStorage.prototype.getItem = function (k) { k = String(k); return this._d.hasOwnProperty(k) ? this._d[k] : null; };
++  MemoryStorage.prototype.setItem = function (k, v) { this._d[String(k)] = String(v); };
++  MemoryStorage.prototype.removeItem = function (k) { delete this._d[String(k)]; };
++  MemoryStorage.prototype.clear = function () { this._d = {}; };
++  MemoryStorage.prototype.key = function (i) { var k = Object.keys(this._d); return i < k.length ? k[i] : null; };
++  getter(MemoryStorage.prototype, 'length', function () { return Object.keys(this._d).length; });
++  if (!global.localStorage) def(global, 'localStorage', new MemoryStorage());
++  if (!global.sessionStorage) def(global, 'sessionStorage', new MemoryStorage());
++})();
+diff -ruN nsclean/desktop/browser_window.c rustica/desktop/browser_window.c
+--- nsclean/desktop/browser_window.c
++++ rustica/desktop/browser_window.c
+@@ -26,6 +26,7 @@
+ 
+ #include "utils/config.h"
+ 
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <math.h>
+@@ -4609,6 +4610,12 @@
+ 		break;
+ 	}
+ 
++	/* Rustica: NetSurf's log is compiled out and the framebuffer frontend
++	 * shows no console: scripts' console output on stderr (2026-12-02) */
++	if (src == BW_CS_SCRIPT_CONSOLE) {
++		fprintf(stderr, "netsurf: console: %.*s\n", (int)msglen, msg);
++	}
++
+ 	guit->window->console_log(root->window, src, msg, msglen, flags);
+ 
+ 	return NSERROR_OK;
+diff -ruN nsclean/desktop/frames.c rustica/desktop/frames.c
+--- nsclean/desktop/frames.c
++++ rustica/desktop/frames.c
+@@ -304,6 +304,61 @@
+ 
+ 
+ /* exported function documented in desktop/frames.h */
++void browser_window_unlink_iframes(struct browser_window *bw)
++{
++	int i;
++
++	for (i = 0; i < bw->iframe_count; i++) {
++		if (bw->iframes[i].box != NULL) {
++			bw->iframes[i].box->iframe = NULL;
++			bw->iframes[i].box = NULL;
++		}
++	}
++}
++
++
++/* exported function documented in desktop/frames.h */
++bool browser_window_relink_iframes(struct browser_window *bw)
++{
++	struct content_html_iframe *iframe = NULL, *cur;
++	int count = 0;
++	int index;
++
++	if (content_get_type(bw->current_content) == CONTENT_HTML) {
++		iframe = html_get_iframe(bw->current_content);
++	}
++	for (cur = iframe; cur != NULL; cur = cur->next) {
++		count++;
++	}
++
++	/* The same iframes: the same number, each with its window's URL */
++	if (count != bw->iframe_count) {
++		return false;
++	}
++	for (index = 0, cur = iframe; cur != NULL; cur = cur->next, index++) {
++		struct browser_window *w = &bw->iframes[index];
++		nsurl *now = NULL;
++		if (w->current_content != NULL) {
++			now = hlcache_handle_get_url(w->current_content);
++		} else if (w->loading_content != NULL) {
++			now = hlcache_handle_get_url(w->loading_content);
++		}
++		if (cur->url == NULL || now == NULL ||
++		    !nsurl_compare(cur->url, now, NSURL_COMPLETE)) {
++			return false;
++		}
++	}
++
++	/* Linked again; the layout places them */
++	for (index = 0, cur = iframe; cur != NULL; cur = cur->next, index++) {
++		bw->iframes[index].box = cur->box;
++		cur->box->iframe = &bw->iframes[index];
++	}
++	return true;
++}
++
++
++/* exported function documented in desktop/frames.h */
+ nserror browser_window_destroy_iframes(struct browser_window *bw)
+ {
+ 	int i;
+diff -ruN nsclean/desktop/frames.h rustica/desktop/frames.h
+--- nsclean/desktop/frames.h
++++ rustica/desktop/frames.h
+@@ -59,6 +59,22 @@
+ nserror browser_window_destroy_iframes(struct browser_window *bw);
+ 
+ /**
++ * Detach a window's iframes from its content's boxes, before the content
++ * rebuilds its box tree (Rustica, 2026-11-30: a document changed by
++ * JavaScript after it was laid out)
++ */
++void browser_window_unlink_iframes(struct browser_window *bw);
++
++/**
++ * Attach a window's iframes to its content's rebuilt boxes, before they are
++ * laid out (the layout places them): when the content still has the same
++ * iframes, in the same order with the same URLs, which are then kept, not
++ * fetched again. Returns false, linking nothing, when they differ: the
++ * caller destroys them and creates them again once laid out
++ */
++bool browser_window_relink_iframes(struct browser_window *bw);
++
++/**
+  * Create and open a frameset for a browser window.
+  *
+  * \param[in,out] bw The browser window to create the frameset for
+diff -ruN nsclean/desktop/options.h rustica/desktop/options.h
+--- nsclean/desktop/options.h
++++ rustica/desktop/options.h
+@@ -124,7 +124,7 @@
+ NSOPTION_BOOL(animate_images, true)
+ 
+ /** Whether to execute javascript */
+-NSOPTION_BOOL(enable_javascript, false)
++NSOPTION_BOOL(enable_javascript, true)
+ 
+ /** Whether to allow Author level CSS. */
+ NSOPTION_BOOL(author_level_css, true)
 diff -ruN nsclean/frontends/framebuffer/Makefile rustica/frontends/framebuffer/Makefile
---- upstream/frontends/framebuffer/Makefile	2026-11-26 16:11:59.245664319 -0600
-+++ rustica/frontends/framebuffer/Makefile	2026-11-26 16:10:57.797047501 -0600
+--- nsclean/frontends/framebuffer/Makefile
++++ rustica/frontends/framebuffer/Makefile
 @@ -172,7 +172,7 @@
  # ----------------------------------------------------------------------------
  
@@ -245,8 +1233,8 @@ diff -ruN nsclean/frontends/framebuffer/Makefile rustica/frontends/framebuffer/M
  
  # toolkit sources
 diff -ruN nsclean/frontends/framebuffer/download.c rustica/frontends/framebuffer/download.c
---- upstream/frontends/framebuffer/download.c	1969-12-31 18:00:00.000000000 -0600
-+++ rustica/frontends/framebuffer/download.c	2026-11-26 16:10:57.797165476 -0600
+--- nsclean/frontends/framebuffer/download.c
++++ rustica/frontends/framebuffer/download.c
 @@ -0,0 +1,184 @@
 +/*
 + * Downloads for the framebuffer frontend on Rustica (written for Rustica,
@@ -433,8 +1421,8 @@ diff -ruN nsclean/frontends/framebuffer/download.c rustica/frontends/framebuffer
 +
 +struct gui_download_table *framebuffer_download_table = &download_table;
 diff -ruN nsclean/frontends/framebuffer/download.h rustica/frontends/framebuffer/download.h
---- upstream/frontends/framebuffer/download.h	1969-12-31 18:00:00.000000000 -0600
-+++ rustica/frontends/framebuffer/download.h	2026-11-26 16:10:57.797274116 -0600
+--- nsclean/frontends/framebuffer/download.h
++++ rustica/frontends/framebuffer/download.h
 @@ -0,0 +1,9 @@
 +/*
 + * Downloads for the framebuffer frontend on Rustica (download.c)
@@ -446,8 +1434,8 @@ diff -ruN nsclean/frontends/framebuffer/download.h rustica/frontends/framebuffer
 +
 +#endif
 diff -ruN nsclean/frontends/framebuffer/fbtk/event.c rustica/frontends/framebuffer/fbtk/event.c
---- upstream/frontends/framebuffer/fbtk/event.c	2026-11-26 16:11:59.245843556 -0600
-+++ rustica/frontends/framebuffer/fbtk/event.c	2026-11-26 16:10:57.797356560 -0600
+--- nsclean/frontends/framebuffer/fbtk/event.c
++++ rustica/frontends/framebuffer/fbtk/event.c
 @@ -302,6 +302,13 @@
  {
  	int ucs4 = -1;
@@ -463,8 +1451,8 @@ diff -ruN nsclean/frontends/framebuffer/fbtk/event.c rustica/frontends/framebuff
  		if ((code >= 0) && (code < (int) NOF_ELEMENTS(sh_keymap)))
  			ucs4 = sh_keymap[code];
 diff -ruN nsclean/frontends/framebuffer/framebuffer.c rustica/frontends/framebuffer/framebuffer.c
---- upstream/frontends/framebuffer/framebuffer.c	2026-11-26 16:11:59.246132732 -0600
-+++ rustica/frontends/framebuffer/framebuffer.c	2026-11-26 21:55:27.703225581 -0600
+--- nsclean/frontends/framebuffer/framebuffer.c
++++ rustica/frontends/framebuffer/framebuffer.c
 @@ -646,6 +646,35 @@
      return nsfb_cursor_set(nsfb, (nsfb_colour_t *)bm->pixdata, bm->width, bm->height, bm->width, bm->hot_x, bm->hot_y);
  }
@@ -502,8 +1490,8 @@ diff -ruN nsclean/frontends/framebuffer/framebuffer.c rustica/frontends/framebuf
  {
  	nsfb_t *old_nsfb;
 diff -ruN nsclean/frontends/framebuffer/framebuffer.h rustica/frontends/framebuffer/framebuffer.h
---- upstream/frontends/framebuffer/framebuffer.h	2026-11-26 16:11:59.246146400 -0600
-+++ rustica/frontends/framebuffer/framebuffer.h	2026-11-26 21:55:35.453293744 -0600
+--- nsclean/frontends/framebuffer/framebuffer.h
++++ rustica/frontends/framebuffer/framebuffer.h
 @@ -30,6 +30,12 @@
  bool framebuffer_resize(nsfb_t *nsfb, int width, int height, int bpp);
  void framebuffer_finalise(void);
@@ -518,8 +1506,8 @@ diff -ruN nsclean/frontends/framebuffer/framebuffer.h rustica/frontends/framebuf
  /** Set framebuffer surface to render into
   *
 diff -ruN nsclean/frontends/framebuffer/gui.c rustica/frontends/framebuffer/gui.c
---- upstream/frontends/framebuffer/gui.c	2026-11-26 16:11:59.246156343 -0600
-+++ rustica/frontends/framebuffer/gui.c	2026-11-26 21:58:32.163798704 -0600
+--- nsclean/frontends/framebuffer/gui.c
++++ rustica/frontends/framebuffer/gui.c
 @@ -32,6 +32,7 @@
  #include "utils/utils.h"
  #include "utils/nsoption.h"
@@ -616,8 +1604,8 @@ diff -ruN nsclean/frontends/framebuffer/gui.c rustica/frontends/framebuffer/gui.
  	if (ret == NSERROR_OK) {
  		ret = browser_window_create(BW_CREATE_HISTORY,
 diff -ruN nsclean/utils/config.h rustica/utils/config.h
---- upstream/utils/config.h	2026-11-26 16:11:59.297024920 -0600
-+++ rustica/utils/config.h	2026-11-26 16:10:57.797895864 -0600
+--- nsclean/utils/config.h
++++ rustica/utils/config.h
 @@ -145,7 +145,7 @@
  #endif
  
@@ -644,3 +1632,31 @@ diff -ruN nsclean/utils/config.h rustica/utils/config.h
  #undef HAVE_REGEX
  #endif
  
+diff -ruN nsclean/utils/corestringlist.h rustica/utils/corestringlist.h
+--- nsclean/utils/corestringlist.h
++++ rustica/utils/corestringlist.h
+@@ -228,6 +228,8 @@
+ CORESTRING_DOM_STRING(defer);
+ CORESTRING_DOM_STRING(DOMAttrModified);
+ CORESTRING_DOM_STRING(DOMNodeInserted);
++CORESTRING_DOM_STRING(DOMNodeRemoved);
++CORESTRING_DOM_STRING(DOMCharacterDataModified);
+ CORESTRING_DOM_STRING(DOMNodeInsertedIntoDocument);
+ CORESTRING_DOM_STRING(DOMSubtreeModified);
+ CORESTRING_DOM_STRING(drag);
+@@ -305,6 +307,7 @@
+ CORESTRING_DOM_STRING(seeking);
+ CORESTRING_DOM_STRING(select);
+ CORESTRING_DOM_STRING(selected);
++CORESTRING_DOM_STRING(checked);
+ CORESTRING_DOM_STRING(shape);
+ CORESTRING_DOM_STRING(show);
+ CORESTRING_DOM_STRING(size);
+@@ -370,6 +373,7 @@
+ CORESTRING_DOM_STRING(__ns_key_image_coords_node_data);
+ CORESTRING_DOM_STRING(__ns_key_html_content_data);
+ CORESTRING_DOM_STRING(__ns_key_canvas_node_data);
++CORESTRING_DOM_STRING(__ns_key_form_control_node_data);
+ 
+ /* unusual DOM strings */
+ CORESTRING_DOM_VALUE(text_javascript, "text/javascript");

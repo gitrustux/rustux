@@ -13,12 +13,14 @@
 #include <iconv.h>
 #include <inttypes.h>
 #include <libgen.h>
+#include <math.h>
 #include <limits.h>
 #include <rustux/process.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 static int passed, failed;
@@ -225,6 +227,18 @@ static void for_ports(void) {
     check("basename/dirname", !strcmp(basename(p1), "lib") && !strcmp(dirname(p2), "/usr") && !strcmp(dirname(p3), "."));
     check("strtof", strtof("0.25x", NULL) == 0.25f);
     check("byte order", htobe16(0x1234) == 0x3412 && be32toh(htobe32(0xdeadbeef)) == 0xdeadbeef);
+    // strptime and cbrt (2026-11-30, NetSurf's JavaScript)
+    struct tm tm;
+    memset(&tm, 0, sizeof tm);
+    const char *e = strptime("Mon Nov 30 10:05:07 2026 rest", "%c", &tm);
+    check("strptime %c", e && !strcmp(e, " rest") && tm.tm_wday == 1 && tm.tm_mon == 10 && tm.tm_mday == 30 &&
+                             tm.tm_hour == 10 && tm.tm_min == 5 && tm.tm_sec == 7 && tm.tm_year == 126);
+    memset(&tm, 0, sizeof tm);
+    e = strptime("07/04/76 11:30:00 PM", "%D %r", &tm);
+    check("strptime %D %r", e && !*e && tm.tm_year == 76 && tm.tm_mon == 6 && tm.tm_mday == 4 && tm.tm_hour == 23);
+    check("strptime refuses a mismatch", strptime("2026-13-01", "%Y-%m-%d", &tm) == NULL);
+    volatile double c27 = 27, cm8 = -8, c2 = 2;
+    check("cbrt", cbrt(c27) == 3 && cbrt(cm8) == -2 && fabs(cbrt(c2) - 1.2599210498948732) < 1e-15);
 }
 
 int main(int argc, char **argv) {

@@ -1749,6 +1749,23 @@ css_error set_libcss_node_data(void *pw, void *node, void *libcss_node_data)
 	return CSS_OK;
 }
 
+/* exported function documented in css/select.h */
+void nscss_forget_node_data(dom_node *n)
+{
+	void *data = NULL, *old;
+
+	if (dom_node_get_user_data(n, corestring_dom___ns_key_libcss_node_data,
+			&data) != DOM_NO_ERR || data == NULL) {
+		return;
+	}
+	if (dom_node_set_user_data(n, corestring_dom___ns_key_libcss_node_data,
+			NULL, NULL, &old) != DOM_NO_ERR) {
+		return;
+	}
+	css_libcss_node_data_handler(&selection_handler, CSS_NODE_DELETED,
+			NULL, n, NULL, data);
+}
+
 css_error get_libcss_node_data(void *pw, void *node, void **libcss_node_data)
 {
 	dom_node *n = node;

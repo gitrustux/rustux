@@ -228,6 +228,8 @@ CORESTRING_DOM_STRING(dblclick);
 CORESTRING_DOM_STRING(defer);
 CORESTRING_DOM_STRING(DOMAttrModified);
 CORESTRING_DOM_STRING(DOMNodeInserted);
+CORESTRING_DOM_STRING(DOMNodeRemoved);
+CORESTRING_DOM_STRING(DOMCharacterDataModified);
 CORESTRING_DOM_STRING(DOMNodeInsertedIntoDocument);
 CORESTRING_DOM_STRING(DOMSubtreeModified);
 CORESTRING_DOM_STRING(drag);
@@ -305,6 +307,7 @@ CORESTRING_DOM_STRING(seeked);
 CORESTRING_DOM_STRING(seeking);
 CORESTRING_DOM_STRING(select);
 CORESTRING_DOM_STRING(selected);
+CORESTRING_DOM_STRING(checked);
 CORESTRING_DOM_STRING(shape);
 CORESTRING_DOM_STRING(show);
 CORESTRING_DOM_STRING(size);
@@ -370,6 +373,7 @@ CORESTRING_DOM_STRING(__ns_key_file_name_node_data);
 CORESTRING_DOM_STRING(__ns_key_image_coords_node_data);
 CORESTRING_DOM_STRING(__ns_key_html_content_data);
 CORESTRING_DOM_STRING(__ns_key_canvas_node_data);
+CORESTRING_DOM_STRING(__ns_key_form_control_node_data);
 
 /* unusual DOM strings */
 CORESTRING_DOM_VALUE(text_javascript, "text/javascript");

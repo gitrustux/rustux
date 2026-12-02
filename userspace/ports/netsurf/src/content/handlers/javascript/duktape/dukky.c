@@ -25,6 +25,7 @@
  */
 
 #include <stdint.h>
+#include <stdio.h>
 #include <nsutils/time.h>
 
 #include "netsurf/inttypes.h"
@@ -859,6 +860,9 @@ static void dukky_dump_error(duk_context *ctx)
 	duk_dup_top(ctx);
 	/* ..., errobj, errobj */
 	NSLOG(jserrors, WARNING, "Uncaught error in JS: %s", duk_safe_to_stacktrace(ctx, -1));
+	/* Rustica: NetSurf's log is compiled out; scripts' errors on stderr
+	 * (2026-12-02) */
+	fprintf(stderr, "netsurf: JavaScript error: %s\n", duk_safe_to_string(ctx, -1));
 	/* ..., errobj, errobj.stackstring */
 	duk_pop(ctx);
 	/* ..., errobj */
