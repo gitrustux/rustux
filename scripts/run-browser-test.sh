@@ -83,6 +83,7 @@ cat > "$W/www/js.html" <<'JS'
 <div id="a" style="height:240px;background:#ffffff">No script ran</div>
 <div class="box other"><p>One</p><p>Two <span data-k="v">here</span></p><p>Three</p></div>
 <div id="c" style="height:20px">querySelector not run</div>
+<div id="x" style="height:20px">XMLHttpRequest not done</div>
 <script>
 var t = document.querySelector('div.box > p:nth-child(2) span[data-k=v]');
 localStorage.setItem('k', 'stored');
@@ -97,6 +98,27 @@ try {
         document.getElementsByClassName('box other').length, !!t && t.closest('.box') === b,
         !!t && t.matches('p span'), localStorage.getItem('k'), b ? b.children.length : -1].join(' '));
 } catch (e) { console.log('querySelector checks failed: ' + e); }
+</script>
+<script>
+var got = null, other = 'pending';
+var r = new XMLHttpRequest();
+r.onload = function () {
+    got = [r.status, r.readyState, /After/.test(r.responseText), /html/.test(r.getResponseHeader('Content-Type') || '')];
+    console.log('XMLHttpRequest: ' + got.join(' ') + ', another origin: ' + other);
+    done();
+};
+r.open('GET', 'after.html?xhr=1');
+r.send();
+var o = new XMLHttpRequest();
+o.onerror = function () { other = 'refused'; done(); };
+o.onload = function () { other = 'loaded'; done(); };
+o.open('GET', location.protocol + '//' + location.hostname + ':1/');
+o.send();
+function done() {
+    if (got && got[0] === 200 && got[1] === 4 && got[2] && got[3] && other === 'refused' && location.protocol === 'http:') {
+        document.getElementById('x').setAttribute('style', 'height:120px;background:#c08020');
+    }
+}
 </script>
 <script>
 var a = document.getElementById('a');
@@ -489,6 +511,8 @@ green = wait_colour(0x208040, 30000, 60)
 check(green >= 30000, 'JavaScript: a script run as the page loads changes an element (%d pixels of #208040)' % green)
 qsel = wait_colour(0x2050D0, 30000, 10)
 check(qsel >= 30000, 'querySelector, querySelectorAll, getElementsByClassName, closest, matches, children, localStorage (%d pixels of #2050d0)' % qsel)
+xhr = wait_colour(0xC08020, 30000, 20)
+check(xhr >= 30000, 'XMLHttpRequest: a page fetched from its own origin (status, text, a header), another origin refused, location.protocol (%d pixels of #c08020)' % xhr)
 purple = wait_colour(0x8020C0, 20000, 30)
 check(purple >= 20000, 'a timer adds an element to the page (%d pixels of #8020c0)' % purple)
 at = find(0x208040, (0, 0, SW, SH))

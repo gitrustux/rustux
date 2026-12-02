@@ -34,6 +34,12 @@
 #include "utils/log.h"
 #include "utils/corestrings.h"
 #include "content/content.h"
+#include "content/content_protected.h"
+#include "content/llcache.h"
+#include "utils/nsurl.h"
+#include "html/private.h"
+#include <string.h>
+#include <strings.h>
 
 #include "javascript/js.h"
 #include "javascript/content.h"
@@ -587,6 +593,235 @@ void js_initialise(void)
 }
 
 
+/*
+ * XMLHttpRequest's transport (Rustica, 2026-12-02). NetSurf has no
+ * XMLHttpRequest; polyfill.js builds one on three functions:
+ *
+ *   __nsFetch(method, url, body)  starts a request through the low-level
+ *                                 cache: an id, or -1 (it cannot start),
+ *                                 -2 (another origin), -3 (a method other
+ *                                 than GET or POST)
+ *   __nsFetchPoll(id)             undefined while it runs; then an object
+ *                                 { status, url, headers, body, error }
+ *                                 (and the request is gone), or null for
+ *                                 an id not known
+ *   __nsFetchAbort(id)            ends it
+ *
+ * Scripts poll (polyfill.js, every 20 ms) instead of being called from the
+ * fetch's callback: no script runs from inside the cache, and a page that
+ * closes meanwhile only leaves requests that its thread's end frees.
+ * Requests go to the document's own origin only (scheme, host and port):
+ * there is no CORS yet, and a page must not read other sites with the
+ * user's cookies. POST bodies are sent URL-encoded (the cache's only raw
+ * form); request headers are not sent.
+ */
+
+#define FETCH_HTMLC MAGIC(FETCH_HTMLC)
+
+struct dukky_fetch {
+	struct dukky_fetch *next;
+	duk_context *owner;	/**< The script thread that made it */
+	unsigned int id;
+	llcache_handle *handle;
+	bool done;
+	char *error;		/**< Why it failed, or NULL */
+};
+
+static struct dukky_fetch *dukky_fetches = NULL;
+static unsigned int dukky_fetch_next_id = 1;
+
+static struct dukky_fetch *dukky_fetch_find(duk_context *ctx, unsigned int id)
+{
+	struct dukky_fetch *f;
+	for (f = dukky_fetches; f != NULL; f = f->next) {
+		if (f->owner == ctx && f->id == id) {
+			return f;
+		}
+	}
+	return NULL;
+}
+
+static void dukky_fetch_free(struct dukky_fetch *f)
+{
+	struct dukky_fetch **pp;
+	for (pp = &dukky_fetches; *pp != NULL; pp = &(*pp)->next) {
+		if (*pp == f) {
+			*pp = f->next;
+			break;
+		}
+	}
+	if (f->handle != NULL) {
+		if (!f->done) {
+			llcache_handle_abort(f->handle);
+		}
+		llcache_handle_release(f->handle);
+	}
+	free(f->error);
+	free(f);
+}
+
+/** Every request a script thread made: at its end */
+static void dukky_fetch_free_owned(duk_context *ctx)
+{
+	struct dukky_fetch *f = dukky_fetches, *next;
+	while (f != NULL) {
+		next = f->next;
+		if (f->owner == ctx) {
+			dukky_fetch_free(f);
+		}
+		f = next;
+	}
+}
+
+static nserror dukky_fetch_cb(llcache_handle *handle,
+		const llcache_event *event, void *pw)
+{
+	struct dukky_fetch *f = pw;
+	switch (event->type) {
+	case LLCACHE_EVENT_DONE:
+		f->done = true;
+		break;
+	case LLCACHE_EVENT_ERROR:
+		f->done = true;
+		if (f->error == NULL) {
+			f->error = strdup(event->data.error.msg != NULL ?
+					event->data.error.msg : "network error");
+		}
+		break;
+	default:
+		break;
+	}
+	return NSERROR_OK;
+}
+
+static html_content *dukky_fetch_htmlc(duk_context *ctx)
+{
+	html_content *htmlc;
+	duk_get_global_string(ctx, FETCH_HTMLC);
+	htmlc = duk_get_pointer(ctx, -1);
+	duk_pop(ctx);
+	return htmlc;
+}
+
+static duk_ret_t dukky_ns_fetch(duk_context *ctx)
+{
+	const char *method = duk_safe_to_string(ctx, 0);
+	const char *url = duk_safe_to_string(ctx, 1);
+	html_content *htmlc = dukky_fetch_htmlc(ctx);
+	nsurl *joined = NULL, *doc;
+	llcache_post_data post, *postp = NULL;
+	struct dukky_fetch *f;
+	nserror err;
+
+	if (htmlc == NULL || htmlc->base_url == NULL) {
+		duk_push_int(ctx, -1);
+		return 1;
+	}
+	if (strcasecmp(method, "GET") != 0 && strcasecmp(method, "POST") != 0) {
+		duk_push_int(ctx, -3);
+		return 1;
+	}
+	if (nsurl_join(htmlc->base_url, url, &joined) != NSERROR_OK) {
+		duk_push_int(ctx, -1);
+		return 1;
+	}
+	doc = content_get_url(&htmlc->base);
+	if (doc == NULL ||
+	    !nsurl_compare(joined, doc, NSURL_SCHEME | NSURL_HOST | NSURL_PORT)) {
+		nsurl_unref(joined);
+		duk_push_int(ctx, -2);
+		return 1;
+	}
+
+	f = calloc(1, sizeof(*f));
+	if (f == NULL) {
+		nsurl_unref(joined);
+		duk_push_int(ctx, -1);
+		return 1;
+	}
+	f->owner = ctx;
+	f->id = dukky_fetch_next_id++;
+	if (dukky_fetch_next_id == 0) {
+		dukky_fetch_next_id = 1;
+	}
+	f->next = dukky_fetches;
+	dukky_fetches = f;
+
+	if (strcasecmp(method, "POST") == 0) {
+		post.type = LLCACHE_POST_URL_ENCODED;
+		post.data.urlenc = (char *)(duk_is_null_or_undefined(ctx, 2) ?
+				"" : duk_safe_to_string(ctx, 2));
+		postp = &post;
+	}
+	err = llcache_handle_retrieve(joined,
+			LLCACHE_RETRIEVE_NO_ERROR_PAGES |
+			(postp != NULL ? LLCACHE_RETRIEVE_FORCE_FETCH : 0),
+			doc, postp, dukky_fetch_cb, f, &f->handle);
+	nsurl_unref(joined);
+	if (err != NSERROR_OK) {
+		f->handle = NULL;
+		dukky_fetch_free(f);
+		duk_push_int(ctx, -1);
+		return 1;
+	}
+	duk_push_uint(ctx, f->id);
+	return 1;
+}
+
+static duk_ret_t dukky_ns_fetch_poll(duk_context *ctx)
+{
+	unsigned int id = duk_to_uint(ctx, 0);
+	struct dukky_fetch *f = dukky_fetch_find(ctx, id);
+	const uint8_t *data;
+	size_t len = 0, i;
+	const char *name, *value;
+	long status;
+	nsurl *url;
+
+	if (f == NULL) {
+		duk_push_null(ctx);
+		return 1;
+	}
+	if (!f->done) {
+		return 0; /* undefined: still running */
+	}
+	duk_push_object(ctx);
+	if (f->error != NULL) {
+		duk_push_string(ctx, f->error);
+		duk_put_prop_string(ctx, -2, "error");
+		duk_push_int(ctx, 0);
+		duk_put_prop_string(ctx, -2, "status");
+	} else {
+		status = llcache_handle_get_http_code(f->handle);
+		duk_push_int(ctx, status != 0 ? (duk_int_t)status : 200);
+		duk_put_prop_string(ctx, -2, "status");
+		url = llcache_handle_get_url(f->handle);
+		duk_push_string(ctx, url != NULL ? nsurl_access(url) : "");
+		duk_put_prop_string(ctx, -2, "url");
+		duk_push_string(ctx, "");
+		for (i = 0; llcache_handle_get_header_at(f->handle, i, &name, &value); i++) {
+			duk_push_sprintf(ctx, "%s: %s\r\n", name, value);
+			duk_concat(ctx, 2);
+		}
+		duk_put_prop_string(ctx, -2, "headers");
+		data = llcache_handle_get_source_data(f->handle, &len);
+		duk_push_lstring(ctx, (const char *)data, data != NULL ? len : 0);
+		duk_put_prop_string(ctx, -2, "body");
+	}
+	dukky_fetch_free(f);
+	return 1;
+}
+
+static duk_ret_t dukky_ns_fetch_abort(duk_context *ctx)
+{
+	struct dukky_fetch *f = dukky_fetch_find(ctx, duk_to_uint(ctx, 0));
+	if (f != NULL) {
+		dukky_fetch_free(f);
+	}
+	return 0;
+}
+
+
 /* exported interface documented in js.h */
 void js_finalise(void)
 {
@@ -696,6 +931,17 @@ nserror js_newthread(jsheap *heap, void *win_priv, void *doc_priv, jsthread **th
 	duk_push_object(CTX);
 	duk_put_global_string(CTX, EVENT_MAGIC);
 
+	/* XMLHttpRequest's transport (Rustica, 2026-12-02): the document it
+	 * belongs to, and the functions polyfill.js builds it on */
+	duk_push_pointer(CTX, doc_priv);
+	duk_put_global_string(CTX, FETCH_HTMLC);
+	duk_push_c_function(CTX, dukky_ns_fetch, 3);
+	duk_put_global_string(CTX, "__nsFetch");
+	duk_push_c_function(CTX, dukky_ns_fetch_poll, 1);
+	duk_put_global_string(CTX, "__nsFetchPoll");
+	duk_push_c_function(CTX, dukky_ns_fetch_abort, 1);
+	duk_put_global_string(CTX, "__nsFetchAbort");
+
 	/* Now load the polyfills */
 	/* ... */
 	duk_push_string(CTX, "polyfill.js");
@@ -767,6 +1013,9 @@ nserror js_closethread(jsthread *thread)
 	 */
 	duk_int_t top = duk_get_top(CTX);
 
+	/* Its requests end with it (Rustica) */
+	dukky_fetch_free_owned(CTX);
+
 	/* Closing down the extant thread */
 	NSLOG(dukky, DEBUG, "Closing down extant thread %p in heap %p", thread, thread->heap);
 	duk_get_global_string(CTX, MAGIC(closedownThread));
@@ -787,6 +1036,8 @@ static void dukky_destroythread(jsthread *thread)
 
 	assert(thread->in_use == 0);
 	assert(thread->pending_destroy == true);
+
+	dukky_fetch_free_owned(CTX);
 
 	/* Closing down the extant thread */
 	NSLOG(dukky, DEBUG, "Closing down extant thread %p in heap %p", thread, heap);

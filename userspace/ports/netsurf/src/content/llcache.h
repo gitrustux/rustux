@@ -282,6 +282,19 @@ const char *llcache_handle_get_header(const llcache_handle *handle,
 		const char *key);
 
 /**
+ * The HTTP status of a low-level cache object's response, 0 if not known
+ * (Rustica, 2026-12-02: scripts' XMLHttpRequest)
+ */
+long llcache_handle_get_http_code(const llcache_handle *handle);
+
+/**
+ * One of a low-level cache object's response headers, by its index
+ * (Rustica, 2026-12-02: getAllResponseHeaders). False past the last one.
+ */
+bool llcache_handle_get_header_at(const llcache_handle *handle, size_t index,
+		const char **name, const char **value);
+
+/**
  * Determine if the same underlying object is referenced by the given handles
  *
  * \param a  First handle

@@ -320,3 +320,139 @@ DOMSettableTokenList.prototype.toString = DOMTokenList.prototype.toString;
   if (!global.localStorage) def(global, 'localStorage', new MemoryStorage());
   if (!global.sessionStorage) def(global, 'sessionStorage', new MemoryStorage());
 })();
+
+// Rustica (2026-12-02, W2a): XMLHttpRequest, on the native __nsFetch,
+// __nsFetchPoll and __nsFetchAbort (dukky.c): asynchronous only, to the
+// document's own origin only (no CORS yet), GET and POST (the body sent
+// URL-encoded; request headers are not sent). The response's status,
+// headers and text; responseType 'json' parsed
+(function () {
+  var global = (function () { return this; })();
+  var start = global.__nsFetch, poll = global.__nsFetchPoll, stop = global.__nsFetchAbort;
+  if (typeof start !== 'function') return;
+  var texts = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 206: 'Partial Content',
+    301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified', 400: 'Bad Request', 401: 'Unauthorized',
+    403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 410: 'Gone',
+    429: 'Too Many Requests', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable' };
+
+  function XMLHttpRequest() {
+    this.readyState = 0;
+    this.status = 0;
+    this.statusText = '';
+    this.responseText = '';
+    this.response = '';
+    this.responseURL = '';
+    this.responseType = '';
+    this.timeout = 0;
+    this.withCredentials = false;
+    this.onreadystatechange = this.onload = this.onerror = this.onabort = null;
+    this.ontimeout = this.onloadend = this.onloadstart = this.onprogress = null;
+    this._listeners = {};
+    this._headers = '';
+    this._id = 0;
+  }
+  var P = XMLHttpRequest.prototype;
+  var states = ['UNSENT', 'OPENED', 'HEADERS_RECEIVED', 'LOADING', 'DONE'];
+  for (var i = 0; i < states.length; i++) { XMLHttpRequest[states[i]] = i; P[states[i]] = i; }
+
+  P.open = function (method, url, async) {
+    if (async === false) throw new Error('XMLHttpRequest: synchronous requests are not supported');
+    if (this._id) { stop(this._id); this._id = 0; }
+    this._method = String(method).toUpperCase();
+    this._url = String(url);
+    this.status = 0; this.statusText = ''; this.responseText = ''; this.response = ''; this._headers = '';
+    this._state(1);
+  };
+  P.setRequestHeader = function () {};
+  P.overrideMimeType = function () {};
+  P.addEventListener = function (type, fn) {
+    if (typeof fn !== 'function') return;
+    (this._listeners[type] = this._listeners[type] || []).push(fn);
+  };
+  P.removeEventListener = function (type, fn) {
+    var l = this._listeners[type];
+    if (!l) return;
+    for (var i = 0; i < l.length; i++) if (l[i] === fn) { l.splice(i, 1); return; }
+  };
+  P._fire = function (type) {
+    var n = this.responseText.length;
+    var ev = { type: type, target: this, currentTarget: this, lengthComputable: true, loaded: n, total: n,
+               preventDefault: function () {}, stopPropagation: function () {} };
+    var h = this['on' + type];
+    if (typeof h === 'function') h.call(this, ev);
+    var l = (this._listeners[type] || []).slice();
+    for (var i = 0; i < l.length; i++) l[i].call(this, ev);
+  };
+  P._state = function (s) { this.readyState = s; this._fire('readystatechange'); };
+  P._fail = function (kind) {
+    this.status = 0; this.statusText = ''; this.responseText = ''; this.response = '';
+    this._state(4); this._fire(kind); this._fire('loadend');
+  };
+  P.send = function (body) {
+    if (this.readyState !== 1) throw new Error('XMLHttpRequest: send() before open()');
+    var self = this, t0 = new Date().getTime();
+    var id = start(this._method, this._url, body === undefined || body === null ? null : String(body));
+    this._fire('loadstart');
+    if (id < 0) {
+      if (id === -2 && global.console) console.log('XMLHttpRequest: ' + this._url + ': another origin (not allowed yet)');
+      global.setTimeout(function () { self._fail('error'); }, 0);
+      return;
+    }
+    this._id = id;
+    function check() {
+      if (self._id !== id) return;
+      var r = poll(id);
+      if (r === undefined) {
+        if (self.timeout > 0 && new Date().getTime() - t0 > self.timeout) {
+          stop(id); self._id = 0; self._fail('timeout');
+        } else {
+          global.setTimeout(check, 20);
+        }
+        return;
+      }
+      self._id = 0;
+      if (!r || r.error) { self._fail('error'); return; }
+      self.status = r.status;
+      self.statusText = texts[r.status] || '';
+      self.responseURL = r.url;
+      self._headers = r.headers;
+      self._state(2);
+      self._state(3);
+      self.responseText = r.body;
+      if (self.responseType === 'json') {
+        try { self.response = JSON.parse(r.body); } catch (e) { self.response = null; }
+      } else {
+        self.response = r.body;
+      }
+      self._state(4);
+      self._fire('load');
+      self._fire('loadend');
+    }
+    global.setTimeout(check, 0);
+  };
+  P.abort = function () {
+    if (!this._id) return;
+    stop(this._id); this._id = 0;
+    this.readyState = 0;
+    this._fire('abort'); this._fire('loadend');
+  };
+  P.getResponseHeader = function (name) {
+    name = String(name).toLowerCase();
+    var lines = this._headers.split('\r\n'), found = null;
+    for (var i = 0; i < lines.length; i++) {
+      var c = lines[i].indexOf(':');
+      if (c > 0 && lines[i].slice(0, c).toLowerCase() === name) {
+        var v = lines[i].slice(c + 1).replace(/^\s+/, '');
+        found = found === null ? v : found + ', ' + v;
+      }
+    }
+    return found;
+  };
+  P.getAllResponseHeaders = function () { return this._headers; };
+
+  try {
+    Object.defineProperty(global, 'XMLHttpRequest', { value: XMLHttpRequest, writable: true, configurable: true });
+  } catch (e) {
+    global.XMLHttpRequest = XMLHttpRequest;
+  }
+})();

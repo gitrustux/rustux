@@ -184,6 +184,12 @@ getter Location::protocol()
 
 	if (url_s != NULL) {
 		free(url_s);
+		/* The scheme with its colon, "http:", as the standard has
+		 * it (Rustica, 2026-12-02: scripts build URLs from it) */
+		if (url_l > 0) {
+			duk_push_string(ctx, ":");
+			duk_concat(ctx, 2);
+		}
 	}
 
 	return 1;

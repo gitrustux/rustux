@@ -843,6 +843,22 @@ diff -ruN nsclean/content/handlers/html/redraw.c rustica/content/handlers/html/r
  	}
  
  	/* avoid trivial FP maths */
+diff -ruN nsclean/content/handlers/javascript/duktape/Location.bnd rustica/content/handlers/javascript/duktape/Location.bnd
+--- nsclean/content/handlers/javascript/duktape/Location.bnd
++++ rustica/content/handlers/javascript/duktape/Location.bnd
+@@ -184,6 +184,12 @@
+ 
+ 	if (url_s != NULL) {
+ 		free(url_s);
++		/* The scheme with its colon, "http:", as the standard has
++		 * it (Rustica, 2026-12-02: scripts build URLs from it) */
++		if (url_l > 0) {
++			duk_push_string(ctx, ":");
++			duk_concat(ctx, 2);
++		}
+ 	}
+ 
+ 	return 1;
 diff -ruN nsclean/content/handlers/javascript/duktape/dukky.c rustica/content/handlers/javascript/duktape/dukky.c
 --- nsclean/content/handlers/javascript/duktape/dukky.c
 +++ rustica/content/handlers/javascript/duktape/dukky.c
@@ -854,7 +870,293 @@ diff -ruN nsclean/content/handlers/javascript/duktape/dukky.c rustica/content/ha
  #include <nsutils/time.h>
  
  #include "netsurf/inttypes.h"
-@@ -859,6 +860,9 @@
+@@ -33,6 +34,12 @@
+ #include "utils/log.h"
+ #include "utils/corestrings.h"
+ #include "content/content.h"
++#include "content/content_protected.h"
++#include "content/llcache.h"
++#include "utils/nsurl.h"
++#include "html/private.h"
++#include <string.h>
++#include <strings.h>
+ 
+ #include "javascript/js.h"
+ #include "javascript/content.h"
+@@ -586,6 +593,235 @@
+ }
+ 
+ 
++/*
++ * XMLHttpRequest's transport (Rustica, 2026-12-02). NetSurf has no
++ * XMLHttpRequest; polyfill.js builds one on three functions:
++ *
++ *   __nsFetch(method, url, body)  starts a request through the low-level
++ *                                 cache: an id, or -1 (it cannot start),
++ *                                 -2 (another origin), -3 (a method other
++ *                                 than GET or POST)
++ *   __nsFetchPoll(id)             undefined while it runs; then an object
++ *                                 { status, url, headers, body, error }
++ *                                 (and the request is gone), or null for
++ *                                 an id not known
++ *   __nsFetchAbort(id)            ends it
++ *
++ * Scripts poll (polyfill.js, every 20 ms) instead of being called from the
++ * fetch's callback: no script runs from inside the cache, and a page that
++ * closes meanwhile only leaves requests that its thread's end frees.
++ * Requests go to the document's own origin only (scheme, host and port):
++ * there is no CORS yet, and a page must not read other sites with the
++ * user's cookies. POST bodies are sent URL-encoded (the cache's only raw
++ * form); request headers are not sent.
++ */
++
++#define FETCH_HTMLC MAGIC(FETCH_HTMLC)
++
++struct dukky_fetch {
++	struct dukky_fetch *next;
++	duk_context *owner;	/**< The script thread that made it */
++	unsigned int id;
++	llcache_handle *handle;
++	bool done;
++	char *error;		/**< Why it failed, or NULL */
++};
++
++static struct dukky_fetch *dukky_fetches = NULL;
++static unsigned int dukky_fetch_next_id = 1;
++
++static struct dukky_fetch *dukky_fetch_find(duk_context *ctx, unsigned int id)
++{
++	struct dukky_fetch *f;
++	for (f = dukky_fetches; f != NULL; f = f->next) {
++		if (f->owner == ctx && f->id == id) {
++			return f;
++		}
++	}
++	return NULL;
++}
++
++static void dukky_fetch_free(struct dukky_fetch *f)
++{
++	struct dukky_fetch **pp;
++	for (pp = &dukky_fetches; *pp != NULL; pp = &(*pp)->next) {
++		if (*pp == f) {
++			*pp = f->next;
++			break;
++		}
++	}
++	if (f->handle != NULL) {
++		if (!f->done) {
++			llcache_handle_abort(f->handle);
++		}
++		llcache_handle_release(f->handle);
++	}
++	free(f->error);
++	free(f);
++}
++
++/** Every request a script thread made: at its end */
++static void dukky_fetch_free_owned(duk_context *ctx)
++{
++	struct dukky_fetch *f = dukky_fetches, *next;
++	while (f != NULL) {
++		next = f->next;
++		if (f->owner == ctx) {
++			dukky_fetch_free(f);
++		}
++		f = next;
++	}
++}
++
++static nserror dukky_fetch_cb(llcache_handle *handle,
++		const llcache_event *event, void *pw)
++{
++	struct dukky_fetch *f = pw;
++	switch (event->type) {
++	case LLCACHE_EVENT_DONE:
++		f->done = true;
++		break;
++	case LLCACHE_EVENT_ERROR:
++		f->done = true;
++		if (f->error == NULL) {
++			f->error = strdup(event->data.error.msg != NULL ?
++					event->data.error.msg : "network error");
++		}
++		break;
++	default:
++		break;
++	}
++	return NSERROR_OK;
++}
++
++static html_content *dukky_fetch_htmlc(duk_context *ctx)
++{
++	html_content *htmlc;
++	duk_get_global_string(ctx, FETCH_HTMLC);
++	htmlc = duk_get_pointer(ctx, -1);
++	duk_pop(ctx);
++	return htmlc;
++}
++
++static duk_ret_t dukky_ns_fetch(duk_context *ctx)
++{
++	const char *method = duk_safe_to_string(ctx, 0);
++	const char *url = duk_safe_to_string(ctx, 1);
++	html_content *htmlc = dukky_fetch_htmlc(ctx);
++	nsurl *joined = NULL, *doc;
++	llcache_post_data post, *postp = NULL;
++	struct dukky_fetch *f;
++	nserror err;
++
++	if (htmlc == NULL || htmlc->base_url == NULL) {
++		duk_push_int(ctx, -1);
++		return 1;
++	}
++	if (strcasecmp(method, "GET") != 0 && strcasecmp(method, "POST") != 0) {
++		duk_push_int(ctx, -3);
++		return 1;
++	}
++	if (nsurl_join(htmlc->base_url, url, &joined) != NSERROR_OK) {
++		duk_push_int(ctx, -1);
++		return 1;
++	}
++	doc = content_get_url(&htmlc->base);
++	if (doc == NULL ||
++	    !nsurl_compare(joined, doc, NSURL_SCHEME | NSURL_HOST | NSURL_PORT)) {
++		nsurl_unref(joined);
++		duk_push_int(ctx, -2);
++		return 1;
++	}
++
++	f = calloc(1, sizeof(*f));
++	if (f == NULL) {
++		nsurl_unref(joined);
++		duk_push_int(ctx, -1);
++		return 1;
++	}
++	f->owner = ctx;
++	f->id = dukky_fetch_next_id++;
++	if (dukky_fetch_next_id == 0) {
++		dukky_fetch_next_id = 1;
++	}
++	f->next = dukky_fetches;
++	dukky_fetches = f;
++
++	if (strcasecmp(method, "POST") == 0) {
++		post.type = LLCACHE_POST_URL_ENCODED;
++		post.data.urlenc = (char *)(duk_is_null_or_undefined(ctx, 2) ?
++				"" : duk_safe_to_string(ctx, 2));
++		postp = &post;
++	}
++	err = llcache_handle_retrieve(joined,
++			LLCACHE_RETRIEVE_NO_ERROR_PAGES |
++			(postp != NULL ? LLCACHE_RETRIEVE_FORCE_FETCH : 0),
++			doc, postp, dukky_fetch_cb, f, &f->handle);
++	nsurl_unref(joined);
++	if (err != NSERROR_OK) {
++		f->handle = NULL;
++		dukky_fetch_free(f);
++		duk_push_int(ctx, -1);
++		return 1;
++	}
++	duk_push_uint(ctx, f->id);
++	return 1;
++}
++
++static duk_ret_t dukky_ns_fetch_poll(duk_context *ctx)
++{
++	unsigned int id = duk_to_uint(ctx, 0);
++	struct dukky_fetch *f = dukky_fetch_find(ctx, id);
++	const uint8_t *data;
++	size_t len = 0, i;
++	const char *name, *value;
++	long status;
++	nsurl *url;
++
++	if (f == NULL) {
++		duk_push_null(ctx);
++		return 1;
++	}
++	if (!f->done) {
++		return 0; /* undefined: still running */
++	}
++	duk_push_object(ctx);
++	if (f->error != NULL) {
++		duk_push_string(ctx, f->error);
++		duk_put_prop_string(ctx, -2, "error");
++		duk_push_int(ctx, 0);
++		duk_put_prop_string(ctx, -2, "status");
++	} else {
++		status = llcache_handle_get_http_code(f->handle);
++		duk_push_int(ctx, status != 0 ? (duk_int_t)status : 200);
++		duk_put_prop_string(ctx, -2, "status");
++		url = llcache_handle_get_url(f->handle);
++		duk_push_string(ctx, url != NULL ? nsurl_access(url) : "");
++		duk_put_prop_string(ctx, -2, "url");
++		duk_push_string(ctx, "");
++		for (i = 0; llcache_handle_get_header_at(f->handle, i, &name, &value); i++) {
++			duk_push_sprintf(ctx, "%s: %s\r\n", name, value);
++			duk_concat(ctx, 2);
++		}
++		duk_put_prop_string(ctx, -2, "headers");
++		data = llcache_handle_get_source_data(f->handle, &len);
++		duk_push_lstring(ctx, (const char *)data, data != NULL ? len : 0);
++		duk_put_prop_string(ctx, -2, "body");
++	}
++	dukky_fetch_free(f);
++	return 1;
++}
++
++static duk_ret_t dukky_ns_fetch_abort(duk_context *ctx)
++{
++	struct dukky_fetch *f = dukky_fetch_find(ctx, duk_to_uint(ctx, 0));
++	if (f != NULL) {
++		dukky_fetch_free(f);
++	}
++	return 0;
++}
++
++
+ /* exported interface documented in js.h */
+ void js_finalise(void)
+ {
+@@ -695,6 +931,17 @@
+ 	duk_push_object(CTX);
+ 	duk_put_global_string(CTX, EVENT_MAGIC);
+ 
++	/* XMLHttpRequest's transport (Rustica, 2026-12-02): the document it
++	 * belongs to, and the functions polyfill.js builds it on */
++	duk_push_pointer(CTX, doc_priv);
++	duk_put_global_string(CTX, FETCH_HTMLC);
++	duk_push_c_function(CTX, dukky_ns_fetch, 3);
++	duk_put_global_string(CTX, "__nsFetch");
++	duk_push_c_function(CTX, dukky_ns_fetch_poll, 1);
++	duk_put_global_string(CTX, "__nsFetchPoll");
++	duk_push_c_function(CTX, dukky_ns_fetch_abort, 1);
++	duk_put_global_string(CTX, "__nsFetchAbort");
++
+ 	/* Now load the polyfills */
+ 	/* ... */
+ 	duk_push_string(CTX, "polyfill.js");
+@@ -766,6 +1013,9 @@
+ 	 */
+ 	duk_int_t top = duk_get_top(CTX);
+ 
++	/* Its requests end with it (Rustica) */
++	dukky_fetch_free_owned(CTX);
++
+ 	/* Closing down the extant thread */
+ 	NSLOG(dukky, DEBUG, "Closing down extant thread %p in heap %p", thread, thread->heap);
+ 	duk_get_global_string(CTX, MAGIC(closedownThread));
+@@ -787,6 +1037,8 @@
+ 	assert(thread->in_use == 0);
+ 	assert(thread->pending_destroy == true);
+ 
++	dukky_fetch_free_owned(CTX);
++
+ 	/* Closing down the extant thread */
+ 	NSLOG(dukky, DEBUG, "Closing down extant thread %p in heap %p", thread, heap);
+ 	duk_get_global_string(CTX, MAGIC(closedownThread));
+@@ -859,6 +1111,9 @@
  	duk_dup_top(ctx);
  	/* ..., errobj, errobj */
  	NSLOG(jserrors, WARNING, "Uncaught error in JS: %s", duk_safe_to_stacktrace(ctx, -1));
@@ -867,7 +1169,7 @@ diff -ruN nsclean/content/handlers/javascript/duktape/dukky.c rustica/content/ha
 diff -ruN nsclean/content/handlers/javascript/duktape/polyfill.js rustica/content/handlers/javascript/duktape/polyfill.js
 --- nsclean/content/handlers/javascript/duktape/polyfill.js
 +++ rustica/content/handlers/javascript/duktape/polyfill.js
-@@ -100,4 +100,223 @@
+@@ -100,4 +100,359 @@
  }
  
  // Inherit the same toString for settable lists
@@ -1093,6 +1395,223 @@ diff -ruN nsclean/content/handlers/javascript/duktape/polyfill.js rustica/conten
 +  if (!global.localStorage) def(global, 'localStorage', new MemoryStorage());
 +  if (!global.sessionStorage) def(global, 'sessionStorage', new MemoryStorage());
 +})();
++
++// Rustica (2026-12-02, W2a): XMLHttpRequest, on the native __nsFetch,
++// __nsFetchPoll and __nsFetchAbort (dukky.c): asynchronous only, to the
++// document's own origin only (no CORS yet), GET and POST (the body sent
++// URL-encoded; request headers are not sent). The response's status,
++// headers and text; responseType 'json' parsed
++(function () {
++  var global = (function () { return this; })();
++  var start = global.__nsFetch, poll = global.__nsFetchPoll, stop = global.__nsFetchAbort;
++  if (typeof start !== 'function') return;
++  var texts = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 206: 'Partial Content',
++    301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified', 400: 'Bad Request', 401: 'Unauthorized',
++    403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 410: 'Gone',
++    429: 'Too Many Requests', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable' };
++
++  function XMLHttpRequest() {
++    this.readyState = 0;
++    this.status = 0;
++    this.statusText = '';
++    this.responseText = '';
++    this.response = '';
++    this.responseURL = '';
++    this.responseType = '';
++    this.timeout = 0;
++    this.withCredentials = false;
++    this.onreadystatechange = this.onload = this.onerror = this.onabort = null;
++    this.ontimeout = this.onloadend = this.onloadstart = this.onprogress = null;
++    this._listeners = {};
++    this._headers = '';
++    this._id = 0;
++  }
++  var P = XMLHttpRequest.prototype;
++  var states = ['UNSENT', 'OPENED', 'HEADERS_RECEIVED', 'LOADING', 'DONE'];
++  for (var i = 0; i < states.length; i++) { XMLHttpRequest[states[i]] = i; P[states[i]] = i; }
++
++  P.open = function (method, url, async) {
++    if (async === false) throw new Error('XMLHttpRequest: synchronous requests are not supported');
++    if (this._id) { stop(this._id); this._id = 0; }
++    this._method = String(method).toUpperCase();
++    this._url = String(url);
++    this.status = 0; this.statusText = ''; this.responseText = ''; this.response = ''; this._headers = '';
++    this._state(1);
++  };
++  P.setRequestHeader = function () {};
++  P.overrideMimeType = function () {};
++  P.addEventListener = function (type, fn) {
++    if (typeof fn !== 'function') return;
++    (this._listeners[type] = this._listeners[type] || []).push(fn);
++  };
++  P.removeEventListener = function (type, fn) {
++    var l = this._listeners[type];
++    if (!l) return;
++    for (var i = 0; i < l.length; i++) if (l[i] === fn) { l.splice(i, 1); return; }
++  };
++  P._fire = function (type) {
++    var n = this.responseText.length;
++    var ev = { type: type, target: this, currentTarget: this, lengthComputable: true, loaded: n, total: n,
++               preventDefault: function () {}, stopPropagation: function () {} };
++    var h = this['on' + type];
++    if (typeof h === 'function') h.call(this, ev);
++    var l = (this._listeners[type] || []).slice();
++    for (var i = 0; i < l.length; i++) l[i].call(this, ev);
++  };
++  P._state = function (s) { this.readyState = s; this._fire('readystatechange'); };
++  P._fail = function (kind) {
++    this.status = 0; this.statusText = ''; this.responseText = ''; this.response = '';
++    this._state(4); this._fire(kind); this._fire('loadend');
++  };
++  P.send = function (body) {
++    if (this.readyState !== 1) throw new Error('XMLHttpRequest: send() before open()');
++    var self = this, t0 = new Date().getTime();
++    var id = start(this._method, this._url, body === undefined || body === null ? null : String(body));
++    this._fire('loadstart');
++    if (id < 0) {
++      if (id === -2 && global.console) console.log('XMLHttpRequest: ' + this._url + ': another origin (not allowed yet)');
++      global.setTimeout(function () { self._fail('error'); }, 0);
++      return;
++    }
++    this._id = id;
++    function check() {
++      if (self._id !== id) return;
++      var r = poll(id);
++      if (r === undefined) {
++        if (self.timeout > 0 && new Date().getTime() - t0 > self.timeout) {
++          stop(id); self._id = 0; self._fail('timeout');
++        } else {
++          global.setTimeout(check, 20);
++        }
++        return;
++      }
++      self._id = 0;
++      if (!r || r.error) { self._fail('error'); return; }
++      self.status = r.status;
++      self.statusText = texts[r.status] || '';
++      self.responseURL = r.url;
++      self._headers = r.headers;
++      self._state(2);
++      self._state(3);
++      self.responseText = r.body;
++      if (self.responseType === 'json') {
++        try { self.response = JSON.parse(r.body); } catch (e) { self.response = null; }
++      } else {
++        self.response = r.body;
++      }
++      self._state(4);
++      self._fire('load');
++      self._fire('loadend');
++    }
++    global.setTimeout(check, 0);
++  };
++  P.abort = function () {
++    if (!this._id) return;
++    stop(this._id); this._id = 0;
++    this.readyState = 0;
++    this._fire('abort'); this._fire('loadend');
++  };
++  P.getResponseHeader = function (name) {
++    name = String(name).toLowerCase();
++    var lines = this._headers.split('\r\n'), found = null;
++    for (var i = 0; i < lines.length; i++) {
++      var c = lines[i].indexOf(':');
++      if (c > 0 && lines[i].slice(0, c).toLowerCase() === name) {
++        var v = lines[i].slice(c + 1).replace(/^\s+/, '');
++        found = found === null ? v : found + ', ' + v;
++      }
++    }
++    return found;
++  };
++  P.getAllResponseHeaders = function () { return this._headers; };
++
++  try {
++    Object.defineProperty(global, 'XMLHttpRequest', { value: XMLHttpRequest, writable: true, configurable: true });
++  } catch (e) {
++    global.XMLHttpRequest = XMLHttpRequest;
++  }
++})();
+diff -ruN nsclean/content/llcache.c rustica/content/llcache.c
+--- nsclean/content/llcache.c
++++ rustica/content/llcache.c
+@@ -195,6 +195,9 @@
+ 
+ 	llcache_header *headers;     /**< Fetch headers */
+ 	size_t num_headers;	     /**< Number of fetch headers */
++	long http_code;		     /**< The response's HTTP status, 0 if
++				      *   not known (Rustica, for scripts'
++				      *   XMLHttpRequest, 2026-12-02) */
+ 
+ 	/* Instrumentation. These elements are strictly for information
+ 	 * to improve the cache performance and to provide performance
+@@ -2564,6 +2567,7 @@
+ 		 */
+ 		long http_code = fetch_http_code(object->fetch.fetch);
+ 
++		object->http_code = http_code;
+ 		if ((http_code != 200 && http_code != 203) ||
+ 		    (nsurl_has_component(object->url, NSURL_QUERY) &&
+ 		     (object->cache.max_age == INVALID_AGE &&
+@@ -3154,6 +3158,10 @@
+ 	{
+ 		uint8_t *temp;
+ 
++		if (object->http_code == 0 && object->fetch.fetch != NULL) {
++			/* No data: the status is still to be had */
++			object->http_code = fetch_http_code(object->fetch.fetch);
++		}
+ 		object->fetch.state = LLCACHE_FETCH_COMPLETE;
+ 		object->fetch.fetch = NULL;
+ 
+@@ -4268,6 +4276,25 @@
+ }
+ 
+ /* See llcache.h for documentation */
++long llcache_handle_get_http_code(const llcache_handle *handle)
++{
++	return handle->object != NULL ? handle->object->http_code : 0;
++}
++
++/* See llcache.h for documentation */
++bool llcache_handle_get_header_at(const llcache_handle *handle, size_t index,
++		const char **name, const char **value)
++{
++	const llcache_object *object = handle->object;
++
++	if (object == NULL || index >= object->num_headers)
++		return false;
++	*name = object->headers[index].name;
++	*value = object->headers[index].value;
++	return true;
++}
++
++/* See llcache.h for documentation */
+ bool llcache_handle_references_same_object(const llcache_handle *a,
+ 		const llcache_handle *b)
+ {
+diff -ruN nsclean/content/llcache.h rustica/content/llcache.h
+--- nsclean/content/llcache.h
++++ rustica/content/llcache.h
+@@ -282,6 +282,19 @@
+ 		const char *key);
+ 
+ /**
++ * The HTTP status of a low-level cache object's response, 0 if not known
++ * (Rustica, 2026-12-02: scripts' XMLHttpRequest)
++ */
++long llcache_handle_get_http_code(const llcache_handle *handle);
++
++/**
++ * One of a low-level cache object's response headers, by its index
++ * (Rustica, 2026-12-02: getAllResponseHeaders). False past the last one.
++ */
++bool llcache_handle_get_header_at(const llcache_handle *handle, size_t index,
++		const char **name, const char **value);
++
++/**
+  * Determine if the same underlying object is referenced by the given handles
+  *
+  * \param a  First handle
 diff -ruN nsclean/desktop/browser_window.c rustica/desktop/browser_window.c
 --- nsclean/desktop/browser_window.c
 +++ rustica/desktop/browser_window.c

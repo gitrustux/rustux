@@ -195,6 +195,9 @@ struct llcache_object {
 
 	llcache_header *headers;     /**< Fetch headers */
 	size_t num_headers;	     /**< Number of fetch headers */
+	long http_code;		     /**< The response's HTTP status, 0 if
+				      *   not known (Rustica, for scripts'
+				      *   XMLHttpRequest, 2026-12-02) */
 
 	/* Instrumentation. These elements are strictly for information
 	 * to improve the cache performance and to provide performance
@@ -2564,6 +2567,7 @@ llcache_fetch_process_data(llcache_object *object,
 		 */
 		long http_code = fetch_http_code(object->fetch.fetch);
 
+		object->http_code = http_code;
 		if ((http_code != 200 && http_code != 203) ||
 		    (nsurl_has_component(object->url, NSURL_QUERY) &&
 		     (object->cache.max_age == INVALID_AGE &&
@@ -3154,6 +3158,10 @@ static void llcache_fetch_callback(const fetch_msg *msg, void *p)
 	{
 		uint8_t *temp;
 
+		if (object->http_code == 0 && object->fetch.fetch != NULL) {
+			/* No data: the status is still to be had */
+			object->http_code = fetch_http_code(object->fetch.fetch);
+		}
 		object->fetch.state = LLCACHE_FETCH_COMPLETE;
 		object->fetch.fetch = NULL;
 
@@ -4265,6 +4273,25 @@ const char *llcache_handle_get_header(const llcache_handle *handle,
 	}
 
 	return NULL;
+}
+
+/* See llcache.h for documentation */
+long llcache_handle_get_http_code(const llcache_handle *handle)
+{
+	return handle->object != NULL ? handle->object->http_code : 0;
+}
+
+/* See llcache.h for documentation */
+bool llcache_handle_get_header_at(const llcache_handle *handle, size_t index,
+		const char **name, const char **value)
+{
+	const llcache_object *object = handle->object;
+
+	if (object == NULL || index >= object->num_headers)
+		return false;
+	*name = object->headers[index].name;
+	*value = object->headers[index].value;
+	return true;
 }
 
 /* See llcache.h for documentation */
