@@ -662,9 +662,16 @@ static void framebuffer_run(void)
 	}
 }
 
+#ifdef __rustux__
+static void fb_uploads_clear(void);
+#endif
+
 static void gui_quit(void)
 {
 	NSLOG(netsurf, INFO, "gui_quit");
+#ifdef __rustux__
+	fb_uploads_clear();
+#endif
 
 	urldb_save_cookies(nsoption_charp(cookie_jar));
 
@@ -2176,6 +2183,110 @@ gui_window_event(struct gui_window *gw, enum gui_window_event event)
 	return NSERROR_OK;
 }
 
+#ifdef __rustux__
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <rustux/portal.h>
+#include "content/handlers/html/html.h"
+
+/**
+ * A file for a form's file field (Rustica, 2026-12-02): the system's file
+ * chooser (rx_portal_open). The app has no path to the user's files, only
+ * the descriptor for the one picked, so it is copied into the app's own
+ * temporary folder, as TMPDIR/netsurf-uploads-PID/N/NAME (the name is what
+ * the upload sends), and the field given that copy. The copies are removed
+ * as the browser quits (fb_uploads_clear).
+ */
+static void fb_uploads_clear(void)
+{
+	const char *tmp = getenv("TMPDIR");
+	char top[PATH_MAX], sub[PATH_MAX], file[PATH_MAX];
+	DIR *d, *e;
+	struct dirent *de, *fe;
+
+	snprintf(top, sizeof top, "%s/netsurf-uploads-%d", tmp != NULL ? tmp : "/tmp", (int)getpid());
+	d = opendir(top);
+	if (d == NULL) {
+		return;
+	}
+	while ((de = readdir(d)) != NULL) {
+		if (de->d_name[0] == '.') {
+			continue;
+		}
+		snprintf(sub, sizeof sub, "%s/%s", top, de->d_name);
+		e = opendir(sub);
+		if (e != NULL) {
+			while ((fe = readdir(e)) != NULL) {
+				if (strcmp(fe->d_name, ".") != 0 && strcmp(fe->d_name, "..") != 0) {
+					snprintf(file, sizeof file, "%s/%s", sub, fe->d_name);
+					unlink(file);
+				}
+			}
+			closedir(e);
+		}
+		rmdir(sub);
+	}
+	closedir(d);
+	rmdir(top);
+}
+
+static void
+gui_window_file_gadget_open(struct gui_window *gw, struct hlcache_handle *hl,
+		struct form_control *gadget)
+{
+	static unsigned int n;
+	const char *tmp = getenv("TMPDIR");
+	char name[256], path[PATH_MAX], buf[16384];
+	int in, out, ok = 1;
+	ssize_t r;
+
+	in = rx_portal_open("Choose a file to upload", NULL, name, sizeof name);
+	if (in < 0) {
+		if (in != -ECANCELED) {
+			fprintf(stderr, "netsurf: no file chooser: %s\n", strerror(-in));
+		}
+		return;
+	}
+	if (tmp == NULL) {
+		tmp = "/tmp";
+	}
+	snprintf(path, sizeof path, "%s/netsurf-uploads-%d", tmp, (int)getpid());
+	mkdir(path, 0700);
+	snprintf(path, sizeof path, "%s/netsurf-uploads-%d/%u", tmp, (int)getpid(), ++n);
+	mkdir(path, 0700);
+	snprintf(path, sizeof path, "%s/netsurf-uploads-%d/%u/%s", tmp, (int)getpid(), n,
+			name[0] != '\0' && strchr(name, '/') == NULL ? name : "file");
+	out = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	if (out < 0) {
+		fprintf(stderr, "netsurf: %s: %s\n", path, strerror(errno));
+		close(in);
+		return;
+	}
+	while ((r = read(in, buf, sizeof buf)) > 0) {
+		if (write(out, buf, r) != r) {
+			ok = 0;
+			break;
+		}
+	}
+	if (r < 0) {
+		ok = 0;
+	}
+	close(in);
+	close(out);
+	if (!ok) {
+		fprintf(stderr, "netsurf: could not copy %s\n", name);
+		unlink(path);
+		return;
+	}
+	fprintf(stderr, "netsurf: upload: %s\n", name);
+	html_set_file_gadget_filename(hl, gadget, path);
+}
+#endif
+
 static struct gui_window_table framebuffer_window_table = {
 	.create = gui_window_create,
 	.destroy = gui_window_destroy,
@@ -2189,6 +2300,9 @@ static struct gui_window_table framebuffer_window_table = {
 	.set_status = gui_window_set_status,
 	.set_pointer = gui_window_set_pointer,
 	.place_caret = gui_window_place_caret,
+#ifdef __rustux__
+	.file_gadget_open = gui_window_file_gadget_open,
+#endif
 };
 
 

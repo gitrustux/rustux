@@ -168,6 +168,15 @@ int nsfb_get_buffer(nsfb_t *nsfb, uint8_t **ptr, int *linelen);
 bool nsfb_dump(nsfb_t *nsfb, int fd);
 
 
+#ifdef __rustux__
+#include <stddef.h>
+/* The Rustica surface's clipboard (ports/libnsfb/rustica.c, 2026-12-02): the
+ * compositor's, shared with the other programs. Set: 0 or a negative
+ * errno; get: the text (malloc'd, len bytes) or NULL */
+int nsfb_rustica_clipboard_set(const char *text, size_t len);
+char *nsfb_rustica_clipboard_get(size_t *len);
+#endif
+
 #endif
 
 /*

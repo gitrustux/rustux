@@ -7,7 +7,7 @@
 // Prints "status N, M bytes" and libcurl's versions (or curl's error), and
 // the body unless -o.
 //
-// link: curl mbedcrypto z
+// link: curl nghttp2 mbedcrypto brotlidec zstd z
 #include <curl/curl.h>
 #include <stdio.h>
 #include <string.h>
@@ -59,7 +59,11 @@ int main(int argc, char **argv) {
     }
     long status = 0;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
-    printf("\ncurltest: status %ld, %zu bytes\n", status, got);
+    long version = 0;
+    curl_easy_getinfo(c, CURLINFO_HTTP_VERSION, &version);
+    printf("\ncurltest: status %ld, %zu bytes, %s\n", status, got,
+           version == CURL_HTTP_VERSION_2_0 ? "HTTP/2" : version == CURL_HTTP_VERSION_1_0 ? "HTTP/1.0" :
+           version == CURL_HTTP_VERSION_1_1 ? "HTTP/1.1" : "HTTP/?");
     printf("curltest: %s\n", curl_version());
     curl_easy_cleanup(c);
     return 0;

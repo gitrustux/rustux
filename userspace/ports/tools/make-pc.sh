@@ -34,5 +34,5 @@ pc libpng 1.6.44 "-lpng" zlib
 pc libpng16 1.6.44 "-lpng" zlib
 pc libjpeg 3.0.4 -ljpeg
 pc freetype2 26.2.20 -lfreetype "" -I\${includedir}/freetype2
-pc libcurl 8.11.1 "-lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz" "" -DCURL_STATICLIB
+pc libcurl 8.11.1 "-lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto -lbrotlidec -lzstd -lz" "" -DCURL_STATICLIB
 echo "pkg-config files: $(ls "$D" | tr '\n' ' ')"

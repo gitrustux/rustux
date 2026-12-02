@@ -460,6 +460,46 @@ try:
     check('<h1>Rustica test page</h1>' in out and 'status 200' in out and 'mbedTLS/' in out, 'libcurl https:// with mbedTLS', out)
     out = run(f'curltest http://www.test.rustica:{HP}/')
     check('<h1>Rustica test page</h1>' in out and 'status 200' in out, 'libcurl http:// by name (its resolver thread)', out)
+    # HTTP/2, Brotli and Zstandard in libcurl (2026-12-02, W2b): a server for
+    # HTTP/2 over TLS on the host (Hypercorn, with ALPN); skipped without
+    # Hypercorn, h2, brotli and zstandard (pip install hypercorn h2 brotli
+    # zstandard)
+    try:
+        import asyncio, socket as _s, brotli, zstandard
+        from hypercorn.config import Config as _HC
+        from hypercorn.asyncio import serve as _hserve
+        h2ok = True
+    except ImportError:
+        h2ok = False
+        print('  (no Hypercorn, h2, brotli or zstandard: the HTTP/2, Brotli and Zstandard checks are skipped)')
+    if h2ok:
+        async def h2app(scope, receive, send):
+            if scope['type'] != 'http':
+                return
+            hd = {k.decode().lower(): v.decode() for k, v in scope['headers']}
+            ae, path = hd.get('accept-encoding', ''), scope['path']
+            hs = [(b'content-type', b'text/html')]
+            if path == '/br' and 'br' in ae:
+                body = brotli.compress(b'brotli body ok\n' * 50); hs.append((b'content-encoding', b'br'))
+            elif path == '/zstd' and 'zstd' in ae:
+                body = zstandard.ZstdCompressor().compress(b'zstd body ok\n' * 50); hs.append((b'content-encoding', b'zstd'))
+            elif path in ('/br', '/zstd'):
+                body = ('not compressed; accept-encoding: ' + ae + '\n').encode()
+            else:
+                body = ('<h1>Rustica test page</h1> over HTTP/' + scope.get('http_version', '?') + '\n').encode()
+            await send({'type': 'http.response.start', 'status': 200, 'headers': hs + [(b'content-length', str(len(body)).encode())]})
+            await send({'type': 'http.response.body', 'body': body})
+        _sk = _s.socket(); _sk.bind(('127.0.0.1', 0)); H2 = _sk.getsockname()[1]; _sk.close()
+        hc = _HC(); hc.bind = ['127.0.0.1:%d' % H2]; hc.certfile = W + '/www.pem'; hc.keyfile = W + '/www.key'
+        hc.alpn_protocols = ['h2', 'http/1.1']; hc.accesslog = None; hc.loglevel = 'ERROR'
+        threading.Thread(target=lambda: asyncio.run(_hserve(h2app, hc, shutdown_trigger=lambda: asyncio.Future())), daemon=True).start()
+        time.sleep(2)
+        out = run(f'curltest --cacert /tmp/ca.pem https://www.test.rustica:{H2}/')
+        check('Rustica test page' in out and 'over HTTP/2' in out and re.search(r'status 200, \d+ bytes, HTTP/2', out), 'libcurl: HTTP/2 over TLS (nghttp2, ALPN)', out)
+        out = run(f'curltest --cacert /tmp/ca.pem https://www.test.rustica:{H2}/br | tail -4')
+        check('brotli body ok' in out and 'status 200' in out, 'libcurl: a Brotli-encoded response decoded', out)
+        out = run(f'curltest --cacert /tmp/ca.pem https://www.test.rustica:{H2}/zstd | tail -4')
+        check('zstd body ok' in out and 'status 200' in out, 'libcurl: a Zstandard-encoded response decoded', out)
     out = run(f'curl -sk https://10.0.2.2:{HS}/')
     check('<h1>Rustica test page</h1>' in out, 'curl -k', out)
     out = run(f'curl -s -o /tmp/r.txt -w "%{{http_code}}\\n" http://10.0.2.2:{HP}/redirect; curl -sL http://10.0.2.2:{HP}/redirect')

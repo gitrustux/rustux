@@ -26,7 +26,7 @@ mkdir -p "$SYSROOT/include" "$SYSROOT/lib"
 BASE_CFLAGS="-O2 -g0 -ffreestanding -fbuiltin -fno-stack-protector -fno-pie -fno-pic -fno-asynchronous-unwind-tables"
 BASE_CFLAGS+=" -nostdinc -isystem $GCCINC -isystem $U/libc/include -isystem $SYSROOT/include -D__rustux__ -w"
 
-PORTS=(zlib mbedtls curl libpng libjpeg-turbo freetype
+PORTS=(zlib nghttp2 brotli zstd mbedtls curl libpng libjpeg-turbo freetype
        libwapcaplet libparserutils libhubbub libcss libdom libnsutils libnsbmp libnsgif libnspsl libutf8proc libnsfb netsurf)
 
 # compile OUTDIR FLAGS SOURCES...: one object per source (the source's path
@@ -65,8 +65,14 @@ build_port() {
     (
         cd "$name"
         OBJ=$U/build/ports/$name
+        # Its configuration (recipe.sh, a config header beside it) newer than
+        # its last build: every object again (compile only looks at sources)
+        if [ -f "$OBJ/.built" ] && [ -n "$(find . -maxdepth 1 -type f -newer "$OBJ/.built")" ]; then
+            find "$OBJ" -maxdepth 1 -name '*.o' -delete
+        fi
         # shellcheck source=/dev/null
         . ./recipe.sh
+        mkdir -p "$OBJ" && touch "$OBJ/.built"
     )
 }
 

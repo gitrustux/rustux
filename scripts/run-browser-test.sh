@@ -15,7 +15,18 @@
 #   4. a local file opened by its path (as Files opens one);
 #   5. libcurl's own checks (curltest): an unknown CA refused;
 #   6. a page whose body scrolls (overflow on body) has one scrollbar, the
-#      window's, not a second inside it.
+#      window's, not a second inside it;
+#   7. a heavy page (160 pictures from 40 host names) loads, the network
+#      still answering after it;
+#   8. hundreds of sockets open at once;
+#   9. JavaScript: scripts run, change the page after it was laid out
+#      (querySelector and friends, timers, a click handler), and
+#      XMLHttpRequest fetches from the page's own origin;
+#  10. the clipboard: copied in the browser, pasted in another window, and
+#      the other way;
+#  11. a file upload: the file field asks the system's file chooser, and
+#      the form sends the file picked;
+#  12. a cookie that lasts is sent again after the browser is restarted.
 # Exit status 0 if all is well.
 #
 #   scripts/run-browser-test.sh [KERNEL.efi]
@@ -80,8 +91,9 @@ echo '<html><body style="background:#2468ac;margin:0"><h1>After</h1></body></htm
 # an element (purple), a click handler (the green box turns red)
 cat > "$W/www/js.html" <<'JS'
 <!doctype html><html><head><title>Scripted</title></head><body style="margin:0">
-<div id="a" style="height:240px;background:#ffffff">No script ran</div>
-<div class="box other"><p>One</p><p>Two <span data-k="v">here</span></p><p>Three</p></div>
+<!-- small: the browser's window cascades and may reach below the screen -->
+<div id="a" style="height:120px;background:#ffffff">No script ran</div>
+<div class="box other" style="font-size:8px;line-height:9px"><p style="margin:0">One</p><p style="margin:0">Two <span data-k="v">here</span></p><p style="margin:0">Three</p></div>
 <div id="c" style="height:20px">querySelector not run</div>
 <div id="x" style="height:20px">XMLHttpRequest not done</div>
 <script>
@@ -90,7 +102,7 @@ localStorage.setItem('k', 'stored');
 if (t && document.querySelectorAll('.box p').length === 3 && document.getElementsByClassName('box other').length === 1 &&
     t.closest('.box') === document.querySelector('.box') && t.matches('p span') && localStorage.getItem('k') === 'stored' &&
     document.querySelector('.box').children.length === 3) {
-    document.getElementById('c').setAttribute('style', 'height:120px;background:#2050d0');
+    document.getElementById('c').setAttribute('style', 'height:60px;background:#2050d0');
 }
 try {
     var b = document.querySelector('.box');
@@ -116,23 +128,45 @@ o.open('GET', location.protocol + '//' + location.hostname + ':1/');
 o.send();
 function done() {
     if (got && got[0] === 200 && got[1] === 4 && got[2] && got[3] && other === 'refused' && location.protocol === 'http:') {
-        document.getElementById('x').setAttribute('style', 'height:120px;background:#c08020');
+        document.getElementById('x').setAttribute('style', 'height:60px;background:#c08020');
     }
 }
 </script>
 <script>
 var a = document.getElementById('a');
-a.setAttribute('style', 'height:240px;background:#208040');
+a.setAttribute('style', 'height:120px;background:#208040');
 a.textContent = 'Script ran';
-a.addEventListener('click', function () { a.setAttribute('style', 'height:240px;background:#c02040'); });
+a.addEventListener('click', function () { a.setAttribute('style', 'height:120px;background:#c02040'); });
 setTimeout(function () {
     var d = document.createElement('div');
-    d.setAttribute('style', 'height:160px;background:#8020c0');
-    document.body.appendChild(d);
+    d.setAttribute('style', 'height:40px;background:#8020c0');
+    document.body.insertBefore(d, document.body.firstChild);
 }, 500);
 </script>
 </body></html>
 JS
+cat > "$W/www/clip.html" <<'CLIP'
+<!doctype html><html><head><title>Clipboard</title></head><body style="margin:0">
+<div style="height:60px;background:#3c6e91"></div>
+<input id="i" value="from netsurf" style="width:300px;height:30px">
+<div id="ok" style="height:20px">not pasted</div>
+<script>
+setInterval(function () {
+    var i = document.getElementById('i');
+    if (i.value === 'from wintest') document.getElementById('ok').setAttribute('style', 'height:120px;background:#1a9a6a');
+}, 200);
+</script>
+</body></html>
+CLIP
+cat > "$W/www/upload.html" <<'UP'
+<!doctype html><html><head><title>Upload</title></head><body style="margin:0">
+<div style="height:60px;background:#7a4e1c"></div>
+<form method="post" action="/upload" enctype="multipart/form-data">
+<div style="height:40px"><input type="file" name="f" style="width:300px;height:30px"></div>
+<div style="height:40px"><input type="submit" value="Send" style="width:300px;height:30px"></div>
+</form>
+</body></html>
+UP
 SUM=$(sha256sum < "$W/www/big.zip" | cut -d' ' -f1)
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Rustica browser test CA" \
     -keyout "$W/ca.key" -out "$W/www/ca.pem" 2>/dev/null
@@ -143,7 +177,36 @@ openssl x509 -req -in "$W/srv.csr" -CA "$W/www/ca.pem" -CAkey "$W/ca.key" -CAcre
 python3 - "$W" > "$W/ports" 2>"$W/www.log" <<'PY' &
 import functools, http.server, ssl, sys, threading
 W = sys.argv[1]
-H = functools.partial(http.server.SimpleHTTPRequestHandler, directory=W + '/www')
+class U(http.server.SimpleHTTPRequestHandler):
+    # POST /upload: a form's file (section 11): purple if note.txt came,
+    # with what it has, grey if not
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length', '0')))
+        ok = b'filename="note.txt"' in body and b'uploaded note text' in body
+        open(W + '/upload.txt', 'wb').write(body)
+        page = ('<html><body style="margin:0"><div style="height:300px;background:#%s">%s</div></body></html>'
+                % ('5a2d82' if ok else '888888', 'uploaded' if ok else 'not uploaded')).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html')
+        self.send_header('Content-Length', str(len(page)))
+        self.end_headers()
+        self.wfile.write(page)
+    # /setcookie gives a cookie that lasts an hour; /cookie is green-blue if
+    # it came back (section 12: after the browser was closed and started)
+    def do_GET(self):
+        if self.path not in ('/setcookie', '/cookie'):
+            return super().do_GET()
+        back = 'rx=kept' in self.headers.get('Cookie', '')
+        colour = 'b0b020' if self.path == '/setcookie' else '20a0b0' if back else '888888'
+        page = ('<html><body style="margin:0"><div style="height:300px;background:#%s">cookie</div></body></html>' % colour).encode()
+        self.send_response(200)
+        if self.path == '/setcookie':
+            self.send_header('Set-Cookie', 'rx=kept; Max-Age=3600; Path=/')
+        self.send_header('Content-Type', 'text/html')
+        self.send_header('Content-Length', str(len(page)))
+        self.end_headers()
+        self.wfile.write(page)
+H = functools.partial(U, directory=W + '/www')
 web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
 webs = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
 class K(http.server.SimpleHTTPRequestHandler):
@@ -523,9 +586,75 @@ check(red >= 30000, 'a click handler runs (%d pixels of #c02040)' % red)
 mon('sendkey alt-f4')
 time.sleep(2)
 
-n = console('cat /tmp/ns.log /tmp/ns2.log /tmp/ns5.log | head -30; echo END-$((40+2))', 3)
+# 10. The clipboard (2026-12-02, W2b: NetSurf's copy and paste go through
+# the compositor's clipboard, so they reach other windows and come back).
+# The other side is wintest, started from the console to paste (-P) or
+# copy (-C) once (windows cascade: a window behind the browser's could not
+# be clicked)
+console('browser http://10.0.2.2:%s/clip.html > /tmp/ns6.log 2>&1 &' % HP)
+desktop()
+wait_colour(0x3C6E91, 20000, 60)
+at = find(0x3C6E91, (0, 0, SW, SH))
+check(at is not None, 'the clipboard page is shown')
+if at:
+    click(at[0] + 100, at[1] + 60 + 15)
+    mon('sendkey ctrl-a'); time.sleep(0.3)
+    mon('sendkey ctrl-c'); time.sleep(0.5)
+    n = console('wintest p -P -p 900,500')
+    check(wait(r'wintest p: pasted "from netsurf" \(12 bytes\)', 10, n) is not None,
+          'text copied in the browser is pasted in another window')
+    n = console('wintest c -C -t "from wintest" -p 900,500')
+    check(wait(r'wintest c: copied "from wintest"\r?\n', 10, n) is not None, 'another window copies')
+    desktop()
+    click(at[0] + 100, at[1] + 60 + 15)
+    mon('sendkey ctrl-a'); time.sleep(0.3)
+    mon('sendkey ctrl-v')
+    ok = wait_colour(0x1A9A6A, 30000, 20)
+    check(ok >= 30000, 'and the browser pastes it into a text field (%d pixels of #1a9a6a)' % ok)
+mon('sendkey alt-f4')
+time.sleep(2)
+
+# 11. A file upload (2026-12-02, W2b: a form's file field asks the system's
+# file chooser; the browser, sandboxed, gets the file the user picks, and
+# sends it)
+console('mkdir -p /root/Documents; echo uploaded note text > /root/Documents/note.txt')
+n0 = len(log())
+console('browser http://10.0.2.2:%s/upload.html > /tmp/ns7.log 2>&1 &' % HP)
+desktop()
+wait_colour(0x7A4E1C, 20000, 60)
+at = find(0x7A4E1C, (0, 0, SW, SH))
+check(at is not None, 'the upload page is shown')
+if at:
+    click(at[0] + 100, at[1] + 60 + 20)
+    time.sleep(5)
+    type_('note.txt\n')
+    time.sleep(1)
+    click(at[0] + 100, at[1] + 60 + 40 + 20)
+    up = wait_colour(0x5A2D82, 30000, 30)
+    check(up >= 30000, 'the form sends the file: the server got note.txt and its text (%d pixels of #5a2d82)' % up)
+mon('sendkey alt-f4')
+time.sleep(2)
+
+# 12. Cookies kept (W2b): a cookie that lasts is still sent after the
+# browser is closed and started again (its jar in the app's data folder)
+console('browser http://10.0.2.2:%s/setcookie > /tmp/ns8.log 2>&1 &' % HP)
+desktop()
+got = wait_colour(0xB0B020, 30000, 60)
+check(got >= 30000, 'a page sets a cookie (%d pixels of #b0b020)' % got)
+mon('sendkey alt-f4')
+time.sleep(3)
+console('browser http://10.0.2.2:%s/cookie > /tmp/ns9.log 2>&1 &' % HP)
+desktop()
+back = wait_colour(0x20A0B0, 30000, 60)
+check(back >= 30000, 'the browser closed and started again sends it back (%d pixels of #20a0b0)' % back)
+mon('sendkey alt-f4')
+time.sleep(2)
+
+n = console('cat /tmp/ns.log /tmp/ns2.log /tmp/ns5.log /tmp/ns6.log /tmp/ns7.log | head -40; echo END-$((40+2))', 3)
 wait(r'END-42', 30, n)
 out = log()[n:]
+check('appctl: org.rustica.browser: the user chose /root/Documents/note.txt (open)' in log()[n0:] and
+      'netsurf: upload: note.txt' in out, 'the file field asked the file chooser, which gave the browser note.txt')
 check(not re.search(r'FAULT|panic|Segmentation', out), 'nothing went wrong in NetSurf\'s output')
 if fails:
     print(log()[-3000:])

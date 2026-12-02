@@ -39,6 +39,9 @@ struct rustica {
     unsigned shape;     /* the pointer's shape last asked for */
 };
 
+/* The open surface, for the clipboard functions below */
+static struct rustica *current;
+
 static void push(struct rustica *r, enum nsfb_event_type_e type, int code) {
     if (r->qlen == 16) return;
     nsfb_event_t *e = &r->queue[(r->qhead + r->qlen++) % 16];
@@ -140,6 +143,7 @@ static int rustica_initialise(nsfb_t *nsfb) {
         return -1;
     }
     r->open = 1;
+    current = r;
     nsfb->surface_priv = r;
     nsfb->format = NSFB_FMT_XRGB8888;
     nsfb->bpp = 32;
@@ -169,8 +173,41 @@ static int rustica_geometry(nsfb_t *nsfb, int width, int height, enum nsfb_forma
     return 0;
 }
 
+/* The compositor's clipboard (2026-12-02, W2b), for NetSurf's frontend:
+ * through the window this surface opened. Text only, up to the protocol's
+ * RX_WINDOW_MAX_CLIPBOARD bytes (cut at a whole UTF-8 character) */
+
+int nsfb_rustica_clipboard_set(const char *text, size_t len) {
+    if (!current || !current->open) return -1;
+    if (len > RX_WINDOW_MAX_CLIPBOARD) {
+        len = RX_WINDOW_MAX_CLIPBOARD;
+        while (len > 0 && ((unsigned char)text[len] & 0xC0) == 0x80) len--;
+    }
+    char *s = malloc(len + 1);
+    if (!s) return -1;
+    memcpy(s, text, len);
+    s[len] = 0;
+    int r = rx_window_clipboard_set(&current->win, s);
+    free(s);
+    return r;
+}
+
+char *nsfb_rustica_clipboard_get(size_t *len) {
+    if (!current || !current->open) return NULL;
+    char *buf = malloc(RX_WINDOW_MAX_CLIPBOARD + 1);
+    if (!buf) return NULL;
+    int n = rx_window_clipboard_get(&current->win, buf, RX_WINDOW_MAX_CLIPBOARD + 1);
+    if (n <= 0) {
+        free(buf);
+        return NULL;
+    }
+    *len = (size_t)n;
+    return buf;
+}
+
 static int rustica_finalise(nsfb_t *nsfb) {
     struct rustica *r = nsfb->surface_priv;
+    if (r == current) current = NULL;
     if (r) {
         if (r->open) rx_window_destroy(&r->win);
         free(r);
@@ -208,7 +245,10 @@ static void translate(struct rustica *r, const rx_window_event_t *ev) {
         break;
     }
     case RX_WINDOW_EV_POINTER:
-        if (ev->flags & RX_WINDOW_PTR_MOTION) {
+        /* a press says where too: the pointer may have come from another
+         * window with no motion here yet (the first click into a window
+         * that was behind another went to where the pointer last was) */
+        if (ev->flags & (RX_WINDOW_PTR_MOTION | RX_WINDOW_PTR_BUTTON)) {
             if ((e = push_ev(r))) {
                 e->type = NSFB_EVENT_MOVE_ABSOLUTE;
                 e->value.vector.x = ev->x;

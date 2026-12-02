@@ -309,8 +309,10 @@ Other system calls in the library: `uname` (kernel version, host name from
 
 Programs that need more than the C library (the web browser) link against
 libraries from elsewhere, built for Rustux in `userspace/ports/` (its
-`README.md`): zlib, mbedTLS, libcurl, libpng, libjpeg-turbo, FreeType and
-NetSurf's libraries, into `userspace/build/sysroot/`. The C library gained
-what they need: `setjmp`/`longjmp`, the `scanf` family, `iconv` (musl's),
-`<libgen.h>`, `scandir`, `strtof`, `<endian.h>`, the full `<inttypes.h>`,
-and others listed there. `libctest` checks them.
+`README.md`): zlib, mbedTLS, nghttp2, Brotli's and Zstandard's decoders,
+libcurl, libpng, libjpeg-turbo, FreeType and NetSurf's libraries, into
+`userspace/build/sysroot/`. The C library gained what they need:
+`setjmp`/`longjmp`, the `scanf` family, `iconv` (musl's), `<libgen.h>`,
+`scandir`, `strtof`, `<endian.h>`, the full `<inttypes.h>`, and, for
+NetSurf's JavaScript (2026-12-02), `<sys/param.h>`, `strptime` (POSIX's
+fields, the C locale) and `cbrt`/`cbrtf`. `libctest` checks them.

@@ -26,7 +26,10 @@ unless the recipe says otherwise.
 |---|---|---|---|
 | zlib | 1.3.1 | zlib | |
 | mbedtls | 3.6.2 | Apache 2.0 | `rustux_config.h`: entropy from `getrandom`, no sockets or key files |
-| curl | 8.11.1 | curl | `curl_config.h` by hand: HTTP, HTTPS (mbedTLS), DNS on a thread; CA bundle `/etc/ssl/certs/ca-certificates.crt` |
+| nghttp2 | 1.64.0 | MIT | `lib/` only, for curl's HTTP/2 |
+| brotli | 1.1.0 | MIT | the decoder only (`libbrotlidec`) |
+| zstd | 1.5.6 | BSD | the decompressor only, no assembly |
+| curl | 8.11.1 | curl | `curl_config.h` by hand: HTTP, HTTP/2 (nghttp2), HTTPS (mbedTLS), gzip, Brotli and Zstandard, DNS on a thread; CA bundle `/etc/ssl/certs/ca-certificates.crt` |
 | libpng | 1.6.44 | libpng | the prebuilt `pnglibconf.h` |
 | libjpeg-turbo | 3.0.4 | IJG, BSD | no SIMD; its config headers by hand |
 | freetype | 2.13.3 | FTL | TrueType, CFF, hinting, the anti-aliasing renderer |

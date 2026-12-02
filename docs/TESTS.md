@@ -825,9 +825,24 @@ scrollbar); a heavy page (160 pictures from 40 host names, each looked
 up through a DNS server the script runs on the host, `*.rx.test`, over
 connections kept open; `HEAVY_HOSTS=300` for more names), then another
 site typed into the same window, then Back (2026-11-27: after a heavy site
-the browser resolved nothing more on the hardware); then 1000 sockets held open by `sockhold` while a name is looked up and a page fetched (2026-11-29: netd stopped answering past about 510 sockets, `docs/NETWORK.md`). About 10 minutes. The network test also checks
-libcurl with `curltest` (an unknown CA refused, HTTPS with `--cacert`,
-HTTP by name through its resolver thread).
+the browser resolved nothing more on the hardware); then 1000 sockets held open by `sockhold` while a name is looked up and a page fetched (2026-11-29: netd stopped answering past about 510 sockets, `docs/NETWORK.md`);
+JavaScript (2026-11-30, W2a): a page whose scripts color a box as it
+loads, check `querySelector` and the other polyfills and `localStorage`,
+fetch the server's page with `XMLHttpRequest` (status, text, a header; a
+request to another origin refused), add an element from a timer and color
+a box when it is clicked, each counted by color; the clipboard (W2b): the
+text of a field copied in the browser is pasted by `wintest` in another
+window, and `wintest`'s copied text pasted into the field (a script colors
+a box when the field has it); a file upload (W2b): the form's file field
+opens the file chooser, `note.txt` typed in it, the form sent, and the
+server colors its answer only if it got the file's name and text; a cookie
+that lasts an hour, set by one page, comes back to the server after the
+browser was closed and started again. About 15 minutes. The network test
+also checks libcurl with `curltest` (an unknown CA refused, HTTPS with
+`--cacert`, HTTP by name through its resolver thread) and, against a
+Hypercorn server on the host (`pip install hypercorn h2 brotli
+zstandard`; skipped without them), HTTP/2 over TLS and answers encoded
+with Brotli and with Zstandard.
 
 ## Sound test (2026-11-26)
 

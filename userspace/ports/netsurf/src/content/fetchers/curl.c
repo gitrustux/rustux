@@ -2061,15 +2061,19 @@ nserror fetch_curl_register(void)
 		SETOPT(CURLOPT_VERBOSE, 1);
 	}
 
-	/* Currently we explode if curl uses HTTP2, so force 1.1. */
-	SETOPT(CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
+	/* HTTP/2 over TLS, as libcurl's default (Rustica, 2026-12-02, W2b).
+	 * NetSurf forced 1.1 in 2019 for a crash in libcurl 7.64 when a
+	 * cached easy handle was cleaned up with HTTP/2; libcurl 8.11 here */
+	SETOPT(CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
 
 	SETOPT(CURLOPT_WRITEFUNCTION, fetch_curl_data);
 	SETOPT(CURLOPT_HEADERFUNCTION, fetch_curl_header);
 	SETOPT(NSCURLOPT_PROGRESS_FUNCTION, fetch_curl_progress);
 	SETOPT(CURLOPT_NOPROGRESS, 0L);
 	SETOPT(CURLOPT_USERAGENT, user_agent_string());
-	SETOPT(CURLOPT_ENCODING, "gzip");
+	/* Every encoding libcurl decodes: gzip, deflate, Brotli, Zstandard
+	 * (Rustica, 2026-12-02, W2b; NetSurf asked for gzip only) */
+	SETOPT(CURLOPT_ENCODING, "");
 	SETOPT(CURLOPT_LOW_SPEED_LIMIT, 1L);
 	SETOPT(CURLOPT_LOW_SPEED_TIME, 180L);
 	SETOPT(CURLOPT_NOSIGNAL, 1L);

@@ -32,6 +32,10 @@
 #include "framebuffer/gui.h"
 #include "framebuffer/clipboard.h"
 
+#ifdef __rustux__
+#include <libnsfb.h>
+#endif
+
 
 static struct gui_clipboard {
 	char *buffer;
@@ -50,6 +54,20 @@ static void gui_get_clipboard(char **buffer, size_t *length)
 {
 	*buffer = NULL;
 	*length = 0;
+
+#ifdef __rustux__
+	/* The compositor's clipboard first: what other programs copied
+	 * (Rustica, 2026-12-02) */
+	{
+		size_t n = 0;
+		char *text = nsfb_rustica_clipboard_get(&n);
+		if (text != NULL) {
+			*buffer = text;
+			*length = n;
+			return;
+		}
+	}
+#endif
 
 	if (gui_clipboard.length > 0) {
 		assert(gui_clipboard.buffer != NULL);
@@ -95,6 +113,11 @@ static void gui_set_clipboard(const char *buffer, size_t length,
 	memcpy(gui_clipboard.buffer, buffer, length);
 	gui_clipboard.length = length;
 	gui_clipboard.buffer[gui_clipboard.length] = '\0';
+
+#ifdef __rustux__
+	/* And the compositor's, for the other programs (Rustica) */
+	nsfb_rustica_clipboard_set(buffer, length);
+#endif
 }
 
 static struct gui_clipboard_table clipboard_table = {

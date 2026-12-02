@@ -1,6 +1,7 @@
 /* libcurl's configuration on Rustux (by hand: curl's configure cannot run
  * its checks for another system). HTTP and HTTPS (mbedTLS), file: and
- * data: URLs, cookies, gzip; DNS on a thread of its own. */
+ * data: URLs, cookies, gzip, Brotli and Zstandard; HTTP/2 (nghttp2); DNS on a
+ * thread of its own. */
 #ifndef CURL_CONFIG_RUSTUX_H
 #define CURL_CONFIG_RUSTUX_H
 
@@ -37,6 +38,13 @@
 #define HAVE_MBEDTLS_DES_CRYPT_ECB 0
 #define HAVE_LIBZ 1
 #define HAVE_ZLIB_H 1
+/* HTTP/2 (nghttp2), Brotli and Zstandard content encodings (2026-12-02, W2b) */
+#define USE_NGHTTP2 1
+#define NGHTTP2_STATICLIB 1
+#define HAVE_BROTLI 1
+#define HAVE_BROTLI_DECODE_H 1
+#define HAVE_ZSTD 1
+#define HAVE_ZSTD_H 1
 #define USE_IPV6 1
 #define USE_THREADS_POSIX 1
 #define HAVE_PTHREAD_H 1

@@ -18,6 +18,8 @@
 //     -n   ignore close requests (the compositor removes it after 5 s)
 //     -k   on key c: copy TEXT (-t) to the clipboard; on key v: paste
 //          and print it
+//     -C   copy TEXT to the clipboard as it starts, then end
+//     -P   paste and print the clipboard as it starts, then end
 //
 // Typed characters show in the window's last line.
 
@@ -55,12 +57,12 @@ static void draw(void) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: wintest NAME [-c RRGGBB] [-s WxH] [-p X,Y] [-a] [-n] [-k] [-t TEXT]\n");
+        fprintf(stderr, "usage: wintest NAME [-c RRGGBB] [-s WxH] [-p X,Y] [-a] [-n] [-k] [-C] [-P] [-t TEXT]\n");
         return 2;
     }
     name = argv[1];
     unsigned w = 320, h = 200;
-    int x = -1, y = -1, animate = 0, stubborn = 0, clip = 0;
+    int x = -1, y = -1, animate = 0, stubborn = 0, clip = 0, copy_now = 0, paste_now = 0;
     const char *copy_text = "copied text";
     color = 0x808080;
     for (const char *p = name; *p; p++) color = color * 31 + (unsigned char)*p;
@@ -79,6 +81,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "-a")) animate = 1;
         else if (!strcmp(argv[i], "-n")) stubborn = 1;
         else if (!strcmp(argv[i], "-k")) clip = 1;
+        else if (!strcmp(argv[i], "-C")) copy_now = 1;
+        else if (!strcmp(argv[i], "-P")) paste_now = 1;
         else if (!strcmp(argv[i], "-t") && i + 1 < argc) copy_text = argv[++i];
     }
     int r = rx_window_create(&win, x, y, w, h, name);
@@ -90,6 +94,17 @@ int main(int argc, char **argv) {
     fflush(stdout);
     draw();
     rx_window_commit(&win, 0, 0);
+    if (copy_now) {
+        r = rx_window_clipboard_set(&win, copy_text);
+        printf("wintest %s: copied \"%s\"%s\n", name, copy_text, r < 0 ? " (failed)" : "");
+        return r < 0;
+    }
+    if (paste_now) {
+        char buf[256];
+        int n = rx_window_clipboard_get(&win, buf, sizeof buf);
+        printf("wintest %s: pasted \"%s\" (%d bytes)\n", name, n >= 0 ? buf : "", n);
+        return n < 0;
+    }
     for (;;) {
         rx_window_event_t ev;
         uint64_t deadline = RX_TIME_INFINITE;
