@@ -22,6 +22,8 @@ int res_search(const char *name, int cls, int type, unsigned char *answer, int a
 // A name in a message at src, expanded into dst: the bytes it took, or -1
 int dn_expand(const unsigned char *msg, const unsigned char *eom, const unsigned char *src, char *dst, int dstsiz);
 int res_init(void);
+// The bytes a name at src takes in a message, or -1
+int dn_skipname(const unsigned char *src, const unsigned char *eom);
 
 // Rustux: ask this server (an IPv4 address) instead of /etc/resolv.conf's
 // (0: those again); for host SERVER

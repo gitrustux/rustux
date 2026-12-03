@@ -8,7 +8,7 @@
 #   2. Applications (the launcher) lists it beside the system's and starts
 #      it (appctl run: in its sandbox, step FD2): its window comes;
 #   3. rpg remove --purge: its folder and the user's data for it are gone,
-#      rpg list --apps and the launcher have only the three apps that come with the system;
+#      rpg list --apps and the launcher have only the five apps that come with the system;
 #   4. the console works throughout.
 # Exit status 0 if all is well.
 #
@@ -184,35 +184,41 @@ def wait_pixel(x, y, want, t, tol=8):
 check(wait_pixel(25, 787, 0x6E89F8, 90), 'the desktop starts at boot')  # the fox of BlackFox
 time.sleep(3)
 
-# 1. Installing it
+# 1. Installing it (rpg waits while the installer service installs the
+# apps that come with the system, as the desktop starts). The markers are
+# typed as APP""-DONE so the command's own echo on the screen does not
+# match them.
 n0 = len(log())
-out = console('mount LABEL=APPDISK /mnt && rpg install /mnt/example.rpg; find /apps; rpg list --apps; rpg verify org.rustica.example; mkdir -p /root/.local/share/apps/org.rustica.example; echo APP-DONE', 30, r'APP-DONE\r?\n')
+out = console('mount LABEL=APPDISK /mnt && rpg install /mnt/example.rpg; find /apps; rpg list --apps; rpg verify org.rustica.example; mkdir -p /root/.local/share/apps/org.rustica.example; echo APP""-DONE', 180, r'APP-DONE\r?\n')
 check('org.rustica.example 1.0: installed (2 files)' in out, 'rpg install installs the app')
 check('/apps/org.rustica.example/bin/example' in out and '/apps/org.rustica.example/manifest' in out, 'its files are in /apps/org.rustica.example/')
 check(re.search(r'org\.rustica\.example +1\.0 +Example: an example app \(a window\)', out) is not None, 'rpg list --apps shows it')
 check('org.rustica.example: 2 files as installed' in out, 'rpg verify: its files as installed')
 
-# 2. Applications: Animation, Example, Files...: the second
+# 2. Applications: the menu's search finds it by name (the apps that come
+# with the system are listed too, so its place in the list changes)
 qmp_click(25, 782)
 time.sleep(4)
-key('down'); time.sleep(0.6)
+for ch in 'example':
+    key(ch); time.sleep(0.15)
+time.sleep(1)
 key('ret'); time.sleep(5)
 out = console('logs | grep -E "launcher: |wintest Example"; ps | grep example', 4)
-check('launcher: 9 applications, 4 apps' in out, 'the launcher lists the app beside the system\'s')
+check('launcher: 9 applications, 6 apps' in out, 'the launcher lists the app beside the system\'s')
 check('launcher: started /bin/appctl run org.rustica.example' in out, 'the launcher starts it (appctl run, in its sandbox)')
 check(re.search(r'wintest Example: (configure|focus|frame|size)', out) is not None or re.search(r'\bexample\b', out.split('ps | grep example')[-1]) is not None, 'its window comes (the program runs)')
 
 # 3. Removing it, with the user's data
-out = console('rpg remove --purge org.rustica.example; echo LEFT $(ls /apps | wc -l) $(ls /root/.local/share/apps | wc -l); rpg list --apps; echo RM-DONE', 15, r'RM-DONE\r?\n')
+out = console('rpg remove --purge org.rustica.example; echo LEFT $(ls /apps | wc -l) $(ls /root/.local/share/apps | wc -l); rpg list --apps; echo RM""-DONE', 15, r'RM-DONE\r?\n')
 check('org.rustica.example: removed /root/.local/share/apps/org.rustica.example' in out, 'the user\'s data for it goes with --purge')
 check('org.rustica.example 1.0: removed' in out, 'rpg remove --purge removes it')
-check('org.rustica.example ' not in out.split('\nLEFT')[-1] and re.search(r'\nLEFT +3 +0\r?\n', out) is not None, 'nothing of it is left in /apps (the three apps that come with the system) or the home')
+check('org.rustica.example ' not in out.split('\nLEFT')[-1] and re.search(r'\nLEFT +5 +0\r?\n', out) is not None, 'nothing of it is left in /apps (the five apps that come with the system) or the home')
 n = len(log())
 qmp_click(25, 782)
 time.sleep(4)
 key('esc'); time.sleep(1)
 out = console('logs | grep "launcher: "', 4)
-check('launcher: 9 applications, 3 apps' in out, 'the launcher lists only the apps that come with the system')
+check('launcher: 9 applications, 5 apps' in out, 'the launcher lists only the apps that come with the system')
 
 # 4. The console
 out = console('echo console works', 2)

@@ -1,0 +1,9 @@
+# nginx, the web server (the nginx package, docs/SERVER.md). As root: it
+# listens on port 80, and in one process it does not change its user.
+description=nginx web server
+exec=/opt/bin/nginx -c /etc/nginx/nginx.conf
+type=simple
+restart=on-failure
+restart_delay=2
+after=netd php-cgi
+target=multi-user

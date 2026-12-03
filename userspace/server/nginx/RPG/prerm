@@ -1,0 +1,8 @@
+#!/bin/sh
+R=${RPG_ROOT:-/}
+R=${R%/}
+if [ -z "$R" ]; then
+    svc stop nginx
+    svc disable nginx
+fi
+exit 0

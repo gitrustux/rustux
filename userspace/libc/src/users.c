@@ -258,7 +258,8 @@ char *setlocale(int category, const char *name) {
 }
 
 struct lconv *localeconv(void) {
-    static struct lconv l = { ".", "", "" };
+    static struct lconv l = { ".", "", "", "", "", "", "", "", "", "",
+        127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127 };
     return &l;
 }
 

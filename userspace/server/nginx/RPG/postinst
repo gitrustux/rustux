@@ -1,0 +1,15 @@
+#!/bin/sh
+# nginx's folders, the default page, the service (docs/SERVER.md)
+R=${RPG_ROOT:-/}
+R=${R%/}
+mkdir -p "$R/var/log/nginx" "$R/var/lib/nginx/body" "$R/var/lib/nginx/proxy" "$R/var/lib/nginx/fastcgi" "$R/var/www/html"
+# The welcome page, unless the site has one
+[ -e "$R/var/www/html/index.html" ] || [ -e "$R/var/www/html/index.php" ] || cp "$R/opt/nginx/html/index.html" "$R/var/www/html/index.html"
+# Started on the running system only (not into another root: the installer)
+if [ -z "$R" ]; then
+    svc reload
+    svc enable nginx
+    svc restart nginx
+    echo "nginx is running (svc status nginx). The firewall lets no one in yet: sudo fwctl allow tcp 80 && sudo fwctl save"
+fi
+exit 0

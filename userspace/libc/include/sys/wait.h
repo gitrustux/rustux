@@ -16,6 +16,8 @@
 #define WIFEXITED(s) (!WTERMSIG(s))
 #define WIFSIGNALED(s) (((s) & 0xffff) - 1U < 0xffu)
 #define WIFSTOPPED(s) 0
+#define WSTOPSIG(s) WEXITSTATUS(s)
+#define WIFCONTINUED(s) 0
 #define WCOREDUMP(s) 0
 
 // Children started with posix_spawn. A Rustux exit code becomes an exit

@@ -1759,7 +1759,7 @@ static int find_program(const char *name, char *path, size_t cap, int quiet) {
         }
     } else {
         const char *dirs = get_var("PATH");
-        if (!dirs) dirs = "/bin";
+        if (!dirs) dirs = "/bin:/opt/bin";
         int found = 0;
         while (*dirs && !found) {
             size_t len = strcspn(dirs, ":");

@@ -13,6 +13,10 @@
 
 #define EOF (-1)
 #define BUFSIZ 4096
+#define FILENAME_MAX 4096
+#define FOPEN_MAX 1024
+#define L_tmpnam 20
+#define TMP_MAX 238328
 
 #define _IOFBF 0
 #define _IOLBF 1
@@ -80,5 +84,9 @@ int ferror(FILE *f);
 void clearerr(FILE *f);
 int fileno(FILE *f);
 void perror(const char *s);
+
+FILE *popen(const char *cmd, const char *mode);
+FILE *tmpfile(void);
+int pclose(FILE *f);
 
 #endif

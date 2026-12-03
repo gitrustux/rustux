@@ -15,8 +15,17 @@ typedef long off_t;
 typedef int pid_t;
 typedef unsigned int uid_t;
 typedef unsigned int gid_t;
+typedef unsigned int id_t;
+// The BSD names (nginx and others use them)
+typedef unsigned char u_char;
+typedef unsigned short u_short;
+typedef unsigned int u_int;
+typedef unsigned long u_long;
+typedef char *caddr_t;
 typedef unsigned int mode_t;
 typedef long time_t;
+typedef long suseconds_t;
+typedef unsigned int useconds_t;
 typedef unsigned long ino_t;
 typedef unsigned long nlink_t;
 typedef long blksize_t;

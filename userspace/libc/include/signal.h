@@ -40,6 +40,17 @@ typedef int sig_atomic_t;
 #define SIGSTOP 19
 #define SIGTSTP 20
 #define SIGWINCH 28
+#define SIGXCPU 24
+#define SIGXFSZ 25
+#define SIGVTALRM 26
+#define SIGPROF 27
+#define SIGIO 29
+#define SIGPOLL SIGIO
+#define SIGPWR 30
+#define SIGSYS 31
+#define SIGURG 23
+#define SIGTTIN 21
+#define SIGTTOU 22
 #define NSIG 65
 
 #define SA_NOCLDSTOP 1
@@ -58,10 +69,28 @@ typedef int sig_atomic_t;
 #define MINSIGSTKSZ 2048
 #define SIGSTKSZ 8192
 
+// What a handler with SA_SIGINFO is told (Linux's layout; Rustux fills
+// si_signo, the rest is 0)
+union sigval { int sival_int; void *sival_ptr; };
+typedef struct {
+    int si_signo, si_errno, si_code;
+    union {
+        char __pad[128 - 2 * sizeof(int) - sizeof(long)];
+        struct { pid_t si_pid; uid_t si_uid; int si_status; } __sigchld;
+        struct { void *si_addr; } __sigfault;
+        struct { pid_t __pid; uid_t __uid; union sigval si_value; } __sigrt;
+    } __si_fields;
+} siginfo_t;
+#define si_pid __si_fields.__sigchld.si_pid
+#define si_uid __si_fields.__sigchld.si_uid
+#define si_status __si_fields.__sigchld.si_status
+#define si_addr __si_fields.__sigfault.si_addr
+#define si_value __si_fields.__sigrt.si_value
+
 typedef struct { void *ss_sp; int ss_flags; size_t ss_size; } stack_t;
 
 struct sigaction {
-    union { sighandler_t sa_handler; void (*sa_sigaction)(int, void *, void *); };
+    union { sighandler_t sa_handler; void (*sa_sigaction)(int, siginfo_t *, void *); };
     sigset_t sa_mask;
     int sa_flags;
     void (*sa_restorer)(void);
@@ -79,5 +108,6 @@ int sigprocmask(int how, const sigset_t *restrict set, sigset_t *restrict old);
 int pthread_sigmask(int how, const sigset_t *restrict set, sigset_t *restrict old);
 int kill(pid_t pid, int sig);
 int raise(int sig);
+int sigsuspend(const sigset_t *mask);
 
 #endif

@@ -1,0 +1,154 @@
+# The server stack
+
+Rustica can serve web sites: **nginx** in front, **PHP** behind it over
+FastCGI, **SQLite** for data. Each is a package from Rustica's repository,
+installed into `/opt` like anything that is not the system image, with
+its settings in `/etc` and a service the service manager runs. Added
+2026-12-03 (`CHECKLIST.md`, the server stack; MariaDB comes later).
+
+```
+sudo rpg install nginx php sqlite3     # the three (each alone works too)
+sudo fwctl allow tcp 80 && sudo fwctl save
+```
+
+Then `http://THIS-COMPUTER/` shows nginx's welcome page, and `.php` files
+put in `/var/www/html` run.
+
+## The packages
+
+| Package | Version | Holds | Service |
+|---|---|---|---|
+| `sqlite3` | 3.54.1-1 | `/opt/bin/sqlite3` | |
+| `nginx` | 1.30.8-1 | `/opt/bin/nginx`, `/etc/nginx/`, the welcome page | `nginx` (root: port 80) |
+| `php` | 8.5.13-1 | `/opt/bin/php`, `/opt/bin/php-cgi`, `/etc/php/`, `/etc/nginx/default.d/php.conf` | `php-cgi` (as `www-data`, on 127.0.0.1:9000) |
+
+`/opt/bin` is on everyone's `PATH` (`/bin:/opt/bin`: logins, services,
+`sudo`, the shell's own default), so `sqlite3`, `php` and `nginx` are
+found by name.
+
+**Installing** a package starts its service (`svc enable` and `svc
+restart`, in its `postinst`); removing it stops it. `php` makes the
+`www-data` user (uid 33) the first time and its folders,
+`/var/lib/php/sessions` (`www-data`'s, mode 0700) and `/var/log/php`.
+`nginx` makes `/var/log/nginx`, `/var/lib/nginx`, and
+`/var/www/html/index.html` if the site has no index yet. Installed into
+another root (`rpg --root`, as the installer does) nothing is started.
+
+**The firewall** lets no new connections in but SSH's and pings
+(`NETWORK.md`); a web server's port is opened by its administrator,
+`fwctl allow tcp 80` (and `443` with TLS), `fwctl save` to keep it. The
+packages do not open it themselves.
+
+## nginx
+
+`/etc/nginx/nginx.conf` (a configuration file: a changed one is kept on
+upgrades, the package's beside it as `.rpg-new`):
+
+- one process in the foreground (`master_process off; daemon off;`):
+  Rustux has no `fork` yet, so nginx cannot make worker processes, and the
+  service manager runs it (`svc start|stop|restart nginx`, its output in
+  `logs -t nginx`);
+- events by `poll`; `sendfile off`;
+- logs in `/var/log/nginx/access.log` and `error.log`;
+- gzip for text; the default site on port 80, IPv6 and IPv4 on one socket
+  (`listen [::]:80 ipv6only=off`: Rustux's `[::]` sockets take both and
+  have no `IPV6_V6ONLY` yet), serving `/var/www/html`;
+- **sites**: a file per site in `/etc/nginx/conf.d/*.conf` (each a
+  `server { ... }` with its own `server_name`);
+- **additions to the default site**: `/etc/nginx/default.d/*.conf`, read
+  inside its `server` block. The php package puts `php.conf` there (`.php`
+  files to php-cgi); `location /files/ { autoindex on; }` in a file there
+  lists a folder.
+
+`nginx -t` checks the configuration; `svc restart nginx` applies it (one
+process: there is no reload without a restart yet).
+
+Built in: HTTP/1.1, static files, `gzip` and `gzip_static`, `autoindex`,
+`rewrite` and regular expressions (PCRE2), `fastcgi`, `proxy`,
+`stub_status`, `realip`, `sub`, `auth_basic`, `limit_req`, `map`, `geo`,
+`split_clients`, `ssi`, `userid`. Not yet: HTTPS (nginx needs OpenSSL;
+Rustux has mbedTLS), HTTP/2, `uwsgi`, `scgi`, `grpc`, `memcached`, mail
+and stream.
+
+nginx runs as root: it listens on port 80, and in one process it never
+changes its user (nginx does that in its workers). The PHP it passes
+requests to runs as `www-data`.
+
+## PHP
+
+`php` is the command line (`php -r 'echo PHP_VERSION;'`, `php script.php`);
+`php-cgi -b 127.0.0.1:9000` is the FastCGI server nginx talks to,
+the `php-cgi` service, as `www-data`. It answers one request at a time
+(`PHP_FCGI_CHILDREN=0`: no fork to make more) and ends after 1000 of them
+(`PHP_FCGI_MAX_REQUESTS`), when the service starts it again at once.
+
+`/etc/php/php.ini` is PHP's `php.ini-production` with: sessions in
+`/var/lib/php/sessions`, errors to `/var/log/php/error.log`, the time zone
+UTC, no OPcache yet (it needs shared memory Rustux does not have), no PCRE
+JIT (no executable memory), `cgi.fix_pathinfo = 0`. More settings: a file
+in `/etc/php/conf.d/`. `svc restart php-cgi` after a change.
+
+Extensions: the core (standard, date, hash, json, random, reflection,
+spl, pcre with PCRE2, uri with lexbor), bcmath, calendar, ctype, curl
+(HTTPS through the curl port: mbedTLS and Mozilla's certificates),
+filter, iconv, mbstring (without `mb_ereg`), pdo, pdo_sqlite, sqlite3,
+session, tokenizer, zlib. Not yet: fileinfo, openssl, dom/xml/simplexml,
+intl, gd, sodium, mysqli and pdo_mysql (with MariaDB), opcache.
+
+## SQLite
+
+`sqlite3 FILE` (the shell), and the same library inside PHP (`new
+PDO('sqlite:/path/db.sqlite')`, `SQLite3`). JSON, full-text search (FTS5),
+R*Tree and the maths functions are built in. Rustux has no POSIX record
+locks yet, so SQLite locks a database with a lock folder beside it
+(`unix-dotfile`): safe between processes, but one writer or reader at a
+time, and no WAL journal.
+
+## How they are built
+
+The ports (`userspace/ports/README.md`): `sqlite` (the amalgamation),
+`pcre2` (the 8-bit library, no JIT), `nginx` (its sources with the output
+of its configure made once for Rustux in `objs/`), `php` (its own
+configure and Makefile with `tools/rx-cc`, in a copy of the trimmed
+sources). `userspace/ports/build-ports.sh sqlite pcre2 nginx php` builds
+them; the programs go to `userspace/server/bin/` and are committed, like
+the apps' programs, so publishing needs no build of them.
+
+`scripts/make-server-packages.sh OUTDIR` makes the packages from
+`userspace/server/NAME/` (`RPG/control`, the scripts, the files) and
+those programs. `scripts/publish-repo.sh` (so `scripts/release.sh`)
+publishes them with each system: each keeps its own version (the
+program's, then `-N` for ours), so an unchanged package is the same file
+and is left as it is, and a changed one must have a new `-N` (publishing a
+version twice with other contents is refused). The system's packages are
+pruned to the newest three versions; these are kept.
+
+The C library gained for them: wide characters and multibyte text
+(UTF-8), `fnmatch`, `glob` (musl's), the rest of C99's maths (musl's
+libm), `<fenv.h>`, `<sys/resource.h>`, `<sys/file.h>` (`flock`), record
+lock constants for `fcntl`, `system`, `popen`, temporary files
+(`mkstemp`, `mkdtemp`, `tmpfile`...), `random`, `strcoll`, `strchrnul`,
+`siginfo_t` and more signal numbers, `setitimer` (not yet working),
+`<sys/un.h>`, `<sys/sysmacros.h>`, `CMSG_*`, `IN6_IS_ADDR_*`, the DNS
+header and `dn_skipname`, the full `struct lconv`, and two fixes: IFUNC
+relocations are applied before a program's constructors (PHP chooses its
+string functions for the CPU), and a program that replaces `environ`
+(nginx) no longer crashes `getenv`.
+
+## Test
+
+`scripts/run-server-test.sh` (`TESTS.md`): the three packages installed
+with rpg in QEMU, sqlite3, then the site from the host through the
+firewall: pages, types, 404, gzip, a directory listing, a rewrite, PHP
+with a query string, a form, PDO and SQLite, JSON and PCRE, the access
+log. About 2 minutes.
+
+## Not yet
+
+- **fork**: nginx workers, several PHP processes (next on the
+  checklist); until then one request at a time reaches PHP.
+- HTTPS in nginx (an OpenSSL port, or nginx on mbedTLS).
+- MariaDB (and PHP's mysqli and pdo_mysql).
+- OPcache (shared memory), the PCRE JIT (executable memory),
+  `IPV6_V6ONLY`, POSIX record locks (SQLite's WAL), `setitimer`
+  (`max_execution_time`).

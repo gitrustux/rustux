@@ -357,8 +357,10 @@ start_qemu "$W/vars-c.fd" $LIVE $DUAL
 if wait_for "rboot: booting rustica in 2 s" 1 60 && wait_for "rustux:/root > " 1 120; then
     type_text $'rustica-install --disk auto --mode alongside --user bob --password pw3 --hostname dual --yes --no-reboot; poweroff\n'
 fi
-# (rpg writes the ~72 MB image to the FAT partition: 8-12 minutes under QEMU)
-wait_end 1200
+# (rpg writes the image, now ~83 MB, to the FAT partition: about 20
+# minutes under QEMU on a 2-processor machine; 2026-12-03 it outgrew the 20
+# minutes this waited, a test limit and not a hang)
+wait_end 2400
 expect "Rustica Server is installed on vd"
 expect "the hardware clock keeps local time"
 AFTER=$(win_sums "$W/dual.img")

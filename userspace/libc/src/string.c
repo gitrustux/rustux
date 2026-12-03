@@ -146,6 +146,20 @@ char *strchr(const char *s, int c) {
     }
 }
 
+// Collation: the C locale's, byte order
+int strcoll(const char *a, const char *b) { return strcmp(a, b); }
+size_t strxfrm(char *restrict d, const char *restrict s, size_t n) {
+    size_t l = strlen(s);
+    if (n) { size_t k = l < n - 1 ? l : n - 1; memcpy(d, s, k); d[k] = 0; }
+    return l;
+}
+
+// Weak: programs that bring their own (NetSurf's utils.c) keep theirs
+__attribute__((weak)) char *strchrnul(const char *s, int c) {
+    for (; *s && *s != (char)c; s++) {}
+    return (char *)s;
+}
+
 char *strrchr(const char *s, int c) {
     const char *last = 0;
     for (;; s++) {

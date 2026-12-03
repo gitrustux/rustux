@@ -136,7 +136,22 @@ void __init_tls(void) {
 extern void (*__init_array_start[])(int, char **, char **) __attribute__((weak));
 extern void (*__init_array_end[])(int, char **, char **) __attribute__((weak));
 
+// R_X86_64_IRELATIVE relocations (rustux.ld): each GOT slot gets what its
+// resolver chooses. The only relocations a static program has.
+struct rx_rela { unsigned long offset, info; long addend; };
+extern const struct rx_rela __rela_iplt_start[] __attribute__((weak));
+extern const struct rx_rela __rela_iplt_end[] __attribute__((weak));
+
+static void apply_irelative(void) {
+    for (const struct rx_rela *r = __rela_iplt_start; r < __rela_iplt_end; r++) {
+        if ((r->info & 0xffffffff) != 37) continue;  // R_X86_64_IRELATIVE
+        unsigned long (*resolver)(void) = (unsigned long (*)(void))r->addend;
+        *(unsigned long *)r->offset = resolver();
+    }
+}
+
 void __run_init_array(int argc, char **argv, char **envp) {
+    apply_irelative();
     size_t n = (size_t)(__init_array_end - __init_array_start);
     for (size_t i = 0; i < n; i++) __init_array_start[i](argc, argv, envp);
 }

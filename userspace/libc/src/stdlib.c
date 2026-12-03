@@ -155,6 +155,14 @@ int rand(void) {
     return (int)((rand_state >> 33) & RAND_MAX);
 }
 
+// BSD's random(): its own sequence, 31 bits
+static unsigned long long random_state = 0x2545F4914F6CDD1Dull;
+void srandom(unsigned int seed) { random_state = seed ? seed : 1; }
+long random(void) {
+    random_state = random_state * 6364136223846793005ull + 1442695040888963407ull;
+    return (long)((random_state >> 33) & 0x7fffffff);
+}
+
 // Decimal floating point ("1.5", "-2e10", "inf", "nan"); long double
 // arithmetic, so the last digit or so of a 17-digit input may be off
 double strtod(const char *restrict s, char **restrict end) {
@@ -211,6 +219,8 @@ double strtod(const char *restrict s, char **restrict end) {
 double atof(const char *s) { return strtod(s, 0); }
 
 intmax_t strtoimax(const char *restrict s, char **restrict end, int base) { return strtoll(s, end, base); }
+intmax_t imaxabs(intmax_t n) { return n < 0 ? -n : n; }
+imaxdiv_t imaxdiv(intmax_t n, intmax_t d) { return (imaxdiv_t){ n / d, n % d }; }
 uintmax_t strtoumax(const char *restrict s, char **restrict end, int base) { return strtoull(s, end, base); }
 
 // The float and long double forms (long double holds what strtod reads)

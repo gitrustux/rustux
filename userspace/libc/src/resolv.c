@@ -302,6 +302,18 @@ int dn_expand(const unsigned char *msg, const unsigned char *eom, const unsigned
     return used;
 }
 
+// The bytes a (possibly compressed) name at src takes, or -1
+int dn_skipname(const unsigned char *src, const unsigned char *eom) {
+    const unsigned char *p = src;
+    while (p < eom) {
+        if (*p == 0) return (int)(p + 1 - src);
+        if ((*p & 0xc0) == 0xc0) return p + 1 < eom ? (int)(p + 2 - src) : -1;
+        if (*p > 63) return -1;
+        p += 1 + *p;
+    }
+    return -1;
+}
+
 // ---- for getaddrinfo and getnameinfo ----
 
 // The A records for name (following the server's CNAMEs): how many (at

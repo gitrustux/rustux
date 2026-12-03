@@ -1,0 +1,10 @@
+Package: sqlite3
+Version: 3.54.1-1
+Architecture: x86_64
+Section: server
+Maintainer: The Rustux Authors
+Homepage: https://sqlite.org
+Description: SQLite's command-line shell
+ sqlite3, the shell for SQLite databases (public domain), in /opt/bin.
+ JSON, full-text search (FTS5) and R*Tree; the databases lock with a lock
+ folder beside them (one writer or reader at a time) and have no WAL yet.

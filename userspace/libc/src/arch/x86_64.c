@@ -50,3 +50,80 @@ __asm__(".text\n"
         "    mov 48(%rdi), %rsp\n"
         "    jmp *56(%rdi)\n");
 #endif
+
+// <fenv.h> (2026-12-03): the SSE unit's control and status register,
+// MXCSR (doubles and floats are computed there on x86-64; the x87 unit's
+// own flags, which math.c's instructions set, are cleared and read too)
+#include <fenv.h>
+
+static unsigned int mxcsr_get(void) {
+    unsigned int m;
+    __asm__ volatile("stmxcsr %0" : "=m"(m));
+    return m;
+}
+
+static void mxcsr_set(unsigned int m) { __asm__ volatile("ldmxcsr %0" : : "m"(m)); }
+
+int feclearexcept(int e) {
+    e &= FE_ALL_EXCEPT;
+    mxcsr_set(mxcsr_get() & ~(unsigned int)e);
+    __asm__ volatile("fnclex");
+    return 0;
+}
+
+int fetestexcept(int e) {
+    unsigned short sw;
+    __asm__ volatile("fnstsw %0" : "=m"(sw));
+    return (int)((mxcsr_get() | sw) & (unsigned int)e & FE_ALL_EXCEPT);
+}
+
+int feraiseexcept(int e) {
+    mxcsr_set(mxcsr_get() | ((unsigned int)e & FE_ALL_EXCEPT));
+    return 0;
+}
+
+int fegetexceptflag(fexcept_t *f, int e) {
+    *f = (fexcept_t)fetestexcept(e);
+    return 0;
+}
+
+int fesetexceptflag(const fexcept_t *f, int e) {
+    e &= FE_ALL_EXCEPT;
+    mxcsr_set((mxcsr_get() & ~(unsigned int)e) | (*f & (unsigned int)e));
+    return 0;
+}
+
+int fegetround(void) { return (int)(mxcsr_get() >> 3 & 0xc00); }
+
+int fesetround(int r) {
+    if (r & ~0xc00) return -1;
+    mxcsr_set((mxcsr_get() & ~0x6000u) | (unsigned int)r << 3);
+    unsigned short cw;
+    __asm__ volatile("fnstcw %0" : "=m"(cw));
+    cw = (unsigned short)((cw & ~0xc00) | r);
+    __asm__ volatile("fldcw %0" : : "m"(cw));
+    return 0;
+}
+
+int fegetenv(fenv_t *env) {
+    env->__mxcsr = mxcsr_get();
+    return 0;
+}
+
+int fesetenv(const fenv_t *env) {
+    mxcsr_set(env == FE_DFL_ENV ? 0x1f80 : env->__mxcsr);
+    return 0;
+}
+
+int feholdexcept(fenv_t *env) {
+    fegetenv(env);
+    feclearexcept(FE_ALL_EXCEPT);
+    return 0;
+}
+
+int feupdateenv(const fenv_t *env) {
+    int e = fetestexcept(FE_ALL_EXCEPT);
+    fesetenv(env);
+    feraiseexcept(e);
+    return 0;
+}

@@ -14,12 +14,41 @@
 
 char **environ;
 static size_t env_count, env_cap;
+// The array we own (malloc'd, env_cap long). A program may point environ
+// at an array of its own (nginx, shells): then the count is taken again and
+// the first change copies it into a new array of ours (2026-12-03: nginx's
+// environ of one entry, still counted as the old length, crashed getenv)
+static char **owned;
 
 void __env_init(char **envp) {
     // envp is already a malloc'd NULL-terminated array we can own
-    environ = envp;
+    environ = owned = envp;
     while (environ[env_count]) env_count++;
     env_cap = env_count + 1;
+}
+
+// environ as we know it: recounted if the program replaced it
+static void sync_env(void) {
+    if (environ == owned) return;
+    env_count = 0;
+    if (environ) while (environ[env_count]) env_count++;
+    env_cap = 0;  // not ours: put() copies it before changing it
+    owned = environ;
+}
+
+// Before a change: environ in an array of ours
+static int own(size_t need) {
+    if (env_cap && env_count + need + 1 <= env_cap) return 0;
+    size_t cap = (env_count + need + 1) * 2 + 8;
+    char **e = malloc(cap * sizeof *e);
+    if (!e) { errno = ENOMEM; return -1; }
+    if (env_count) memcpy(e, environ, env_count * sizeof *e);
+    e[env_count] = 0;
+    // the old array is freed only if it was ours to begin with
+    if (env_cap) free(environ);
+    environ = owned = e;
+    env_cap = cap;
+    return 0;
 }
 
 static int valid_name(const char *name) {
@@ -28,6 +57,7 @@ static int valid_name(const char *name) {
 
 // Index of NAME in environ, or -1
 static long find(const char *name, size_t len) {
+    sync_env();
     for (size_t i = 0; i < env_count; i++) {
         if (!strncmp(environ[i], name, len) && environ[i][len] == '=') return (long)i;
     }
@@ -43,16 +73,11 @@ char *getenv(const char *name) {
 static int put(char *entry, size_t namelen) {
     long i = find(entry, namelen);
     if (i >= 0) {
+        if (own(0) < 0) return -1;
         environ[i] = entry; // the old string may be in the bootstrap message: leaked if not
         return 0;
     }
-    if (env_count + 2 > env_cap) {
-        size_t cap = env_cap * 2 + 8;
-        char **e = realloc(environ, cap * sizeof *e);
-        if (!e) { errno = ENOMEM; return -1; }
-        environ = e;
-        env_cap = cap;
-    }
+    if (own(1) < 0) return -1;
     environ[env_count++] = entry;
     environ[env_count] = 0;
     return 0;
@@ -80,6 +105,7 @@ int putenv(char *string) {
 int unsetenv(const char *name) {
     if (!valid_name(name)) { errno = EINVAL; return -1; }
     long i;
+    if (find(name, strlen(name)) >= 0 && own(0) < 0) return -1;
     while ((i = find(name, strlen(name))) >= 0) {
         memmove(&environ[i], &environ[i + 1], (env_count - (size_t)i) * sizeof *environ);
         env_count--;
@@ -88,6 +114,8 @@ int unsetenv(const char *name) {
 }
 
 int clearenv(void) {
+    sync_env();
+    if (own(0) < 0) return -1;
     env_count = 0;
     if (environ) environ[0] = 0;
     return 0;

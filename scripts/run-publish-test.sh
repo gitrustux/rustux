@@ -8,7 +8,8 @@
 #   - a pool file left by a run that failed (never in the index) does not
 #     block the next one;
 #   - 0.1.2-0.1.4 published: three versions kept, 0.1.1's files gone; the
-#     client's rpg upgrade brings 0.1.4 (and keeps two images);
+#     client's rpg upgrade brings 0.1.4 (and keeps two images); the server
+#     packages (make-server-packages.sh) published with each and kept;
 #   - a package changed on the server is refused by the client;
 #   - the apps repository (FoxDen step FD3, scripts/publish-apps.sh): its
 #     own key (the archive key refused), a client installs and upgrades an
@@ -38,22 +39,22 @@ pub() { scripts/publish-repo.sh --key "$1" --pub "$W/archive-key" --version "$2"
 
 pub "$W/www/html/keys/test.key" 0.1.1; check 'grep -q "inside the web root" "$W/out" && [ ! -d "$R/dists" ]' "a key inside the web root is refused"
 pub "$W/other.key" 0.1.1; check 'grep -q "is not the archive key" "$W/out" && [ ! -d "$R/dists" ]' "a key that is not the trusted one is refused"
-pub "$W/test.key" 0.1.1; check 'grep -q "0.1.1 published in .*: 5 packages, versions 0.1.1$" "$W/out"' "0.1.1 published"; cat "$W/out" | grep -v '^publish-repo: 0.1.1 published' | head -5
+pub "$W/test.key" 0.1.1; check 'grep -q "0.1.1 published in .*: 8 packages, versions 0.1.1$" "$W/out"' "0.1.1 published (with the server packages)"; cat "$W/out" | grep -v '^publish-repo: 0.1.1 published' | head -5
 # A client with only the public key, the server edition from the repository
 C=$W/client
 mkdir -p "$C/etc/rpg/keys" "$C/etc/rustica" "$C/boot/efi"
 cp "$W/test.pub" "$C/etc/rpg/keys/"
 echo "file://$R  redfox  main" > "$C/etc/rpg/sources.list"
 echo "options root=UUID=test quiet" > "$C/etc/rustica/boot.conf"
-rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: 5 packages" "$W/out"' "the client reads the signed index"
+rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: 8 packages" "$W/out"' "the client reads the signed index (the system's 5 and the server's 3)"
 rpg --root "$C" install -y rustica-server > "$W/out" 2>&1; check 'rpg --root "$C" list --installed 2>/dev/null | grep -q "rustica-system-0.1.1 "' "the client installs the system from it"
 pub "$W/test.key" 0.1.1; check 'grep -q "published already" "$W/out"' "publishing 0.1.1 again does nothing"
 stray="$R/pool/main/r/rboot/rboot_0.1.2_x86_64.rpg"; echo "left by a run that failed" > "$stray"
 pub "$W/test.key" 0.1.2; check 'grep -q "0.1.2 published" "$W/out" && ! grep -q "left by a run" "$stray"' "a file a failed run left in the pool does not block publishing"; grep -v "0.1.2 published" "$W/out" | head -3
 for v in 0.1.3 0.1.4; do pub "$W/test.key" $v || cat "$W/out"; done
-check 'grep -q "0.1.4 published in .*: 15 packages, versions 0.1.2,0.1.3,0.1.4; 5 package files of older versions removed" "$W/out"' "three versions kept, 0.1.1's files gone"; tail -1 "$W/out"
+check 'grep -q "0.1.4 published in .*: 18 packages, versions 0.1.2,0.1.3,0.1.4; 5 package files of older versions removed" "$W/out"' "three versions kept, 0.1.1's files gone (the server packages kept)"; tail -1 "$W/out"
 check '[ -z "$(find "$R/pool" -name "*_0.1.1_*")" ] && [ ! -e "$R/.staging" ] && [ ! -e "$R/dists.old" ]' "nothing left behind (0.1.1's files, the staging folder)"
-rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: 15 packages" "$W/out"' "the client sees the three versions"
+rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: 18 packages" "$W/out"' "the client sees the three versions and the server packages"
 rpg --root "$C" upgrade -y > "$W/out" 2>&1; check 'grep -q "rustica-system: 0.1.1 -> 0.1.4" "$W/out" && rpg --root "$C" list --installed 2>/dev/null | grep -q "rustica-system-0.1.4 "' "rpg upgrade brings 0.1.4"
 check 'grep -q "two system images are kept" "$W/out" || [ "$(rpg --root "$C" list --installed | grep -c "^rustica-system-")" -le 2 ]' "the client keeps two images"
 # A package changed on the server after signing

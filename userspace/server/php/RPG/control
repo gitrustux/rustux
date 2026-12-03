@@ -1,0 +1,12 @@
+Package: php
+Version: 8.5.13-1
+Architecture: x86_64
+Section: server
+Maintainer: The Rustux Authors
+Homepage: https://www.php.net
+Description: PHP: the php command and php-cgi behind nginx
+ PHP 8.5.13 (PHP License): php in /opt/bin, and php-cgi as a FastCGI
+ service on 127.0.0.1:9000, run as www-data; with nginx, .php files in its
+ sites run. With SQLite (pdo_sqlite, sqlite3), curl, mbstring, iconv,
+ zlib, bcmath, calendar, ctype, filter, session, tokenizer, and PCRE2.
+ /etc/php/php.ini, more in /etc/php/conf.d. One request at a time yet.

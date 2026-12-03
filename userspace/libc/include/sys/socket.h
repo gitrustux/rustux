@@ -32,6 +32,16 @@ struct msghdr {
     int msg_flags;
 };
 struct cmsghdr { socklen_t cmsg_len; int __pad1; int cmsg_level; int cmsg_type; };
+// Ancillary data (sendmsg/recvmsg): the layout and macros; Rustux passes
+// none yet (no Unix-domain sockets to pass descriptors over)
+#define SCM_RIGHTS 1
+#define SCM_CREDENTIALS 2
+#define CMSG_ALIGN(len) (((len) + sizeof(size_t) - 1) & (size_t) ~(sizeof(size_t) - 1))
+#define CMSG_DATA(c) ((unsigned char *)(((struct cmsghdr *)(c)) + 1))
+#define CMSG_SPACE(len) (CMSG_ALIGN(len) + CMSG_ALIGN(sizeof(struct cmsghdr)))
+#define CMSG_LEN(len) (CMSG_ALIGN(sizeof(struct cmsghdr)) + (len))
+#define CMSG_FIRSTHDR(m) ((size_t)(m)->msg_controllen >= sizeof(struct cmsghdr) ? (struct cmsghdr *)(m)->msg_control : (struct cmsghdr *)0)
+#define CMSG_NXTHDR(m, c) ((c)->cmsg_len < sizeof(struct cmsghdr) || CMSG_ALIGN((c)->cmsg_len) + sizeof(struct cmsghdr) >= (size_t)((unsigned char *)(m)->msg_control + (m)->msg_controllen - (unsigned char *)(c)) ? (struct cmsghdr *)0 : (struct cmsghdr *)((unsigned char *)(c) + CMSG_ALIGN((c)->cmsg_len)))
 struct linger { int l_onoff; int l_linger; };
 
 #define AF_UNSPEC 0

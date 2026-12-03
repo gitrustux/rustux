@@ -1,0 +1,14 @@
+# PHP's FastCGI server (the php package, docs/SERVER.md): nginx sends it
+# .php files (/etc/nginx/default.d/php.conf). One request at a time; it
+# ends after PHP_FCGI_MAX_REQUESTS of them and is started again.
+description=PHP FastCGI (php-cgi)
+exec=/opt/bin/php-cgi -b 127.0.0.1:9000
+user=www-data
+env=PHP_FCGI_CHILDREN=0
+env=PHP_FCGI_MAX_REQUESTS=1000
+type=simple
+restart=always
+restart_delay=0.2
+start_limit=0
+after=netd
+target=multi-user

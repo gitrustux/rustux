@@ -32,6 +32,27 @@
 #define isinf(x) __builtin_isinf(x)
 #define isfinite(x) __builtin_isfinite(x)
 #define signbit(x) __builtin_signbit(x)
+#define isnormal(x) __builtin_isnormal(x)
+#define HUGE_VALF __builtin_huge_valf()
+#define FP_NAN 0
+#define FP_INFINITE 1
+#define FP_ZERO 2
+#define FP_SUBNORMAL 3
+#define FP_NORMAL 4
+#define fpclassify(x) __builtin_fpclassify(FP_NAN, FP_INFINITE, FP_NORMAL, FP_SUBNORMAL, FP_ZERO, x)
+#define isgreater(x, y) __builtin_isgreater(x, y)
+#define isgreaterequal(x, y) __builtin_isgreaterequal(x, y)
+#define isless(x, y) __builtin_isless(x, y)
+#define islessequal(x, y) __builtin_islessequal(x, y)
+#define islessgreater(x, y) __builtin_islessgreater(x, y)
+#define isunordered(x, y) __builtin_isunordered(x, y)
+#define FP_ILOGB0 (-1 - 0x7fffffff)
+#define FP_ILOGBNAN (-1 - 0x7fffffff)
+#define MATH_ERRNO 1
+#define MATH_ERREXCEPT 2
+#define math_errhandling 2
+typedef double double_t;
+typedef float float_t;
 
 double fabs(double x);
 double floor(double x);
@@ -76,5 +97,80 @@ float expf(float x);
 float powf(float x, float y);
 float floorf(float x);
 float ceilf(float x);
+
+// The rest of C99's (2026-12-03): musl 1.2.5's, libc/src/libm
+double acosh(double x);
+float acoshf(float x);
+double asinh(double x);
+float asinhf(float x);
+double atanh(double x);
+float atanhf(float x);
+double cosh(double x);
+float coshf(float x);
+double sinh(double x);
+float sinhf(float x);
+double tanh(double x);
+float tanhf(float x);
+double copysign(double x, double y);
+float copysignf(float x, float y);
+double erf(double x);
+float erff(float x);
+double erfc(double x);
+float erfcf(float x);
+double expm1(double x);
+float expm1f(float x);
+double log1p(double x);
+float log1pf(float x);
+double fdim(double x, double y);
+float fdimf(float x, float y);
+double fmax(double x, double y);
+float fmaxf(float x, float y);
+double fmin(double x, double y);
+float fminf(float x, float y);
+float fmodf(float x, float y);
+float frexpf(float x, int *e);
+float ldexpf(float x, int e);
+float modff(float x, float *ip);
+double hypot(double x, double y);
+float hypotf(float x, float y);
+int ilogb(double x);
+int ilogbf(float x);
+double logb(double x);
+float logbf(float x);
+double lgamma(double x);
+float lgammaf(float x);
+double lgamma_r(double x, int *sign);
+float lgammaf_r(float x, int *sign);
+extern int signgam;
+double tgamma(double x);
+float tgammaf(float x);
+long lrint(double x);
+long lrintf(float x);
+long long llrint(double x);
+long long llrintf(float x);
+long lround(double x);
+long lroundf(float x);
+long long llround(double x);
+long long llroundf(float x);
+double rint(double x);
+float rintf(float x);
+double nearbyint(double x);
+float nearbyintf(float x);
+float roundf(float x);
+float truncf(float x);
+double nan(const char *tag);
+float nanf(const char *tag);
+double nextafter(double x, double y);
+float nextafterf(float x, float y);
+double remainder(double x, double y);
+float remainderf(float x, float y);
+double remquo(double x, double y, int *q);
+float remquof(float x, float y, int *q);
+double scalbn(double x, int n);
+float scalbnf(float x, int n);
+double scalbln(double x, long n);
+float scalblnf(float x, long n);
+double scalb(double x, double n);
+float scalbf(float x, float n);
 
 #endif

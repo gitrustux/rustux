@@ -212,7 +212,8 @@ static __attribute__((unused)) char **udb_login_env(const struct passwd *pw, con
     snprintf(shell, sizeof shell, "SHELL=%s", *pw->pw_shell ? pw->pw_shell : "/bin/shell");
     struct stat st;
     snprintf(pwd, sizeof pwd, "PWD=%s", stat(pw->pw_dir, &st) == 0 && S_ISDIR(st.st_mode) ? pw->pw_dir : "/");
-    env[n++] = "PATH=/bin";
+    // /opt/bin: packages' programs (the boot image is /bin; docs/SERVER.md)
+    env[n++] = "PATH=/bin:/opt/bin";
     env[n++] = home;
     env[n++] = user;
     env[n++] = logname;

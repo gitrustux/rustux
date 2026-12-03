@@ -41,4 +41,26 @@
 #define T_SRV ns_t_srv
 #define T_ANY ns_t_any
 
+// Reading and writing a message's big-endian numbers (BIND's macros)
+#define NS_GET16(s, cp) do { const unsigned char *t_cp = (const unsigned char *)(cp); \
+    (s) = (unsigned short)((t_cp[0] << 8) | t_cp[1]); (cp) += 2; } while (0)
+#define NS_GET32(l, cp) do { const unsigned char *t_cp = (const unsigned char *)(cp); \
+    (l) = ((unsigned long)t_cp[0] << 24) | ((unsigned long)t_cp[1] << 16) | ((unsigned long)t_cp[2] << 8) | t_cp[3]; (cp) += 4; } while (0)
+#define NS_PUT16(s, cp) do { unsigned t_s = (unsigned)(s); unsigned char *t_cp = (unsigned char *)(cp); \
+    *t_cp++ = t_s >> 8; *t_cp = t_s; (cp) += 2; } while (0)
+#define NS_PUT32(l, cp) do { unsigned long t_l = (unsigned long)(l); unsigned char *t_cp = (unsigned char *)(cp); \
+    *t_cp++ = t_l >> 24; *t_cp++ = t_l >> 16; *t_cp++ = t_l >> 8; *t_cp = t_l; (cp) += 4; } while (0)
+#define GETSHORT NS_GET16
+#define GETLONG NS_GET32
+#define PUTSHORT NS_PUT16
+#define PUTLONG NS_PUT32
+
+// A DNS message's header (BIND's, little-endian bit order)
+typedef struct {
+    unsigned id : 16;
+    unsigned rd : 1, tc : 1, aa : 1, opcode : 4, qr : 1;
+    unsigned rcode : 4, cd : 1, ad : 1, unused : 1, ra : 1;
+    unsigned qdcount : 16, ancount : 16, nscount : 16, arcount : 16;
+} HEADER;
+
 #endif

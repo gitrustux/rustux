@@ -328,3 +328,94 @@ int kill(pid_t pid, int sig) {
     if (owned) rx_handle_close(h);
     return r == RX_OK ? 0 : __set_errno_status(r);
 }
+
+// ---- system, popen, pclose (2026-12-03, for the server stack's ports:
+// the sqlite3 shell, PHP's shell_exec and mail) ----
+
+#include <pthread.h>
+#include <unistd.h>
+
+#include <stdio.h>
+#include <string.h>
+
+int system(const char *cmd) {
+    if (!cmd) return access("/bin/sh", X_OK) == 0;
+    char *argv[] = { "sh", "-c", (char *)cmd, 0 };
+    pid_t pid;
+    int r = posix_spawn(&pid, "/bin/sh", 0, 0, argv, environ);
+    if (r) {
+        errno = r;
+        return -1;
+    }
+    int st;
+    while (waitpid(pid, &st, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return st;
+}
+
+// The pid behind each stream popen made
+static struct popen_child {
+    FILE *f;
+    pid_t pid;
+} popen_children[64];
+static pthread_mutex_t popen_lock = PTHREAD_MUTEX_INITIALIZER;
+
+FILE *popen(const char *cmd, const char *mode) {
+    int reading = mode[0] == 'r';
+    if ((mode[0] != 'r' && mode[0] != 'w') || (mode[1] && mode[1] != 'e')) {
+        errno = EINVAL;
+        return 0;
+    }
+    int p[2];
+    if (pipe(p) < 0) return 0;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    // the child's stdout (r) or stdin (w) is the pipe's other end
+    posix_spawn_file_actions_adddup2(&fa, reading ? p[1] : p[0], reading ? 1 : 0);
+    posix_spawn_file_actions_addclose(&fa, p[0]);
+    posix_spawn_file_actions_addclose(&fa, p[1]);
+    char *argv[] = { "sh", "-c", (char *)cmd, 0 };
+    pid_t pid;
+    int r = posix_spawn(&pid, "/bin/sh", &fa, 0, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    close(reading ? p[1] : p[0]);
+    if (r) {
+        close(reading ? p[0] : p[1]);
+        errno = r;
+        return 0;
+    }
+    FILE *f = fdopen(reading ? p[0] : p[1], reading ? "r" : "w");
+    if (!f) return 0;
+    pthread_mutex_lock(&popen_lock);
+    for (int i = 0; i < 64; i++)
+        if (!popen_children[i].f) {
+            popen_children[i].f = f;
+            popen_children[i].pid = pid;
+            break;
+        }
+    pthread_mutex_unlock(&popen_lock);
+    return f;
+}
+
+int pclose(FILE *f) {
+    pid_t pid = -1;
+    pthread_mutex_lock(&popen_lock);
+    for (int i = 0; i < 64; i++)
+        if (popen_children[i].f == f) {
+            pid = popen_children[i].pid;
+            popen_children[i].f = 0;
+            break;
+        }
+    pthread_mutex_unlock(&popen_lock);
+    fclose(f);
+    if (pid < 0) {
+        errno = ECHILD;
+        return -1;
+    }
+    int st;
+    while (waitpid(pid, &st, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return st;
+}

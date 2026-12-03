@@ -14,6 +14,10 @@
 #    made in a staging folder beside REPODIR's pool. A version the signed
 #    index lists already is left as it is (published packages never
 #    change): nothing to do.
+#    The server packages (scripts/make-server-packages.sh: nginx, php,
+#    sqlite3, docs/SERVER.md) are made too: each has its own version, so an
+#    unchanged one is the same file as published; a changed one must have
+#    a new version (refused otherwise). They are all kept, not pruned.
 # 3. A new index of the newest N versions (default 3) is made in a staging
 #    folder beside REPODIR, Release signed with the key (openssl pkeyutl),
 #    then checked as a client would: rpg update, with only the public key,
@@ -83,6 +87,9 @@ fi
 rm -rf "$STAGE"
 mkdir -p "$STAGE/pool"
 scripts/make-system-packages.sh "$T/new" "$V" > /dev/null
+# The server packages (nginx, php, sqlite3: docs/SERVER.md) go with every
+# publish; each keeps its own version, so an unchanged one is the same file
+scripts/make-server-packages.sh "$T/new" > /dev/null
 NEW=()
 for f in "$T"/new/*.rpg; do
     rel=$("$RPG" pool-path "$f")
@@ -97,9 +104,12 @@ done
 # --- 3. the newest KEEP versions, indexed and signed in the staging folder
 # (NAME_VERSION_ARCH.rpg: names have no "_", architectures may: x86_64)
 versions=$( { find "$REPO/pool" -name 'rustica-system-*_*_*.rpg' -printf '%f\n' 2>/dev/null; echo "x_${V}_x"; } | cut -d_ -f2 | sort -u -V | tail -n "$KEEP")
+# The system's packages (rustica-*, rboot) are kept for the newest KEEP
+# versions; other packages (the server's) are all kept
+system_pkg() { case $(basename "$1") in rustica-*|rboot_*) return 0 ;; esac; return 1; }
 while IFS= read -r f; do
     ver=$(basename "$f" | cut -d_ -f2)
-    grep -qxF "$ver" <<< "$versions" || continue
+    system_pkg "$f" && ! grep -qxF "$ver" <<< "$versions" && continue
     rel=${f#"$REPO"/}
     [ -e "$STAGE/$rel" ] && continue
     mkdir -p "$STAGE/$(dirname "$rel")"
@@ -130,6 +140,7 @@ rm -rf "$REPO/dists.old"
 gone=0
 while IFS= read -r f; do
     ver=$(basename "$f" | cut -d_ -f2)
+    system_pkg "$f" || continue
     grep -qxF "$ver" <<< "$versions" && continue
     rm -f "$f"
     gone=$((gone + 1))

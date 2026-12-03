@@ -1,0 +1,13 @@
+Package: nginx
+Version: 1.30.8-1
+Architecture: x86_64
+Section: server
+Maintainer: The Rustux Authors
+Homepage: https://nginx.org
+Description: the nginx web server
+ nginx 1.30.8 (BSD) as a service: static files, gzip, directory listings,
+ regular expressions and rewrites (PCRE2), FastCGI (PHP: the php
+ package), reverse proxying. One process (Rustux has no fork yet).
+ /etc/nginx/nginx.conf; sites in /etc/nginx/conf.d, additions to the
+ default site in /etc/nginx/default.d; the default site serves
+ /var/www/html on port 80 (the firewall's port: fwctl allow tcp 80).

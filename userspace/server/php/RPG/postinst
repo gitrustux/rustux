@@ -1,0 +1,17 @@
+#!/bin/sh
+# PHP's user, folders and service (docs/SERVER.md)
+R=${RPG_ROOT:-/}
+R=${R%/}
+mkdir -p "$R/var/lib/php/sessions" "$R/var/log/php"
+if [ -z "$R" ]; then
+    id www-data >/dev/null 2>&1 || useradd -u 33 -d /var/www -s /bin/false -c "web server" www-data
+    chown www-data "$R/var/lib/php/sessions" "$R/var/log/php"
+    chmod 0700 "$R/var/lib/php/sessions"
+    svc reload
+    svc enable php-cgi
+    svc restart php-cgi
+    # nginx reads its default.d again (it now sends .php files here)
+    svc try-restart nginx 2>/dev/null
+    echo "php-cgi is running (svc status php-cgi), for nginx's .php files"
+fi
+exit 0

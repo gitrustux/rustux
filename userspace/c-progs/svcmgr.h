@@ -402,7 +402,12 @@ static void unit_spawn(unit_t *u) {
         return;
     }
     if (av[0][0] == '/') snprintf(path, sizeof path, "%s", av[0]);
-    else snprintf(path, sizeof path, "/bin/%s", av[0]);
+    else {
+        // in /bin, else /opt/bin (packages' programs)
+        struct stat pst;
+        snprintf(path, sizeof path, "/bin/%s", av[0]);
+        if (stat(path, &pst) != 0) snprintf(path, sizeof path, "/opt/bin/%s", av[0]);
+    }
     char *base = strrchr(path, '/') + 1;
     av[0] = base;
     // The console's login logs in the autologin user without a password
@@ -428,7 +433,8 @@ static void unit_spawn(unit_t *u) {
     size_t used = 0;
 #define ENV(...) do { if (ne < 30 && used < sizeof envbuf - 1) { envp[ne++] = envbuf + used; \
         used += (size_t)snprintf(envbuf + used, sizeof envbuf - used, __VA_ARGS__) + 1; if (used > sizeof envbuf) used = sizeof envbuf; } } while (0)
-    ENV("PATH=/bin");
+    // /opt/bin: packages' programs (the boot image is /bin)
+    ENV("PATH=/bin:/opt/bin");
     ENV("HOME=%s", pw->pw_dir);
     ENV("USER=%s", pw->pw_name);
     ENV("LOGNAME=%s", pw->pw_name);

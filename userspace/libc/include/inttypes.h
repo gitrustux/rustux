@@ -168,6 +168,8 @@
 
 typedef struct { intmax_t quot, rem; } imaxdiv_t;
 intmax_t strtoimax(const char *restrict s, char **restrict end, int base);
+intmax_t imaxabs(intmax_t n);
+imaxdiv_t imaxdiv(intmax_t n, intmax_t d);
 uintmax_t strtoumax(const char *restrict s, char **restrict end, int base);
 
 #endif

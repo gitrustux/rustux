@@ -35,4 +35,6 @@ pc libpng16 1.6.44 "-lpng" zlib
 pc libjpeg 3.0.4 -ljpeg
 pc freetype2 26.2.20 -lfreetype "" -I\${includedir}/freetype2
 pc libcurl 8.11.1 "-lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto -lbrotlidec -lzstd -lz" "" -DCURL_STATICLIB
+pc sqlite3 3.54.1 -lsqlite3
+pc libpcre2-8 10.49 -lpcre2-8 "" -DPCRE2_STATIC
 echo "pkg-config files: $(ls "$D" | tr '\n' ' ')"

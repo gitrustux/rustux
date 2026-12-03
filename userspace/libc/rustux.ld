@@ -17,6 +17,14 @@ SECTIONS {
         *(.rodata .rodata.*)
         *(.gcc_except_table .gcc_except_table.*)
     }
+    /* IFUNC relocations (R_X86_64_IRELATIVE: a function chosen for the
+       CPU, PHP's string functions for one), applied by the library before
+       the constructors (2026-12-03) */
+    .rela.dyn : {
+        PROVIDE_HIDDEN(__rela_iplt_start = .);
+        *(.rela.iplt) *(.rela.dyn .rela.dyn.*)
+        PROVIDE_HIDDEN(__rela_iplt_end = .);
+    }
 
     /* Read-write data */
     . = ALIGN(4096);

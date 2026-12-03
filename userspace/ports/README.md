@@ -14,7 +14,9 @@ script run first (`build/libc.a`); NetSurf also needs perl and the build
 machine's libpng (for its tools that run during the build). The output is
 `userspace/build/sysroot/` (`include/`, `lib/libNAME.a`, `lib/pkgconfig/`)
 and, for programs, `userspace/bin/`, which the kernel embeds (NetSurf:
-`userspace/apps/bin/`, an app's program).
+`userspace/apps/bin/`, an app's program; the server stack's programs,
+`sqlite3`, `nginx`, `php`, `php-cgi`: `userspace/server/bin/`, which go into
+packages, `docs/SERVER.md`).
 
 Each port is a folder: `src/` holds the upstream sources it uses (trimmed:
 no tests, documents or other platforms), and `recipe.sh` says where they
@@ -36,6 +38,10 @@ unless the recipe says otherwise.
 | libwapcaplet, libparserutils, libhubbub, libcss, libdom, libnsutils, libnsbmp, libnsgif, libnspsl, libutf8proc | NetSurf's, November 2026 | MIT | source lists from their own builds; generated files included |
 | libnsfb | NetSurf's | MIT | plus `rustica.c`, a surface that is a window of the compositor |
 | netsurf | 3.12 (dev) | GPL 2 | its own Makefile with `tools/rx-cc` (a fresh tree each build); our changes in `netsurf/rustica.patch`; the program and its resources go to the app `org.rustica.browser` (`userspace/apps/`) |
+| sqlite | 3.54.1 | public domain | the amalgamation; `libsqlite3` and the `sqlite3` shell; locks by lock folder (`unix-dotfile`), no WAL (`docs/SERVER.md`) |
+| pcre2 | 10.49 | BSD | the 8-bit library with Unicode, no JIT (`libpcre2-8`) |
+| nginx | 1.30.8 | BSD-2-Clause | its configure's output for Rustux kept in `objs/` (below); one process, poll, PCRE2 |
+| php | 8.5.13 | PHP 3.01 | its own configure and Makefile with `tools/rx-cc` (a fresh tree each build); `php` and `php-cgi`; the extensions in its recipe |
 
 Tools:
 
@@ -56,3 +62,22 @@ architecture), the `scanf` family, `iconv` (musl's), `basename`/`dirname`,
 `fseeko`/`ftello`, `isascii`, `<endian.h>`, every `<inttypes.h>` format,
 the `S_I*` mode bits, the `M_*` constants, `EILSEQ`, `_POSIX_VERSION`, and
 `fd_set` through `<sys/time.h>`.
+
+For the server stack (2026-12-03, `docs/SERVER.md`) it gained: wide
+characters and multibyte text (musl's, `libc/src/wide`), `fnmatch` and
+`glob`, the rest of C99's maths (musl's libm, `libc/src/libm`),
+`<fenv.h>`, `<sys/resource.h>`, `<sys/file.h>`, `<sys/un.h>`,
+`<sys/sysmacros.h>`, `<wchar.h>`, `<wctype.h>`, `system`/`popen`,
+temporary files, `random`, `strcoll`/`strxfrm`, `strchrnul`, `siginfo_t`,
+the BSD type names (`u_char`...), `CMSG_*`, `IN6_IS_ADDR_*`, BIND's DNS
+header macros, `dn_skipname`, and IFUNC relocations applied at start.
+
+**nginx's `objs/`.** nginx's configure cannot run for Rustux directly; its
+output was made once with `--crossbuild=Rustux:0.2:x86_64`, the host's
+gcc with `-ffreestanding -nostdinc` and the Rustux C library's and the
+sysroot's headers (`-isystem`), `-no-pie -L` the sysroot's `lib` (for
+the PCRE2 check), and the options in `objs/ngx_auto_config.h`'s comment;
+then `ngx_auto_config.h` was checked against what the library really has
+(`pwritev` and `strerrordesc_np` taken out) and `sources.txt` written from
+its Makefile. To change modules, configure again so and copy
+`ngx_auto_config.h`, `ngx_auto_headers.h` and `ngx_modules.c`.

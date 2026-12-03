@@ -32,7 +32,7 @@ The first is `packagesd`, the installer service.
 | Key | Meaning (default) |
 |-----|-------------------|
 | `description` | what `svc list` shows |
-| `exec` | the program and its arguments; a name without `/` is in `/bin`; `"..."`, `'...'` and `\` quote as in the shell |
+| `exec` | the program and its arguments; a name without `/` is in `/bin`, else `/opt/bin`; `"..."`, `'...'` and `\` quote as in the shell |
 | `user` | the user it runs as (root) |
 | `type` | `simple`: runs until stopped; `oneshot`: done when it exits with 0 (simple) |
 | `restart` | `no`, `on-failure` (a code other than 0, killed, crashed), `always` (no) |

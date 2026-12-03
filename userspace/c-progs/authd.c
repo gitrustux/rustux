@@ -14,7 +14,7 @@
 //   the target's shell (USER: root by default).
 // - sudo [-u USER] [-i|-s] CMD...: /etc/sudoers decides; the caller's own
 //   password (remembered for 5 minutes), unless NOPASSWD. The environment
-//   is reset (PATH=/bin, HOME, USER, LOGNAME, SHELL of the target; TERM;
+//   is reset (PATH=/bin:/opt/bin, HOME, USER, LOGNAME, SHELL of the target; TERM;
 //   SUDO_USER, SUDO_UID, SUDO_GID, SUDO_COMMAND).
 // - passwd [USER]: a user's own password (after the current one), or root
 //   any user's; /etc/shadow (SHA-512).
@@ -197,12 +197,21 @@ static int sudo_allowed(const char *me, const rx_sender_t *who, const char *targ
     return allowed;
 }
 
-// A command's full path: as given if it has a '/', else in /bin
+// A command's full path: as given if it has a '/', else in /bin, then
+// /opt/bin (packages' programs: the server stack, docs/SERVER.md)
 static int resolve(const char *name, char *out, size_t cap) {
-    if (strchr(name, '/')) snprintf(out, cap, "%s", name);
-    else snprintf(out, cap, "/bin/%s", name);
     struct stat st;
-    return stat(out, &st) == 0 && S_ISREG(st.st_mode) ? 0 : -1;
+    if (strchr(name, '/')) {
+        snprintf(out, cap, "%s", name);
+        return stat(out, &st) == 0 && S_ISREG(st.st_mode) ? 0 : -1;
+    }
+    static const char *const dirs[] = { "/bin", "/opt/bin" };
+    for (int i = 0; i < 2; i++) {
+        snprintf(out, cap, "%s/%s", dirs[i], name);
+        if (stat(out, &st) == 0 && S_ISREG(st.st_mode)) return 0;
+    }
+    snprintf(out, cap, "/bin/%s", name);
+    return -1;
 }
 
 // ---- one request ----

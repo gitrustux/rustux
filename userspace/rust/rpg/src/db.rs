@@ -156,13 +156,30 @@ pub fn write_atomic(p: &Path, data: &[u8], mode: u32) -> Result<(), String> {
 }
 
 /// Only one rpg changes the system at a time. The lock holds the
-/// process's ID and the computer's uptime then: a lock whose process is
-/// gone, or from before a restart, is stale and taken over. One that is
-/// held is waited for, a minute at most (the installer service installs
-/// the apps that come with the system when the computer starts).
+/// process's ID and the computer's uptime then, and its holder writes it
+/// again every few seconds while it works (a heartbeat). A lock is stale,
+/// and taken over, when it is from before a restart (its uptime is later
+/// than now), or when its process is not to be seen and it has not been
+/// written for 30 seconds. One that is held is waited for, a minute at
+/// most (the installer service installs the apps that come with the
+/// system when the computer starts).
+///
+/// 2026-12-03: `kill(pid, 0)` only sees processes in the caller's own job
+/// tree on Rustux, so an rpg run by the installer service (its own job)
+/// looked gone to an rpg run from a terminal, which took its lock and
+/// undid its install half-way (found by the packages test, once the
+/// browser came with the system). The heartbeat tells them apart; a lock
+/// file still empty (just made, its line not yet written) is waited for too.
 pub struct Lock {
     path: PathBuf,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    beat: Option<std::thread::JoinHandle<()>>,
 }
+
+/// How long a lock whose process cannot be seen stays good without being
+/// written again
+const LOCK_FRESH: std::time::Duration = std::time::Duration::from_secs(30);
+const LOCK_BEAT: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl Lock {
     pub fn take(db: &Db) -> Result<Lock, String> {
@@ -175,14 +192,27 @@ impl Lock {
             match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut f) => {
                     let _ = f.write_all(me.as_bytes());
-                    return Ok(Lock { path });
+                    drop(f);
+                    return Ok(Lock::beating(path, me));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     let t = std::fs::read_to_string(&path).unwrap_or_default();
+                    let age = std::fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|m| std::time::SystemTime::now().duration_since(m).ok())
+                        .unwrap_or_default();
                     let mut w = t.split_whitespace();
                     let pid: i32 = w.next().and_then(|s| s.parse().ok()).unwrap_or(0);
                     let up: i64 = w.next().and_then(|s| s.parse().ok()).unwrap_or(i64::MAX);
-                    if pid != sys::pid() && sys::alive(pid) && up <= sys::uptime() {
+                    let fresh = age < LOCK_FRESH;
+                    let held = if t.trim().is_empty() {
+                        // just made by another rpg, its line not written yet
+                        fresh
+                    } else {
+                        pid != sys::pid() && up <= sys::uptime() && (sys::alive(pid) || fresh)
+                    };
+                    if held {
                         if waited >= 240 {
                             return Err(format!("another rpg is changing the system (process {pid}); wait for it to finish"));
                         }
@@ -204,10 +234,39 @@ impl Lock {
             }
         }
     }
+
+    /// The lock taken: a thread writes its line again every few seconds
+    fn beating(path: PathBuf, me: String) -> Lock {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (p, s) = (path.clone(), stop.clone());
+        let beat = std::thread::Builder::new()
+            .name("rpg-lock".into())
+            .spawn(move || {
+                let step = std::time::Duration::from_millis(250);
+                let mut since = std::time::Duration::ZERO;
+                while !s.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::thread::sleep(step);
+                    since += step;
+                    if since >= LOCK_BEAT {
+                        since = std::time::Duration::ZERO;
+                        // only our own lock (never one another rpg took)
+                        if std::fs::read_to_string(&p).map(|t| t == me).unwrap_or(false) {
+                            let _ = std::fs::write(&p, me.as_bytes());
+                        }
+                    }
+                }
+            })
+            .ok();
+        Lock { path, stop, beat }
+    }
 }
 
 impl Drop for Lock {
     fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(b) = self.beat.take() {
+            let _ = b.join();
+        }
         let _ = std::fs::remove_file(&self.path);
     }
 }

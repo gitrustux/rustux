@@ -859,3 +859,21 @@ script listens to the recording in windows of 50 ms (loudness and
 zero crossings): about 2 s of each 1000 Hz tone, the second a quarter as
 loud (0.2-0.3), nothing of the muted one, 440 Hz in both channels, 660 Hz
 for about 1.5 s. About 3 minutes.
+
+## Server test (2026-12-03)
+
+`scripts/run-server-test.sh` (the server stack, `docs/SERVER.md`): the
+server packages (`scripts/make-server-packages.sh`: sqlite3, nginx, php)
+on a FAT disk, QEMU with a network whose port 80 the host reaches, the
+console only. In the guest (`scripts/server-test.sh`): `rpg install` of
+the three (the `www-data` user, the nginx and php-cgi services started),
+`sqlite3` by `PATH` (a join, an aggregate, JSON, FTS5, the file read again
+with `integrity_check`), the test's site in `/var/www/html` with a
+directory listing and a rewrite added in `/etc/nginx/default.d`, `nginx -t`,
+`svc restart nginx`, `fwctl allow tcp 80`; `svc list` shows both services
+running. From the host with curl: the page with its type and `Server:
+nginx`, a PNG with its length, a 404, gzip for a large text file, the
+listing, then PHP through FastCGI (a query string, `PHP 8.5`, PDO with
+SQLite, `json_encode`, `preg_replace`, a POSTed form), `/hello/Fox`
+rewritten to the PHP page, and the access log with the requests. About 2
+minutes.

@@ -27,7 +27,8 @@ BASE_CFLAGS="-O2 -g0 -ffreestanding -fbuiltin -fno-stack-protector -fno-pie -fno
 BASE_CFLAGS+=" -nostdinc -isystem $GCCINC -isystem $U/libc/include -isystem $SYSROOT/include -D__rustux__ -w"
 
 PORTS=(zlib nghttp2 brotli zstd mbedtls curl libpng libjpeg-turbo freetype
-       libwapcaplet libparserutils libhubbub libcss libdom libnsutils libnsbmp libnsgif libnspsl libutf8proc libnsfb netsurf)
+       libwapcaplet libparserutils libhubbub libcss libdom libnsutils libnsbmp libnsgif libnspsl libutf8proc libnsfb netsurf
+       sqlite pcre2 nginx php)
 
 # compile OUTDIR FLAGS SOURCES...: one object per source (the source's path
 # with / as _), JOBS at a time; only sources newer than their object
@@ -57,6 +58,23 @@ headers() {
     local d="$SYSROOT/include/$1"; shift
     mkdir -p "$d"
     cp -r "$@" "$d/"
+}
+
+# program NAME OBJDIR [LIBS...]: the objects in OBJDIR (and -lLIB for each
+# of LIBS, from the sysroot) linked as userspace/build.sh links the C
+# programs, without symbols, into server/bin/NAME (2026-12-03: programs of
+# several files, such as nginx and the sqlite3 shell; not into
+# userspace/bin, which is the boot image: these are committed and go into
+# packages, scripts/make-server-packages.sh, docs/SERVER.md)
+program() {
+    local name=$1 dir=$2; shift 2
+    mkdir -p "$U/server/bin"
+    # shellcheck disable=SC2046
+    $CC -static -nostdlib -no-pie -Wl,--build-id=none -Wl,-z,noseparate-code -T "$U/libc/rustux.ld" \
+        "$U/build/libc/crt0.o" "$dir"/*.o -L"$SYSROOT/lib" $(for l in "$@"; do echo "-l$l"; done) \
+        "$U/build/libc.a" "$($CC -print-libgcc-file-name)" -o "$U/server/bin/$name"
+    strip "$U/server/bin/$name"
+    echo "built: server/bin/$name"
 }
 
 build_port() {

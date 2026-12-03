@@ -260,6 +260,18 @@ int fcntl(int fd, int cmd, ...) {
         __fds[nfd].cloexec = cmd == F_DUPFD_CLOEXEC;
         return nfd;
     }
+    case F_SETLK:
+    case F_SETLKW: {
+        struct flock *l = (struct flock *)arg;
+        if (!l || (l->l_type != F_RDLCK && l->l_type != F_WRLCK && l->l_type != F_UNLCK)) return fail(EINVAL);
+        return 0;
+    }
+    case F_GETLK: {
+        struct flock *l = (struct flock *)arg;
+        if (!l) return fail(EINVAL);
+        l->l_type = F_UNLCK;
+        return 0;
+    }
     default: return fail(EINVAL);
     }
 }
@@ -542,7 +554,22 @@ int pause(void) {
     return fail(EINTR);
 }
 
+// Signals are never delivered, so waiting for one is waiting for good
+int sigsuspend(const sigset_t *mask) { (void)mask; return pause(); }
+
 unsigned int alarm(unsigned int seconds) { (void)seconds; return 0; }
+#include <sys/time.h>
+int setitimer(int which, const struct itimerval *restrict nv, struct itimerval *restrict old) {
+    (void)which; (void)nv;
+    if (old) memset(old, 0, sizeof *old);
+    errno = ENOSYS;
+    return -1;
+}
+int getitimer(int which, struct itimerval *cur) {
+    (void)which;
+    if (cur) memset(cur, 0, sizeof *cur);
+    return 0;
+}
 
 // ---- users and groups (step 17): the kernel keeps them per process ----
 
@@ -615,6 +642,11 @@ int getgroups(int n, gid_t list[]) {
     return (int)c.ngroups;
 }
 pid_t setsid(void) { return getpid(); }
+// No process groups or sessions apart from the process itself
+pid_t getpgrp(void) { return getpid(); }
+pid_t getpgid(pid_t p) { return p ? p : getpid(); }
+pid_t getsid(pid_t p) { return p ? p : getpid(); }
+int getdtablesize(void) { return 1024; }
 int setpgid(pid_t p, pid_t g) { (void)p; (void)g; return 0; }
 pid_t getppid(void) { return 0; }
 int chroot(const char *path) { (void)path; return fail(EPERM); }
@@ -772,7 +804,7 @@ int lsetxattr(const char *p, const char *name, const void *v, size_t n, int f) {
 ssize_t tee(int in, int out, size_t n, unsigned flags) { (void)in; (void)out; (void)n; (void)flags; return fail(ENOSYS); }
 int posix_fadvise(int fd, off_t off, off_t len, int advice) { (void)fd; (void)off; (void)len; (void)advice; return 0; }
 
-struct rlimit { unsigned long rlim_cur, rlim_max; };
+#include <sys/resource.h>
 int getrlimit(int resource, struct rlimit *r) {
     r->rlim_cur = r->rlim_max = resource == 7 ? MAX_FDS : ~0ul; // RLIMIT_NOFILE
     if (resource == 3) r->rlim_cur = r->rlim_max = 256 * 1024; // RLIMIT_STACK
@@ -799,5 +831,44 @@ int sysinfo(struct sysinfo *s) {
     s->freeram = st.free_bytes;
     s->procs = (unsigned short)st.threads;
     s->mem_unit = 1;
+    return 0;
+}
+
+// flock (2026-12-03, <sys/file.h>): no locks between processes yet, so it
+// only checks its arguments
+#include <sys/file.h>
+int flock(int fd, int op) {
+    int kind = op & ~LOCK_NB;
+    if (fcntl(fd, F_GETFD) < 0) return -1;
+    if (kind != LOCK_SH && kind != LOCK_EX && kind != LOCK_UN) {
+        errno = EINVAL;
+        return -1;
+    }
+    return 0;
+}
+
+// getrusage (2026-12-03): the CPU time used, all as user time (the kernel
+// counts one figure a process); the rest zero
+int getrusage(int who, struct rusage *u) {
+    memset(u, 0, sizeof *u);
+    if (who == RUSAGE_CHILDREN) return 0;
+    rx_info_task_runtime_t rt;
+    if (rx_object_get_info(rx_proc_self, RX_INFO_TASK_RUNTIME, &rt, sizeof rt, 0, 0) != RX_OK) return 0;
+    u->ru_utime.tv_sec = (time_t)(rt.cpu_time / 1000000000ull);
+    u->ru_utime.tv_usec = (long)(rt.cpu_time % 1000000000ull / 1000);
+    return 0;
+}
+
+int getpriority(int which, id_t who) {
+    (void)which;
+    (void)who;
+    errno = 0;
+    return 0;
+}
+
+int setpriority(int which, id_t who, int prio) {
+    (void)which;
+    (void)who;
+    (void)prio;
     return 0;
 }

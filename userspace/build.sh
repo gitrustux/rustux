@@ -27,6 +27,25 @@ for src in libc/src/*.c libc/src/arch/x86_64.c; do
     $CC $CFLAGS -c "$src" -o "$obj"
     [[ $src == */crt0.c ]] || objs+=("$obj")
 done
+# The rest of C99's maths (2026-12-03): musl 1.2.5's, unchanged
+# (libc/src/libm, its COPYRIGHT), with its own internal header
+mkdir -p "$OUT/libc/libm"
+for src in libc/src/libm/*.c; do
+    obj="$OUT/libc/libm/$(basename "${src%.c}").o"
+    # shellcheck disable=SC2086
+    $CC $CFLAGS -w -Ilibc/src/libm -c "$src" -o "$obj"
+    objs+=("$obj")
+done
+# Wide characters, multibyte text (UTF-8), fnmatch and glob
+# (2026-12-03): musl 1.2.5's (libc/src/wide, its COPYRIGHT), with small
+# headers standing in for its internal ones
+mkdir -p "$OUT/libc/wide"
+for src in libc/src/wide/*.c; do
+    obj="$OUT/libc/wide/$(basename "${src%.c}").o"
+    # shellcheck disable=SC2086
+    $CC $CFLAGS -w -Ilibc/src/wide -c "$src" -o "$obj"
+    objs+=("$obj")
+done
 rm -f "$OUT/libc.a"
 $AR rcs "$OUT/libc.a" "${objs[@]}"
 # LIBC_ONLY=1: the library alone (scripts/build-outside-app.sh, for an

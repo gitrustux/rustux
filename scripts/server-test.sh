@@ -1,0 +1,44 @@
+# The guest's half of scripts/run-server-test.sh (run there from its disk:
+# sh /mnt/t.sh, or sh /mnt/t.sh log for nginx's access log): the server
+# packages installed as an administrator would, then used.
+if [ "$1" = log ]; then
+    cat /var/log/nginx/access.log
+    exit 0
+fi
+
+# 1. The packages (rpg install: their files, users, services)
+rpg install -y /mnt/pkgs/sqlite3_*.rpg /mnt/pkgs/nginx_*.rpg /mnt/pkgs/php_*.rpg
+echo "INSTALLED status=$?"
+rpg list --installed
+
+# 2. SQLite (sqlite3 is found in /opt/bin by PATH)
+mkdir -p /tmp/srv
+cd /tmp/srv
+sqlite3 db.sqlite "create table person(id integer primary key, name text);
+create table project(id integer primary key, owner int, title text, stars int);
+insert into person(name) values ('Ada'), ('Linus');
+insert into project(owner, title, stars) values (1, 'Rustux', 3), (2, 'Other', 2), (1, 'Rustica', 1);"
+sqlite3 db.sqlite "select 'join: ' || p.name || '|' || j.title || '|' || j.stars from person p join project j on j.owner = p.id where j.title = 'Rustux';
+select 'sum: ' || sum(stars) from project;
+select 'avg: ' || printf('%.1f', avg(stars)) from project;
+select 'json: ' || json_array(1,2,3) || '|' || json_extract('{\"n\":\"Ada\"}', '\$.n');"
+sqlite3 db.sqlite "create virtual table docs using fts5(body);
+insert into docs values ('a quick fox document'), ('nothing here');
+select 'fts: ' || body from docs where docs match 'fox';"
+sqlite3 db.sqlite "select 'again: ' || count(*) || ' rows, integrity ' || (select integrity_check from pragma_integrity_check) from project;"
+echo SQLITE-DONE
+
+# 3. The site: the test's files in nginx's default site, a directory
+#    listing and a rewrite added through /etc/nginx/default.d
+cp -r /mnt/www/* /var/www/html/
+echo 'location /files/ { autoindex on; }' > /etc/nginx/default.d/files.conf
+echo 'rewrite ^/hello/(\w+)$ /test.php?name=$1 last;' > /etc/nginx/default.d/hello.conf
+nginx -t
+svc restart nginx
+# The firewall lets no new connections in but SSH's: the administrator
+# opens the web server's port
+fwctl allow tcp 80
+sleep 3
+svc list
+if ss -ltn 2>/dev/null | grep -q ':80 '; then echo NGINX-UP; else echo NGINX-FAILED; logs -t nginx | tail; cat /var/log/nginx/error.log; fi
+if ss -ltn 2>/dev/null | grep -q '127.0.0.1:9000 '; then echo PHP-UP; else echo PHP-FAILED; logs -t php-cgi | tail; fi

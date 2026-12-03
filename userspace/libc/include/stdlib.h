@@ -61,5 +61,24 @@ void *bsearch(const void *key, const void *base, size_t n, size_t size, int (*cm
 
 int rand(void);
 void srand(unsigned int seed);
+long random(void);
+// Temporary files (libc/src/tempfile.c)
+int mkstemp(char *t);
+int mkostemp(char *t, int flags);
+int mkstemps(char *t, int suffix);
+int mkostemps(char *t, int suffix, int flags);
+char *mkdtemp(char *t);
+char *mktemp(char *t);
+void srandom(unsigned int seed);
+
+int system(const char *cmd);
+
+// Multibyte text: always UTF-8 (musl's, libc/src/wide)
+#define MB_CUR_MAX 4
+int mblen(const char *s, size_t n);
+int mbtowc(wchar_t *restrict wc, const char *restrict s, size_t n);
+int wctomb(char *s, wchar_t wc);
+size_t mbstowcs(wchar_t *restrict ws, const char *restrict s, size_t wn);
+size_t wcstombs(char *restrict s, const wchar_t *restrict ws, size_t n);
 
 #endif

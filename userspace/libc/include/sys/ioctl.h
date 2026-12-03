@@ -17,6 +17,7 @@ struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
 #define TIOCSWINSZ 0x5414
 #define FIONREAD   0x541B
 #define FIONBIO    0x5421
+#define FIOASYNC   0x5452
 #define FIONCLEX   0x5450
 #define FIOCLEX    0x5451
 

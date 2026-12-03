@@ -124,8 +124,14 @@ then the rest of the steps. At `configure`, postinst runs again (so
 scripts must be safe to run twice). Queries (`rpg list`, `show`,
 `verify`...) say an operation was interrupted.
 
-The **lock** holds the process ID and the uptime: a lock whose process
-is gone, or from before a restart, is stale and taken over. One that is
+The **lock** holds the process ID and the uptime, and its holder writes
+it again every 3 seconds while it works: a lock from before a restart is
+stale and taken over, and so is one whose process cannot be seen and that
+has not been written for 30 seconds (2026-12-03: a process in another
+job, such as the installer service's rpg, cannot be seen from a terminal,
+so its lock used to look stale; an rpg run from a terminal while the
+system's apps were being installed took the lock and undid an install
+half-way). One that is
 held is waited for, a minute at most ("rpg: waiting for another rpg"),
 then refused (since FoxDen step FD6b, when the installer service installs
 the apps that come with the system as the computer starts).
@@ -166,7 +172,8 @@ pool/SECTION/L/NAME/NAME_VERSION_ARCH.rpg   (L: the first letter; lib + one more
 ```
 
 Rustica's own is `https://rustux.com/download/rustica`, suite `redfox`,
-section `main` (published from step E5), signed with the archive key
+section `main` (published from step E5; since 2026-12-03 with the server
+packages, nginx, php and sqlite3, `SERVER.md`), signed with the archive key
 `rustux-archive-2026` (key ID `65527118d2c1e504`), whose public key the
 image has in `/etc/rpg/keys/rustux-archive-2026.pub`.
 
