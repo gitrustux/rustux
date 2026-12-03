@@ -41,6 +41,18 @@ fn live_system() -> bool {
     }
 }
 
+/// A value of /etc/rpg/updates.conf (check, install)
+fn updates_conf(key: &str) -> Option<String> {
+    let t = std::fs::read_to_string("/etc/rpg/updates.conf").ok()?;
+    t.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            (w.next() == Some(key)).then(|| w.next().map(str::to_string)).flatten()
+        })
+        .last()
+}
+
 fn say(s: &str) {
     println!("settings: {s}");
     let _ = std::io::stdout().flush();
@@ -1898,6 +1910,31 @@ impl Settings {
         if running {
             ui.label(if self.job.as_ref().map(|j| j.0.as_str()) == Some("install") { "Installing the updates..." } else { "Checking..." });
         }
+        // How updates come (2026-12-03): checked by themselves once the
+        // network is up and daily (on by default), installed by themselves
+        // (off by default: a notification says what was found)
+        ui.space(6.0);
+        let mut auto_check = updates_conf("check").map_or(true, |v| v != "never");
+        if ui.checkbox(&mut auto_check, "Check for updates automatically (when connected, then daily)") {
+            let v = if auto_check { "auto" } else { "never" };
+            self.admin(
+                &format!("checking for updates: {v}"),
+                vec![(vec!["/bin/updates".into(), "set".into(), "check".into(), v.into()], String::new())],
+            );
+        }
+        let mut auto_install = updates_conf("install").map_or(false, |v| v == "auto");
+        if ui.checkbox(&mut auto_install, "Install updates automatically (the system, drivers and apps)") {
+            let v = if auto_install { "auto" } else { "ask" };
+            self.admin(
+                &format!("installing updates: {v}"),
+                vec![(vec!["/bin/updates".into(), "set".into(), "install".into(), v.into()], String::new())],
+            );
+        }
+        ui.dim_label(if auto_install {
+            "A new system is used from the next restart."
+        } else {
+            "You are told what was found, and install it here."
+        });
         if !self.job_lines.is_empty() {
             for l in self.job_lines.iter().rev().take(6).collect::<Vec<_>>().into_iter().rev() {
                 ui.dim_label(l);

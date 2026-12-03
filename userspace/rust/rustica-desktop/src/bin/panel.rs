@@ -477,7 +477,7 @@ fn main() {
                 println!("panel: updates {n}");
                 if n > ups {
                     ctl.requests.push(Request::Notify(format!(
-                        "{n} update{} for the system: Settings > Updates",
+                        "{n} update{} available: Settings > Updates",
                         if n == 1 { "" } else { "s" }
                     )));
                 }

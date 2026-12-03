@@ -371,8 +371,17 @@ message each:
 | `update` | anyone | the same as `check`, `rpg update`'s lines streamed back |
 | `upgrade`, `install NAME\|/FILE.rpg...`, `remove [--purge] NAME...` | by what they change (FoxDen step FD4, `FOXDEN.md`): apps from app sources anyone; anything else an administrator | `rpg upgrade -y`, `rpg install -y`, `rpg remove`, their lines streamed back ("out ..."), then "done CODE" |
 
-It checks by itself once a day (`/etc/rpg/updates.conf`: `check daily` or
-`never`; `delay SECONDS` before the first check, 120) and writes what it
+It checks by itself as soon as the network is up after each start (a name
+server in `/etc/resolv.conf`; every minute until a check works), then once
+a day (2026-12-03; `/etc/rpg/updates.conf`: `check auto`, or `daily` as
+before, or `never`; `delay SECONDS` at least after starting, 20). What it
+finds is installed when the user says so (`install ask`, the default since
+2026-12-03), or by itself after the check (`install auto`: the system, its
+drivers and the apps; a new system at the next start). `updates set check
+auto|never` and `updates set install ask|auto` (an administrator's) and
+Settings > Updates' two switches change them. On the live system only apps
+update (it runs from memory, with no system packages installed); Settings
+says so. It writes what it
 found to `/var/lib/rpg/updates`, which anyone may read: `checked`,
 `error`, and `rpg upgrade --plan`'s lines (`step NAME FROM TO SIZE WHY`,
 `kept NAME REASON`). `rpg upgrade --plan` is new: what an upgrade would do,

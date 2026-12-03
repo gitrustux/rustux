@@ -213,7 +213,7 @@ check('2 packages to upgrade' in out, 'updates: 2 packages to upgrade')
 time.sleep(35)   # the panel looks every 30 seconds
 out = console('logs | grep -E "notification|packagesd|panel: updates"', 4)
 check('panel: updates 2' in out, 'the panel shows "Updates (2)"')
-check(re.search(r'compositor: notification "2 updates for the system: Settings > Updates"', out) is not None, 'a notification says so')
+check(re.search(r'compositor: notification "2 updates available: Settings > Updates"', out) is not None, 'a notification says so')
 check(re.search(r'packagesd.*checked for updates: 2 packages to upgrade', out) is not None, 'packagesd logged its check')
 
 # 3. Who may install

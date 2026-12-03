@@ -42,10 +42,16 @@
 // for another (both as before: anyone).
 //
 // A request is one channel message of text; so is each reply. One
-// operation runs at a time. Every day (/etc/rpg/updates.conf: `check
-// daily` or `never`; `delay SECONDS` before the first one, 120) it checks
-// by itself; also soon after the sources or keys change, and every hour
-// while the last check failed. What it found is in /var/lib/rpg/updates, which anyone may
+// operation runs at a time. By itself (/etc/rpg/updates.conf: `check
+// auto`, the default, or `never`; `daily` is auto's old name) it checks
+// once the network is up after a start (2026-12-03: as soon as there is a
+// name server, `delay SECONDS` after starting at the earliest, 20; every
+// minute until a check works), then every day; also soon after the
+// sources or keys change, and every hour while the last check failed.
+// What it finds is installed only when the user says so, unless
+// `install auto` (the default is `install ask`): then the system, its
+// drivers and the apps are upgraded after the check by themselves (a new
+// system image takes effect at the next start). What it found is in /var/lib/rpg/updates, which anyone may
 // read (the panel and Settings > Updates do):
 //
 //   checked SECONDS       when (UTC seconds; 0: never)
@@ -290,12 +296,13 @@ static void text_append(struct text *to, struct text *from) {
 // App updates (FoxDen step FD6): after the check, an app whose new version
 // asks for no more than the installed one is upgraded at once (rpg install
 // -y ID); one that asks for more waits for the user ("appwaits ID FROM TO
-// PERMISSIONS"). /etc/rpg/updates.conf: apps auto (the default) | ask
-// (none at once). Lines for the status (appwaits, and appupdated SECONDS
+// PERMISSIONS"). /etc/rpg/updates.conf: install auto | ask (the default
+// since 2026-12-03: none at once; the old `apps auto` line no longer
+// counts). Lines for the status (appwaits, and appupdated SECONDS
 // ID FROM TO: the newest 20) added to `out`. Under `busy`.
 static void app_updates(struct text *out) {
     char mode[16];
-    conf_get("apps", mode, sizeof mode, "auto");
+    conf_get("install", mode, sizeof mode, "ask");
     struct text plan = { 0, 0, 0 }, done = { 0, 0, 0 };
     char *pv[] = { RPG, "plan", "upgrade", 0 };
     keep_lines("appupdated", 20, &done);
@@ -411,6 +418,40 @@ static int check_to(rx_handle_t ch) {
 }
 
 static int check(void) { return check_to(0); }
+
+// install auto: after a check that found something, rpg upgrade -y (the
+// system, its drivers, apps) by itself; then a check for what is left
+static void auto_install(void) {
+    char mode[16];
+    conf_get("install", mode, sizeof mode, "ask");
+    if (strcmp(mode, "auto")) return;
+    char *s = read_status();
+    int n = 0;
+    for (char *l = s; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : 0)
+        if (!strncmp(l, "step ", 5)) n++;
+    free(s);
+    if (!n) return;
+    pthread_mutex_lock(&busy);
+    char *argv[] = { RPG, "upgrade", "-y", 0 };
+    int code = run(argv, log_line, "automatic upgrade");
+    last_upgrade = (long long)time(0);
+    last_upgrade_code = code;
+    pthread_mutex_unlock(&busy);
+    syslog(code ? LOG_WARNING : LOG_INFO, "installed %d update%s by itself (install auto): %d", n, n == 1 ? "" : "s", code);
+    check();
+}
+
+// The network is up: a name server to ask (netd writes /etc/resolv.conf
+// once DHCP or the user's settings give one)
+static int network_up(void) {
+    FILE *f = fopen("/etc/resolv.conf", "r");
+    if (!f) return 0;
+    char line[256];
+    int up = 0;
+    while (!up && fgets(line, sizeof line, f)) up = !strncmp(line, "nameserver", 10);
+    fclose(f);
+    return up;
+}
 
 static void send_text(rx_handle_t ch, const char *s) {
     size_t l = strlen(s);
@@ -766,11 +807,52 @@ static void change(rx_handle_t ch, const rx_sender_t *who, const char *verb, cha
     send_done(ch, code);
 }
 
-// config outside admin|anyone: an administrator's (rpg config)
+// KEY VALUE into /etc/rpg/updates.conf (the line replaced, or added);
+// 0 when written
+static int set_updates_conf(const char *key, const char *value) {
+    struct text t = { 0, 0, 0 };
+    FILE *f = fopen("/etc/rpg/updates.conf", "r");
+    int found = 0;
+    size_t kl = strlen(key);
+    if (f) {
+        char line[512];
+        while (fgets(line, sizeof line, f)) {
+            line[strcspn(line, "\n")] = 0;
+            if (!strncmp(line, key, kl) && (line[kl] == ' ' || line[kl] == '\t')) {
+                if (found) continue;
+                snprintf(line, sizeof line, "%s %s", key, value);
+                found = 1;
+            }
+            text_add(&t, line);
+        }
+        fclose(f);
+    }
+    if (!found) {
+        char line[128];
+        snprintf(line, sizeof line, "%s %s", key, value);
+        text_add(&t, line);
+    }
+    FILE *o = fopen("/etc/rpg/updates.conf.new", "w");
+    if (!o) {
+        free(t.s);
+        return -1;
+    }
+    fputs(t.s ? t.s : "", o);
+    fclose(o);
+    free(t.s);
+    chmod("/etc/rpg/updates.conf.new", 0644);
+    return rename("/etc/rpg/updates.conf.new", "/etc/rpg/updates.conf");
+}
+
+// config outside admin|anyone: an administrator's (rpg config); config
+// check auto|never and config install ask|auto (2026-12-03, Settings >
+// Updates): an administrator's too, written to /etc/rpg/updates.conf
 static void config(rx_handle_t ch, const rx_sender_t *who, char *args, char *auth) {
     char who_ok[300];
-    if (strcmp(args, "outside admin") && strcmp(args, "outside anyone")) {
-        deny(ch, "config", "config outside admin|anyone");
+    int updates = !strcmp(args, "check auto") || !strcmp(args, "check never") || !strcmp(args, "install ask") ||
+                  !strcmp(args, "install auto");
+    if (!updates && strcmp(args, "outside admin") && strcmp(args, "outside anyone")) {
+        deny(ch, "config", "config outside admin|anyone, check auto|never or install ask|auto");
         return;
     }
     int admin = admin_ok(who, auth, who_ok, sizeof who_ok);
@@ -780,12 +862,21 @@ static void config(rx_handle_t ch, const rx_sender_t *who, char *args, char *aut
         if (who_ok[0] && !strstr(who_ok, "wrong password")) {
             snprintf(msg, sizeof msg, "denied %s", who_ok);
         } else {
-            snprintf(msg, sizeof msg, "auth %s", who_ok[0] ? who_ok : "changing who may install apps from outside FoxDen");
+            snprintf(msg, sizeof msg, "auth %s", who_ok[0] ? who_ok : updates ? "changing how updates are checked and installed" : "changing who may install apps from outside FoxDen");
         }
         send_text(ch, msg);
         return;
     }
     char *v = strchr(args, ' ') + 1;
+    if (updates) {
+        char key[16];
+        snprintf(key, sizeof key, "%.*s", (int)(v - 1 - args), args);
+        int r = set_updates_conf(key, v);
+        syslog(LOG_INFO, "updates: %s %s, by %s", key, v, who->euid == 0 ? "root" : who_ok);
+        if (r == 0) send_text(ch, "out /etc/rpg/updates.conf changed");
+        send_done(ch, r == 0 ? 0 : 1);
+        return;
+    }
     char *argv[] = { RPG, "config", "outside", v, 0 };
     struct stream st = { ch, "config" };
     pthread_mutex_lock(&busy);
@@ -993,12 +1084,13 @@ static void preinstall(void) {
     closedir(d);
 }
 
-// The daily check (after the apps that come with the system)
+// The checks by themselves (after the apps that come with the system):
+// once the network is up after a start, then daily
 static void *daily(void *arg) {
     (void)arg;
     preinstall();
-    char mode[32] = "daily";
-    int delay = 120;
+    char mode[32] = "auto";
+    int delay = 20;
     FILE *f = fopen("/etc/rpg/updates.conf", "r");
     if (f) {
         char line[256];
@@ -1011,15 +1103,33 @@ static void *daily(void *arg) {
         }
         fclose(f);
     }
-    if (strcmp(mode, "daily")) {
-        syslog(LOG_INFO, "no daily check (/etc/rpg/updates.conf: check %s)", mode);
+    if (strcmp(mode, "auto") && strcmp(mode, "daily")) {
+        syslog(LOG_INFO, "no checks by itself (/etc/rpg/updates.conf: check %s)", mode);
         return 0;
     }
     sleep((unsigned)(delay > 0 ? delay : 0));
+    // This start's first check: as soon as the network is up, every minute
+    // until one works (2026-12-03: a check before the network was up
+    // failed and the next came an hour later)
+    int this_boot = 0;
+    long long tried = 0;
     for (;;) {
         long long last = status_number("checked"), now = (long long)time(0);
-        if (now - last >= 24 * 3600 || last > now || sources_changed() >= last || (last_failed() && now - last >= 3600)) check();
-        sleep(60);
+        int due = 0;
+        if (!this_boot) {
+            if (network_up() && now - tried >= 60) due = 1;
+        } else if (now - last >= 24 * 3600 || last > now || sources_changed() >= last || (last_failed() && now - last >= 3600)) {
+            due = 1;
+        }
+        if (due) {
+            tried = now;
+            if (check() == 0) {
+                if (!this_boot) syslog(LOG_INFO, "the network is up: checked for updates");
+                this_boot = 1;
+                auto_install();
+            }
+        }
+        sleep(this_boot ? 60 : 10);
     }
 }
 

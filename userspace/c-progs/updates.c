@@ -12,6 +12,11 @@
 //   updates install [-S]   install them (rpg upgrade): root, or an
 //                          administrator with their password (asked; -S:
 //                          one line on stdin, as sudo -S)
+//   updates set check auto|never    check by itself (once the network is
+//                          up after a start, then daily) or only when asked
+//   updates set install ask|auto    install what a check finds by itself, or
+//                          ask (the default); both an administrator's, as
+//                          install (2026-12-03)
 //
 // Exit status: 0; 1 a failure; for status and check, 100 when there are
 // updates (for scripts).
@@ -122,10 +127,20 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--raw")) raw = 1;
         else if (!strcmp(argv[i], "-S")) from_stdin = 1;
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
-            printf("usage: updates [status [--raw] | check | install [-S]]\n"
+            printf("usage: updates [status [--raw] | check | install [-S] | set check auto|never | set install ask|auto [-S]]\n"
                    "The system's updates, through the installer service (man updates).\n");
             return 0;
+        } else if (!strcmp(argv[i], "set") && i + 2 < argc) {
+            // updates set KEY VALUE: the service's config request
+            static char setreq[64];
+            snprintf(setreq, sizeof setreq, "config %s %s", argv[i + 1], argv[i + 2]);
+            cmd = setreq;
+            i += 2;
         } else cmd = argv[i];
+    }
+    if (!strcmp(cmd, "set")) {
+        fprintf(stderr, "updates: set check auto|never, or set install ask|auto\n");
+        return 2;
     }
     static char buf[65536];
     if (!strcmp(cmd, "status") || !strcmp(cmd, "check")) {
@@ -137,8 +152,9 @@ int main(int argc, char **argv) {
         }
         return show(buf, raw) ? 100 : 0;
     }
-    if (strcmp(cmd, "install") && strcmp(cmd, "upgrade")) {
-        fprintf(stderr, "updates: %s? (status, check, install)\n", cmd);
+    int setting = !strncmp(cmd, "config ", 7);
+    if (!setting && strcmp(cmd, "install") && strcmp(cmd, "upgrade")) {
+        fprintf(stderr, "updates: %s? (status, check, install, set)\n", cmd);
         return 2;
     }
     char pw[256] = "", req[300];
@@ -152,7 +168,7 @@ int main(int argc, char **argv) {
             if (p) memset(p, 0, strlen(p));
         }
     }
-    snprintf(req, sizeof req, "upgrade\n%s", pw);
+    snprintf(req, sizeof req, "%s\n%s", setting ? cmd : "upgrade", pw);
     memset(pw, 0, sizeof pw);
     int r = ask(req);
     memset(req, 0, sizeof req);
@@ -171,7 +187,7 @@ int main(int argc, char **argv) {
             return 1;
         } else if (!strncmp(buf, "done ", 5)) {
             int code = atoi(buf + 5);
-            if (code) fprintf(stderr, "updates: rpg upgrade ended with %d\n", code);
+            if (code) fprintf(stderr, "updates: %s ended with %d\n", setting ? "the change" : "rpg upgrade", code);
             return code ? 1 : 0;
         }
     }

@@ -283,9 +283,11 @@ user's yes is that install. The apps updated are kept in the status
 (`appupdated SECONDS ID FROM TO`, the newest 20; FoxDen's "Updated in the
 background"), and the panel notifies both ("Calculator was updated to
 1.1.0"; "System Monitor 1.1.0 asks for more (network): FoxDen > Updates").
-`/etc/rpg/updates.conf`: `apps auto` (the default) or `apps ask` (no app
-upgraded without the user; they are ordinary updates then). The system's
-own updates never install by themselves (`PACKAGES.md`).
+`/etc/rpg/updates.conf`: since 2026-12-03 `install ask` (the default: no
+app upgraded without the user; they are ordinary updates, the panel tells
+of them) or `install auto` (apps, and the system and its drivers too,
+upgraded after a check; an app asking for more still waits). The old
+`apps auto` line no longer counts (`PACKAGES.md`).
 
 **Settings > Apps**: each installed app with its version, what it takes
 up (its folder, the user's data for it), a checkbox per permission it asks

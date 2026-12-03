@@ -200,7 +200,9 @@ time.sleep(3)
 C, H = 'org.rustica.calculator', 'org.test.homeapp'
 NAMES['\\'] = 'backslash'
 
-out = console('mount LABEL=FOXREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test; rpg key list | grep apps-test | cut -d" " -f1 >> /etc/rpg/store-keys; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/good platform 1; rpg update; useradd -m carol; echo carol:pwc | chpasswd; useradd -m -G sudo erin; echo erin:pwe | chpasswd; echo S0-DONE', 40, r'(?<!echo )S0-DONE\r?\n')
+# The Calculator and the System Monitor come with the system since
+# 2026-12-03: taken away first, so FoxDen installs one as a user would
+out = console('for i in $(seq 90); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done; rpg remove org.rustica.calculator org.rustica.sysmon; mount LABEL=FOXREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test; rpg key list | grep apps-test | cut -d" " -f1 >> /etc/rpg/store-keys; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/good platform 1; rpg update; useradd -m carol; echo carol:pwc | chpasswd; useradd -m -G sudo erin; echo erin:pwe | chpasswd; echo S0-DONE', 130, r'(?<!echo )S0-DONE\r?\n')
 check('file:///mnt/good platform 1: 3 apps' in out, 'the apps source is read (3 apps)')
 
 def since(n, pat, t):

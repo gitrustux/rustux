@@ -4,9 +4,16 @@ USAGE
     updates [status [--raw]]
     updates check
     updates install [-S]
+    updates set check auto|never [-S]
+    updates set install ask|auto [-S]
 
     The installer service (packagesd, /svc/packages) checks for updates
-    once a day: rpg update, then what rpg upgrade would do. updates shows
+    by itself as soon as the network is up after each start, then once a
+    day: rpg update, then what rpg upgrade would do. What it finds is
+    installed when you say so (a notification tells you), unless install
+    auto is set.
+    On the live system (running from memory) only apps update: the
+    system's updates are for an installed Rustica. updates shows
     what it found, the packages with their versions and sizes. The
     desktop's panel shows "Updates (N)" and Settings > Updates installs
     them; this is the same from a terminal.
@@ -16,16 +23,21 @@ USAGE
     install   install them (rpg upgrade): root, or an administrator (group
               sudo) with their own password, asked for; -S reads it from
               one line of standard input, as sudo -S. No sudo needed.
+    set       how updates come (an administrator's, as install): check
+              auto (the default) or never; install ask (the default) or
+              auto (the system, its drivers and the apps installed by
+              themselves after a check). Settings > Updates has both.
 
     status and check exit with 100 when there are updates. A new system
     image starts at the next restart; the previous one stays in rboot's
     menu (man rpg, THE SYSTEM).
 
 FILES
-    /etc/rpg/updates.conf    check daily | never; delay SECONDS (before the
-                             first check after starting, 120); apps auto |
-                             ask (auto: after a check, apps whose new version
-                             asks for no more are upgraded at once)
+    /etc/rpg/updates.conf    check auto | never (daily: auto's old name);
+                             delay SECONDS (at least this long after
+                             starting, 20); install ask | auto (auto: after
+                             a check everything is upgraded, but an app
+                             asking for more permissions still waits)
     /var/lib/rpg/updates     what the last check found (anyone may read):
                              checked SECONDS, error TEXT, step NAME FROM TO
                              SIZE WHY (rpg upgrade --plan), kept NAME WHY,

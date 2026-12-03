@@ -236,7 +236,9 @@ time.sleep(3)
 C = 'org.rustica.calculator'
 V = re.search(r'^Version: *(\S+)', open('userspace/apps/org.rustica.calculator/RPG/control').read(), re.M).group(1)   # the Calculator's version in userspace/apps
 
-# 1. The apps source
+# 1. The apps source (the Calculator and the System Monitor come with the
+# system since 2026-12-03: taken away first, so they install from it)
+console('for i in $(seq 90); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done; rpg remove org.rustica.calculator org.rustica.sysmon; echo PRE-DONE', 130, r'(?<!echo )PRE-DONE\r?\n')
 out = console('mount LABEL=APPSREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test && rpg key add /mnt/archive.pem archive-test; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/good platform 1; rpg update; rpg search calculator; rpg install -y %s; rpg list --apps; echo S1-DONE' % C, 40, r'S1-DONE\r?\n')
 check('file:///mnt/good platform 1: 2 apps' in out, 'rpg update reads the apps source (2 apps)')
 check('org.rustica.calculator %s - Calculator: add, subtract, multiply and divide (app)' % V in out, 'rpg search finds the Calculator')
