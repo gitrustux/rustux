@@ -11,7 +11,10 @@ soundctl                     the volume, muting, the devices and their outputs
 soundctl volume 50           (0-100), or +5, -5
 soundctl mute | unmute | toggle
 soundctl test                a short chord: left, right, both
-play FILE.wav                16-bit PCM, 1 or 2 channels, any rate
+play FILE                    WAV (16-bit PCM, 1 or 2 channels, any rate) or MP3
+soundctl event NAME          a system sound (startup, login, logout, shutdown,
+                             notification, volume); --file: only say which file
+sudo soundctl set-startup FILE|none|default    the startup sound, for everyone
 ```
 
 On the desktop: the panel's speaker (the volume; the wheel over it
@@ -102,3 +105,34 @@ restart of soundd, the codec answering through the command ring.
   (`dmesg | grep hda`, `soundctl test`, headphones in and out).
 - Microphones (recording through soundd), HDMI/DisplayPort sound, USB
   audio, the consumer-page media keys, per-app volume, system sounds.
+
+## System sounds (2026-12-03)
+
+Sounds for what the system does: **startup** (once a start, when the
+desktop's screen first appears: the owner's own `startup.mp3`), **login**
+(a session starts, but not right after the startup sound), **logout**,
+**shutdown** (restart and shut down too; both wait for their sound, at most
+2.5 s), **notification** (a notification shown, at most once in 1.5 s),
+**volume** (the volume keys). The others are short chimes made by
+`scripts/make-system-sounds.py`.
+
+- **Sound themes**: a folder of files named by the event, `NAME.wav` or
+  `NAME.mp3`: `/usr/share/sounds/rustica/` (the system's), or a user's own
+  in `~/.local/share/sounds/THEME/`, a slot for mods (`CHECKLIST.md`, the
+  vision); an event a theme lacks comes from `rustica`.
+- **Choices**: `~/.config/rustica/sounds.conf` (each user's) over
+  `/etc/rustica/sounds.conf` (the system's): `enabled=yes|no`,
+  `theme=NAME`, `EVENT=/path/file` or `EVENT=none`. The startup sound plays
+  before anyone logs in, so only the system's file counts for it:
+  `soundctl set-startup` (root) keeps a copy of the chosen file in
+  `/etc/rustica/sounds/`.
+- **Settings > Sound > System sounds**: on or off, and for each event its
+  file, Play, Change… (the file chooser: WAV or MP3), Default, None; the
+  startup sound through an administrator's password.
+- Who plays them: the compositor (startup, notification, volume, with the
+  session user's choices), the panel (login, logout), the power menu and
+  the menu (shutdown), each through `soundctl event`.
+- **MP3**: decoded by minimp3 (CC0, `userspace/c-progs/minimp3.h`), frame
+  by frame, at the file's rate (soundd converts it).
+- Not yet: sounds for errors and warnings, devices plugged in and out,
+  emptying the trash, a screenshot; Ogg and FLAC (with the music player).

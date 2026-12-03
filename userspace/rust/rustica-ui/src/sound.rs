@@ -94,3 +94,47 @@ pub fn waves(volume: i32) -> u8 {
         _ => 3,
     }
 }
+
+/// A system sound (2026-12-03, docs/SOUND.md "System sounds": startup,
+/// login, logout, shutdown, notification, volume): `soundctl event NAME`,
+/// which finds the file from the user's and the system's sounds.conf.
+/// `wait`: until it has played, at most `wait` (for logout and shutdown,
+/// which end the session or the system right after).
+pub fn system_sound(event: &str, wait: Option<std::time::Duration>) {
+    let Ok(mut c) = std::process::Command::new("/bin/soundctl")
+        .args(["event", event])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return;
+    };
+    match wait {
+        None => {
+            // reaped by a thread, so no process is left behind
+            std::thread::spawn(move || {
+                let _ = c.wait();
+            });
+        }
+        Some(limit) => {
+            let end = std::time::Instant::now() + limit;
+            while std::time::Instant::now() < end {
+                if let Ok(Some(_)) = c.try_wait() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+/// The system sounds' events, in Settings' order, with their names
+pub const SYSTEM_SOUNDS: [(&str, &str); 6] = [
+    ("startup", "Starting up"),
+    ("login", "Logging in"),
+    ("logout", "Logging out"),
+    ("shutdown", "Shutting down and restarting"),
+    ("notification", "Notifications"),
+    ("volume", "Volume keys"),
+];

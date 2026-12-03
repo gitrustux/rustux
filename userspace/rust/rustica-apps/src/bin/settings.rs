@@ -41,6 +41,27 @@ fn live_system() -> bool {
     }
 }
 
+/// A value of the user's ~/.config/rustica/sounds.conf (KEY=VALUE)
+fn user_sound_conf(key: &str) -> Option<String> {
+    let t = std::fs::read_to_string(sys::home().join(".config/rustica/sounds.conf")).ok()?;
+    t.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.strip_prefix(&format!("{key}="))).map(str::to_string).last()
+}
+
+/// KEY=VALUE into it (the line replaced; an empty VALUE takes it away)
+fn set_user_sound_conf(key: &str, value: &str) {
+    let p = sys::home().join(".config/rustica/sounds.conf");
+    let old = std::fs::read_to_string(&p).unwrap_or_default();
+    let mut lines: Vec<String> = old.lines().filter(|l| !l.starts_with(&format!("{key}="))).map(str::to_string).collect();
+    if lines.is_empty() {
+        lines.push("# Your system sounds (Settings > Sound; docs/SOUND.md)".into());
+    }
+    if !value.is_empty() {
+        lines.push(format!("{key}={value}"));
+    }
+    let _ = std::fs::create_dir_all(sys::home().join(".config/rustica"));
+    let _ = std::fs::write(&p, lines.join("\n") + "\n");
+}
+
 /// A value of /etc/rpg/updates.conf (check, install)
 fn updates_conf(key: &str) -> Option<String> {
     let t = std::fs::read_to_string("/etc/rpg/updates.conf").ok()?;
@@ -583,6 +604,11 @@ struct Settings {
     pinnable: Vec<(String, String)>,
     pin_sel: Option<usize>,
     chooser: Option<(std::process::Child, std::path::PathBuf)>,
+    /// Settings > Sound's system sounds: the chooser open for an event, and
+    /// each event's file as soundctl finds it (looked up again after a change)
+    sound_chooser: Option<(std::process::Child, std::path::PathBuf, String)>,
+    sound_files: Vec<String>,
+    sound_files_at: Option<Instant>,
     apps: Vec<SetApp>,
     scale: u32,
     keymaps: Vec<String>,
@@ -678,6 +704,9 @@ impl Settings {
             pinnable: Vec::new(),
             pin_sel: None,
             chooser: None,
+            sound_chooser: None,
+            sound_files: Vec::new(),
+            sound_files_at: None,
             apps: Vec::new(),
             scale: rustica_ui::app::scale_from_env() as u32,
             keymaps: Vec::new(),
@@ -2028,6 +2057,106 @@ impl Settings {
             let _ = Command::new("/bin/soundctl").arg("test").spawn();
         }
         self.sound = Some(st);
+        self.system_sounds(ui);
+    }
+
+    /// Settings > Sound > System sounds (2026-12-03): on or off, and each
+    /// event's sound (WAV or MP3) changed, put back or silenced. A user's
+    /// own in ~/.config/rustica/sounds.conf; the startup sound is the
+    /// system's (it plays before anyone logs in): an administrator's, kept
+    /// in /etc/rustica/sounds
+    fn system_sounds(&mut self, ui: &mut Ui) {
+        ui.separator();
+        ui.label("System sounds");
+        if self.sound_files_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(5)) {
+            self.sound_files = rustica_ui::sound::SYSTEM_SOUNDS
+                .iter()
+                .map(|(e, _)| {
+                    Command::new("/bin/soundctl")
+                        .args(["event", "--file", e])
+                        .output()
+                        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                        .unwrap_or_default()
+                })
+                .collect();
+            self.sound_files_at = Some(Instant::now());
+        }
+        let mut on = user_sound_conf("enabled").map_or(true, |v| v != "no");
+        if ui.checkbox(&mut on, "Play system sounds") {
+            set_user_sound_conf("enabled", if on { "yes" } else { "no" });
+            self.sound_files_at = None;
+        }
+        ui.dim_label("Sounds are WAV or MP3 files. A sound theme is a folder in /usr/share/sounds or ~/.local/share/sounds.");
+        let mut action: Option<(String, &str)> = None;
+        for (i, (event, label)) in rustica_ui::sound::SYSTEM_SOUNDS.iter().enumerate() {
+            let file = self.sound_files.get(i).cloned().unwrap_or_default();
+            let shown = if file.is_empty() || file == "none" {
+                "none".to_string()
+            } else {
+                std::path::Path::new(&file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(file.clone())
+            };
+            ui.push_id(event);
+            ui.row(|ui| {
+                ui.column(ui.u(230.0), |ui| ui.label(label));
+                ui.column(ui.u(170.0), |ui| ui.dim_label(&shown));
+                if file != "none" && !file.is_empty() && ui.button("Play") {
+                    let _ = Command::new("/bin/soundctl").args(["play", &file]).spawn();
+                }
+                if self.sound_chooser.is_none() && ui.button("Change…") {
+                    action = Some((event.to_string(), "change"));
+                }
+                if ui.button("Default") {
+                    action = Some((event.to_string(), "default"));
+                }
+                if ui.button("None") {
+                    action = Some((event.to_string(), "none"));
+                }
+            });
+            ui.pop_id();
+        }
+        ui.dim_label("The startup sound is the computer's, for everyone: changing it needs an administrator.");
+        if let Some((event, what)) = action {
+            match what {
+                "change" => {
+                    let out = std::env::temp_dir().join(format!("settings-sound-{}", std::process::id()));
+                    let _ = std::fs::remove_file(&out);
+                    let mut cmd = Command::new("/bin/chooser");
+                    cmd.args(["open", "--app", "Settings", "--title", "A sound", "--patterns", "*.wav *.mp3"]);
+                    cmd.arg("--out").arg(&out).arg("--dir").arg(sys::home().join("Music"));
+                    match cmd.spawn() {
+                        Ok(c) => self.sound_chooser = Some((c, out, event)),
+                        Err(e) => self.message = Some(("Cannot open the file chooser".into(), e.to_string())),
+                    }
+                }
+                v => self.set_event_sound(&event, if v == "none" { "none" } else { "" }),
+            }
+        }
+        if let Some((c, out, event)) = self.sound_chooser.as_mut() {
+            if let Ok(Some(st)) = c.try_wait() {
+                let event = event.clone();
+                let out = out.clone();
+                self.sound_chooser = None;
+                if st.success() {
+                    if let Ok(p) = std::fs::read_to_string(&out) {
+                        self.set_event_sound(&event, p.trim());
+                    }
+                }
+                let _ = std::fs::remove_file(&out);
+            }
+        }
+    }
+
+    /// An event's sound: a file, "none", or "" (the theme's again)
+    fn set_event_sound(&mut self, event: &str, value: &str) {
+        say(&format!("system sound {event}: {}", if value.is_empty() { "default" } else { value }));
+        if event == "startup" {
+            let mut argv = vec!["/bin/soundctl".to_string(), "set-startup".to_string()];
+            argv.push(if value.is_empty() { "default".into() } else { value.to_string() });
+            self.admin("the startup sound", vec![(argv, String::new())]);
+        } else {
+            set_user_sound_conf(event, value);
+        }
+        self.sound_files_at = None;
     }
 
     /// Settings > Default apps: which browser "Web Browser", Files and

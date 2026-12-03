@@ -349,9 +349,11 @@ type_('secret')
 key('ret')
 check(wait_pixel(25, 787, ACCENT, 30), 'carol logs in')
 time.sleep(3)
-click(25, 782)                          # Apps: Settings is the 7th in the menu's All
-time.sleep(4)
-keys('down', 'down', 'down', 'down', 'down', 'down', 'ret')   # (Animation, Files, FoxDen, Image Viewer, NetSurf, Rust window)
+click(25, 782)                          # the menu: Settings found by its name (the list
+time.sleep(4)                           # grows: the Calculator and System Monitor, 2026-12-03)
+type_('settings')
+time.sleep(1)
+keys('ret')
 time.sleep(8)
 keys('down', 'down', 'down', 'down', 'down')  # Mouse (after Display, Appearance, Panel, Desktop, Keyboard)
 keys(*(['tab'] * 6), 'ret')             # 200%: the password bar

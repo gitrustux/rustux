@@ -656,6 +656,7 @@ static void damage_cursor(void) {
 
 static char wall_choice[256] = "blackfox"; // blackfox, rustica, another of the system's, gradient, or a file of the user's
 static uid_t session_uid = (uid_t)-1;
+static char session_home[160];   // the session user's home (system sounds)
 
 // A QOI image (qoiformat.org) as 0x00RRGGBB; its size in *w, *h. The file
 // may be the user's: every length is checked.
@@ -1141,10 +1142,12 @@ static void set_session_user(const char *name) {
     snprintf(session_user, sizeof session_user, "%s", name);
     conf_path[0] = 0;
     session_uid = (uid_t)-1;
+    session_home[0] = 0;
     struct passwd *pw = name[0] ? getpwnam(name) : 0;
     if (pw) {
         session_uid = pw->pw_uid;
         snprintf(conf_path, sizeof conf_path, "%s/.config/rustica.conf", pw->pw_dir);
+        snprintf(session_home, sizeof session_home, "%s", pw->pw_dir);
     }
     load_appearance(1);
 }
@@ -1534,7 +1537,40 @@ static void commit(window_t *w, const rx_window_rect_t *rects, uint32_t n) {
 }
 
 // A notification (top right, 5 s; the oldest goes when there are three)
+// A system sound (2026-12-03, docs/SOUND.md "System sounds"): soundctl
+// event NAME, not waited for, with the session user's home so their
+// choices count (startup's are the system's). Earlier ones reaped here.
+// (spawn.h and sys/wait.h declare raise(), which this file names otherwise)
+typedef struct posix_spawn_file_actions posix_spawn_file_actions_t;
+typedef struct posix_spawnattr posix_spawnattr_t;
+int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
+                char *const argv[], char *const envp[]);
+pid_t waitpid(pid_t pid, int *status, int options);
+#define SOUND_WNOHANG 1
+
+static void system_sound(const char *event) {
+    while (waitpid(-1, 0, SOUND_WNOHANG) > 0) {
+    }
+    char home[200];
+    snprintf(home, sizeof home, "HOME=%s", session_home[0] ? session_home : "/root");
+    char *argv[] = { "/bin/soundctl", "event", (char *)event, 0 };
+    char *envp[] = { home, "PATH=/bin", 0 };
+    pid_t pid;
+    if (posix_spawn(&pid, "/bin/soundctl", 0, 0, argv, envp) == 0) vlog("system sound %s\n", event);
+}
+
+// The notification sound, not more than once a second and a half
+static int quiet_notification;   // the next notify() is the volume's: its own sound
+
 static void notify(const char *t, uint32_t n) {
+    static uint64_t last_sound;
+    uint64_t now = rx_clock_get_monotonic();
+    if (quiet_notification) {
+        quiet_notification = 0;
+    } else if (now - last_sound > 1500000000ull) {
+        last_sound = now;
+        system_sound("notification");
+    }
     if (ntoasts == MAX_TOASTS) {
         memmove(&toasts[0], &toasts[1], sizeof toasts[0] * (MAX_TOASTS - 1));
         ntoasts--;
@@ -2244,7 +2280,9 @@ static void volume_key(uint32_t code) {
             ntoasts--;
             i--;
         }
+    quiet_notification = 1;
     notify(t, (uint32_t)n);
+    system_sound("volume");
     add_damage((int)PW - TOAST_W - 16, 16, TOAST_W, MAX_TOASTS * (TOAST_H + 8));
 }
 
@@ -2378,6 +2416,14 @@ int main(int argc, char **argv) {
     rx_display_primary(&d, &PW, &PH);
     fbp = d.pixels;
     cx = (int)PW / 2;
+    // The startup sound, once a start (not when the compositor is started
+    // again): /run/startup-sound marks it (the panel looks at its time, so
+    // the login sound does not play over it)
+    if (access("/run/startup-sound", F_OK) != 0) {
+        int fd = open("/run/startup-sound", O_WRONLY | O_CREAT, 0644);
+        if (fd >= 0) close(fd);
+        system_sound("startup");
+    }
     cy = (int)PH / 2;
     load_appearance(1);
     setup_hwcursor();

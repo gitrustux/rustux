@@ -294,10 +294,12 @@ fn act(list: &[App], h: &Hit) -> Go {
             "Lock screen" => Go::Exit(11),
             "Log out" => Go::Exit(10),
             "Restart" => {
+                rustica_ui::sound::system_sound("shutdown", Some(std::time::Duration::from_millis(2500)));
                 spawn(&["/bin/reboot".into()]);
                 Go::Close
             }
             "Shut down" => {
+                rustica_ui::sound::system_sound("shutdown", Some(std::time::Duration::from_millis(2500)));
                 spawn(&["/bin/poweroff".into()]);
                 Go::Close
             }

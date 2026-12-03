@@ -10,7 +10,12 @@
 #   5. a 440 Hz tone made at 44100 Hz in one channel comes out at 440 Hz
 #      (soundd's rate conversion), in both channels;
 #   6. play: a WAV file the script makes (a 660 Hz tone at 22050 Hz);
-#   7. the volume is kept across a restart of soundd.
+#   7. the volume is kept across a restart of soundd;
+#   8. play: an MP3 file (an 880 Hz tone at 44100 Hz, made with ffmpeg;
+#      skipped without it) (2026-12-03);
+#   9. system sounds: soundctl event --file finds the theme's files (the
+#      startup sound an MP3), a user's sounds.conf silences one, and
+#      set-startup puts a file of root's choosing in /etc/rustica/sounds.
 # Exit status 0 if all is well.
 #
 #   scripts/run-sound-test.sh [KERNEL.efi]
@@ -46,6 +51,12 @@ hdr = b'RIFF' + struct.pack('<I', 36 + len(data)) + b'WAVE' + b'fmt ' + struct.p
 open(sys.argv[1], 'wb').write(hdr + b'data' + struct.pack('<I', len(data)) + data)
 PY
 mcopy -i "$W/boot.img" "$W/t660.wav" ::/t660.wav
+# An MP3 file for play: 880 Hz, 44100 Hz, stereo, 1.5 s
+MP3=0
+if command -v ffmpeg >/dev/null && ffmpeg -loglevel error -f lavfi -i "sine=frequency=880:sample_rate=44100:duration=1.5" -ac 2 -b:a 128k "$W/t880.mp3"; then
+    mcopy -i "$W/boot.img" "$W/t880.mp3" ::/t880.mp3 && MP3=1
+fi
+export MP3
 
 qemu-system-x86_64 -machine q35 -m 512M -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw,if=none,id=u \
     -device qemu-xhci -device usb-storage,drive=u \
@@ -141,6 +152,21 @@ time.sleep(3)
 # 7. The volume kept across a restart of soundd
 out = run('soundctl volume 35 >/dev/null; svc restart sound; sleep 2; soundctl status | grep volume')
 check('volume 35' in out, 'the volume is kept when soundd restarts (%s)' % re.findall(r'volume \d+', out)[-1:])
+# 8. An MP3 file
+import os
+if os.environ.get('MP3') == '1':
+    out = run('soundctl volume 100 >/dev/null; play /mnt/t880.mp3', 60)
+    check('soundctl:' not in out, 'play: an MP3 file, no complaint (%s)' % out.strip().splitlines()[-2:])
+    time.sleep(3)
+else:
+    print('  (no ffmpeg on this computer: the MP3 check is skipped)')
+# 9. System sounds
+out = run('soundctl event --file startup; soundctl event --file notification', 20)
+check('/usr/share/sounds/rustica/startup.mp3' in out and '/usr/share/sounds/rustica/notification.wav' in out, 'system sounds: the theme\'s startup (MP3) and notification files')
+out = run('mkdir -p /root/.config/rustica; echo notification=none > /root/.config/rustica/sounds.conf; soundctl event --file notification; soundctl event --file login; rm /root/.config/rustica/sounds.conf', 20)
+check(re.search(r'\nnone\r?\n', out) is not None and '/usr/share/sounds/rustica/login.wav' in out, 'a user\'s sounds.conf silences one; the others stay')
+out = run('soundctl set-startup /mnt/t660.wav && soundctl event --file startup; grep startup= /etc/rustica/sounds.conf; soundctl set-startup default; soundctl event --file startup', 20)
+check('/etc/rustica/sounds/startup.wav' in out and 'startup=/etc/rustica/sounds/startup.wav' in out and re.search(r'/usr/share/sounds/rustica/startup\.mp3\r?\nEND-', out) is not None, 'set-startup: a copy in /etc/rustica/sounds, and back to the default')
 type_('poweroff\n')
 sys.exit(1 if fails else 0)
 PY
@@ -183,6 +209,7 @@ loud = windows(1000, 4000, 40000)
 quiet = [s for s in segs if abs(s[2] - 1000) < 50 and 200 < s[0] < 4000]
 a440 = windows(440, 1000, 40000)
 a660 = windows(660, 1000, 40000)
+a880 = windows(880, 1000, 40000)
 print('  windows of 50 ms: 1000 Hz loud %d, quiet %d; 440 Hz %d; 660 Hz %d' % (len(loud), len(quiet), len(a440), len(a660)))
 check(30 <= len(loud) <= 45, 'the 1000 Hz tone at volume 100: about 2 s of it')
 check(30 <= len(quiet) <= 45, 'the 1000 Hz tone at volume 50: about 2 s of it')
@@ -195,6 +222,9 @@ check(30 <= len(a440) <= 45, 'the 440 Hz tone made at 44100 Hz, mono: 440 Hz, ab
 if a440:
     check(all(abs(s[0] - s[1]) < s[0] * 0.1 for s in a440), 'mono comes out in both channels')
 check(22 <= len(a660) <= 34, 'play: the WAV file (660 Hz at 22050 Hz, 1.5 s)')
+import os
+if os.environ.get('MP3') == '1':
+    check(22 <= len(a880) <= 34, 'play: the MP3 file (880 Hz at 44100 Hz, 1.5 s: %d windows)' % len(a880))
 sys.exit(1 if fails else 0)
 PY
 r2=$?

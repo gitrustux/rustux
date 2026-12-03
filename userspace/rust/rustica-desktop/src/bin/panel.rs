@@ -318,6 +318,15 @@ fn start(cmd: &[String]) {
 
 fn main() {
     let user = std::env::var("USER").unwrap_or_default();
+    // The login sound (2026-12-03), unless the startup sound began less
+    // than half a minute ago (the first login after starting)
+    let just_started = std::fs::metadata("/run/startup-sound")
+        .and_then(|m| m.modified())
+        .map(|t| t.elapsed().map_or(true, |e| e.as_secs() < 30))
+        .unwrap_or(false);
+    if !just_started {
+        rustica_ui::sound::system_sound("login", None);
+    }
     if let Ok(list) = std::fs::read_to_string("/etc/autostart") {
         for line in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let mut p = line.split_whitespace();
@@ -391,6 +400,7 @@ fn main() {
                 match st.code() {
                     Some(10) => {
                         println!("panel: log out (menu)");
+                        rustica_ui::sound::system_sound("logout", Some(std::time::Duration::from_millis(2500)));
                         ctl.quit = true;
                     }
                     Some(11) => {
@@ -635,6 +645,7 @@ fn main() {
                 }
                 Action::Logout => {
                     println!("panel: log out");
+                    rustica_ui::sound::system_sound("logout", Some(std::time::Duration::from_millis(2500)));
                     ctl.quit = true;
                 }
             }

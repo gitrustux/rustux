@@ -42,6 +42,7 @@ fn main() {
         for (what, cmd) in [("Restart", "/bin/reboot"), ("Shut down", "/bin/poweroff")] {
             if run(ui, what) {
                 println!("powermenu: {}", what.to_lowercase());
+                rustica_ui::sound::system_sound("shutdown", Some(std::time::Duration::from_millis(2500)));
                 match std::process::Command::new(cmd).output() {
                     // It does not come back when it works
                     Ok(o) => {

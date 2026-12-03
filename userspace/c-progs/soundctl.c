@@ -11,12 +11,37 @@
 //   soundctl mute|unmute|toggle
 //   soundctl test                  a short tone, left then right then both
 //   soundctl tone HZ SECONDS [RATE [CHANNELS]]   a sine tone (RATE in Hz, 1 or 2 channels)
-//   soundctl play FILE.wav         a WAV file (16-bit PCM, 1 or 2 channels, any rate)
+//   soundctl play FILE             a WAV file (16-bit PCM, 1 or 2 channels,
+//                                  any rate) or an MP3 file (2026-12-03)
+//   soundctl event NAME            the system sound for NAME (startup,
+//                                  login, logout, shutdown, notification,
+//                                  volume): docs/SOUND.md "System sounds"
+//   soundctl event --file NAME     only print which file it would play
+//   soundctl set-startup FILE|none|default   the startup sound, for
+//                                  everyone (root: a copy kept in
+//                                  /etc/rustica/sounds, the setting in
+//                                  /etc/rustica/sounds.conf)
 //
 // It talks to soundd (/svc/sound); `play` is also linked as `play`.
+//
+// System sounds (2026-12-03): a sound theme is a folder of files named by
+// the event, /usr/share/sounds/THEME/NAME.wav or .mp3 (a user's own in
+// ~/.local/share/sounds/THEME: a mod's slot). Which theme, and each
+// event's file or none, come from ~/.config/rustica/sounds.conf, then
+// /etc/rustica/sounds.conf (the system's; the only one for startup, which
+// plays before anyone logs in):
+//   enabled=yes|no     every system sound on or off
+//   theme=NAME         the folder (rustica)
+//   NAME=/path/file    this event's own file (WAV or MP3), or none
 
 #include <errno.h>
 #include <math.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#define MINIMP3_IMPLEMENTATION
+#define MINIMP3_NO_SIMD
+#include "minimp3.h"
 #include <rustux/sound.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +49,7 @@
 
 static int usage(void) {
     fprintf(stderr, "usage: soundctl [status] | volume [N|+N|-N] | mute | unmute | toggle | test\n"
-                    "       soundctl tone HZ SECONDS [RATE [CHANNELS]] | play FILE.wav\n");
+                    "       soundctl tone HZ SECONDS [RATE [CHANNELS]] | play FILE | event [--file] NAME\n");
     return 2;
 }
 
@@ -80,6 +105,58 @@ static int open_stream(rx_sound_t *s, uint32_t rate, uint32_t ch) {
 static uint32_t le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 
+// An MP3 file, decoded a frame at a time (minimp3)
+static int play_mp3(FILE *f, const char *path) {
+    static uint8_t in[16384];
+    static mp3dec_t dec;
+    static mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
+    mp3dec_init(&dec);
+    rx_sound_t s;
+    int open = 0, frames = 0;
+    uint32_t rate = 0, chans = 0;
+    size_t have = 0;
+    int eof = 0;
+    for (;;) {
+        if (!eof && have < sizeof in) {
+            size_t got = fread(in + have, 1, sizeof in - have, f);
+            if (!got) eof = 1;
+            have += got;
+        }
+        if (!have) break;
+        mp3dec_frame_info_t info;
+        int n = mp3dec_decode_frame(&dec, in, (int)have, pcm, &info);
+        if (info.frame_bytes == 0) {
+            if (eof) break;
+            if (have == sizeof in) have = 0; // nothing in a full buffer: skip it
+            continue;
+        }
+        memmove(in, in + info.frame_bytes, have - (size_t)info.frame_bytes);
+        have -= (size_t)info.frame_bytes;
+        if (n <= 0) continue;
+        if (!open || (uint32_t)info.hz != rate || (uint32_t)info.channels != chans) {
+            if (open) {
+                rx_sound_drain(&s);
+                rx_sound_close(&s);
+            }
+            rate = (uint32_t)info.hz;
+            chans = (uint32_t)info.channels;
+            if (chans < 1 || chans > 2 || open_stream(&s, rate, chans) < 0) return 1;
+            open = 1;
+        }
+        if (rx_sound_write(&s, pcm, (uint32_t)n) < 0) break;
+        frames++;
+    }
+    if (open) {
+        rx_sound_drain(&s);
+        rx_sound_close(&s);
+    }
+    if (!frames) {
+        fprintf(stderr, "soundctl: %s: no MP3 sound in it\n", path);
+        return 1;
+    }
+    return 0;
+}
+
 static int play(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) {
@@ -87,8 +164,16 @@ static int play(const char *path) {
         return 1;
     }
     uint8_t h[12];
-    if (fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) {
-        fprintf(stderr, "soundctl: %s: not a WAV file\n", path);
+    size_t hn = fread(h, 1, 12, f);
+    // MP3: an ID3 tag or a frame's sync bits first
+    if (hn >= 3 && (!memcmp(h, "ID3", 3) || (h[0] == 0xFF && (h[1] & 0xE0) == 0xE0))) {
+        rewind(f);
+        int r = play_mp3(f, path);
+        fclose(f);
+        return r;
+    }
+    if (hn != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) {
+        fprintf(stderr, "soundctl: %s: not a WAV or MP3 file\n", path);
         fclose(f);
         return 1;
     }
@@ -145,11 +230,171 @@ static int play(const char *path) {
     return 1;
 }
 
+// ---- system sounds (2026-12-03) ----
+
+static const char *EVENTS[] = { "startup", "login", "logout", "shutdown", "notification", "volume", 0 };
+
+// KEY's value in a sounds.conf (KEY=VALUE lines, # comments) into v
+static int conf_value(const char *path, const char *key, char *v, size_t cap) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char line[600];
+    size_t kl = strlen(key);
+    int found = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (line[0] == '#') continue;
+        line[strcspn(line, "\r\n")] = 0;
+        if (!strncmp(line, key, kl) && line[kl] == '=') {
+            snprintf(v, cap, "%s", line + kl + 1);
+            found = 1;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+// The user's file first (not for startup: it plays before anyone logs in),
+// then the system's
+static int setting(const char *event, const char *key, char *v, size_t cap) {
+    const char *home = getenv("HOME");
+    if (home && *home && strcmp(event, "startup")) {
+        char p[512];
+        snprintf(p, sizeof p, "%s/.config/rustica/sounds.conf", home);
+        if (conf_value(p, key, v, cap)) return 1;
+    }
+    return conf_value("/etc/rustica/sounds.conf", key, v, cap);
+}
+
+static int readable(const char *p) { return access(p, R_OK) == 0; }
+
+// The file for an event, or 0 (off, none, or no such sound)
+static int event_file(const char *event, char *out, size_t cap) {
+    char v[512] = "";
+    if (setting(event, "enabled", v, sizeof v) && (!strcmp(v, "no") || !strcmp(v, "off"))) return 0;
+    if (setting(event, event, v, sizeof v) && v[0]) {
+        if (!strcmp(v, "none")) return 0;
+        if (v[0] == '/' && readable(v)) {
+            snprintf(out, cap, "%s", v);
+            return 1;
+        }
+    }
+    char theme[64] = "rustica";
+    if (setting(event, "theme", v, sizeof v) && v[0] && !strchr(v, '/') && strcmp(v, "..")) snprintf(theme, sizeof theme, "%s", v);
+    const char *home = getenv("HOME");
+    const char *exts[] = { "wav", "mp3" };
+    for (int pass = 0; pass < 2; pass++) {
+        const char *t = pass ? "rustica" : theme;
+        for (int e = 0; e < 2; e++) {
+            if (home && *home && strcmp(event, "startup")) {
+                snprintf(out, cap, "%s/.local/share/sounds/%s/%s.%s", home, t, event, exts[e]);
+                if (readable(out)) return 1;
+            }
+            snprintf(out, cap, "/usr/share/sounds/%s/%s.%s", t, event, exts[e]);
+            if (readable(out)) return 1;
+        }
+    }
+    return 0;
+}
+
+static int event(const char *name, int only_file) {
+    int known = 0;
+    for (int i = 0; EVENTS[i]; i++) known |= !strcmp(EVENTS[i], name);
+    if (!known) {
+        fprintf(stderr, "soundctl: %s? (startup, login, logout, shutdown, notification, volume)\n", name);
+        return 2;
+    }
+    char path[600];
+    if (!event_file(name, path, sizeof path)) {
+        if (only_file) printf("none\n");
+        return 0;
+    }
+    if (only_file) {
+        printf("%s\n", path);
+        return 0;
+    }
+    // At startup the sound service may not be up yet: wait for it (15 s)
+    if (!strcmp(name, "startup")) {
+        char out[256];
+        for (int i = 0; i < 60 && rx_sound_control("status", out, sizeof out) < 0; i++) usleep(250000);
+    }
+    return play(path);
+}
+
+// KEY=VALUE into /etc/rustica/sounds.conf (the line replaced; an empty
+// value takes it away)
+static int set_system(const char *key, const char *value) {
+    static char text[16384];
+    size_t n = 0;
+    FILE *f = fopen("/etc/rustica/sounds.conf", "r");
+    char line[600];
+    size_t kl = strlen(key);
+    if (f) {
+        while (fgets(line, sizeof line, f)) {
+            if (!strncmp(line, key, kl) && line[kl] == '=') continue;
+            size_t l = strlen(line);
+            if (n + l < sizeof text) {
+                memcpy(text + n, line, l);
+                n += l;
+            }
+        }
+        fclose(f);
+    }
+    if (*value) n += (size_t)snprintf(text + n, sizeof text - n, "%s=%s\n", key, value);
+    FILE *o = fopen("/etc/rustica/sounds.conf.new", "w");
+    if (!o) {
+        perror("/etc/rustica/sounds.conf");
+        return 1;
+    }
+    fwrite(text, 1, n, o);
+    fclose(o);
+    chmod("/etc/rustica/sounds.conf.new", 0644);
+    if (rename("/etc/rustica/sounds.conf.new", "/etc/rustica/sounds.conf")) {
+        perror("/etc/rustica/sounds.conf");
+        return 1;
+    }
+    return 0;
+}
+
+static int set_startup(const char *file) {
+    if (geteuid() != 0) {
+        fprintf(stderr, "soundctl: the startup sound is the computer's: root (sudo soundctl set-startup ...)\n");
+        return 1;
+    }
+    if (!strcmp(file, "default")) return set_system("startup", "");
+    if (!strcmp(file, "none")) return set_system("startup", "none");
+    const char *dot = strrchr(file, '.');
+    if (!dot || (strcasecmp(dot, ".wav") && strcasecmp(dot, ".mp3"))) {
+        fprintf(stderr, "soundctl: %s: a .wav or .mp3 file\n", file);
+        return 1;
+    }
+    FILE *in = fopen(file, "rb");
+    if (!in) {
+        fprintf(stderr, "soundctl: %s: %s\n", file, strerror(errno));
+        return 1;
+    }
+    mkdir("/etc/rustica/sounds", 0755);
+    char dst[64];
+    snprintf(dst, sizeof dst, "/etc/rustica/sounds/startup.%s", !strcasecmp(dot, ".mp3") ? "mp3" : "wav");
+    FILE *out = fopen(dst, "wb");
+    if (!out) {
+        fprintf(stderr, "soundctl: %s: %s\n", dst, strerror(errno));
+        fclose(in);
+        return 1;
+    }
+    static char buf[65536];
+    size_t k;
+    while ((k = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, k, out);
+    fclose(in);
+    fclose(out);
+    chmod(dst, 0644);
+    return set_system("startup", dst);
+}
+
 int main(int argc, char **argv) {
     const char *prog = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
     if (!strcmp(prog, "play")) {
         if (argc != 2) {
-            fprintf(stderr, "usage: play FILE.wav\n");
+            fprintf(stderr, "usage: play FILE (WAV or MP3)\n");
             return 2;
         }
         return play(argv[1]);
@@ -168,6 +413,9 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(c, "mute") || !strcmp(c, "unmute") || !strcmp(c, "toggle")) return control(c);
     if (!strcmp(c, "play") && argc == 3) return play(argv[2]);
+    if (!strcmp(c, "event") && argc == 3) return event(argv[2], 0);
+    if (!strcmp(c, "set-startup") && argc == 3) return set_startup(argv[2]);
+    if (!strcmp(c, "event") && argc == 4 && !strcmp(argv[2], "--file")) return event(argv[3], 1);
     if (!strcmp(c, "test")) {
         rx_sound_t s;
         if (open_stream(&s, RX_SOUND_RATE, 2) < 0) return 1;
