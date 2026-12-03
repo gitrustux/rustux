@@ -13,8 +13,8 @@
 # an update. --version V forces one (it must be higher than the newest).
 #
 # 1. checks: on main, no uncommitted changes, the archive key readable
-# 2. builds rboot and the kernel (as apply.sh does: nothing new when it
-#    already did)
+# 2. builds rboot and the kernel, the build's number in its
+#    /etc/os-release (Settings > About, rpg, uname's users)
 # 3. publishes the system packages as version V (scripts/publish-repo.sh:
 #    the signed repository, newest three kept)
 # 4. builds the live image rustica-live-amd64-V.img (build-live-image.sh,
@@ -69,7 +69,8 @@ command -v openssl >/dev/null && openssl version | grep -q '^OpenSSL 3' || die "
 # --- 2. rboot and the kernel
 say "Building rboot and the kernel"
 (cd rboot && cargo build --release --target x86_64-unknown-uefi) || die "rboot did not build"
-cargo build --release --bin rustux --features uefi_kernel --target x86_64-unknown-uefi || die "the kernel did not build"
+# RUSTICA_VERSION: the build's number in /etc/os-release (build.rs)
+RUSTICA_VERSION="$V" cargo build --release --bin rustux --features uefi_kernel --target x86_64-unknown-uefi || die "the kernel did not build"
 
 # --- 3. the system packages, published as V
 say "Publishing the system as $V"

@@ -202,6 +202,45 @@ fn main() {
     }
     let mut files: Vec<(String, String)> = Vec::new();
     walk(std::path::Path::new("files"), std::path::Path::new("files"), &mut files);
+    // The build's number (2026-12-03, scripts/release.sh sets RUSTICA_VERSION,
+    // BUILDING.md): /etc/os-release names it, so Settings > About and
+    // anything else that reads it say which build runs (it said 0.1 for
+    // every build). Without it (a development build) the file as it is.
+    println!("cargo:rerun-if-env-changed=RUSTICA_VERSION");
+    if let Ok(v) = std::env::var("RUSTICA_VERSION") {
+        let v = v.trim().to_string();
+        if !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '+') {
+            let src = fs::read_to_string("files/etc/os-release").expect("files/etc/os-release");
+            // the codename as VERSION= writes it: VERSION="0.1 (BlackFox)"
+            let name = src
+                .lines()
+                .find_map(|l| l.strip_prefix("VERSION="))
+                .and_then(|l| l.split_once('(').and_then(|(_, r)| r.split_once(')')).map(|(n, _)| n.to_string()))
+                .unwrap_or_default();
+            let text: String = src
+                .lines()
+                .map(|l| {
+                    if l.starts_with("VERSION=") {
+                        format!("VERSION=\"{v} ({name})\"")
+                    } else if l.starts_with("VERSION_ID=") {
+                        format!("VERSION_ID={v}")
+                    } else if l.starts_with("PRETTY_NAME=") {
+                        format!("PRETTY_NAME=\"Rustica {v} ({name})\"")
+                    } else {
+                        l.to_string()
+                    }
+                })
+                .map(|l| l + "\n")
+                .collect();
+            let gen = out_dir.join("os-release");
+            fs::write(&gen, text).expect("os-release");
+            for f in files.iter_mut() {
+                if f.1 == "etc/os-release" {
+                    f.0 = gen.to_string_lossy().into_owned();
+                }
+            }
+        }
+    }
     let mut programs: Vec<(String, String)> = fs::read_dir("userspace/bin")
         .expect("userspace/bin/ is missing (run userspace/build.sh)")
         .filter_map(|e| e.ok())
