@@ -30,6 +30,17 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// The live system: no root= on the kernel's command line, or root=live
+/// (the system runs from memory; its own packages are not installed, so
+/// only apps have updates: the system is updated on an installed Rustica)
+fn live_system() -> bool {
+    let line = std::fs::read_to_string("/run/cmdline").unwrap_or_default();
+    match line.split_whitespace().find_map(|w| w.strip_prefix("root=")) {
+        None => true,
+        Some(r) => r.is_empty() || r == "live",
+    }
+}
+
 fn say(s: &str) {
     println!("settings: {s}");
     let _ = std::io::stdout().flush();
@@ -1831,9 +1842,15 @@ impl Settings {
                 if self.ups.error.is_empty() { String::new() } else { format!(": {}", self.ups.error) }
             ));
         }
+        if live_system() {
+            // (2026-12-02: "up to date" on a live stick behind the
+            // repository read as if the system had no update)
+            ui.dim_label("This is the live system, running from memory: it is not updated itself.");
+            ui.dim_label("Install Rustica (from the boot menu) to get system updates; apps update here for this session.");
+        }
         if self.ups.steps.is_empty() {
             if self.ups.checked != 0 && self.ups.error.is_empty() {
-                ui.label("Everything is up to date.");
+                ui.label(if live_system() { "The apps are up to date." } else { "Everything is up to date." });
             }
         } else {
             let total: u64 = self.ups.steps.iter().map(|s| s.3).sum();

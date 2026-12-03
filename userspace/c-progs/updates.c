@@ -97,8 +97,21 @@ static int show(char *st, int raw) {
         strftime(when, sizeof when, "%Y-%m-%d %H:%M", localtime(&t));
         printf("Checked %s%s%s\n", when, err[0] ? ": " : "", err);
     }
+    // The live system runs from memory and has no system packages to
+    // update: only apps (2026-12-02)
+    int live = 1;
+    FILE *cl = fopen("/run/cmdline", "r");
+    if (cl) {
+        char line[1024] = "";
+        if (fgets(line, sizeof line, cl)) {
+            for (char *w = strtok(line, " \t\n"); w; w = strtok(0, " \t\n"))
+                if (!strncmp(w, "root=", 5)) live = !w[5] || !strcmp(w + 5, "live");
+        }
+        fclose(cl);
+    }
+    if (live) printf("This is the live system, running from memory: the system itself is updated on an installed Rustica; apps update here.\n");
     if (n) printf("%d package%s to upgrade, %s to download (updates install)\n", n, n == 1 ? "" : "s", size_text(total));
-    else if (checked && !err[0]) printf("Everything is up to date.\n");
+    else if (checked && !err[0]) printf(live ? "The apps are up to date.\n" : "Everything is up to date.\n");
     return n;
 }
 
