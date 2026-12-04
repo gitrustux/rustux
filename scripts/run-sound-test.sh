@@ -15,7 +15,9 @@
 #      skipped without it) (2026-12-03);
 #   9. system sounds: soundctl event --file finds the theme's files (the
 #      startup sound an MP3), a user's sounds.conf silences one, and
-#      set-startup puts a file of root's choosing in /etc/rustica/sounds.
+#      set-startup puts a file of root's choosing in /etc/rustica/sounds;
+#  10. a tone sent as soundd restarts, before the driver has joined it
+#      again, waits for the device and is heard (2026-12-04).
 # Exit status 0 if all is well.
 #
 #   scripts/run-sound-test.sh [KERNEL.efi]
@@ -160,6 +162,12 @@ if os.environ.get('MP3') == '1':
     time.sleep(3)
 else:
     print('  (no ffmpeg on this computer: the MP3 check is skipped)')
+# 10. A sound sent as soundd starts, before the driver has joined it (the
+#     startup sound on the PC, 2026-12-04): it waits for the device and
+#     plays then
+out = run('soundctl volume 100 >/dev/null; svc restart sound; soundctl tone 770 1.5; logs | grep soundd: | tail -4', 60)
+print('  ' + ' | '.join(re.findall(r'soundd: [^\r\n]*', out)[-3:]))
+time.sleep(3)
 # 9. System sounds
 out = run('soundctl event --file startup; soundctl event --file notification', 20)
 check('/usr/share/sounds/rustica/startup.mp3' in out and '/usr/share/sounds/rustica/notification.wav' in out, 'system sounds: the theme\'s startup (MP3) and notification files')
@@ -210,6 +218,7 @@ quiet = [s for s in segs if abs(s[2] - 1000) < 50 and 200 < s[0] < 4000]
 a440 = windows(440, 1000, 40000)
 a660 = windows(660, 1000, 40000)
 a880 = windows(880, 1000, 40000)
+a770 = windows(770, 1000, 40000)
 print('  windows of 50 ms: 1000 Hz loud %d, quiet %d; 440 Hz %d; 660 Hz %d' % (len(loud), len(quiet), len(a440), len(a660)))
 check(30 <= len(loud) <= 45, 'the 1000 Hz tone at volume 100: about 2 s of it')
 check(30 <= len(quiet) <= 45, 'the 1000 Hz tone at volume 50: about 2 s of it')
@@ -222,6 +231,7 @@ check(30 <= len(a440) <= 45, 'the 440 Hz tone made at 44100 Hz, mono: 440 Hz, ab
 if a440:
     check(all(abs(s[0] - s[1]) < s[0] * 0.1 for s in a440), 'mono comes out in both channels')
 check(22 <= len(a660) <= 34, 'play: the WAV file (660 Hz at 22050 Hz, 1.5 s)')
+check(22 <= len(a770) <= 34, 'a tone sent as soundd restarts, before the device joins it, is heard (770 Hz, 1.5 s: %d windows)' % len(a770))
 import os
 if os.environ.get('MP3') == '1':
     check(22 <= len(a880) <= 34, 'play: the MP3 file (880 Hz at 44100 Hz, 1.5 s: %d windows)' % len(a880))

@@ -94,6 +94,20 @@ pub fn app_for(path: &Path) -> Option<App> {
     apps.iter().filter(opens).find(|a| a.app_id.is_none()).or_else(|| apps.iter().find(opens)).cloned()
 }
 
+/// Every application that opens files with this name, the default first
+/// (Files' "Open with", 2026-12-04)
+pub fn apps_for(path: &Path) -> Vec<App> {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()) else { return Vec::new() };
+    let mut v: Vec<App> = applications().into_iter().filter(|a| a.types.iter().any(|t| *t == ext)).collect();
+    if let Some(d) = app_for(path) {
+        if let Some(i) = v.iter().position(|a| a.exec == d.exec) {
+            let a = v.remove(i);
+            v.insert(0, a);
+        }
+    }
+    v
+}
+
 /// Start an application's exec line with extra arguments
 pub fn launch(exec: &str, args: &[&str], dir: Option<&Path>) -> std::io::Result<()> {
     let mut words = exec.split_whitespace();

@@ -136,6 +136,7 @@ typedef int64_t rx_status_t;
 #define RX_INFO_JOB_PROCESSES    7   // u64 koids
 #define RX_INFO_TASK_STATS      11
 #define RX_INFO_TASK_RUNTIME    25
+#define RX_INFO_SOCKET          22   // { u32 options, pad; u64 rx_buf_max, rx_buf_size, rx_buf_available, tx_buf_max, tx_buf_size }
 #define RX_INFO_INTERRUPT_MSI   0x1000 // rx_info_msi_t
 #define RX_INFO_BTI             0x1001 // rx_info_bti_t
 

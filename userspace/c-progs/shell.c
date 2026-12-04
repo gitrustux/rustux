@@ -3281,6 +3281,17 @@ int main(int argc, char **argv) {
         set_var("PATH", "/bin");
         export_var("PATH");
     }
+    // Who we are, if what started us did not say (2026-12-04: $USER was
+    // empty in a desktop session's Terminal, so `sudo chown -R $USER ...`
+    // failed): from the user database, as a login shell would have them
+    {
+        struct passwd *pw = getpwuid(geteuid());
+        if (pw) {
+            if (!get_var("USER") || !*get_var("USER")) { set_var("USER", pw->pw_name); export_var("USER"); }
+            if (!get_var("LOGNAME") || !*get_var("LOGNAME")) { set_var("LOGNAME", pw->pw_name); export_var("LOGNAME"); }
+            if (!get_var("HOME") || !*get_var("HOME")) { set_var("HOME", pw->pw_dir); export_var("HOME"); }
+        }
+    }
     const char *command = 0;
     int i = 1;
     for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {

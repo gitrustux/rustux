@@ -100,6 +100,14 @@ impl Socket {
 }
 
 impl Socket {
+    /// Bytes waiting to be read from this endpoint, and those it wrote that
+    /// its peer has not read yet
+    pub fn queued(&self) -> (usize, usize) {
+        let rx = self.buf.lock().len();
+        let tx = self.peer().map_or(0, |p| p.buf.lock().len());
+        (rx, tx)
+    }
+
     /// Write no more: the peer reads the rest, then end-of-stream
     pub fn shutdown_write(&self) {
         if let Some(peer) = self.peer() {

@@ -30,12 +30,13 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// Search engines: name, the address the words are added to
-pub const ENGINES: [(&str, &str); 5] = [
+/// (2026-12-04: Google and Bing left out: their results need JavaScript
+/// far beyond NetSurf's, a page saying so is all they show; back with W4's
+/// engine. A choice of one of them falls back to DuckDuckGo.)
+pub const ENGINES: [(&str, &str); 3] = [
     ("DuckDuckGo", "https://html.duckduckgo.com/html/?q="),
     ("Mojeek", "https://www.mojeek.com/search?q="),
     ("Wikipedia", "https://en.wikipedia.org/wiki/Special:Search?search="),
-    ("Google", "https://www.google.com/search?q="),
-    ("Bing", "https://www.bing.com/search?q="),
 ];
 
 pub struct Settings {

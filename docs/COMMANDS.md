@@ -87,7 +87,7 @@ uses).
 | `tune2fs` | `-l DEV`: the superblock as Linux's `tune2fs -l` (features, counts, times, journal, checksum); `-L LABEL DEV`: a new label (not while mounted) |
 | `login` | init runs it on the console (step 17): user name and password (three tries), then the user's shell; `login -f USER` (root only) without a password (autologin: `/etc/autologin`, `autologin=USER` on the kernel command line) |
 | `su` | `su [-] [-l] [USER] [-c CMD]`: through authd (`USERS.md`); the target's password, none when root asks |
-| `sudo` | `sudo [-u USER] [-i | -s] [-S] CMD...`, `sudo -l`: through authd; `/etc/sudoers` (users, `%group`, RUNAS, `NOPASSWD:`, full command paths); the caller's password, remembered 5 minutes; no `-k`, `-e`, `-b`; logged in `/var/log/auth.log` |
+| `sudo` | `sudo [-u USER] [-i | -s] [-S] [--remember] CMD...`, `sudo -l`, `sudo -k [USER]`: through authd; `/etc/sudoers` (users, `%group`, RUNAS, `NOPASSWD:`, full command paths); the caller's password, remembered 5 minutes, or with `--remember` until `sudo -k` (2026-12-04: the desktop session forgets it at logout and when the screen locks; root may forget a user's); no `-e`, `-b`; logged in `/var/log/auth.log` |
 | `passwd` | `passwd [USER]`: through authd (one's own after the current password; root any); SHA-512 in `/etc/shadow`; no `-l -u -d -e` (see `usermod -L/-U`) |
 | `useradd` | `-m -d -s -u -g -G -c`; uids from 1000, a group of its own, the password locked until set; `-m` copies `/etc/skel` |
 | `userdel`, `usermod` | `userdel [-r]`; `usermod [-a] -G GROUPS`, `-g -s -d -c`, `-L` / `-U` (lock, unlock) |

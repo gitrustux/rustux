@@ -899,7 +899,20 @@ static ssize_t dgram_send(struct sock *s, const char *buf, size_t n, const struc
     return (ssize_t)n;
 }
 
+// A socketpair's end (a kernel socket, RX_FD_PIPE): send and receive are
+// write and read (2026-12-04: nginx's master talks to its workers so; it
+// got ENOTSOCK and logged an alert at every start). MSG_DONTWAIT: the
+// descriptor's own blocking is used (nginx's channels are non-blocking)
+static int pair_end(int fd) {
+    struct fd *f = __fd_get(fd);
+    return f && f->kind == RX_FD_PIPE;
+}
+
 ssize_t recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *from, socklen_t *fromlen) {
+    if (pair_end(fd)) {
+        if (from && fromlen) *fromlen = 0;
+        return read(fd, buf, n);
+    }
     struct fd *f;
     struct sock *s = sock_of(fd, &f);
     if (!s) return -1;
@@ -914,6 +927,7 @@ ssize_t recv(int fd, void *buf, size_t n, int flags) {
 }
 
 ssize_t sendto(int fd, const void *buf, size_t n, int flags, const struct sockaddr *to, socklen_t tolen) {
+    if (pair_end(fd)) return write(fd, buf, n);
     struct fd *f;
     struct sock *s = sock_of(fd, &f);
     if (!s) return -1;
@@ -927,6 +941,8 @@ ssize_t send(int fd, const void *buf, size_t n, int flags) {
 }
 
 ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
+    // Descriptors (SCM_RIGHTS) do not pass yet: the data goes, the
+    // receiver gets no ancillary data (nginx copes)
     size_t total = 0;
     for (int i = 0; i < msg->msg_iovlen; i++) total += msg->msg_iov[i].iov_len;
     char *b = malloc(total ? total : 1);
@@ -1149,6 +1165,24 @@ int getsockopt(int fd, int level, int name, void *val, socklen_t *len) {
 }
 
 // ---- poll ----
+
+// FIONREAD (2026-12-04): the bytes a read would return now: on a stream,
+// those read ahead (MSG_PEEK) and those waiting in the data socket; on a
+// datagram socket, the next datagram's size (0 if none), as Linux
+int __sock_nread(struct fd *f) {
+    struct sock *s = f->sock;
+    if (s->type == SOCK_DGRAM) {
+        fetch(s, 0);
+        struct qmsg *q = take(s, RX_NETSOCK_DGRAM, 1);
+        return q ? (int)q->len : 0;
+    }
+    long n = s->peeklen;
+    if (f->handle) {
+        uint64_t info[6] = { 0 };
+        if (rx_object_get_info(f->handle, RX_INFO_SOCKET, info, sizeof info, 0, 0) == RX_OK) n += (long)info[3];
+    }
+    return n > 0x7fffffff ? 0x7fffffff : (int)n;
+}
 
 short __sock_poll_prepare(struct fd *f, short events, rx_handle_t *h, uint32_t *signals) {
     struct sock *s = f->sock;

@@ -174,6 +174,8 @@ impl App {
             if t.term.cols != cols || t.term.rows != rows {
                 t.term.resize(cols, rows);
                 t.pty.set_size(cols, rows);
+                // the lines were wrapped anew: back to the bottom
+                t.view = 0;
             }
         }
         self.dirty = true;

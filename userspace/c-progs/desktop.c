@@ -182,6 +182,13 @@ static void session(const char *name) {
     }
     // Everything the session started goes with it
     rx_task_kill(job);
+    // A password remembered for the session is forgotten (2026-12-04)
+    {
+        char *kargv[] = { "/bin/sudo", "-k", (char *)name, 0 };
+        pid_t kp;
+        extern char **environ;
+        if (posix_spawn(&kp, "/bin/sudo", 0, 0, kargv, environ) == 0) waitpid(kp, 0, 0);
+    }
     rx_handle_close(job);
     unlink("/run/desktop-session");
     tell_compositor("user");

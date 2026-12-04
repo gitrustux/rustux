@@ -831,7 +831,9 @@ scrollbar); a heavy page (160 pictures from 40 host names, each looked
 up through a DNS server the script runs on the host, `*.rx.test`, over
 connections kept open; `HEAVY_HOSTS=300` for more names), then another
 site typed into the same window, then Back (2026-11-27: after a heavy site
-the browser resolved nothing more on the hardware); then 1000 sockets held open by `sockhold` while a name is looked up and a page fetched (2026-11-29: netd stopped answering past about 510 sockets, `docs/NETWORK.md`);
+the browser resolved nothing more on the hardware), then a search result
+linked through DuckDuckGo's redirect (`duckduckgo.com`, answered by the
+same DNS server) opens the result itself (2026-12-04); then 1000 sockets held open by `sockhold` while a name is looked up and a page fetched (2026-11-29: netd stopped answering past about 510 sockets, `docs/NETWORK.md`);
 JavaScript (2026-11-30, W2a): a page whose scripts color a box as it
 loads, check `querySelector` and the other polyfills and `localStorage`,
 fetch the server's page with `XMLHttpRequest` (status, text, a header; a
@@ -883,11 +885,13 @@ through the command ring; `soundctl status` shows the device in use and
 the volume 70. Then tones with silence between: 1000 Hz for 2 s at volume
 100, again at 50, again muted (`soundctl status` says so), 440 Hz made at
 44100 Hz in one channel, and `play` of a 660 Hz WAV file at 22050 Hz; the
-volume set to 35 survives `svc restart sound`. After the power-off the
+volume set to 35 survives `svc restart sound`; a 770 Hz tone sent right
+after `svc restart sound`, before the driver has joined the new soundd,
+waits for it (2026-12-04: the startup sound on the PC). After the power-off the
 script listens to the recording in windows of 50 ms (loudness and
 zero crossings): about 2 s of each 1000 Hz tone, the second a quarter as
 loud (0.2-0.3), nothing of the muted one, 440 Hz in both channels, 660 Hz
-for about 1.5 s. About 3 minutes.
+for about 1.5 s, 770 Hz for about 1.5 s. About 3 minutes.
 
 ## Server test (2026-12-03)
 
@@ -904,7 +908,10 @@ running. From the host with curl: the page with its type and `Server:
 nginx`, a PNG with its length, a 404, gzip for a large text file, the
 listing, then PHP through FastCGI (a query string, `PHP 8.5`, PDO with
 SQLite, `json_encode`, `preg_replace`, a POSTed form), `/hello/Fox`
-rewritten to the PHP page, and the access log with the requests. Then
+rewritten to the PHP page, a 2.4 MB PHP answer and `phpinfo()` (larger
+than nginx's buffers: 502 before 2026-12-04), and the access log with the
+requests; at the end nginx's error log has no `[alert]`, `[crit]` or
+`[emerg]` lines (but the killed worker's). Then
 (since `fork`, 2026-12-03) the processes: nginx's master as root and its
 workers as `www-data`, php-cgi's parent and four children, a 4-second PHP
 request not holding up a quick one, a worker killed and replaced by the

@@ -65,7 +65,12 @@ device attribute reports; OSC 0/2 titles. A scrollback of 5000 lines.
 The text is JetBrains Mono (OFL, `/usr/share/fonts/jetbrains-mono`); box
 drawing and block characters are drawn as lines and rectangles so they
 join between cells. The window is 80 x 24 cells at first and any size
-after a resize (the programs are told).
+after a resize (the programs are told). A resize wraps the text anew
+(2026-12-04: it was cut off): lines that went on past the right margin
+are joined and wrapped at the new width, the scrollback with them, the
+cursor stays on its character, and rows that no longer fit go to the
+scrollback and come back when the window grows; the shell's line editor
+reads the new width at its next key.
 
 Tabs (Ctrl+Shift+T, the + button; Ctrl+Shift+W or the tab's x closes,
 Ctrl+PgUp/PgDn switch); a tab closes when its program ends, the window
@@ -81,7 +86,7 @@ master and wakes the window's event loop (`rx_window_wake`, `WINDOWS.md`).
 
 ## Files
 
-`files [FOLDER] [--select NAME]` (NAME selected; 2026-12-04), `files --open FILE` (the file opened with its app, no window: appctl's portal for sandboxed apps, `FOXDEN.md`): a menu bar (File, Edit, View, Go), Back, Up, New folder
+`files [FOLDER] [--select NAME]` (NAME selected; 2026-12-04), `files --open FILE` (the file opened with its app, no window: appctl's portal for sandboxed apps, `FOXDEN.md`), `files --properties PATH` (its folder, its properties shown; the desktop's Properties): a menu bar (File, Edit, View, Go), Back, Up, New folder
 and the path (type one and Enter), the side bar and the folder as a table
 (name with an icon, size, modified; folders first).
 
@@ -95,6 +100,28 @@ and the path (type one and Enter), the side bar and the folder as a table
   holds; a name that exists gets " (copy)"; a move to another disk is a
   copy and a delete), F2 renames, Ctrl+Shift+N makes a folder, Delete
   moves to the trash, Shift+Delete deletes for good (after asking).
+- **The right-click menu** (2026-12-04): on a file or folder, Open, Open
+  with (every app for its type), Open in Terminal (a folder), Cut, Copy,
+  Paste into the folder, Copy the path, Rename, Duplicate, Make a link,
+  Compress to NAME.tar.gz or Extract here (`tar`), Move to the trash,
+  Delete for good, Send to the desktop (a link in `~/Desktop`), Set as
+  wallpaper (pictures), Properties; on the folder's empty part, New
+  folder, New file, Paste, Sort by name, size or modified, Reverse order,
+  Show hidden files, Open in Terminal, Properties; in the trash, Restore,
+  Delete for good, Empty the trash.
+- **Renaming**: F2, Rename in the menus, or a click on the name of the
+  file already chosen (a second click soon after opens it instead); the
+  name without its extension is selected.
+- **Folders the user may not change** (2026-12-04; one of root's, as
+  `/var/www/html`): a copy, move, rename, new folder or file, or delete
+  there asks "The administrator's password is needed to change files in
+  FOLDER", with "Remember it until I log out or lock the screen"; the
+  change is then done as root through `sudo -S` by `cp -a`, `mv`, `rm -rf`,
+  `mkdir` or `touch` (that change only, not Files as root), logged by
+  authd. Remembered, it is not asked again until logout or the lock
+  (`sudo --remember`, forgotten by `sudo -k`, which the session runs at
+  both); "Forget the administrator password" in the tool bar forgets it
+  sooner.
 - **The trash** follows freedesktop.org's: `~/.local/share/Trash/files`
   and `info/NAME.trashinfo` (`Path=`, `DeletionDate=`). In the trash:
   Restore puts a file back where it came from, Empty trash deletes all.

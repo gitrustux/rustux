@@ -49,8 +49,9 @@ the pages:
   search for: `rustux.com` loads `https://rustux.com`, an IP address or
   `localhost` `http://`, a path a local file, anything else is searched
   for with the search engine chosen in the menu (DuckDuckGo's HTML page,
-  which needs no JavaScript, unless another is chosen: Mojeek, Wikipedia,
-  Google, Bing). As you type it suggests: going to the address, searching,
+  which needs no JavaScript, unless another is chosen: Mojeek, Wikipedia;
+  Google and Bing were left out 2026-12-04, as their results need far
+  more JavaScript than Duktape's and show only a page saying so). As you type it suggests: going to the address, searching,
   the bookmarks that match and the addresses visited before (NetSurf's
   history of addresses, kept in the app's data folder as `URLs`); Up and
   Down choose, Enter goes, Esc closes the list.
@@ -309,9 +310,24 @@ Mozilla's (`/etc/ssl/certs/ca-certificates.crt`, from certifi 2026.10.18,
 MPL 2.0). Entropy comes from the C library's `getrandom` (the CPU's RDRAND
 mixed with the clocks).
 
+## Search results through a redirect (2026-12-04)
+
+DuckDuckGo's HTML page links each result through its redirect,
+`https://duckduckgo.com/l/?uddg=RESULT`, a page that sends the browser on
+with `window.parent.location.replace(...)` and keeps its fallback (a
+`<meta refresh>`) in a `<noscript>`, ignored while scripts run: NetSurf's
+window had no `parent`, the script failed, and the page stayed white.
+Two fixes: `browser_window_navigate` (desktop/browser_window.c, Rustica's
+change) goes straight to the result of such a link (also keeping the click
+from the search engine), and the polyfills give `window.self`, `parent`,
+`top`, `frames` (the window itself) and `opener` (null).
+
 ## Not yet
 
-- **Modern JavaScript**: Duktape is ES5.1 (above).
+- **Modern JavaScript**: Duktape is ES5.1 (above). Google and Bing search,
+  YouTube's videos (and most video) wait for W4's engine. Mojeek answered
+  NetSurf with a page asking for JavaScript on the PC (2026-12-04), not
+  understood yet.
 - The certificate's details in the site's menu (needs the chain from
   curl's mbedTLS), pausing and resuming downloads, blocking third-party
   cookies, asking where to save each download.

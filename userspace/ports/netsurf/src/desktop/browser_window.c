@@ -27,6 +27,7 @@
 #include "utils/config.h"
 
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -3286,6 +3287,56 @@ nserror browser_window_refresh_url_bar(struct browser_window *bw)
 }
 
 
+#ifdef __rustux__
+/**
+ * Rustica (2026-12-04): a search engine's redirect to a result, as
+ * DuckDuckGo's https://duckduckgo.com/l/?uddg=RESULT: the result itself.
+ * The redirect page sends the browser on by a script NetSurf cannot run
+ * (and its fallback is in a noscript, ignored with scripts on): a white
+ * page. Going straight there also keeps the click from the search engine.
+ *
+ * \return the result's address (unref it), or NULL
+ */
+static nsurl *rx_result_redirect(nsurl *url)
+{
+	lwc_string *host = nsurl_get_component(url, NSURL_HOST);
+	lwc_string *path = nsurl_get_component(url, NSURL_PATH);
+	lwc_string *query = nsurl_get_component(url, NSURL_QUERY);
+	nsurl *out = NULL;
+	if (host != NULL && path != NULL && query != NULL) {
+		const char *h = lwc_string_data(host);
+		const char *q = lwc_string_data(query);
+		bool ddg = strcmp(h, "duckduckgo.com") == 0 ||
+			strcmp(h, "html.duckduckgo.com") == 0 ||
+			strcmp(h, "lite.duckduckgo.com") == 0;
+		const char *u = strstr(q, "uddg=");
+		if (ddg && strcmp(lwc_string_data(path), "/l/") == 0 && u != NULL &&
+		    (u == q || u[-1] == '?' || u[-1] == '&')) {
+			char target[4096];
+			size_t n = 0;
+			for (u += 5; *u != '\0' && *u != '&' && n + 1 < sizeof target; u++) {
+				if (*u == '%' && isxdigit((unsigned char)u[1]) && isxdigit((unsigned char)u[2])) {
+					char hex[3] = { u[1], u[2], 0 };
+					target[n++] = (char)strtol(hex, NULL, 16);
+					u += 2;
+				} else {
+					target[n++] = *u == '+' ? ' ' : *u;
+				}
+			}
+			target[n] = '\0';
+			if ((strncmp(target, "https://", 8) == 0 || strncmp(target, "http://", 7) == 0) &&
+			    nsurl_create(target, &out) != NSERROR_OK) {
+				out = NULL;
+			}
+		}
+	}
+	if (host != NULL) lwc_string_unref(host);
+	if (path != NULL) lwc_string_unref(path);
+	if (query != NULL) lwc_string_unref(query);
+	return out;
+}
+#endif
+
 /* exported interface documented in netsurf/browser_window.h */
 nserror
 browser_window_navigate(struct browser_window *bw,
@@ -3308,6 +3359,18 @@ browser_window_navigate(struct browser_window *bw,
 
 	assert(bw);
 	assert(url);
+
+#ifdef __rustux__
+	if (post_urlenc == NULL && post_multipart == NULL) {
+		nsurl *direct = rx_result_redirect(url);
+		if (direct != NULL) {
+			NSLOG(netsurf, INFO, "straight to the result %s", nsurl_access(direct));
+			error = browser_window_navigate(bw, direct, referrer, flags, NULL, NULL, parent);
+			nsurl_unref(direct);
+			return error;
+		}
+	}
+#endif
 
 	NSLOG(netsurf, INFO, "bw %p, url %s", bw, nsurl_access(url));
 

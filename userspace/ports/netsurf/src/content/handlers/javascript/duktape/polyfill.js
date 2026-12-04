@@ -319,6 +319,15 @@ DOMSettableTokenList.prototype.toString = DOMTokenList.prototype.toString;
   getter(MemoryStorage.prototype, 'length', function () { return Object.keys(this._d).length; });
   if (!global.localStorage) def(global, 'localStorage', new MemoryStorage());
   if (!global.sessionStorage) def(global, 'sessionStorage', new MemoryStorage());
+
+  // Rustica (2026-12-04): a page in a tab of its own is its own parent,
+  // top and self (redirect pages call window.parent.location.replace;
+  // NetSurf's window had none of them, so the script failed)
+  if (typeof global.self === 'undefined') def(global, 'self', global);
+  if (typeof global.parent === 'undefined') def(global, 'parent', global);
+  if (typeof global.top === 'undefined') def(global, 'top', global);
+  if (typeof global.frames === 'undefined') def(global, 'frames', global);
+  if (typeof global.opener === 'undefined') def(global, 'opener', null);
 })();
 
 // Rustica (2026-12-02, W2a): XMLHttpRequest, on the native __nsFetch,

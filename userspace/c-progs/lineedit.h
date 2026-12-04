@@ -414,6 +414,9 @@ static int le_read(struct le *e, const char *prompt, char *buf, size_t cap) {
     le_puts(prompt);
     for (;;) {
         int k = le_key(e);
+        // The terminal may have changed width meanwhile (its window
+        // resized: the terminal wraps the line anew, 2026-12-04)
+        if (ioctl(0, TIOCGWINSZ, &ws) == 0 && ws.ws_col) e->cols = ws.ws_col;
         int was_tab = k == '\t';
         switch (k) {
         case -1: // Ctrl+C

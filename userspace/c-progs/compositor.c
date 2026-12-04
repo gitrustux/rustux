@@ -1609,6 +1609,16 @@ static void lock_screen(void) {
     lock_failed = 0;
     add_damage(0, 0, (int)W, (int)H);
     vlog("locked\n");
+    // A password remembered for the session (Files' administrator
+    // password) is forgotten when the screen locks (2026-12-04)
+    {
+        while (waitpid(-1, 0, SOUND_WNOHANG) > 0) {
+        }
+        char *argv[] = { "/bin/sudo", "-k", session_user, 0 };
+        char *envp[] = { "PATH=/bin", 0 };
+        pid_t pid;
+        posix_spawn(&pid, "/bin/sudo", 0, 0, argv, envp);
+    }
 }
 
 // A key while locked: the password, Enter checks it

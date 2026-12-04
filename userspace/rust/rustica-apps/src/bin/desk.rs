@@ -16,9 +16,15 @@
 //! - A click chooses one, a double click (or Enter) opens it: a folder in
 //!   Files, a file with its application, an app by its command. Dropped on
 //!   the trash, or with Delete, a file goes to the trash.
-//! - A right click: on an icon, Open, Move to the trash (Empty the trash
-//!   for the trash); on the desktop, New folder, Open in Terminal, Change
-//!   background, Desktop settings.
+//! - A right click: on an icon, Open, Open the folder it is in, Rename,
+//!   Copy the path, Move to the trash, Properties (Empty the trash for the
+//!   trash); on the desktop, New folder, New file, Arrange icons by name,
+//!   type, size or date, Auto-arrange, Open in Terminal, Change
+//!   background, Desktop settings (2026-12-04: rename, arrange).
+//! - Renaming: F2, the menu, or a click on the name of the icon already
+//!   chosen: the name edited in place (Enter keeps it, Esc does not).
+//! - Auto-arrange (desktop.conf arrange=name|type|size|date): the icons
+//!   kept in that order down the columns, a drag only reorders nothing.
 //! - ~/.config/rustica/desktop.conf: icons=no hides them all; home=,
 //!   trash=, drives= no hide those.
 
@@ -113,6 +119,36 @@ fn items() -> Vec<Item> {
         v.push(Item { key: name, label, path: p, kind });
     }
     v
+}
+
+/// The icons in an order (by name, type, size or date): the desktop's own
+/// (Home, Trash, drives) first, then folders, then files
+fn arranged(list: &[Item], by: &str) -> Vec<usize> {
+    let mut idx: Vec<usize> = (0..list.len()).collect();
+    let rank = |it: &Item| match it.kind {
+        Kind::Home => 0,
+        Kind::Trash => 1,
+        Kind::Drive => 2,
+        Kind::Folder => 3,
+        _ => 4,
+    };
+    let md = |it: &Item| std::fs::metadata(&it.path).ok();
+    idx.sort_by(|&a, &b| {
+        let (x, y) = (&list[a], &list[b]);
+        rank(x).cmp(&rank(y)).then_with(|| match by {
+            "type" => {
+                let e = |it: &Item| it.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+                e(x).cmp(&e(y)).then(x.label.to_lowercase().cmp(&y.label.to_lowercase()))
+            }
+            "size" => md(y).map(|m| m.len()).cmp(&md(x).map(|m| m.len())),
+            "date" => {
+                use std::os::unix::fs::MetadataExt;
+                md(y).map(|m| m.mtime()).cmp(&md(x).map(|m| m.mtime()))
+            }
+            _ => x.label.to_lowercase().cmp(&y.label.to_lowercase()),
+        })
+    });
+    idx
 }
 
 fn positions_path() -> PathBuf {
@@ -261,7 +297,22 @@ struct Menu {
     y: f32,
     /// The icon it is for (None: the desktop)
     item: Option<usize>,
-    entries: Vec<&'static str>,
+    entries: Vec<String>,
+}
+
+/// A name that does not exist in dir yet
+fn free_in(dir: &Path, name: &str) -> PathBuf {
+    let mut p = dir.join(name);
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    let mut n = 2;
+    while std::fs::symlink_metadata(&p).is_ok() {
+        p = dir.join(format!("{stem} {n}{ext}"));
+        n += 1;
+    }
+    p
 }
 
 const CELL_W: f32 = 96.0;
@@ -282,6 +333,12 @@ fn main() {
     let mut dnd_from: Option<usize> = None;
     let mut scanned = Instant::now();
     let mut trash_n = trash_count();
+    // Renaming in place: the icon, its name as typed, the selection to set
+    let mut renaming: Option<(usize, String, bool)> = None;
+    // A click on the chosen icon's name: renamed unless a second click comes
+    let mut rename_click: Option<(usize, Instant)> = None;
+    // A new item to rename at once, by its key, once it is listed
+    let mut rename_new: Option<String> = None;
     let r = rustica_ui::run("Desktop", 800, 600, Some((0, 0)), |ui: &mut Ui, ctl: &mut Control| {
         if first {
             ui.transparent = true;
@@ -308,21 +365,37 @@ fn main() {
         // Each icon's cell: where it was dragged, else the next free one
         // down the columns
         let mut cells: Vec<(i32, i32)> = Vec::new();
-        let mut taken: Vec<(i32, i32)> = list.iter().filter_map(|it| pos.get(&it.key).copied()).collect();
-        let mut next = 0i32;
-        for it in &list {
-            if let Some(&c) = pos.get(&it.key) {
-                cells.push(c);
-                continue;
+        let auto = conf().get("arrange").cloned().filter(|a| ["name", "type", "size", "date"].contains(&a.as_str()));
+        if let Some(by) = &auto {
+            // Auto-arrange: in order down the columns, wherever dragged
+            cells = vec![(0, 0); list.len()];
+            for (k, i) in arranged(&list, by).into_iter().enumerate() {
+                cells[i] = (k as i32 / rows, k as i32 % rows);
             }
-            loop {
-                let c = (next / rows, next % rows);
-                next += 1;
-                if !taken.contains(&c) {
-                    taken.push(c);
+        } else {
+            let mut taken: Vec<(i32, i32)> = list.iter().filter_map(|it| pos.get(&it.key).copied()).collect();
+            let mut next = 0i32;
+            for it in &list {
+                if let Some(&c) = pos.get(&it.key) {
                     cells.push(c);
-                    break;
+                    continue;
                 }
+                loop {
+                    let c = (next / rows, next % rows);
+                    next += 1;
+                    if !taken.contains(&c) {
+                        taken.push(c);
+                        cells.push(c);
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(k) = rename_new.clone() {
+            if let Some(i) = list.iter().position(|it| it.key == k) {
+                sel = Some(i);
+                renaming = Some((i, list[i].key.clone(), true));
+                rename_new = None;
             }
         }
         let rect = |c: (i32, i32)| Rect::new(8.0 * s + c.0 as f32 * cw, 8.0 * s + c.1 as f32 * ch, cw - 4.0 * s, ch - 4.0 * s);
@@ -370,6 +443,9 @@ fn main() {
             };
             let isz = ICON * s;
             ui.icon(icon, r.x + (r.w - isz) / 2.0, r.y + 6.0 * s, isz);
+            if renaming.as_ref().is_some_and(|r| r.0 == i) {
+                continue;
+            }
             // The name on a dark pill, so it reads on any wallpaper
             let label = ui.elide(&it.label, r.w - 12.0 * s, false);
             let tw = ui.text_width(&label);
@@ -379,13 +455,72 @@ fn main() {
             ui.canvas.text(&mut ui.face, pill.x + 6.0 * s, ty, &label, px, if sel == Some(i) { th.accent_text } else { th.text });
         }
 
+        // The name being edited, in place of the icon's label
+        let mut rename_done: Option<(usize, String)> = None;
+        if let Some((i, text, select)) = renaming.as_mut() {
+            let i = *i;
+            if i >= list.len() {
+                renaming = None;
+            } else {
+                let r = rect(cells[i]);
+                let fw = (r.w + 60.0 * s).max(160.0 * s);
+                let fx = (r.x + (r.w - fw) / 2.0).max(2.0);
+                let fy = r.y + 6.0 * s + ICON * s + 2.0 * s;
+                let (_, enter) = ui.place(Rect::new(fx, fy, fw, ui.row_h()), |ui| ui.text_field("desk-rename", text, fw / s));
+                if !ui.has_focus("desk-rename") {
+                    ui.set_focus("desk-rename");
+                }
+                if *select {
+                    *select = false;
+                    let n = text.chars().count();
+                    let stem = match text.rfind('.') {
+                        Some(k) if k > 0 && list[i].kind == Kind::File => text[..k].chars().count(),
+                        _ => n,
+                    };
+                    ui.select_range("desk-rename", 0, stem);
+                }
+                let esc = ui.input.keys.iter().any(|k| k.usage == keys::ESC);
+                let away = ui.input.pressed && {
+                    let (x, y) = ui.input.mouse;
+                    !(x >= fx && x < fx + fw && y >= fy && y < fy + ui.row_h())
+                };
+                if esc {
+                    renaming = None;
+                    ui.clear_focus();
+                } else if enter || away {
+                    rename_done = Some((i, text.clone()));
+                    renaming = None;
+                    ui.clear_focus();
+                }
+            }
+        }
+        if let Some((i, name)) = rename_done {
+            let name = name.trim().to_string();
+            let it = list[i].clone();
+            if !name.is_empty() && !name.contains('/') && name != it.key && name != "." && name != ".." {
+                let to = it.path.parent().unwrap_or(Path::new("/")).join(&name);
+                if std::fs::symlink_metadata(&to).is_ok() {
+                    say(&format!("rename: {name} already exists"));
+                } else if std::fs::rename(&it.path, &to).is_ok() {
+                    say(&format!("rename {} -> {}", it.path.display(), to.display()));
+                    // its place kept under the new name
+                    if let Some(c) = pos.remove(&it.key) {
+                        pos.insert(name.clone(), c);
+                        save_positions(&pos);
+                    }
+                    list = items();
+                    sel = list.iter().position(|x| x.key == name);
+                }
+            }
+        }
+
         // The menu takes the pointer while it is open
-        let mut menu_choice: Option<(Option<usize>, &'static str)> = None;
+        let mut menu_choice: Option<(Option<usize>, String)> = None;
         let mut menu_close = false;
         if let Some(m) = &menu {
             let th = ui.theme;
             let rh = ui.row_h();
-            let mw = m.entries.iter().map(|e| ui.text_width(e)).fold(0.0, f32::max) + 40.0 * s;
+            let mw = m.entries.iter().map(|e| ui.text_width(e.as_str())).fold(0.0, f32::max) + 40.0 * s;
             let mh = rh * m.entries.len() as f32 + 8.0 * s;
             let x = m.x.min(ui.canvas.width() - mw - 2.0);
             let y = m.y.min(ui.canvas.height() - mh - 2.0);
@@ -399,11 +534,15 @@ fn main() {
                 let hot = mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h;
                 if hot {
                     ui.canvas.fill_rounded(r, 4.0 * s, th.selection);
-                    if ui.input.released || ui.input.pressed {
-                        menu_choice = Some((m.item, e));
+                    if (ui.input.released || ui.input.pressed) && e != "-" {
+                        menu_choice = Some((m.item, e.clone()));
                     }
                 }
-                ui.canvas.text(&mut ui.face, r.x + 12.0 * s, r.y + (rh - lh) / 2.0, e, px, th.text);
+                if e == "-" {
+                    ui.canvas.fill_rect(Rect::new(r.x + 6.0 * s, r.y + rh / 2.0, r.w - 12.0 * s, 1.0), th.border);
+                } else {
+                    ui.canvas.text(&mut ui.face, r.x + 12.0 * s, r.y + (rh - lh) / 2.0, e, px, th.text);
+                }
             }
             let inside = mx >= box_.x && mx < box_.x + box_.w && my >= box_.y && my < box_.y + box_.h;
             if (ui.input.pressed || ui.input.right_pressed) && !inside {
@@ -472,8 +611,15 @@ fn main() {
         }
 
         // The pointer, when no menu is open
-        if menu.is_none() && !menu_close {
+        if menu.is_none() && !menu_close && renaming.is_none() {
             if ui.input.pressed {
+                // a click on the name of the icon already chosen: renamed
+                // unless the second click of a double click follows
+                let was = sel;
+                rename_click = match under {
+                    Some(i) if was == Some(i) && matches!(list[i].kind, Kind::File | Kind::Folder | Kind::App) => Some((i, Instant::now())),
+                    _ => None,
+                };
                 sel = under;
                 dnd_from = None;
                 if let Some(i) = under {
@@ -484,6 +630,7 @@ fn main() {
                             open(&list[i]);
                             last_click = None;
                             drag = None;
+                            rename_click = None;
                         } else {
                             last_click = Some((i, now));
                         }
@@ -495,6 +642,7 @@ fn main() {
             if let Some((i, start, moved)) = drag.as_mut() {
                 if !*moved && ((mx - start.0).abs() > 6.0 * s || (my - start.1).abs() > 6.0 * s) {
                     *moved = true;
+                    rename_click = None;
                     // Files, folders and shortcuts go through the compositor,
                     // so they can be dropped on other windows too
                     if matches!(list[*i].kind, Kind::File | Kind::Folder | Kind::App) {
@@ -518,7 +666,7 @@ fn main() {
                             list = items();
                             sel = None;
                         }
-                    } else {
+                    } else if auto.is_none() {
                         let c = (((mx - 8.0 * s) / cw).floor().max(0.0) as i32, ((my - 8.0 * s) / ch).floor().clamp(0.0, rows as f32 - 1.0) as i32);
                         if !cells.iter().enumerate().any(|(j, &cc)| j != i && cc == c) {
                             pos.insert(list[i].key.clone(), c);
@@ -531,11 +679,35 @@ fn main() {
             }
             if ui.input.right_pressed {
                 sel = under;
-                let entries: Vec<&'static str> = match under.map(|i| &list[i].kind) {
-                    Some(Kind::Trash) => vec!["Open", "Empty the trash"],
-                    Some(Kind::Home) | Some(Kind::Drive) => vec!["Open"],
-                    Some(_) => vec!["Open", "Move to the trash"],
-                    None => vec!["New folder", "Open in Terminal", "Change background...", "Desktop settings..."],
+                let ar = conf().get("arrange").cloned().unwrap_or_default();
+                let mark = |on: bool, l: &str| format!("{}{l}", if on { "\u{2713} " } else { "" });
+                let entries: Vec<String> = match under.map(|i| &list[i].kind) {
+                    Some(Kind::Trash) => vec!["Open".into(), "Empty the trash".into()],
+                    Some(Kind::Home) | Some(Kind::Drive) => vec!["Open".into(), "Properties".into()],
+                    Some(_) => vec![
+                        "Open".into(),
+                        "Open the folder it is in".into(),
+                        "-".into(),
+                        "Rename...".into(),
+                        "Copy the path".into(),
+                        "Move to the trash".into(),
+                        "-".into(),
+                        "Properties".into(),
+                    ],
+                    None => vec![
+                        "New folder".into(),
+                        "New file".into(),
+                        "-".into(),
+                        mark(ar == "name", "Arrange by name"),
+                        mark(ar == "type", "Arrange by type"),
+                        mark(ar == "size", "Arrange by size"),
+                        mark(ar == "date", "Arrange by date"),
+                        mark(!ar.is_empty(), "Keep arranged (auto-arrange)"),
+                        "-".into(),
+                        "Open in Terminal".into(),
+                        "Change background...".into(),
+                        "Desktop settings...".into(),
+                    ],
                 };
                 menu = Some(Menu { x: mx, y: my, item: under, entries });
                 say(if under.is_some() { "icon menu" } else { "desktop menu" });
@@ -557,6 +729,12 @@ fn main() {
                             }
                         }
                     }
+                    0x3B => {
+                        // F2: rename
+                        if let Some(i) = sel.filter(|&i| matches!(list[i].kind, Kind::File | Kind::Folder | Kind::App)) {
+                            renaming = Some((i, list[i].key.clone(), true));
+                        }
+                    }
                     keys::DOWN | keys::RIGHT if !list.is_empty() => sel = Some(sel.map_or(0, |s| (s + 1).min(list.len() - 1))),
                     keys::UP | keys::LEFT if !list.is_empty() => sel = Some(sel.map_or(0, |s| s.saturating_sub(1))),
                     _ => {}
@@ -569,7 +747,75 @@ fn main() {
         if let Some((item, choice)) = menu_choice {
             menu = None;
             say(&format!("menu: {choice}"));
-            match choice {
+            let choice = choice.trim_start_matches("\u{2713} ").to_string();
+            let set_arrange = |v: &str| {
+                let p = sys::config_dir().join("rustica/desktop.conf");
+                let _ = std::fs::create_dir_all(p.parent().unwrap());
+                let _ = sys::write_kv(&p, "arrange", v);
+            };
+            let arrange_now = |by: &str, list: &[Item], pos: &mut HashMap<String, (i32, i32)>| {
+                pos.clear();
+                for (k, i) in arranged(list, by).into_iter().enumerate() {
+                    pos.insert(list[i].key.clone(), (k as i32 / rows, k as i32 % rows));
+                }
+                save_positions(pos);
+                say(&format!("arranged by {by}"));
+            };
+            match choice.as_str() {
+                "Rename..." => {
+                    if let Some(i) = item {
+                        renaming = Some((i, list[i].key.clone(), true));
+                    }
+                }
+                "Open the folder it is in" => {
+                    if let Some(i) = item {
+                        let dir = list[i].path.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                        let name = list[i].path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let _ = sys::launch("/bin/files", &[&dir, "--select", &name], None);
+                    }
+                }
+                "Copy the path" => {
+                    if let Some(i) = item {
+                        ui.clipboard_set(&list[i].path.display().to_string());
+                    }
+                }
+                "Properties" => {
+                    if let Some(i) = item {
+                        let _ = sys::launch("/bin/files", &["--properties", &list[i].path.display().to_string()], None);
+                    }
+                }
+                "New file" => {
+                    let p = free_in(&desktop_dir(), "New file.txt");
+                    if std::fs::write(&p, b"").is_ok() {
+                        say(&format!("new file {}", p.display()));
+                        list = items();
+                        rename_new = p.file_name().map(|n| n.to_string_lossy().into_owned());
+                    }
+                }
+                "Arrange by name" | "Arrange by type" | "Arrange by size" | "Arrange by date" => {
+                    let by = choice.rsplit(' ').next().unwrap_or("name").to_string();
+                    if conf().get("arrange").is_some_and(|a| !a.is_empty()) {
+                        set_arrange(&by);
+                        say(&format!("auto-arrange by {by}"));
+                    } else {
+                        arrange_now(&by, &list, &mut pos);
+                    }
+                }
+                "Keep arranged (auto-arrange)" => {
+                    if conf().get("arrange").is_some_and(|a| !a.is_empty()) {
+                        // off: the icons stay where they are now
+                        pos.clear();
+                        for (i, it) in list.iter().enumerate() {
+                            pos.insert(it.key.clone(), cells[i]);
+                        }
+                        save_positions(&pos);
+                        set_arrange("");
+                        say("auto-arrange off");
+                    } else {
+                        set_arrange("name");
+                        say("auto-arrange by name");
+                    }
+                }
                 "Open" => {
                     if let Some(i) = item {
                         open(&list[i]);
@@ -597,6 +843,7 @@ fn main() {
                     let _ = std::fs::create_dir_all(&p);
                     say(&format!("new folder {}", p.display()));
                     list = items();
+                    rename_new = p.file_name().map(|n| n.to_string_lossy().into_owned());
                 }
                 "Open in Terminal" => {
                     let d = desktop_dir();
@@ -613,7 +860,20 @@ fn main() {
             }
             trash_n = trash_count();
         }
-        if menu.is_some() || drag.map_or(false, |d| d.2) {
+        if let Some((i, at)) = rename_click {
+            if sel != Some(i) || drag.map_or(false, |d| d.2) || renaming.is_some() {
+                rename_click = None;
+            } else if at.elapsed() >= Duration::from_millis(600) {
+                rename_click = None;
+                if i < list.len() {
+                    renaming = Some((i, list[i].key.clone(), true));
+                    say(&format!("rename asked {}", list[i].key));
+                }
+            } else {
+                ctl.wake_after = Some(Duration::from_millis(650) - at.elapsed());
+            }
+        }
+        if menu.is_some() || drag.map_or(false, |d| d.2) || renaming.is_some() {
             ctl.wake_after = Some(Duration::from_millis(50));
         }
     });

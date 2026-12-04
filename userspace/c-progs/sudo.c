@@ -28,7 +28,7 @@ static const char *prog = "sudo";
 static int usage(void) {
     if (!strcmp(prog, "su")) fprintf(stderr, "usage: su [-] [-l] [USER] [-c COMMAND]\n");
     else if (!strcmp(prog, "passwd")) fprintf(stderr, "usage: passwd [USER]\n");
-    else fprintf(stderr, "usage: sudo [-u USER] [-i | -s] [-S] COMMAND [ARG...]\n       sudo -l\n");
+    else fprintf(stderr, "usage: sudo [-u USER] [-i | -s] [-S] [--remember] COMMAND [ARG...]\n       sudo -l\n       sudo -k [USER]   (forget the password given)\n");
     return 1;
 }
 
@@ -55,7 +55,7 @@ static int call(uint32_t op, uint32_t flags, const char *user, int argc, char **
     rx_auth_run_t rq = { op, flags, (uint32_t)argc, (uint32_t)envc, { 0, 0, 0 } };
     rx_handle_t hs[3];
     uint32_t nh = 0;
-    for (int fd = 0; fd < 3 && op != RX_AUTH_OP_CHECK; fd++) {
+    for (int fd = 0; fd < 3 && op != RX_AUTH_OP_CHECK && op != RX_AUTH_OP_FORGET; fd++) {
         int kind;
         rx_handle_t h = rx_fd_export(fd, &kind);
         if (!h) break;
@@ -130,6 +130,11 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "-i")) flags |= RX_AUTH_SHELL | RX_AUTH_LOGIN;
         else if (!strcmp(argv[i], "-s")) flags |= RX_AUTH_SHELL;
         else if (!strcmp(argv[i], "-S")) flags |= RX_AUTH_STDIN;
+        else if (!strcmp(argv[i], "--remember")) flags |= RX_AUTH_REMEMBER;
+        else if (!strcmp(argv[i], "-k") || !strcmp(argv[i], "-K")) {
+            // the remembered password forgotten: ours, or (root) a user's
+            return call(RX_AUTH_OP_FORGET, 0, i + 1 < argc ? argv[i + 1] : "", 0, 0);
+        }
         else if (!strcmp(argv[i], "-l")) {
             int r = call(RX_AUTH_OP_CHECK, flags, user, 0, 0);
             printf(r == 0 ? "You may run commands as %s with sudo.\n" : "You may not use sudo (as %s).\n", user);

@@ -246,7 +246,7 @@ def dns():
         qtype = struct.unpack('>H', q[i + 1:i + 3])[0]
         qend = i + 5
         name = '.'.join(labels).lower()
-        ok = name.endswith('.rx.test')
+        ok = name.endswith('.rx.test') or name == 'duckduckgo.com'
         an = 1 if ok and qtype == 1 else 0
         flags = 0x8180 if ok else 0x8183
         r = q[:2] + struct.pack('>HHHHH', flags, 1, an, 0, 0) + q[12:qend]
@@ -264,6 +264,10 @@ PY
 SRV=$!
 for _ in $(seq 50); do [ -s "$W/ports" ] && break; sleep 0.1; done
 read -r HP HS HK < "$W/ports"
+# A search result as DuckDuckGo's HTML page links it: through its redirect
+# (duckduckgo.com, answered by the test's DNS, at the test's port), which
+# the browser follows straight to the result (2026-12-04)
+echo "<html><body style=\"margin:0\"><a href=\"http://duckduckgo.com:$HK/l/?uddg=http%3A%2F%2Fafter.rx.test%3A$HK%2Fafter.html&amp;rut=abc\" style=\"display:block;width:500px;height:300px;background:#c0ffee\">a result</a></body></html>" > "$W/www/ddg.html"
 
 qemu-system-x86_64 -machine q35 -m 1536M -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw,if=none,id=u \
     -device qemu-xhci -device usb-storage,drive=u -device usb-tablet \
@@ -747,6 +751,17 @@ mon('sendkey alt-left')
 back = wait_colour(0xC87828, 30000, 60)
 snap('heavy3')
 check(back >= 30000, 'Back shows the heavy page again (%d pixels of its pictures)' % back)
+# A result through DuckDuckGo's redirect: straight to the result
+mon('sendkey ctrl-l')
+time.sleep(0.5)
+type_('http://after.rx.test:%s/ddg.html\n' % HK)
+res = None
+if wait_colour(0xC0FFEE, 50000, 30) >= 50000:
+    res = find(0xC0FFEE, (0, 0, SW, SH), run=200)
+if res:
+    click(res[0] + 100, res[1] + 50)
+blue = wait_colour(0x2468AC, 50000, 30)
+check(res is not None and blue >= 50000, 'a result linked through DuckDuckGo\'s redirect opens the result itself (%d pixels of #2468ac)' % blue)
 n = console('ps | grep -E "PID|netsurf|netd"; free; echo SOCKETS; ss | wc -l', 3)
 print(log()[n:][-1500:])
 if blue < 50000 or back < 30000:

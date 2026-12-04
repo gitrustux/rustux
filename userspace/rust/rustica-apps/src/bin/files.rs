@@ -19,6 +19,19 @@
 //! Ctrl+X, Ctrl+V, Ctrl+Shift+N new folder, Ctrl+H hidden files, F5
 //! reloads, Alt+Enter properties. Prints what it does ("files: ...") for
 //! the tests.
+//!
+//! 2026-12-04: a right-click menu on a file or folder (open, open with,
+//! cut, copy, paste into, copy the path, rename, duplicate, make a link,
+//! compress, extract, trash, delete, send to the desktop, set as wallpaper,
+//! properties) and on the folder's empty part (new folder, new file,
+//! paste, sort, hidden files, Terminal, properties); a click on the name
+//! of the file already chosen renames it (F2 too), its name without the
+//! extension selected. A change in a folder the user may not change (one
+//! of root's) asks for the administrator's password and is done as root
+//! through sudo (cp, mv, rm, mkdir, touch: that change only), remembered,
+//! if asked, until logout or the screen locks.
+//!
+//!   files [FOLDER] [--select NAME] | files --open FILE | files --properties PATH
 
 use rustica_apps::sys;
 use rustica_ui::{Column, Control, Icon, Row, Ui};
@@ -58,6 +71,77 @@ struct Drive {
 enum Prompt {
     Rename(PathBuf),
     NewFolder,
+    NewFile,
+}
+
+/// What the right-click menu does
+#[derive(Clone)]
+enum Ctx {
+    Open,
+    OpenWith(String, String),
+    OpenTerminal,
+    Cut,
+    Copy,
+    Paste,
+    PasteInto(PathBuf),
+    CopyPath,
+    Rename,
+    Duplicate,
+    MakeLink,
+    Compress,
+    Extract,
+    Trash,
+    Delete,
+    Restore,
+    EmptyTrash,
+    ToDesktop,
+    Wallpaper,
+    Properties(PathBuf),
+    NewFolder,
+    NewFile,
+    Sort(u8),
+    Reverse,
+    Hidden,
+}
+
+/// A change done as root, after the administrator's password
+#[derive(Clone, Debug)]
+enum AdminOp {
+    Copy(PathBuf, PathBuf),
+    Move(PathBuf, PathBuf),
+    Delete(Vec<PathBuf>),
+    Mkdir(PathBuf),
+    Touch(PathBuf),
+}
+
+impl AdminOp {
+    fn argv(&self) -> Vec<String> {
+        let s = |p: &PathBuf| p.display().to_string();
+        match self {
+            AdminOp::Copy(a, b) => vec!["/bin/cp".into(), "-a".into(), "--".into(), s(a), s(b)],
+            AdminOp::Move(a, b) => vec!["/bin/mv".into(), "--".into(), s(a), s(b)],
+            AdminOp::Delete(ps) => {
+                let mut v = vec!["/bin/rm".to_string(), "-rf".into(), "--".into()];
+                v.extend(ps.iter().map(s));
+                v
+            }
+            AdminOp::Mkdir(p) => vec!["/bin/mkdir".into(), "--".into(), s(p)],
+            AdminOp::Touch(p) => vec!["/bin/touch".into(), "--".into(), s(p)],
+        }
+    }
+    /// The folder it changes
+    fn dir(&self) -> PathBuf {
+        let parent = |p: &PathBuf| p.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/"));
+        match self {
+            AdminOp::Copy(_, b) | AdminOp::Move(_, b) => parent(b),
+            AdminOp::Delete(ps) => ps.first().map(parent).unwrap_or_default(),
+            AdminOp::Mkdir(p) | AdminOp::Touch(p) => parent(p),
+        }
+    }
+}
+
+fn denied(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(1)
 }
 
 enum Dialog {
@@ -90,6 +174,22 @@ struct Files {
     /// A button went down on a row (which, where): a drag once it moves
     press: Option<(usize, (f32, f32))>,
     dragging: bool,
+    // 2026-12-04
+    /// The right-click menu's choices
+    ctx: Vec<Option<Ctx>>,
+    /// Sorted by: 0 name, 1 size, 2 modified; reversed
+    sort: u8,
+    reverse: bool,
+    /// A click on the chosen row's name: renamed unless a second click comes
+    rename_click: Option<(usize, Instant)>,
+    /// Changes waiting for the administrator's password
+    admin: Vec<AdminOp>,
+    admin_pw: String,
+    admin_keep: bool,
+    /// sudo remembers the password (until logout or the lock)
+    admin_kept: bool,
+    /// The rename field's selection to set (the name without its extension)
+    select_stem: bool,
 }
 
 fn trash_dir() -> PathBuf {
@@ -254,6 +354,15 @@ impl Files {
             groups: sys::id_names("/etc/group"),
             press: None,
             dragging: false,
+            ctx: Vec::new(),
+            sort: 0,
+            reverse: false,
+            rename_click: None,
+            admin: Vec::new(),
+            admin_pw: String::new(),
+            admin_keep: false,
+            admin_kept: false,
+            select_stem: false,
         };
         f.load();
         f
@@ -286,7 +395,15 @@ impl Files {
             }
             Err(e) => self.status = format!("{}: {e}", self.cwd.display()),
         }
-        self.entries.sort_by(|a, b| b.dir.cmp(&a.dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        let (sort, rev) = (self.sort, self.reverse);
+        self.entries.sort_by(|a, b| {
+            let o = match sort {
+                1 => a.size.cmp(&b.size).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+                2 => a.mtime.cmp(&b.mtime),
+                _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            };
+            b.dir.cmp(&a.dir).then(if rev { o.reverse() } else { o })
+        });
         self.rows = self
             .entries
             .iter()
@@ -401,6 +518,7 @@ impl Files {
                     say(&format!("dropped {} -> {}", p.display(), to.display()));
                     n += 1;
                 }
+                Err(e) if denied(&e) => self.admin.push(AdminOp::Move(p.clone(), to)),
                 Err(e) => {
                     self.dialog = Some(Dialog::Info("Could not move".into(), format!("{name}: {e}")));
                 }
@@ -434,6 +552,10 @@ impl Files {
                 Ok(to) => {
                     say(&format!("{} {} -> {}", if cut { "moved" } else { "copied" }, p.display(), to.display()));
                     last = to.file_name().map(|s| s.to_string_lossy().into_owned());
+                }
+                Err(e) if denied(&e) => {
+                    let to = free_name(&self.cwd, &name);
+                    self.admin.push(if cut { AdminOp::Move(p.clone(), to) } else { AdminOp::Copy(p.clone(), to) });
                 }
                 Err(e) => {
                     self.status = format!("{}: {e}", p.display());
@@ -521,6 +643,7 @@ impl Files {
                     say(&format!("delete {}", p.display()));
                     self.status = format!("Deleted {}", p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
                 }
+                Err(e) if denied(&e) => self.admin.push(AdminOp::Delete(vec![p.clone()])),
                 Err(e) => self.status = format!("{}: {e}", p.display()),
             }
         }
@@ -565,6 +688,7 @@ impl Files {
                         self.selected = self.entries.iter().position(|e| e.name == name);
                         self.status = format!("Renamed to {name}");
                     }
+                    Err(e) if denied(&e) => self.admin.push(AdminOp::Move(from, to)),
                     Err(e) => self.status = format!("{name}: {e}"),
                 }
             }
@@ -577,6 +701,24 @@ impl Files {
                         self.selected = self.entries.iter().position(|e| e.name == name);
                         self.status = format!("Made {name}");
                     }
+                    Err(e) if denied(&e) => self.admin.push(AdminOp::Mkdir(p)),
+                    Err(e) => self.status = format!("{name}: {e}"),
+                }
+            }
+            Prompt::NewFile => {
+                let p = self.cwd.join(&name);
+                if p.exists() {
+                    self.status = format!("{name} already exists");
+                    return;
+                }
+                match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+                    Ok(_) => {
+                        say(&format!("new file {}", p.display()));
+                        self.load();
+                        self.selected = self.entries.iter().position(|e| e.name == name);
+                        self.status = format!("Made {name}");
+                    }
+                    Err(e) if denied(&e) => self.admin.push(AdminOp::Touch(p)),
                     Err(e) => self.status = format!("{name}: {e}"),
                 }
             }
@@ -766,8 +908,8 @@ impl Files {
                 (1, 1) => self.copy(true),
                 (1, 2) => self.paste(),
                 (1, 3) => {
-                    if let Some(e) = self.sel() {
-                        self.prompt = Some((Prompt::Rename(e.path.clone()), e.name.clone()));
+                    if let Some(i) = self.selected {
+                        self.start_rename(i);
                     }
                 }
                 (1, 4) => {
@@ -826,6 +968,12 @@ impl Files {
             } else if ui.button("New folder") {
                 self.prompt = Some((Prompt::NewFolder, "New folder".into()));
             }
+            if self.admin_kept && ui.button("Forget the administrator password") {
+                let _ = std::process::Command::new("/bin/sudo").arg("-k").output();
+                self.admin_kept = false;
+                self.status = "The password is forgotten".into();
+                say("admin forgotten");
+            }
             ui.text_field("path", &mut self.path_text, 0.0).1
         });
         if path_enter {
@@ -838,6 +986,8 @@ impl Files {
         let mut table_over = false;
         let mut table_keys = Vec::new();
         let mut activated = None;
+        let mut context = None;
+        let sel_before = self.selected;
         ui.row(|ui| {
             ui.column(ui.u(180.0).min(w * 0.3), |ui| {
                 let names: Vec<String> = self.places.iter().map(|p| p.0.clone()).collect();
@@ -874,11 +1024,44 @@ impl Files {
                 activated = r.activated;
                 table_hover = r.hover;
                 table_over = r.over;
+                context = r.context;
             });
         });
         ui.focus_if_none("table");
         if let Some(i) = activated {
+            self.rename_click = None;
             self.open(i);
+        }
+        // The right-click menu: on a row, or on the folder's empty part
+        let mouse = ui.input.mouse;
+        if let Some(i) = context {
+            self.open_ctx(ui, Some(i), mouse, in_trash);
+        } else if ui.input.right_pressed && table_over && table_hover.is_none() {
+            self.selected = None;
+            self.open_ctx(ui, None, mouse, in_trash);
+        }
+        if let Some(k) = ui.popup("ctx") {
+            if let Some(Some(a)) = self.ctx.get(k).cloned() {
+                self.ctx_act(a, ui, in_trash);
+            }
+        }
+        // A click on the name of the row already chosen: renamed, unless a
+        // second click (opening it) follows soon
+        if ui.input.pressed && table_over && activated.is_none() && self.prompt.is_none() {
+            match table_hover {
+                Some(i) if sel_before == Some(i) && !in_trash => self.rename_click = Some((i, Instant::now())),
+                _ => self.rename_click = None,
+            }
+        }
+        if let Some((i, at)) = self.rename_click {
+            if self.dragging || self.selected != Some(i) {
+                self.rename_click = None;
+            } else if at.elapsed() >= Duration::from_millis(600) {
+                self.rename_click = None;
+                self.start_rename(i);
+            } else {
+                ctl.wake_after = Some(Duration::from_millis(650) - at.elapsed());
+            }
         }
         // Dragging files out (step F12): to another folder's window, the
         // desktop, the trash
@@ -922,9 +1105,12 @@ impl Files {
             self.key(&k, in_trash);
         }
         // The bottom line: a name being typed, or the status
-        if self.prompt.is_some() {
+        if !self.admin.is_empty() {
+            self.admin_bar(ui);
+        } else if self.prompt.is_some() {
             let label = match &self.prompt {
                 Some((Prompt::Rename(_), _)) => "New name:",
+                Some((Prompt::NewFile, _)) => "File name:",
                 _ => "Folder name:",
             };
             let mut text = std::mem::take(&mut self.prompt.as_mut().unwrap().1);
@@ -934,10 +1120,20 @@ impl Files {
                 (ui.primary_button("OK"), ui.button("Cancel"), enter)
             });
             if let Some(p) = self.prompt.as_mut() {
-                p.1 = text;
+                p.1 = text.clone();
             }
             if !ui.has_focus("name") && !cancel {
                 ui.set_focus("name");
+            }
+            if self.select_stem {
+                // the name without its extension, as other file managers
+                self.select_stem = false;
+                let n = text.chars().count();
+                let stem = match text.rfind('.') {
+                    Some(i) if i > 0 => text[..i].chars().count(),
+                    _ => n,
+                };
+                ui.select_range("name", 0, stem);
             }
             if ok || enter {
                 self.finish_prompt();
@@ -959,6 +1155,363 @@ impl Files {
             ui.dim_label(&st);
         }
         self.dialogs(ui);
+    }
+
+    // ---- the right-click menu, renaming, the administrator (2026-12-04) ----
+
+    fn start_rename(&mut self, i: usize) {
+        if let Some(e) = self.entries.get(i) {
+            self.selected = Some(i);
+            self.prompt = Some((Prompt::Rename(e.path.clone()), e.name.clone()));
+            self.select_stem = true;
+            say(&format!("rename asked {}", e.name));
+        }
+    }
+
+    /// The menu for a row (i) or the folder (None), at x, y
+    fn open_ctx(&mut self, ui: &mut Ui, i: Option<usize>, at: (f32, f32), in_trash: bool) {
+        let mut items: Vec<(String, Option<Ctx>)> = Vec::new();
+        let paste = if self.clip.is_some() { Some(Ctx::Paste) } else { None };
+        match i.and_then(|i| self.entries.get(i).cloned()) {
+            Some(e) if in_trash => {
+                items.push(("Restore".into(), Some(Ctx::Restore)));
+                items.push(("Delete for good\tShift+Del".into(), Some(Ctx::Delete)));
+                items.push(("-".into(), None));
+                items.push(("Properties\tAlt+Enter".into(), Some(Ctx::Properties(e.path.clone()))));
+            }
+            Some(e) => {
+                items.push(("Open\tEnter".into(), Some(Ctx::Open)));
+                if !e.dir {
+                    for (k, a) in sys::apps_for(&e.path).into_iter().enumerate() {
+                        if k > 0 {
+                            items.push((format!("Open with {}", a.name), Some(Ctx::OpenWith(a.exec.clone(), a.name.clone()))));
+                        }
+                    }
+                } else {
+                    items.push(("Open in Terminal".into(), Some(Ctx::OpenTerminal)));
+                }
+                items.push(("-".into(), None));
+                items.push(("Cut\tCtrl+X".into(), Some(Ctx::Cut)));
+                items.push(("Copy\tCtrl+C".into(), Some(Ctx::Copy)));
+                if e.dir {
+                    items.push(("Paste into the folder".into(), self.clip.as_ref().map(|_| Ctx::PasteInto(e.path.clone()))));
+                }
+                items.push(("Copy the path".into(), Some(Ctx::CopyPath)));
+                items.push(("-".into(), None));
+                items.push(("Rename\u{2026}\tF2".into(), Some(Ctx::Rename)));
+                items.push(("Duplicate".into(), Some(Ctx::Duplicate)));
+                items.push(("Make a link".into(), Some(Ctx::MakeLink)));
+                let n = e.name.to_lowercase();
+                if n.ends_with(".tar.gz") || n.ends_with(".tgz") || n.ends_with(".tar") {
+                    items.push(("Extract here".into(), Some(Ctx::Extract)));
+                } else {
+                    items.push((format!("Compress to {}.tar.gz", e.name), Some(Ctx::Compress)));
+                }
+                items.push(("-".into(), None));
+                items.push(("Move to the trash\tDel".into(), Some(Ctx::Trash)));
+                items.push(("Delete for good\tShift+Del".into(), Some(Ctx::Delete)));
+                items.push(("-".into(), None));
+                if self.cwd != sys::home().join("Desktop") {
+                    items.push(("Send to the desktop (a link)".into(), Some(Ctx::ToDesktop)));
+                }
+                if ["png", "jpg", "jpeg", "qoi"].iter().any(|x| n.ends_with(&format!(".{x}"))) {
+                    items.push(("Set as wallpaper".into(), Some(Ctx::Wallpaper)));
+                }
+                items.push(("Properties\tAlt+Enter".into(), Some(Ctx::Properties(e.path.clone()))));
+            }
+            None if in_trash => {
+                items.push(("Empty the trash".into(), Some(Ctx::EmptyTrash)));
+            }
+            None => {
+                items.push(("New folder\tCtrl+Shift+N".into(), Some(Ctx::NewFolder)));
+                items.push(("New file".into(), Some(Ctx::NewFile)));
+                items.push(("Paste\tCtrl+V".into(), paste));
+                items.push(("-".into(), None));
+                for (k, l) in ["Name", "Size", "Modified"].iter().enumerate() {
+                    items.push((format!("{} Sort by {}", if self.sort == k as u8 { "\u{2713}" } else { "   " }, l.to_lowercase()), Some(Ctx::Sort(k as u8))));
+                }
+                items.push((format!("{} Reverse order", if self.reverse { "\u{2713}" } else { "   " }), Some(Ctx::Reverse)));
+                items.push((format!("{} Show hidden files\tCtrl+H", if self.hidden { "\u{2713}" } else { "   " }), Some(Ctx::Hidden)));
+                items.push(("-".into(), None));
+                items.push(("Open in Terminal".into(), Some(Ctx::OpenTerminal)));
+                items.push(("Properties".into(), Some(Ctx::Properties(self.cwd.clone()))));
+            }
+        }
+        let labels: Vec<String> = items.iter().map(|(l, a)| if a.is_none() && l != "-" { format!("\u{2}{l}") } else { l.clone() }).collect();
+        self.ctx = items.into_iter().map(|i| i.1).collect();
+        ui.open_popup("ctx", at.0, at.1, &labels);
+        say(if i.is_some() { "context menu item" } else { "context menu folder" });
+    }
+
+    fn ctx_act(&mut self, a: Ctx, ui: &mut Ui, in_trash: bool) {
+        let sel = self.sel().cloned();
+        match a {
+            Ctx::Open => {
+                if let Some(i) = self.selected {
+                    self.open(i);
+                }
+            }
+            Ctx::OpenWith(exec, name) => {
+                if let Some(e) = sel {
+                    let p = e.path.display().to_string();
+                    match sys::launch(&exec, &[&p], Some(&self.cwd)) {
+                        Ok(()) => {
+                            self.status = format!("Opened {} with {name}", e.name);
+                            say(&format!("open {} with {exec}", e.path.display()));
+                        }
+                        Err(err) => self.status = format!("{exec}: {err}"),
+                    }
+                }
+            }
+            Ctx::OpenTerminal => self.open_terminal(),
+            Ctx::Cut => self.copy(true),
+            Ctx::Copy => self.copy(false),
+            Ctx::Paste => self.paste(),
+            Ctx::PasteInto(dir) => {
+                let here = std::mem::replace(&mut self.cwd, dir);
+                self.paste();
+                self.cwd = here;
+                self.load();
+            }
+            Ctx::CopyPath => {
+                if let Some(e) = sel {
+                    ui.clipboard_set(&e.path.display().to_string());
+                    self.status = format!("Copied the path of {}", e.name);
+                    say(&format!("copy path {}", e.path.display()));
+                }
+            }
+            Ctx::Rename => {
+                if let Some(i) = self.selected {
+                    self.start_rename(i);
+                }
+            }
+            Ctx::Duplicate => {
+                if let Some(e) = sel {
+                    let to = free_name(&self.cwd, &e.name);
+                    match copy_tree(&e.path, &to) {
+                        Ok(()) => {
+                            say(&format!("duplicate {} -> {}", e.path.display(), to.display()));
+                            self.load();
+                        }
+                        Err(err) if denied(&err) => self.admin.push(AdminOp::Copy(e.path.clone(), to)),
+                        Err(err) => self.status = format!("{}: {err}", e.name),
+                    }
+                }
+            }
+            Ctx::MakeLink => {
+                if let Some(e) = sel {
+                    let to = free_name(&self.cwd, &format!("{} (link)", e.name));
+                    match std::os::unix::fs::symlink(&e.path, &to) {
+                        Ok(()) => {
+                            say(&format!("link {} -> {}", to.display(), e.path.display()));
+                            self.load();
+                        }
+                        Err(err) => self.status = format!("{}: {err}", e.name),
+                    }
+                }
+            }
+            Ctx::ToDesktop => {
+                if let Some(e) = sel {
+                    let d = sys::home().join("Desktop");
+                    let _ = std::fs::create_dir_all(&d);
+                    let to = free_name(&d, &e.name);
+                    match std::os::unix::fs::symlink(&e.path, &to) {
+                        Ok(()) => {
+                            self.status = format!("{} is on the desktop", e.name);
+                            say(&format!("to desktop {}", e.path.display()));
+                        }
+                        Err(err) => self.status = format!("{}: {err}", e.name),
+                    }
+                }
+            }
+            Ctx::Compress => {
+                if let Some(e) = sel {
+                    let out = free_name(&self.cwd, &format!("{}.tar.gz", e.name));
+                    let r = std::process::Command::new("/bin/tar")
+                        .current_dir(&self.cwd)
+                        .arg("czf")
+                        .arg(&out)
+                        .arg(&e.name)
+                        .output();
+                    match r {
+                        Ok(o) if o.status.success() => {
+                            say(&format!("compress {} -> {}", e.path.display(), out.display()));
+                            self.status = format!("Made {}", out.file_name().unwrap().to_string_lossy());
+                        }
+                        Ok(o) => self.status = format!("tar: {}", String::from_utf8_lossy(&o.stderr).trim()),
+                        Err(err) => self.status = format!("tar: {err}"),
+                    }
+                    self.load();
+                }
+            }
+            Ctx::Extract => {
+                if let Some(e) = sel {
+                    let n = e.name.to_lowercase();
+                    let stem = if n.ends_with(".tar.gz") { &e.name[..e.name.len() - 7] } else { e.name.rsplit_once('.').map(|x| x.0).unwrap_or(&e.name) };
+                    let dir = free_name(&self.cwd, stem);
+                    let _ = std::fs::create_dir(&dir);
+                    let flag = if n.ends_with(".tar") { "xf" } else { "xzf" };
+                    let r = std::process::Command::new("/bin/tar").arg(flag).arg(&e.path).arg("-C").arg(&dir).output();
+                    match r {
+                        Ok(o) if o.status.success() => {
+                            say(&format!("extract {} -> {}", e.path.display(), dir.display()));
+                            self.status = format!("Extracted into {}", dir.file_name().unwrap().to_string_lossy());
+                        }
+                        Ok(o) => self.status = format!("tar: {}", String::from_utf8_lossy(&o.stderr).trim()),
+                        Err(err) => self.status = format!("tar: {err}"),
+                    }
+                    self.load();
+                }
+            }
+            Ctx::Trash => {
+                if let Some(e) = sel {
+                    if in_trash {
+                        self.dialog = Some(Dialog::Delete(vec![e.path]));
+                    } else {
+                        self.trash(e.path);
+                    }
+                }
+            }
+            Ctx::Delete => {
+                if let Some(e) = sel {
+                    self.dialog = Some(Dialog::Delete(vec![e.path]));
+                }
+            }
+            Ctx::Restore => {
+                if let Some(e) = sel {
+                    self.restore(e.path);
+                }
+            }
+            Ctx::EmptyTrash => self.dialog = Some(Dialog::EmptyTrash),
+            Ctx::Wallpaper => {
+                if let Some(e) = sel {
+                    say(&format!("wallpaper {}", e.path.display()));
+                    let _ = std::process::Command::new("/bin/settings").arg("--wallpaper").arg(&e.path).spawn();
+                }
+            }
+            Ctx::Properties(p) => self.dialog = Some(Dialog::Properties(p)),
+            Ctx::NewFolder => self.prompt = Some((Prompt::NewFolder, "New folder".into())),
+            Ctx::NewFile => {
+                self.prompt = Some((Prompt::NewFile, "New file.txt".into()));
+                self.select_stem = true;
+            }
+            Ctx::Sort(k) => {
+                self.sort = k;
+                self.load();
+                say(&format!("sort {}", ["name", "size", "modified"][k as usize % 3]));
+            }
+            Ctx::Reverse => {
+                self.reverse = !self.reverse;
+                self.load();
+            }
+            Ctx::Hidden => {
+                self.hidden = !self.hidden;
+                self.load();
+            }
+        }
+    }
+
+    /// The changes waiting for the administrator, run through sudo (its
+    /// -S reads the password): the first error, or None
+    fn run_admin(&mut self, password: Option<String>, keep: bool) -> Result<(), String> {
+        let ops = std::mem::take(&mut self.admin);
+        for (k, op) in ops.iter().enumerate() {
+            let argv = op.argv();
+            let mut c = std::process::Command::new("/bin/sudo");
+            c.arg("-S");
+            if keep {
+                c.arg("--remember");
+            }
+            c.args(&argv);
+            c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+            let r = c.spawn().and_then(|mut ch| {
+                if let Some(mut si) = ch.stdin.take() {
+                    let _ = writeln!(si, "{}", password.clone().unwrap_or_default());
+                }
+                ch.wait_with_output()
+            });
+            match r {
+                Ok(o) if o.status.success() => {
+                    say(&format!("as administrator: {}", argv.join(" ")));
+                }
+                Ok(o) => {
+                    let e = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    let e = if e.is_empty() { String::from_utf8_lossy(&o.stdout).trim().to_string() } else { e };
+                    // the rest waits again (a wrong password: asked again)
+                    self.admin = ops[k..].to_vec();
+                    self.load();
+                    return Err(if e.is_empty() { format!("{} failed", argv[0]) } else { e });
+                }
+                Err(e) => {
+                    self.admin = ops[k..].to_vec();
+                    return Err(e.to_string());
+                }
+            }
+        }
+        self.load();
+        Ok(())
+    }
+
+    /// The bar asking for the administrator's password (while changes wait)
+    fn admin_bar(&mut self, ui: &mut Ui) {
+        if self.admin.is_empty() {
+            return;
+        }
+        // Remembered: tried without asking (sudo still has it, unless the
+        // screen was locked meanwhile)
+        if self.admin_kept && self.admin_pw.is_empty() {
+            match self.run_admin(None, false) {
+                Ok(()) => {
+                    self.status = "Done as administrator".into();
+                    return;
+                }
+                Err(_) => self.admin_kept = false,
+            }
+        }
+        let dir = self.admin[0].dir();
+        let mut go = false;
+        let mut cancel = false;
+        ui.label(&format!("The administrator's password is needed to change files in {}", dir.display()));
+        ui.row(|ui| {
+            ui.label("Your password:");
+            let (_, enter) = ui.password_field("admin-pw", &mut self.admin_pw, 220.0);
+            go = ui.primary_button("Continue") || enter;
+            cancel = ui.button("Cancel");
+        });
+        ui.checkbox(&mut self.admin_keep, "Remember it until I log out or lock the screen");
+        if !ui.has_focus("admin-pw") && !cancel {
+            ui.set_focus("admin-pw");
+        }
+        if cancel || ui.input.keys.iter().any(|k| k.usage == 0x29) {
+            self.admin.clear();
+            self.admin_pw.clear();
+            self.status = "Not changed".into();
+            ui.set_focus("table");
+            return;
+        }
+        if go {
+            let pw = std::mem::take(&mut self.admin_pw);
+            let keep = self.admin_keep;
+            match self.run_admin(Some(pw), keep) {
+                Ok(()) => {
+                    self.admin_kept = keep;
+                    self.status = if keep { "Done as administrator (the password is remembered)".into() } else { "Done as administrator".into() };
+                    ui.set_focus("table");
+                }
+                Err(e) => {
+                    let wrong = e.contains("incorrect password") || e.contains("not in the sudoers");
+                    if !wrong {
+                        self.admin.clear();
+                        self.dialog = Some(Dialog::Info("Could not change it".into(), e));
+                    } else {
+                        self.status = if e.contains("sudoers") { "You are not an administrator".into() } else { "Wrong password".into() };
+                        if e.contains("sudoers") {
+                            self.admin.clear();
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn shortcut(k: &rustica_ui::Key) -> bool {
@@ -989,8 +1542,8 @@ impl Files {
             }
             0x3B => {
                 // F2
-                if let Some(e) = self.sel() {
-                    self.prompt = Some((Prompt::Rename(e.path.clone()), e.name.clone()));
+                if let Some(i) = self.selected {
+                    self.start_rename(i);
                 }
             }
             0x3E => self.load(),                                  // F5
@@ -1079,6 +1632,17 @@ fn main() {
             }
         }
     }
+    // files --properties PATH: its folder, the properties shown
+    let mut props = None;
+    let args: Vec<String> = if args.first().map(|a| a.as_str()) == Some("--properties") && args.len() >= 2 {
+        let p = PathBuf::from(&args[1]);
+        props = Some(p.clone());
+        let dir = p.parent().map(|d| d.display().to_string()).unwrap_or_else(|| "/".into());
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        vec![dir, "--select".into(), name]
+    } else {
+        args
+    };
     // files [DIR] [--select NAME]
     let mut select = None;
     let mut dir = None;
@@ -1099,6 +1663,9 @@ fn main() {
     let mut f = Files::new(start);
     if let Some(n) = select {
         f.selected = f.entries.iter().position(|e| e.name == n);
+    }
+    if let Some(p) = props {
+        f.dialog = Some(Dialog::Properties(p));
     }
     say(&format!("started in {}", f.cwd.display()));
     let r = rustica_ui::run("Files", 860, 560, None, |ui, ctl| {

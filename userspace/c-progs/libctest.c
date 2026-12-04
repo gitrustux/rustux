@@ -18,6 +18,7 @@
 #include <rustux/process.h>
 #include <setjmp.h>
 #include <stdio.h>
+#include <sys/ioctl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -241,6 +242,19 @@ static void for_ports(void) {
     check("cbrt", cbrt(c27) == 3 && cbrt(cm8) == -2 && fabs(cbrt(c2) - 1.2599210498948732) < 1e-15);
 }
 
+// FIONREAD (2026-12-04: nginx asks it of its upstream connections)
+static void ioctls(void) {
+    int p[2], n = -1;
+    check("pipe for FIONREAD", pipe(p) == 0);
+    write(p[1], "hello", 5);
+    check("FIONREAD on a pipe: 5", ioctl(p[0], FIONREAD, &n) == 0 && n == 5);
+    char b[8];
+    read(p[0], b, 2);
+    check("FIONREAD after reading 2: 3", ioctl(p[0], FIONREAD, &n) == 0 && n == 3);
+    close(p[0]);
+    close(p[1]);
+}
+
 int main(int argc, char **argv) {
     printf("libctest: the C library\n");
     formatting();
@@ -248,6 +262,7 @@ int main(int argc, char **argv) {
     memory();
     environment(argc, argv);
     for_ports();
+    ioctls();
     printf("libctest: %d passed, %d failed\n", passed, failed);
     return failed;
 }

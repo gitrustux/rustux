@@ -2635,6 +2635,15 @@ impl Ui {
         st.cursor = text.chars().count();
     }
 
+    /// Characters start..end of a text field selected (the cursor at end;
+    /// 2026-12-04: a file's name without its extension, for renaming)
+    pub fn select_range(&mut self, name: &str, start: usize, end: usize) {
+        let id = self.id(name);
+        let st = self.texts.entry(id).or_default();
+        st.anchor = start;
+        st.cursor = end;
+    }
+
     /// A flat button of w x h pixels (no border: a toolbar's) that the
     /// caller draws its picture into; disabled ones take no clicks
     pub fn tool_button(&mut self, name: &str, w: f32, h: f32, enabled: bool) -> ButtonResponse {

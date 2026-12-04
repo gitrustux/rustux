@@ -145,9 +145,23 @@ string functions for the CPU), and a program that replaces `environ`
 with rpg in QEMU, sqlite3, then the site from the host through the
 firewall: pages, types, 404, gzip, a directory listing, a rewrite, PHP
 with a query string, a form, PDO and SQLite, JSON and PCRE, the access
-log; then the processes: nginx's master and workers, PHP's parent and
-children, a slow PHP request not holding up a quick one, a killed worker
-replaced. About 2 minutes.
+log; answers larger than nginx's buffers (a 2.4 MB PHP answer,
+`phpinfo()`); then the processes: nginx's master and workers, PHP's parent
+and children, a slow PHP request not holding up a quick one, a killed
+worker replaced; no alerts in nginx's error log. About 2 minutes.
+
+Fixed 2026-12-04 (found on the PC: PHP pages gave 502 Bad Gateway, plain
+pages did not): nginx asks `ioctl(FIONREAD)` of an upstream socket when a
+read fills its buffer, and the C library answered it only for terminals,
+so every PHP answer over about 4 KB failed. The C library now answers it
+for network sockets (from netd's data socket, through the kernel's
+`RX_INFO_SOCKET`), pipes, socketpairs and files. Also: `poll` no longer
+returns 0 before its time limit when a wake-up finds nothing ready
+(nginx's workers share their listening socket: "poll() returned no events
+without timeout"), and `send`/`recv`/`sendmsg` work on socketpairs (the
+master's channels to its workers: "sendmsg() failed (88: Not a socket)";
+descriptors still do not pass). PHP's error log is made by the package
+(`/var/log/php/error.log`). Packages nginx 1.30.8-3, php 8.5.13-3.
 
 ## Not yet
 

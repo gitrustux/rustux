@@ -44,16 +44,20 @@
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static rx_handle_t sys_job;   // the system job from init (ps, kill)
-static struct { uint32_t uid; time_t when; } stamps[MAX_TIMESTAMPS];
+// A user's last good password: sudo asks no more for 5 minutes, or until
+// it is forgotten when asked to remember (2026-12-04: Files' "Remember until
+// I log out or lock the screen"; forgotten by sudo -k, which the desktop
+// session asks at logout and when the screen locks)
+static struct { uint32_t uid; time_t when; int session; } stamps[MAX_TIMESTAMPS];
 
 static int stamp_fresh(uint32_t uid) {
     time_t now = time(0);
     for (int i = 0; i < MAX_TIMESTAMPS; i++)
-        if (stamps[i].when && stamps[i].uid == uid && now - stamps[i].when < TIMESTAMP_SECONDS) return 1;
+        if (stamps[i].when && stamps[i].uid == uid && (stamps[i].session || now - stamps[i].when < TIMESTAMP_SECONDS)) return 1;
     return 0;
 }
 
-static void stamp_set(uint32_t uid) {
+static void stamp_set(uint32_t uid, int session) {
     int k = 0;
     for (int i = 0; i < MAX_TIMESTAMPS; i++) {
         if (stamps[i].uid == uid) { k = i; break; }
@@ -61,6 +65,12 @@ static void stamp_set(uint32_t uid) {
     }
     stamps[k].uid = uid;
     stamps[k].when = time(0);
+    stamps[k].session = session;
+}
+
+static void stamp_forget(uint32_t uid) {
+    for (int i = 0; i < MAX_TIMESTAMPS; i++)
+        if (stamps[i].uid == uid) stamps[i].when = 0, stamps[i].session = 0;
 }
 
 static void log_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -328,6 +338,25 @@ static void *serve_client(void *arg) {
             reply(ch, -EINVAL, 0);
             continue;
         }
+        if (rq.op == RX_AUTH_OP_FORGET) {
+            // v[0]: the user whose password is forgotten (empty: the
+            // caller); root may name anyone, others only themselves
+            uint32_t uid = who.uid;
+            struct passwd *fp = v[0] && *v[0] ? getpwnam(v[0]) : 0;
+            int32_t fst = 0;
+            if (v[0] && *v[0] && !fp) fst = -ENOENT;
+            else if (fp && fp->pw_uid != who.uid && who.uid != 0) fst = -EPERM;
+            else if (fp) uid = fp->pw_uid;
+            if (fst == 0) {
+                pthread_mutex_lock(&lock);
+                stamp_forget(uid);
+                pthread_mutex_unlock(&lock);
+            }
+            free(v);
+            for (uint32_t i = 0; i < nh; i++) rx_handle_close(hs[i]);
+            reply(ch, fst, 0);
+            continue;
+        }
         const char *target = v[0], *cwd = v[1];
         char **args = v + 2, **env = v + 2 + rq.argc;
         struct term t = { -1, -1 };
@@ -409,7 +438,8 @@ static void *serve_client(void *arg) {
                         st = -EPERM;
                     } else if (rq.op == RX_AUTH_OP_RUN && who.uid != 0 && !nopasswd && !stamp_fresh(who.uid)) {
                         if (authenticate(&t, me, "[sudo] password for %s: ", (rq.flags & RX_AUTH_STDIN) != 0)) {
-                            stamp_set(who.uid);
+                            stamp_set(who.uid, (rq.flags & RX_AUTH_REMEMBER) != 0);
+                            if (rq.flags & RX_AUTH_REMEMBER) log_line("sudo: %s : password remembered until logout or lock", me);
                         } else {
                             say(&t, "sudo: incorrect password\n");
                             log_line("sudo: %s : authentication failure ; USER=%s ; COMMAND=%s", me, target, path);

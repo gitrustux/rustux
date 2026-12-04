@@ -1,5 +1,5 @@
 diff -ruN nsclean/Makefile.config rustica/Makefile.config
---- nsclean/Makefile.config	2026-12-04 09:23:51.131721771 -0600
+--- nsclean/Makefile.config	2026-12-04 12:05:22.055471161 -0600
 +++ rustica/Makefile.config	2026-12-04 01:00:55.468067082 -0600
 @@ -0,0 +1,36 @@
 +# NetSurf on Rustux (2026-11-26, phase W): FreeType fonts (Noto), libcurl
@@ -39,7 +39,7 @@ diff -ruN nsclean/Makefile.config rustica/Makefile.config
 +override NETSURF_FB_FONT_CURSIVE := NotoSerif-Italic.ttf
 +override NETSURF_FB_FONT_FANTASY := NotoSans-Bold.ttf
 diff -ruN nsclean/content/fetchers/curl.c rustica/content/fetchers/curl.c
---- nsclean/content/fetchers/curl.c	2026-12-04 09:23:51.135099528 -0600
+--- nsclean/content/fetchers/curl.c	2026-12-04 12:05:22.058394741 -0600
 +++ rustica/content/fetchers/curl.c	2026-12-02 10:14:01.034593177 -0600
 @@ -2061,15 +2061,19 @@
  		SETOPT(CURLOPT_VERBOSE, 1);
@@ -65,7 +65,7 @@ diff -ruN nsclean/content/fetchers/curl.c rustica/content/fetchers/curl.c
  	SETOPT(CURLOPT_LOW_SPEED_TIME, 180L);
  	SETOPT(CURLOPT_NOSIGNAL, 1L);
 diff -ruN nsclean/content/handlers/css/select.c rustica/content/handlers/css/select.c
---- nsclean/content/handlers/css/select.c	2026-12-04 09:23:51.135499908 -0600
+--- nsclean/content/handlers/css/select.c	2026-12-04 12:05:22.058626439 -0600
 +++ rustica/content/handlers/css/select.c	2026-12-02 09:42:15.371818696 -0600
 @@ -1749,6 +1749,23 @@
  	return CSS_OK;
@@ -92,7 +92,7 @@ diff -ruN nsclean/content/handlers/css/select.c rustica/content/handlers/css/sel
  {
  	dom_node *n = node;
 diff -ruN nsclean/content/handlers/css/select.h rustica/content/handlers/css/select.h
---- nsclean/content/handlers/css/select.h	2026-12-04 09:23:51.135776771 -0600
+--- nsclean/content/handlers/css/select.h	2026-12-04 12:05:22.058755389 -0600
 +++ rustica/content/handlers/css/select.h	2026-12-02 09:42:15.374859977 -0600
 @@ -44,6 +44,12 @@
  css_stylesheet *nscss_create_inline_style(const uint8_t *data, size_t len,
@@ -108,7 +108,7 @@ diff -ruN nsclean/content/handlers/css/select.h rustica/content/handlers/css/sel
  		const css_media *media,
  		const css_unit_ctx *unit_len_ctx,
 diff -ruN nsclean/content/handlers/html/box.h rustica/content/handlers/html/box.h
---- nsclean/content/handlers/html/box.h	2026-12-04 09:23:51.135927272 -0600
+--- nsclean/content/handlers/html/box.h	2026-12-04 12:05:22.058844993 -0600
 +++ rustica/content/handlers/html/box.h	2026-12-02 09:19:18.167492328 -0600
 @@ -88,7 +88,8 @@
  	REPLACE_DIM = 1 << 9,	/* replaced element has given dimensions */
@@ -121,7 +121,7 @@ diff -ruN nsclean/content/handlers/html/box.h rustica/content/handlers/html/box.
  
  
 diff -ruN nsclean/content/handlers/html/box_construct.c rustica/content/handlers/html/box_construct.c
---- nsclean/content/handlers/html/box_construct.c	2026-12-04 09:23:51.136121082 -0600
+--- nsclean/content/handlers/html/box_construct.c	2026-12-04 12:05:22.058997015 -0600
 +++ rustica/content/handlers/html/box_construct.c	2026-12-02 09:42:15.350853706 -0600
 @@ -62,6 +62,8 @@
  	box_construct_complete_cb cb;	/**< Callback to invoke on completion */
@@ -211,7 +211,7 @@ diff -ruN nsclean/content/handlers/html/box_construct.c rustica/content/handlers
  nserror cancel_dom_to_box(void *box_conversion_context)
  {
 diff -ruN nsclean/content/handlers/html/box_construct.h rustica/content/handlers/html/box_construct.h
---- nsclean/content/handlers/html/box_construct.h	2026-12-04 09:23:51.136361647 -0600
+--- nsclean/content/handlers/html/box_construct.h	2026-12-04 12:05:22.059152822 -0600
 +++ rustica/content/handlers/html/box_construct.h	2026-12-02 09:42:15.351930391 -0600
 @@ -89,6 +89,13 @@
   */
@@ -228,7 +228,7 @@ diff -ruN nsclean/content/handlers/html/box_construct.h rustica/content/handlers
  /**
   * Retrieve the box for a dom node, if there is one
 diff -ruN nsclean/content/handlers/html/box_inspect.c rustica/content/handlers/html/box_inspect.c
---- nsclean/content/handlers/html/box_inspect.c	2026-12-04 09:23:51.136516375 -0600
+--- nsclean/content/handlers/html/box_inspect.c	2026-12-04 12:05:22.059219971 -0600
 +++ rustica/content/handlers/html/box_inspect.c	2026-12-02 09:19:18.167492328 -0600
 @@ -167,7 +167,7 @@
  		*physically = true;
@@ -270,7 +270,7 @@ diff -ruN nsclean/content/handlers/html/box_inspect.c rustica/content/handlers/h
  bool box_hscrollbar_present(const struct box * const box)
  {
 diff -ruN nsclean/content/handlers/html/box_inspect.h rustica/content/handlers/html/box_inspect.h
---- nsclean/content/handlers/html/box_inspect.h	2026-12-04 09:23:51.136738459 -0600
+--- nsclean/content/handlers/html/box_inspect.h	2026-12-04 12:05:22.059352489 -0600
 +++ rustica/content/handlers/html/box_inspect.h	2026-12-02 09:19:18.167492328 -0600
 @@ -103,6 +103,14 @@
   */
@@ -288,7 +288,7 @@ diff -ruN nsclean/content/handlers/html/box_inspect.h rustica/content/handlers/h
  /**
   * Determine if a box has a horizontal scrollbar.
 diff -ruN nsclean/content/handlers/html/box_manipulate.c rustica/content/handlers/html/box_manipulate.c
---- nsclean/content/handlers/html/box_manipulate.c	2026-12-04 09:23:51.136899589 -0600
+--- nsclean/content/handlers/html/box_manipulate.c	2026-12-04 12:05:22.059433531 -0600
 +++ rustica/content/handlers/html/box_manipulate.c	2026-12-02 09:42:15.358848843 -0600
 @@ -29,6 +29,7 @@
  #include "utils/errors.h"
@@ -317,7 +317,7 @@ diff -ruN nsclean/content/handlers/html/box_manipulate.c rustica/content/handler
  	}
  
 diff -ruN nsclean/content/handlers/html/box_special.c rustica/content/handlers/html/box_special.c
---- nsclean/content/handlers/html/box_special.c	2026-12-04 09:23:51.137084601 -0600
+--- nsclean/content/handlers/html/box_special.c	2026-12-04 12:05:22.059559139 -0600
 +++ rustica/content/handlers/html/box_special.c	2026-12-02 09:42:15.370848551 -0600
 @@ -801,7 +801,7 @@
  {
@@ -356,7 +356,7 @@ diff -ruN nsclean/content/handlers/html/box_special.c rustica/content/handlers/h
  		return false;
  
 diff -ruN nsclean/content/handlers/html/box_textarea.c rustica/content/handlers/html/box_textarea.c
---- nsclean/content/handlers/html/box_textarea.c	2026-12-04 09:23:51.137333524 -0600
+--- nsclean/content/handlers/html/box_textarea.c	2026-12-04 12:05:22.059720110 -0600
 +++ rustica/content/handlers/html/box_textarea.c	2026-12-02 09:42:15.359501365 -0600
 @@ -279,6 +279,12 @@
  			gadget->type == GADGET_TEXTBOX ||
@@ -372,7 +372,7 @@ diff -ruN nsclean/content/handlers/html/box_textarea.c rustica/content/handlers/
  		dom_html_text_area_element *textarea =
  				(dom_html_text_area_element *) node;
 diff -ruN nsclean/content/handlers/html/dom_event.c rustica/content/handlers/html/dom_event.c
---- nsclean/content/handlers/html/dom_event.c	2026-12-04 09:23:51.137521802 -0600
+--- nsclean/content/handlers/html/dom_event.c	2026-12-04 12:05:22.059827280 -0600
 +++ rustica/content/handlers/html/dom_event.c	2026-12-02 09:42:15.382849652 -0600
 @@ -694,11 +694,73 @@
  			}
@@ -460,7 +460,7 @@ diff -ruN nsclean/content/handlers/html/dom_event.c rustica/content/handlers/htm
  	} else if (phase == DOM_DEFAULT_ACTION_FINISHED) {
  		return dom_default_action_finished_cb;
 diff -ruN nsclean/content/handlers/html/forms.c rustica/content/handlers/html/forms.c
---- nsclean/content/handlers/html/forms.c	2026-12-04 09:23:51.137773762 -0600
+--- nsclean/content/handlers/html/forms.c	2026-12-04 12:05:22.059946227 -0600
 +++ rustica/content/handlers/html/forms.c	2026-12-02 09:42:15.366853933 -0600
 @@ -590,3 +590,25 @@
  
@@ -489,7 +489,7 @@ diff -ruN nsclean/content/handlers/html/forms.c rustica/content/handlers/html/fo
 +	return ctl;
 +}
 diff -ruN nsclean/content/handlers/html/html.c rustica/content/handlers/html/html.c
---- nsclean/content/handlers/html/html.c	2026-12-04 09:23:51.138091151 -0600
+--- nsclean/content/handlers/html/html.c	2026-12-04 12:05:22.060119068 -0600
 +++ rustica/content/handlers/html/html.c	2026-12-02 09:42:15.378874622 -0600
 @@ -34,6 +34,8 @@
  #include "utils/corestrings.h"
@@ -729,7 +729,7 @@ diff -ruN nsclean/content/handlers/html/html.c rustica/content/handlers/html/htm
  	if (html->box_conversion_context != NULL) {
  		if (cancel_dom_to_box(html->box_conversion_context) != NSERROR_OK) {
 diff -ruN nsclean/content/handlers/html/layout.c rustica/content/handlers/html/layout.c
---- nsclean/content/handlers/html/layout.c	2026-12-04 09:23:51.138817375 -0600
+--- nsclean/content/handlers/html/layout.c	2026-12-04 12:05:22.060545274 -0600
 +++ rustica/content/handlers/html/layout.c	2026-12-02 09:19:18.167492328 -0600
 @@ -1177,7 +1177,7 @@
  					box->border[TOP].width ||
@@ -815,7 +815,7 @@ diff -ruN nsclean/content/handlers/html/layout.c rustica/content/handlers/html/l
  			continue;
  
 diff -ruN nsclean/content/handlers/html/private.h rustica/content/handlers/html/private.h
---- nsclean/content/handlers/html/private.h	2026-12-04 09:23:51.139321701 -0600
+--- nsclean/content/handlers/html/private.h	2026-12-04 12:05:22.060844262 -0600
 +++ rustica/content/handlers/html/private.h	2026-12-02 09:42:15.362847108 -0600
 @@ -210,6 +210,13 @@
  	 */
@@ -859,7 +859,7 @@ diff -ruN nsclean/content/handlers/html/private.h rustica/content/handlers/html/
  		dom_node *node);
  
 diff -ruN nsclean/content/handlers/html/redraw.c rustica/content/handlers/html/redraw.c
---- nsclean/content/handlers/html/redraw.c	2026-12-04 09:23:51.139538757 -0600
+--- nsclean/content/handlers/html/redraw.c	2026-12-04 12:05:22.060966720 -0600
 +++ rustica/content/handlers/html/redraw.c	2026-12-02 09:19:18.167492328 -0600
 @@ -1254,8 +1254,8 @@
  		return true;
@@ -873,7 +873,7 @@ diff -ruN nsclean/content/handlers/html/redraw.c rustica/content/handlers/html/r
  
  	/* avoid trivial FP maths */
 diff -ruN nsclean/content/handlers/javascript/duktape/Location.bnd rustica/content/handlers/javascript/duktape/Location.bnd
---- nsclean/content/handlers/javascript/duktape/Location.bnd	2026-12-04 09:23:51.139798856 -0600
+--- nsclean/content/handlers/javascript/duktape/Location.bnd	2026-12-04 12:05:22.061115165 -0600
 +++ rustica/content/handlers/javascript/duktape/Location.bnd	2026-12-02 10:08:05.582274592 -0600
 @@ -184,6 +184,12 @@
  
@@ -889,7 +889,7 @@ diff -ruN nsclean/content/handlers/javascript/duktape/Location.bnd rustica/conte
  
  	return 1;
 diff -ruN nsclean/content/handlers/javascript/duktape/dukky.c rustica/content/handlers/javascript/duktape/dukky.c
---- nsclean/content/handlers/javascript/duktape/dukky.c	2026-12-04 09:23:51.140103285 -0600
+--- nsclean/content/handlers/javascript/duktape/dukky.c	2026-12-04 12:05:22.061278636 -0600
 +++ rustica/content/handlers/javascript/duktape/dukky.c	2026-12-02 10:03:19.057542037 -0600
 @@ -25,6 +25,7 @@
   */
@@ -1196,9 +1196,9 @@ diff -ruN nsclean/content/handlers/javascript/duktape/dukky.c rustica/content/ha
  	duk_pop(ctx);
  	/* ..., errobj */
 diff -ruN nsclean/content/handlers/javascript/duktape/polyfill.js rustica/content/handlers/javascript/duktape/polyfill.js
---- nsclean/content/handlers/javascript/duktape/polyfill.js	2026-12-04 09:23:51.140476214 -0600
-+++ rustica/content/handlers/javascript/duktape/polyfill.js	2026-12-02 10:03:41.270611094 -0600
-@@ -100,4 +100,359 @@
+--- nsclean/content/handlers/javascript/duktape/polyfill.js	2026-12-04 12:05:22.061551184 -0600
++++ rustica/content/handlers/javascript/duktape/polyfill.js	2026-12-04 11:52:50.900507552 -0600
+@@ -100,4 +100,368 @@
  }
  
  // Inherit the same toString for settable lists
@@ -1423,6 +1423,15 @@ diff -ruN nsclean/content/handlers/javascript/duktape/polyfill.js rustica/conten
 +  getter(MemoryStorage.prototype, 'length', function () { return Object.keys(this._d).length; });
 +  if (!global.localStorage) def(global, 'localStorage', new MemoryStorage());
 +  if (!global.sessionStorage) def(global, 'sessionStorage', new MemoryStorage());
++
++  // Rustica (2026-12-04): a page in a tab of its own is its own parent,
++  // top and self (redirect pages call window.parent.location.replace;
++  // NetSurf's window had none of them, so the script failed)
++  if (typeof global.self === 'undefined') def(global, 'self', global);
++  if (typeof global.parent === 'undefined') def(global, 'parent', global);
++  if (typeof global.top === 'undefined') def(global, 'top', global);
++  if (typeof global.frames === 'undefined') def(global, 'frames', global);
++  if (typeof global.opener === 'undefined') def(global, 'opener', null);
 +})();
 +
 +// Rustica (2026-12-02, W2a): XMLHttpRequest, on the native __nsFetch,
@@ -1561,7 +1570,7 @@ diff -ruN nsclean/content/handlers/javascript/duktape/polyfill.js rustica/conten
 +  }
 +})();
 diff -ruN nsclean/content/llcache.c rustica/content/llcache.c
---- nsclean/content/llcache.c	2026-12-04 09:23:51.140780227 -0600
+--- nsclean/content/llcache.c	2026-12-04 12:05:22.061994818 -0600
 +++ rustica/content/llcache.c	2026-12-02 10:01:31.823870157 -0600
 @@ -195,6 +195,9 @@
  
@@ -1619,7 +1628,7 @@ diff -ruN nsclean/content/llcache.c rustica/content/llcache.c
  		const llcache_handle *b)
  {
 diff -ruN nsclean/content/llcache.h rustica/content/llcache.h
---- nsclean/content/llcache.h	2026-12-04 09:23:51.141146682 -0600
+--- nsclean/content/llcache.h	2026-12-04 12:05:22.062314718 -0600
 +++ rustica/content/llcache.h	2026-12-02 10:01:36.905196460 -0600
 @@ -282,6 +282,19 @@
  		const char *key);
@@ -1642,17 +1651,94 @@ diff -ruN nsclean/content/llcache.h rustica/content/llcache.h
   *
   * \param a  First handle
 diff -ruN nsclean/desktop/browser_window.c rustica/desktop/browser_window.c
---- nsclean/desktop/browser_window.c	2026-12-04 09:23:51.141429631 -0600
-+++ rustica/desktop/browser_window.c	2026-12-02 09:43:37.796587982 -0600
-@@ -26,6 +26,7 @@
+--- nsclean/desktop/browser_window.c	2026-12-04 12:05:22.062557282 -0600
++++ rustica/desktop/browser_window.c	2026-12-04 11:52:35.659957643 -0600
+@@ -26,6 +26,8 @@
  
  #include "utils/config.h"
  
 +#include <stdio.h>
++#include <ctype.h>
  #include <stdlib.h>
  #include <string.h>
  #include <math.h>
-@@ -4609,6 +4610,12 @@
+@@ -3285,6 +3287,56 @@
+ }
+ 
+ 
++#ifdef __rustux__
++/**
++ * Rustica (2026-12-04): a search engine's redirect to a result, as
++ * DuckDuckGo's https://duckduckgo.com/l/?uddg=RESULT: the result itself.
++ * The redirect page sends the browser on by a script NetSurf cannot run
++ * (and its fallback is in a noscript, ignored with scripts on): a white
++ * page. Going straight there also keeps the click from the search engine.
++ *
++ * \return the result's address (unref it), or NULL
++ */
++static nsurl *rx_result_redirect(nsurl *url)
++{
++	lwc_string *host = nsurl_get_component(url, NSURL_HOST);
++	lwc_string *path = nsurl_get_component(url, NSURL_PATH);
++	lwc_string *query = nsurl_get_component(url, NSURL_QUERY);
++	nsurl *out = NULL;
++	if (host != NULL && path != NULL && query != NULL) {
++		const char *h = lwc_string_data(host);
++		const char *q = lwc_string_data(query);
++		bool ddg = strcmp(h, "duckduckgo.com") == 0 ||
++			strcmp(h, "html.duckduckgo.com") == 0 ||
++			strcmp(h, "lite.duckduckgo.com") == 0;
++		const char *u = strstr(q, "uddg=");
++		if (ddg && strcmp(lwc_string_data(path), "/l/") == 0 && u != NULL &&
++		    (u == q || u[-1] == '?' || u[-1] == '&')) {
++			char target[4096];
++			size_t n = 0;
++			for (u += 5; *u != '\0' && *u != '&' && n + 1 < sizeof target; u++) {
++				if (*u == '%' && isxdigit((unsigned char)u[1]) && isxdigit((unsigned char)u[2])) {
++					char hex[3] = { u[1], u[2], 0 };
++					target[n++] = (char)strtol(hex, NULL, 16);
++					u += 2;
++				} else {
++					target[n++] = *u == '+' ? ' ' : *u;
++				}
++			}
++			target[n] = '\0';
++			if ((strncmp(target, "https://", 8) == 0 || strncmp(target, "http://", 7) == 0) &&
++			    nsurl_create(target, &out) != NSERROR_OK) {
++				out = NULL;
++			}
++		}
++	}
++	if (host != NULL) lwc_string_unref(host);
++	if (path != NULL) lwc_string_unref(path);
++	if (query != NULL) lwc_string_unref(query);
++	return out;
++}
++#endif
++
+ /* exported interface documented in netsurf/browser_window.h */
+ nserror
+ browser_window_navigate(struct browser_window *bw,
+@@ -3308,6 +3360,18 @@
+ 	assert(bw);
+ 	assert(url);
+ 
++#ifdef __rustux__
++	if (post_urlenc == NULL && post_multipart == NULL) {
++		nsurl *direct = rx_result_redirect(url);
++		if (direct != NULL) {
++			NSLOG(netsurf, INFO, "straight to the result %s", nsurl_access(direct));
++			error = browser_window_navigate(bw, direct, referrer, flags, NULL, NULL, parent);
++			nsurl_unref(direct);
++			return error;
++		}
++	}
++#endif
++
+ 	NSLOG(netsurf, INFO, "bw %p, url %s", bw, nsurl_access(url));
+ 
+ 	/*
+@@ -4609,6 +4673,12 @@
  		break;
  	}
  
@@ -1666,7 +1752,7 @@ diff -ruN nsclean/desktop/browser_window.c rustica/desktop/browser_window.c
  
  	return NSERROR_OK;
 diff -ruN nsclean/desktop/frames.c rustica/desktop/frames.c
---- nsclean/desktop/frames.c	2026-12-04 09:23:51.141953246 -0600
+--- nsclean/desktop/frames.c	2026-12-04 12:05:22.063162869 -0600
 +++ rustica/desktop/frames.c	2026-12-02 09:42:15.346534655 -0600
 @@ -304,6 +304,61 @@
  
@@ -1731,7 +1817,7 @@ diff -ruN nsclean/desktop/frames.c rustica/desktop/frames.c
  {
  	int i;
 diff -ruN nsclean/desktop/frames.h rustica/desktop/frames.h
---- nsclean/desktop/frames.h	2026-12-04 09:23:51.142150557 -0600
+--- nsclean/desktop/frames.h	2026-12-04 12:05:22.063283218 -0600
 +++ rustica/desktop/frames.h	2026-12-02 09:42:15.342851678 -0600
 @@ -59,6 +59,22 @@
  nserror browser_window_destroy_iframes(struct browser_window *bw);
@@ -1757,7 +1843,7 @@ diff -ruN nsclean/desktop/frames.h rustica/desktop/frames.h
   *
   * \param[in,out] bw The browser window to create the frameset for
 diff -ruN nsclean/desktop/options.h rustica/desktop/options.h
---- nsclean/desktop/options.h	2026-12-04 09:23:51.142280748 -0600
+--- nsclean/desktop/options.h	2026-12-04 12:05:22.063389458 -0600
 +++ rustica/desktop/options.h	2026-12-02 09:42:15.339087305 -0600
 @@ -124,7 +124,7 @@
  NSOPTION_BOOL(animate_images, true)
@@ -1769,7 +1855,7 @@ diff -ruN nsclean/desktop/options.h rustica/desktop/options.h
  /** Whether to allow Author level CSS. */
  NSOPTION_BOOL(author_level_css, true)
 diff -ruN nsclean/frontends/Makefile.hts rustica/frontends/Makefile.hts
---- nsclean/frontends/Makefile.hts	2026-12-04 09:23:51.142415709 -0600
+--- nsclean/frontends/Makefile.hts	2026-12-04 12:05:22.063470615 -0600
 +++ rustica/frontends/Makefile.hts	2026-12-04 01:01:19.101302417 -0600
 @@ -115,7 +115,7 @@
  endif
@@ -1781,7 +1867,7 @@ diff -ruN nsclean/frontends/Makefile.hts rustica/frontends/Makefile.hts
  # Check for valid TARGET
  ifeq ($(filter $(VLDTARGET),$(TARGET)),)
 diff -ruN nsclean/frontends/framebuffer/Makefile rustica/frontends/framebuffer/Makefile
---- nsclean/frontends/framebuffer/Makefile	2026-12-04 09:23:51.142543202 -0600
+--- nsclean/frontends/framebuffer/Makefile	2026-12-04 12:05:22.063555891 -0600
 +++ rustica/frontends/framebuffer/Makefile	2026-12-02 09:19:18.192810013 -0600
 @@ -172,7 +172,7 @@
  # ----------------------------------------------------------------------------
@@ -1793,7 +1879,7 @@ diff -ruN nsclean/frontends/framebuffer/Makefile rustica/frontends/framebuffer/M
  
  # toolkit sources
 diff -ruN nsclean/frontends/framebuffer/clipboard.c rustica/frontends/framebuffer/clipboard.c
---- nsclean/frontends/framebuffer/clipboard.c	2026-12-04 09:23:51.142707858 -0600
+--- nsclean/frontends/framebuffer/clipboard.c	2026-12-04 12:05:22.063658754 -0600
 +++ rustica/frontends/framebuffer/clipboard.c	2026-12-02 10:16:20.153871528 -0600
 @@ -32,6 +32,10 @@
  #include "framebuffer/gui.h"
@@ -1840,7 +1926,7 @@ diff -ruN nsclean/frontends/framebuffer/clipboard.c rustica/frontends/framebuffe
  
  static struct gui_clipboard_table clipboard_table = {
 diff -ruN nsclean/frontends/framebuffer/download.c rustica/frontends/framebuffer/download.c
---- nsclean/frontends/framebuffer/download.c	2026-12-04 09:23:51.142714015 -0600
+--- nsclean/frontends/framebuffer/download.c	2026-12-04 12:05:22.063663158 -0600
 +++ rustica/frontends/framebuffer/download.c	2026-12-02 09:19:18.192906698 -0600
 @@ -0,0 +1,184 @@
 +/*
@@ -2028,7 +2114,7 @@ diff -ruN nsclean/frontends/framebuffer/download.c rustica/frontends/framebuffer
 +
 +struct gui_download_table *framebuffer_download_table = &download_table;
 diff -ruN nsclean/frontends/framebuffer/download.h rustica/frontends/framebuffer/download.h
---- nsclean/frontends/framebuffer/download.h	2026-12-04 09:23:51.142880475 -0600
+--- nsclean/frontends/framebuffer/download.h	2026-12-04 12:05:22.063752851 -0600
 +++ rustica/frontends/framebuffer/download.h	2026-12-02 09:19:18.192906698 -0600
 @@ -0,0 +1,9 @@
 +/*
@@ -2041,7 +2127,7 @@ diff -ruN nsclean/frontends/framebuffer/download.h rustica/frontends/framebuffer
 +
 +#endif
 diff -ruN nsclean/frontends/framebuffer/fbtk/event.c rustica/frontends/framebuffer/fbtk/event.c
---- nsclean/frontends/framebuffer/fbtk/event.c	2026-12-04 09:23:51.143003285 -0600
+--- nsclean/frontends/framebuffer/fbtk/event.c	2026-12-04 12:05:22.063834786 -0600
 +++ rustica/frontends/framebuffer/fbtk/event.c	2026-12-02 09:19:18.193288676 -0600
 @@ -302,6 +302,13 @@
  {
@@ -2058,7 +2144,7 @@ diff -ruN nsclean/frontends/framebuffer/fbtk/event.c rustica/frontends/framebuff
  		if ((code >= 0) && (code < (int) NOF_ELEMENTS(sh_keymap)))
  			ucs4 = sh_keymap[code];
 diff -ruN nsclean/frontends/framebuffer/fetch.c rustica/frontends/framebuffer/fetch.c
---- nsclean/frontends/framebuffer/fetch.c	2026-12-04 09:23:51.143140191 -0600
+--- nsclean/frontends/framebuffer/fetch.c	2026-12-04 12:05:22.063920675 -0600
 +++ rustica/frontends/framebuffer/fetch.c	2026-12-04 04:48:37.530199900 -0600
 @@ -87,6 +87,21 @@
  		return "image/svg";
@@ -2083,7 +2169,7 @@ diff -ruN nsclean/frontends/framebuffer/fetch.c rustica/frontends/framebuffer/fe
  }
  
 diff -ruN nsclean/frontends/framebuffer/framebuffer.c rustica/frontends/framebuffer/framebuffer.c
---- nsclean/frontends/framebuffer/framebuffer.c	2026-12-04 09:23:51.143280208 -0600
+--- nsclean/frontends/framebuffer/framebuffer.c	2026-12-04 12:05:22.064002638 -0600
 +++ rustica/frontends/framebuffer/framebuffer.c	2026-12-02 09:19:18.193288676 -0600
 @@ -646,6 +646,35 @@
      return nsfb_cursor_set(nsfb, (nsfb_colour_t *)bm->pixdata, bm->width, bm->height, bm->width, bm->hot_x, bm->hot_y);
@@ -2122,7 +2208,7 @@ diff -ruN nsclean/frontends/framebuffer/framebuffer.c rustica/frontends/framebuf
  {
  	nsfb_t *old_nsfb;
 diff -ruN nsclean/frontends/framebuffer/framebuffer.h rustica/frontends/framebuffer/framebuffer.h
---- nsclean/frontends/framebuffer/framebuffer.h	2026-12-04 09:23:51.143425146 -0600
+--- nsclean/frontends/framebuffer/framebuffer.h	2026-12-04 12:05:22.064079697 -0600
 +++ rustica/frontends/framebuffer/framebuffer.h	2026-12-02 09:19:18.193288676 -0600
 @@ -30,6 +30,12 @@
  bool framebuffer_resize(nsfb_t *nsfb, int width, int height, int bpp);
@@ -2138,7 +2224,7 @@ diff -ruN nsclean/frontends/framebuffer/framebuffer.h rustica/frontends/framebuf
  /** Set framebuffer surface to render into
   *
 diff -ruN nsclean/frontends/framebuffer/gui.c rustica/frontends/framebuffer/gui.c
---- nsclean/frontends/framebuffer/gui.c	2026-12-04 09:23:51.143620336 -0600
+--- nsclean/frontends/framebuffer/gui.c	2026-12-04 12:05:22.064208102 -0600
 +++ rustica/frontends/framebuffer/gui.c	2026-12-02 10:21:51.465636231 -0600
 @@ -32,6 +32,7 @@
  #include "utils/utils.h"
@@ -4184,7 +4270,7 @@ diff -ruN nsclean/frontends/rustica/rxns.h rustica/frontends/rustica/rxns.h
 +
 +#endif
 diff -ruN nsclean/utils/config.h rustica/utils/config.h
---- nsclean/utils/config.h	2026-12-04 09:23:51.143981316 -0600
+--- nsclean/utils/config.h	2026-12-04 12:05:22.064466098 -0600
 +++ rustica/utils/config.h	2026-12-02 09:19:18.201587303 -0600
 @@ -145,7 +145,7 @@
  #endif
@@ -4213,7 +4299,7 @@ diff -ruN nsclean/utils/config.h rustica/utils/config.h
  #endif
  
 diff -ruN nsclean/utils/corestringlist.h rustica/utils/corestringlist.h
---- nsclean/utils/corestringlist.h	2026-12-04 09:23:51.144115227 -0600
+--- nsclean/utils/corestringlist.h	2026-12-04 12:05:22.064542362 -0600
 +++ rustica/utils/corestringlist.h	2026-12-02 09:42:15.354841716 -0600
 @@ -228,6 +228,8 @@
  CORESTRING_DOM_STRING(defer);

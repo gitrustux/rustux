@@ -1,5 +1,5 @@
 Package: nginx
-Version: 1.30.8-2
+Version: 1.30.8-3
 Architecture: x86_64
 Section: server
 Maintainer: The Rustux Authors

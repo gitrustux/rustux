@@ -33,6 +33,12 @@
 #define MAXCLI   48
 #define LEAD     6u          // periods written ahead of the device
 #define IDLE_NS  2000000000ull
+// After soundd starts, sound sent before a device has joined waits for one
+// this long (2026-12-04: the startup sound came between soundd's start and
+// the driver's joining it, and went nowhere), then is dropped as before
+#define WAIT_FOR_DEVICE_NS 10000000000ull
+static uint64_t started_at;
+static int held_said;
 
 typedef struct {
     rx_handle_t ch;
@@ -275,6 +281,11 @@ static void device_message(device_t *d) {
             snprintf(d->name, sizeof d->name, "%s", buf + sizeof m);
             say("device %s", d->name);
             if (d == active()) dev_send(d, RX_SOUNDDEV_MUTE, (uint32_t)muted);
+            // sound sent before it joined plays now
+            if (d == active() && any_sound()) {
+                if (held_said) say("%s", "playing the sound that waited for the device");
+                dev_start(d);
+            }
         } else {
             if (nh) rx_handle_close(h);
             if (m.op == RX_SOUNDDEV_OUTPUTS) {
@@ -401,7 +412,12 @@ static void client_message(client_t *c) {
             for (size_t k = 0; k < len; k++) c->q[(c->qhead + c->qlen + k) % c->qcap] = (uint8_t)buf[sizeof m + k];
             c->qlen += len;
             device_t *d = active();
-            if (!d || !d->ring) {
+            if ((!d || !d->ring) && rx_clock_get_monotonic() - started_at < WAIT_FOR_DEVICE_NS) {
+                // No device yet, soon after the start: kept (no credit, so
+                // the program waits) until one joins
+                if (!held_said) say("%s", "a sound waits for the device");
+                held_said = 1;
+            } else if (!d || !d->ring) {
                 // Nowhere to play it: taken at once
                 c->since_credit += c->qlen;
                 c->qhead = (c->qhead + c->qlen) % c->qcap;
@@ -427,6 +443,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "-v")) verbose = 1;
     rx_malloc_commit(1);
     load_state();
+    started_at = rx_clock_get_monotonic();
     rx_handle_t lsound, ldev, theirs;
     if (rx_channel_create(0, &lsound, &theirs) != RX_OK || rx_service_publish("/svc/sound", theirs) < 0) {
         fprintf(stderr, "soundd: cannot publish /svc/sound\n");
@@ -494,6 +511,23 @@ int main(int argc, char **argv) {
             if (ci[i] >= 0 && clis[i].used && items[ci[i]].pending) client_message(&clis[i]);
         // Quiet for a while: the device stops
         uint64_t now = rx_clock_get_monotonic();
+        // No device came in time: what waited is dropped, as with no device
+        device_t *ad = active();
+        if ((!ad || !ad->ring) && now - started_at >= WAIT_FOR_DEVICE_NS) {
+            for (int k = 0; k < MAXCLI; k++) {
+                client_t *c = &clis[k];
+                if (!c->used || !c->stream || !c->qlen) continue;
+                c->since_credit += c->qlen;
+                c->qhead = (c->qhead + c->qlen) % c->qcap;
+                c->qlen = 0;
+                send_ev(c, RX_SOUND_EV_CREDIT, (uint32_t)c->since_credit, 0);
+                c->since_credit = 0;
+                if (c->drain) {
+                    c->drain = 0;
+                    send_ev(c, RX_SOUND_EV_DRAINED, 0, 0);
+                }
+            }
+        }
         for (int i = 0; i < MAXDEV; i++) {
             device_t *d = &devs[i];
             int draining = 0;

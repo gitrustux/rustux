@@ -134,5 +134,12 @@ desktop's screen first appears: the owner's own `startup.mp3`), **login**
   the menu (shutdown), each through `soundctl event`.
 - **MP3**: decoded by minimp3 (CC0, `userspace/c-progs/minimp3.h`), frame
   by frame, at the file's rate (soundd converts it).
+- **Sounds before the device** (2026-12-04): soundd starts before the
+  sound driver has joined it; a sound sent in its first 10 seconds with no
+  device yet waits for one (the program waits for room), and plays when
+  the driver joins (`soundd: a sound waits for the device`, `playing the
+  sound that waited`), else is dropped. The startup sound came in that gap
+  on the PC and was lost. `soundctl` also waits up to 5 seconds for the
+  sound service itself to appear.
 - Not yet: sounds for errors and warnings, devices plugged in and out,
   emptying the trash, a screenshot; Ogg and FLAC (with the music player).

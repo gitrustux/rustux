@@ -13,7 +13,8 @@
 #      firewall; from the host: a static page and a picture with their
 #      types and lengths, a missing page 404, gzip, a directory listing, a
 #      rewrite (PCRE2), the access log;
-#   4. PHP: nginx passing .php to php-cgi over FastCGI, a page that runs
+#   4. PHP: nginx passing .php to php-cgi over FastCGI (answers larger
+#      than nginx's buffers too, phpinfo()), a page that runs
 #      PHP, reads a query string and a POSTed form, uses SQLite through
 #      PDO, JSON and PCRE;
 #   5. several processes (fork, 2026-12-03): nginx's master as root and its
@@ -183,6 +184,15 @@ if m:
             check('Hello, Fox' in r, 'nginx: a rewrite with a regular expression (/hello/Fox to the PHP page)')
             r = curl('/test.php', '-d', 'note=from a form')
             check('posted: from a form' in r, 'PHP: a POSTed form')
+            # Answers larger than nginx's buffers (2026-12-04: 502, its
+            # ioctl(FIONREAD) on the upstream socket failed)
+            r = curl('/test.php?big=40000')
+            lines = r.count('of the large answer')
+            check(' 200 ' in (r.splitlines()[0] if r else '') and lines == 40000 and 'big: end' in r,
+                  'PHP: a 2.4 MB answer, larger than nginx\'s buffers, whole (%d lines)' % lines)
+            r = curl('/test.php?info=1')
+            check(' 200 ' in (r.splitlines()[0] if r else '') and 'PHP Version' in r and len(r) > 30000,
+                  'PHP: phpinfo() (%d bytes)' % len(r))
         else:
             check(False, 'php-cgi listens on 127.0.0.1:9000 (as www-data)')
         # 5. Several processes (fork): nginx's workers as www-data, PHP's
@@ -228,6 +238,14 @@ if m:
         time.sleep(4)
         out = log()[n:]
         check(re.search(r'GET /fox\.png HTTP/1\.1" 200', out) is not None, 'the access log has the requests')
+        m0 = len(log())
+        type_('sh /mnt/t.sh errors\n')
+        wait(r'ERRORS-END\r?\n', 20, m0)
+        seg = log()[m0:]
+        seg = seg[seg.rfind('ERRORS-START'):]
+        # (the worker killed above is an alert of its own: "exited on signal")
+        bad = [l for l in seg.splitlines() if ('[alert]' in l or '[emerg]' in l or '[crit]' in l) and 'exited on signal' not in l]
+        check(not bad, 'nginx\'s error log has no alerts (%d: %s)' % (len(bad), bad[:2]))
 type_('poweroff\n')
 time.sleep(3)
 if fails or os.environ.get("VERBOSE"):

@@ -5,6 +5,13 @@ if [ "$1" = log ]; then
     cat /var/log/nginx/access.log
     exit 0
 fi
+# nginx's error log, between markers (the test fails on alerts)
+if [ "$1" = errors ]; then
+    echo ERRORS-START
+    cat /var/log/nginx/error.log
+    echo ERRORS-END
+    exit 0
+fi
 # The processes: nginx's master and workers, php-cgi's parent and children
 if [ "$1" = ps ]; then
     echo PS-START

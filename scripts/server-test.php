@@ -8,6 +8,21 @@ if (isset($_GET['sleep'])) {
     echo "slept ", getmypid(), "\n";
     exit;
 }
+// A large answer (2026-12-04: answers larger than nginx's buffer gave 502:
+// it asked ioctl(FIONREAD) of the upstream socket, which failed)
+if (isset($_GET['big'])) {
+    $n = (int)$_GET['big'];
+    for ($i = 0; $i < $n; $i++) {
+        printf("line %06d of the large answer, to fill nginx's buffers\n", $i);
+    }
+    echo "big: end\n";
+    exit;
+}
+if (isset($_GET['info'])) {
+    header('Content-Type: text/html; charset=utf-8');
+    phpinfo();
+    exit;
+}
 $name = $_GET['name'] ?? 'nobody';
 echo 'Hello, ', htmlspecialchars($name), "\n";
 echo 'PHP ', PHP_MAJOR_VERSION, '.', PHP_MINOR_VERSION, "\n";

@@ -226,6 +226,7 @@ impl Browser {
             say(&format!("setting search {}", names[i]));
         }
         ui.dim_label("Words typed into the address bar that are not an address are searched for with it.");
+        ui.dim_label("Google and Bing need JavaScript this browser does not have yet: they come with its next engine.");
         ui.space(10.0);
 
         ui.heading("Downloads");

@@ -54,6 +54,10 @@ extern "C" {
 #define RX_SYSTEM_OP_SET_TIME      3u
 #define RX_SYSTEM_OP_RELOAD_KEYMAP 4u
 #define RX_SYSTEM_OP_SVC           5u
+// A handle to the system job to look at (RX_RIGHTS_LOOK), for anyone: ps,
+// top and kill started outside a login shell (a desktop session's
+// Terminal) see every process (2026-12-04). Reply: int32 status + handle
+#define RX_SYSTEM_OP_JOB_LOOK      6u
 
 #define RX_SVC_LIST         1u
 #define RX_SVC_STATUS       2u
@@ -79,11 +83,15 @@ typedef struct {
 #define RX_AUTH_OP_RUN   1u
 #define RX_AUTH_OP_CHECK 2u
 #define RX_AUTH_OP_PASSWD 3u
+// rx_auth_run_t (argc, envc 0), the user (empty: the caller): the
+// remembered password forgotten (sudo -k; 2026-12-04)
+#define RX_AUTH_OP_FORGET 4u
 
 #define RX_AUTH_SUDO   1u   // sudo's rules (else su's)
 #define RX_AUTH_LOGIN  2u   // a login shell: environment from the target user (su -, sudo -i)
 #define RX_AUTH_STDIN  4u   // sudo -S: the password is the first line of stdin, no prompt
 #define RX_AUTH_SHELL  8u   // sudo -s/-i: the target's shell (with the arguments as a command)
+#define RX_AUTH_REMEMBER 16u // sudo --remember: the password kept until sudo -k (logout, lock)
 
 typedef struct {
     uint32_t op;

@@ -16,6 +16,8 @@
 #include <fcntl.h>
 #include <getopt.h>
 #include <poll.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <rustux/console.h>
 #include <rustux/ldisc.h>
 #include <signal.h>
@@ -99,7 +101,9 @@ int mprotect(void *addr, size_t len, int prot) {
 
 // ---- poll ----
 
-int poll(struct pollfd *fds, nfds_t n, int timeout_ms) {
+// One pass of poll until deadline (0: none, RX_TIME_INFINITE): how many
+// are ready, or -1 with errno
+static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t deadline_in) {
     rx_wait_item_t items[64];
     int map[64];
     int ready = 0, m = 0;
@@ -155,9 +159,7 @@ int poll(struct pollfd *fds, nfds_t n, int timeout_ms) {
         if (fds[i].revents) ready++;
     }
     if (m == 0) return ready;
-    uint64_t deadline = ready || timeout_ms == 0 ? 0
-                        : timeout_ms < 0 ? RX_TIME_INFINITE
-                        : rx_clock_get_monotonic() + (uint64_t)timeout_ms * 1000000ull;
+    uint64_t deadline = ready || timeout_ms == 0 ? 0 : deadline_in;
     for (int k = 0; k < m; k++) items[k].pending = 0;
     rx_status_t r = rx_object_wait_many(items, (uint64_t)m, deadline);
     // On a timeout the kernel still reports what is pending
@@ -178,6 +180,27 @@ int poll(struct pollfd *fds, nfds_t n, int timeout_ms) {
         if (!before && p->revents) ready++;
     }
     return ready;
+}
+
+int poll(struct pollfd *fds, nfds_t n, int timeout_ms) {
+    // The deadline on the monotonic clock (a change of the time of day does
+    // not end a wait). A wake-up that finds nothing ready after all (another
+    // process took what woke us: nginx's workers share their listening
+    // sockets) waits again until the deadline, rather than returning 0
+    // before it, which programs take for a time-out (2026-12-04)
+    uint64_t deadline = timeout_ms < 0 ? RX_TIME_INFINITE
+                        : timeout_ms == 0 ? 0
+                        : rx_clock_get_monotonic() + (uint64_t)timeout_ms * 1000000ull;
+    for (int spurious = 0;; spurious++) {
+        int r = poll_once(fds, n, timeout_ms, deadline);
+        if (r != 0 || timeout_ms == 0) return r;
+        if (deadline != RX_TIME_INFINITE && rx_clock_get_monotonic() >= deadline) return 0;
+        // a signal that stays up with nothing for us behind it: not a spin
+        if (spurious >= 3) {
+            struct timespec ms = { 0, 1000000 };
+            nanosleep(&ms, 0);
+        }
+    }
 }
 
 // ---- scatter/gather and positioned I/O ----
@@ -384,6 +407,24 @@ int ioctl(int fd, unsigned long req, ...) {
         // SIGIO when data arrives: accepted, never sent (nginx asks it of
         // its channels to its workers and gives up without it)
         return 0;
+    case FIONREAD: {
+        // Bytes a read would return now (2026-12-04: nginx asks it of its
+        // upstream connections when a read filled its buffer, and failed
+        // the request without it)
+        int n = 0;
+        if (f->kind == RX_FD_SOCKET) n = __sock_nread(f);
+        else if (f->kind == RX_FD_PIPE) {
+            uint64_t info[6] = { 0 };
+            if (rx_object_get_info(f->handle, RX_INFO_SOCKET, info, sizeof info, 0, 0) == RX_OK) n = (int)info[3];
+        } else if (f->kind == RX_FD_CONSOLE) n = (int)(f->rlen - f->rpos);
+        else if (f->kind == RX_FD_FILE) {
+            struct stat st;
+            off_t pos = lseek(fd, 0, SEEK_CUR);
+            if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && pos >= 0 && st.st_size > pos) n = (int)(st.st_size - pos > 0x7fffffff ? 0x7fffffff : st.st_size - pos);
+        } else if (f->kind != RX_FD_PTY) return fail(ENOTTY);
+        *(int *)arg = n;
+        return 0;
+    }
     case TCGETS: return tcgetattr(fd, arg);
     case TCSETS: case TCSETSW: case TCSETSF: return tcsetattr(fd, TCSANOW, arg);
     case TIOCGWINSZ:

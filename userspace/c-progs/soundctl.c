@@ -98,6 +98,12 @@ static int tone(rx_sound_t *s, double hz, double seconds, int which) {
 
 static int open_stream(rx_sound_t *s, uint32_t rate, uint32_t ch) {
     int r = rx_sound_open(s, rate, ch);
+    // The sound service starting as the desktop does (the startup sound):
+    // a few seconds for it to appear (2026-12-04)
+    for (int i = 0; r == -ENOENT && i < 50; i++) {
+        usleep(100000);
+        r = rx_sound_open(s, rate, ch);
+    }
     if (r < 0) fprintf(stderr, "soundctl: cannot play: %s\n", r == -ENOENT ? "the sound service is not running" : strerror(-r));
     return r;
 }

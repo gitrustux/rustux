@@ -11,6 +11,8 @@
 #define TASKS_H
 
 #include <rustux/process.h>
+#include <rustux/auth.h>
+#include <rustux/service.h>
 
 typedef void (*rx_visit_fn)(rx_handle_t proc, uint64_t koid, uint64_t job_koid, void *ctx);
 
@@ -37,10 +39,29 @@ static inline void rx_walk_job(rx_handle_t job, uint64_t job_koid, rx_visit_fn v
     }
 }
 
-// The job to look at: the system job the shell passes on, else our own
+// The job to look at: the system job the shell passes on, else one to look
+// at from init (/svc/system; a desktop session's Terminal has none passed
+// on, 2026-12-04), else our own
 static inline rx_handle_t rx_system_job(void) {
     static rx_handle_t job;
     if (!job) job = rx_take_startup_handle(RX_PA_JOB_SYSTEM);
+    if (!job) {
+        rx_handle_t ch;
+        if (rx_service_connect("/svc/system", &ch) == 0) {
+            uint32_t op = RX_SYSTEM_OP_JOB_LOOK;
+            if (rx_channel_write(ch, 0, &op, sizeof op, 0, 0) == RX_OK) {
+                int32_t st = -1;
+                rx_handle_t h = 0;
+                uint32_t nb = 0, nh = 0, seen = 0;
+                rx_object_wait_one(ch, RX_CHANNEL_READABLE | RX_PEER_CLOSED, rx_clock_get_monotonic() + 3000000000ull, &seen);
+                if (rx_channel_read(ch, 0, &st, &h, sizeof st, 1, &nb, &nh) == RX_OK && nh == 1) {
+                    if (st == 0) job = h;
+                    else rx_handle_close(h);
+                }
+            }
+            rx_handle_close(ch);
+        }
+    }
     return job ? job : rx_job_default;
 }
 

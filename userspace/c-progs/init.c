@@ -355,6 +355,12 @@ static void sys_request(int k) {
         rx_channel_write(ch, 0, svc_reply, (uint32_t)svc_rlen, 0, 0);
         return;
     }
+    if (op == RX_SYSTEM_OP_JOB_LOOK) {
+        rx_handle_t look = 0;
+        st = rx_handle_duplicate(rx_job_default, RX_RIGHTS_LOOK, &look) == RX_OK ? 0 : -EIO;
+        rx_channel_write(ch, 0, &st, sizeof st, look ? &look : 0, look ? 1 : 0);
+        return;
+    }
     // The graphical session's user may shut down and restart too
     // (/run/desktop-session, written by desktop --run as root)
     int session_user = 0;

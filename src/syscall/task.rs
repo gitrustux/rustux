@@ -381,6 +381,7 @@ const INFO_JOB_CHILDREN: u32 = 6;
 const INFO_JOB_PROCESSES: u32 = 7;
 const INFO_TASK_STATS: u32 = 11;
 const INFO_TASK_RUNTIME: u32 = 25;
+const INFO_SOCKET: u32 = 22;
 /// Rustux topics
 const INFO_INTERRUPT_MSI: u32 = 0x1000;
 const INFO_BTI: u32 = 0x1001;
@@ -473,6 +474,23 @@ pub fn sys_object_get_info(args: SyscallArgs) -> SyscallRet {
                     _ => return Err(RxStatus::ERR_WRONG_TYPE),
                 };
                 for v in [cpu, 0, 0, 0] {
+                    push(&mut out, v);
+                }
+            }
+            INFO_SOCKET => {
+                // Zircon's zx_info_socket_t: { u32 options, u32 pad, rx_buf_max,
+                // rx_buf_size, rx_buf_available, tx_buf_max, tx_buf_size }
+                // (FIONREAD, 2026-12-04)
+                let (obj, rights) = lookup(h, 0)?;
+                if !rights.has(Rights::INSPECT) && !rights.has(Rights::READ) {
+                    return Err(RxStatus::ERR_ACCESS_DENIED);
+                }
+                let KObject::Socket(sk) = obj else { return Err(RxStatus::ERR_WRONG_TYPE) };
+                let (rx, tx) = sk.queued();
+                out.extend_from_slice(&0u32.to_le_bytes());
+                out.extend_from_slice(&0u32.to_le_bytes());
+                let cap = crate::kobj::socket::CAPACITY as u64;
+                for v in [cap, rx as u64, rx as u64, cap, tx as u64] {
                     push(&mut out, v);
                 }
             }

@@ -107,8 +107,14 @@ Ctrl+Alt+F1 throughout.
   folders and shortcuts can be dragged into Files (and Files' rows onto
   the desktop, a folder icon or the trash), through the compositor's drag
   and drop; Home, Trash and drives stay. A right
-  click: Open, Move to the trash, Empty the trash; on the desktop New
-  folder, Open in Terminal, Change background, Desktop settings. Settings
+  click on an icon: Open, Open the folder it is in, Rename, Copy the path,
+  Move to the trash, Properties (Files' window); on the trash, Empty the
+  trash; on the desktop: New folder and New file (named at once), Arrange
+  by name, type, size or date, Keep arranged (auto-arrange: the icons
+  kept in that order, `arrange=` in desktop.conf), Open in Terminal,
+  Change background, Desktop settings (2026-12-04). Renaming is in place
+  (F2, the menu, or a click on the name of the icon already chosen; Enter
+  keeps the name, Esc does not; the icon keeps its place). Settings
   > Desktop (`~/.config/rustica/desktop.conf`) hides them or some of them.
 - **compositor** (`WINDOWS.md`): the wallpaper, notifications (top
   right of the work area, 5 seconds, three at most: `notify TEXT`, or

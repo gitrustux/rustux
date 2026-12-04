@@ -32,6 +32,9 @@ pub const BOLD: u8 = 1;
 pub const UNDERLINE: u8 = 2;
 pub const REVERSE: u8 = 4;
 pub const DIM: u8 = 8;
+/// On a line's last cell: the line goes on in the next (written past the
+/// right margin), so a resize joins them again and wraps anew
+pub const WRAPPED: u8 = 0x80;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Cell {
@@ -141,36 +144,44 @@ impl Term {
         Cell { ch: ' ', fg: self.fg, bg: self.bg, attr: 0 }
     }
 
-    /// A new size: lines are cut or padded; rows that no longer fit go to
-    /// the scrollback so the cursor's line stays on the screen
+    /// A new size (2026-12-04: text was cut off and lost on a resize). On
+    /// the main screen the lines are wrapped anew: lines that went on past
+    /// the right margin (WRAPPED) are joined and wrapped at the new width,
+    /// the scrollback with them, and the cursor stays on its character;
+    /// rows that no longer fit go to the scrollback and come back when the
+    /// window grows. The alternate screen (full-screen programs, which draw
+    /// again at the new size) is cut or padded.
     pub fn resize(&mut self, cols: usize, rows: usize) {
         let (cols, rows) = (cols.max(2), rows.max(2));
         if cols == self.cols && rows == self.rows {
             return;
         }
-        for l in self.lines.iter_mut() {
-            l.resize(cols, Cell::BLANK);
-        }
-        if let Some((main, _)) = &mut self.alt_saved {
-            for l in main.iter_mut() {
+        if let Some((main, mut msaved)) = self.alt_saved.take() {
+            // the main screen kept underneath (its cursor in msaved):
+            // wrapped anew as well
+            let alt = std::mem::replace(&mut self.lines, main);
+            let (cx, cy) = (self.cx, self.cy);
+            self.cx = msaved.x.min(self.cols - 1);
+            self.cy = msaved.y.min(self.rows - 1);
+            self.rewrap(cols, rows);
+            let main = std::mem::replace(&mut self.lines, alt);
+            msaved.x = self.cx;
+            msaved.y = self.cy;
+            self.alt_saved = Some((main, msaved));
+            self.cx = cx;
+            self.cy = cy;
+            for l in self.lines.iter_mut() {
                 l.resize(cols, Cell::BLANK);
+                if let Some(c) = l.last_mut() {
+                    c.attr &= !WRAPPED;
+                }
             }
-            main.resize(rows, vec![Cell::BLANK; cols]);
-        }
-        while self.lines.len() > rows {
-            if self.cy > 0 && self.alt_saved.is_none() {
-                let l = self.lines.remove(0);
-                self.push_scrollback(l);
-                self.cy -= 1;
-            } else if self.cy > 0 {
-                self.lines.remove(0);
-                self.cy -= 1;
-            } else {
-                self.lines.pop();
+            self.lines.truncate(rows);
+            while self.lines.len() < rows {
+                self.lines.push(vec![Cell::BLANK; cols]);
             }
-        }
-        while self.lines.len() < rows {
-            self.lines.push(vec![Cell::BLANK; cols]);
+        } else {
+            self.rewrap(cols, rows);
         }
         self.cols = cols;
         self.rows = rows;
@@ -182,6 +193,88 @@ impl Term {
         self.saved.y = self.saved.y.min(rows - 1);
         self.wrap_pending = false;
         self.dirty = true;
+    }
+
+    fn is_blank(c: &Cell) -> bool {
+        c.ch == ' ' && c.bg == Color::Default && c.attr & !WRAPPED == 0
+    }
+
+    /// The scrollback and lines wrapped at cols, rows of them on the screen,
+    /// the cursor (cx, cy) moved with its character
+    fn rewrap(&mut self, cols: usize, rows: usize) {
+        let sb = self.scrollback.len();
+        let cur_row = sb + self.cy.min(self.lines.len().saturating_sub(1));
+        let mut phys: Vec<Vec<Cell>> = self.scrollback.drain(..).collect();
+        phys.append(&mut self.lines);
+        // rows below the cursor that are empty are only the screen's: dropped
+        let mut keep = cur_row + 1;
+        for (i, l) in phys.iter().enumerate().skip(cur_row + 1) {
+            if l.iter().any(|c| !Self::is_blank(c)) {
+                keep = i + 1;
+            }
+        }
+        phys.truncate(keep.max(cur_row + 1));
+        // the logical lines; where the cursor is in them
+        let mut logical: Vec<Vec<Cell>> = Vec::new();
+        let mut cur = (0usize, 0usize);
+        let mut acc: Vec<Cell> = Vec::new();
+        for (i, mut l) in phys.into_iter().enumerate() {
+            let wrapped = l.last().is_some_and(|c| c.attr & WRAPPED != 0);
+            if let Some(c) = l.last_mut() {
+                c.attr &= !WRAPPED;
+            }
+            if i == cur_row {
+                cur = (logical.len(), acc.len() + self.cx);
+            }
+            if !wrapped {
+                while l.last().is_some_and(Self::is_blank) {
+                    l.pop();
+                }
+            }
+            acc.extend(l);
+            if !wrapped {
+                logical.push(std::mem::take(&mut acc));
+            }
+        }
+        if !acc.is_empty() {
+            logical.push(acc);
+        }
+        if logical.len() <= cur.0 {
+            logical.resize(cur.0 + 1, Vec::new());
+        }
+        // wrapped at the new width
+        let mut out: Vec<Vec<Cell>> = Vec::new();
+        let mut cursor = (0usize, 0usize);
+        for (li, l) in logical.into_iter().enumerate() {
+            let start = out.len();
+            let need = if li == cur.0 { l.len().max(cur.1 + 1) } else { l.len() };
+            let n = need.div_ceil(cols).max(1);
+            for k in 0..n {
+                let mut row: Vec<Cell> = l.iter().skip(k * cols).take(cols).copied().collect();
+                row.resize(cols, Cell::BLANK);
+                if k + 1 < n {
+                    row[cols - 1].attr |= WRAPPED;
+                }
+                out.push(row);
+            }
+            if li == cur.0 {
+                cursor = (start + cur.1 / cols, cur.1 % cols);
+            }
+        }
+        // the screen: the last rows, with the cursor's row on it
+        let total = out.len();
+        let top = total.saturating_sub(rows).min(cursor.0);
+        let mut screen: Vec<Vec<Cell>> = out.split_off(top);
+        screen.truncate(rows);
+        while screen.len() < rows {
+            screen.push(vec![Cell::BLANK; cols]);
+        }
+        let drop = out.len().saturating_sub(SCROLLBACK);
+        self.scrollback = out.into_iter().skip(drop).collect();
+        self.lines = screen;
+        self.cy = cursor.0 - top;
+        self.cx = cursor.1;
+        self.scrolled = 0;
     }
 
     fn push_scrollback(&mut self, l: Vec<Cell>) {
@@ -275,6 +368,8 @@ impl Term {
         if self.wrap_pending {
             self.wrap_pending = false;
             if self.autowrap {
+                let last = self.cols - 1;
+                self.lines[self.cy][last].attr |= WRAPPED;
                 self.cx = 0;
                 self.linefeed();
             }
