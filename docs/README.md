@@ -1,438 +1,268 @@
-# Rustux Kernel Documentation
+# Rustux and Rustica: start here
 
-**UEFI x86_64 microkernel written in Rust**
+This is the entry point to the documentation. It is written so that a
+person or an AI arriving with no context can find their way, build the
+system, and write programs, apps, drivers and services for it. Each section
+gives the essentials and names the document with the details. Everything
+here describes the system as it is (last brought up to date 2026-12-04);
+the plan and its history are in `ROADMAP.md`, `HISTORY.md` and the
+project's checklist.
 
-**Repository:** https://github.com/gitrustux/rustux
+## What it is
 
----
+- **Rustux** is a microkernel in Rust for x86-64 UEFI machines, with
+  Zircon's (Fuchsia's) object model: processes hold **handles** to kernel
+  objects (channels, sockets, VMOs, VMARs, events, timers, jobs, processes,
+  threads, interrupts), each with **rights**. There are no file paths, users
+  or drivers in the kernel beyond the minimum: the screen's frame buffer,
+  the xHCI USB controller (keyboards, mice, USB storage transport), and the
+  calls that hand device memory, interrupts and DMA to userspace drivers.
+  The kernel runs on every CPU (SMP), with demand paging and `fork`.
+- **Rustica** is the operating system on it (release codename
+  **BlackFox**, numbered builds 0.2.N): a C library with a POSIX
+  interface, services in userspace (files, devices, network, sound,
+  logging, authentication), a shell and the usual commands, a desktop
+  (compositor, panel, Files, Terminal, Settings), an app store (**FoxDen**)
+  with sandboxed apps, a web browser (NetSurf in a window of Rustica's
+  own), and a server stack (nginx, PHP, SQLite). Two editions from one
+  base: Rustica Desktop and Rustica Server. It boots live from a USB stick
+  (entirely from memory) or installs to a disk beside Windows or Linux,
+  through its own boot manager, `rboot`.
 
-## Overview
+`FEATURES.md` sums up what is different from Linux and Windows;
+`ARCHITECTURE.md` describes the kernel.
 
-Rustux is a UEFI x86_64 kernel with a cross-architecture interrupt controller trait, ACPI-based hardware discovery, and a capability-based security model inspired by Zircon.
+## Repositories
 
-The kernel builds as a single UEFI application (`rustux.efi`). The application is installed as `EFI/BOOT/BOOTX64.EFI`, finds the ACPI RSDP, calls `ExitBootServices`, and then runs the kernel. No separate bootloader is used.
+| Repository | What |
+|------------|------|
+| `gitrustux/rustux` (this one) | the kernel, `rboot`, and all of userspace: the C library, programs, Rust programs, ports, apps, server packages, the build and test scripts, the docs |
+| `gitrustux/rustica` | the distribution: images, releases; this repository is its submodule `repo/kernel` |
+| `gitrustux/apps` | the command naming and output rules (`CHECKLIST.md` there) |
+| `gitrustux/foxden-apps` | apps from outside developers, sent as pull requests, built and checked on GitHub (`FOXDEN.md`, "Outside developers") |
 
-**Last Updated:** 2026-10-31
+On rustux.com the repositories live under `/var/www/rustux.com/prod`;
+releases are built there (`BUILDING.md` at the repository root).
 
----
-
-## Repository Structure
-
-The repository root holds the kernel crate (`Cargo.toml` defines the `rustux` library and the `rustux` UEFI binary).
-
-```
-./
-├── Cargo.toml               # rustux lib + rustux bin (feature: uefi_kernel)
-├── .cargo/config.toml       # default target x86_64-unknown-uefi, 128 KB stack
-├── build.rs
-├── build.sh                 # Build kernel + create bootable image
-├── build                    # Older copy of build.sh
-├── build-live-image.sh      # Build the Rustica live USB image
-├── test-qemu.sh             # QEMU interrupt test (checks for [TICK])
-├── quick-test.sh            # QEMU memory-mapping debug run ([MAP] output)
-├── scripts/
-│   └── create-bootable-image.sh
-├── docs/                    # This documentation
-├── files/test.txt           # Test file in the boot image (/boot/test.txt)
-├── test-hello/              # Minimal asm userspace binary
-├── test-userspace/          # Early C test programs (hello)
-├── userspace/
-│   ├── build.sh             # Builds the C library and programs into bin/
-│   ├── libc/                # The C library (docs/USERSPACE.md)
-│   ├── c-progs/             # Programs: init, shell, commands, tests
-│   ├── bin/                 # Built programs, put in the boot image as /bin
-│   └── test/                # Rust userspace test binary (x86_64-unknown-none)
-└── src/
-    ├── lib.rs               # Library root and module declarations
-    ├── main.rs              # UEFI entry point (#[entry]); requires uefi_kernel
-    ├── init.rs              # Kernel initialization
-    ├── traits.rs            # Cross-architecture InterruptController trait
-    ├── test_entry.rs        # Kernel test entry (feature: kernel_test)
-    ├── acpi/                # RSDP, RSDT/XSDT, MADT parsing
-    ├── arch/
-    │   ├── amd64/           # x86_64: APIC, GDT/IDT, MMU, syscall, userspace entry
-    │   │   └── mm/          # Page tables, constants
-    │   ├── arm64/           # GIC interrupt controller, MMU
-    │   │   ├── interrupt/gic.rs
-    │   │   └── mm/
-    │   └── riscv64/         # PLIC interrupt controller, MMU
-    │       ├── interrupt/plic.rs
-    │       └── mm/
-    ├── interrupt/           # Generic interrupt handling
-    ├── mm/                  # PMM, kernel heap allocator
-    ├── sched/               # Scheduler, threads, run queue
-    ├── process/             # Processes, address spaces, context switch
-    ├── sync/                # Spinlock, event, wait queue
-    ├── object/              # Kernel objects and handles
-    ├── syscall/             # Syscall dispatch, file descriptors
-    ├── exec/                # ELF loader, process loader
-    ├── drivers/             # UART, PS/2 keyboard, framebuffer display
-    ├── testing/             # Test harness, QEMU exit helpers
-    └── tests/               # Syscall tests
-```
-
-### Related Repositories
-
-These repositories are separate from this one:
-
-| Repository | Contents |
-|------------|----------|
-| [gitrustux/loader](https://github.com/gitrustux/loader) | Legacy UEFI kernel (`kernel-efi/`, including USB/xHCI work), `uefi-loader/`, `rustux_macros/` |
-| [gitrustux/apps](https://github.com/gitrustux/apps) | Rustica userspace applications (CLI tools, Aurora GUI, shared libs) |
-| [gitrustux/rustica](https://github.com/gitrustux/rustica) | Rustica OS distribution: images, releases, package repo, update system. Includes this kernel as a git submodule at `repo/kernel`. Disk image docs are in `rustica/docs/IMAGE.md` |
-
-### Documentation (In This Repository)
+## The layout of this repository
 
 ```
-docs/
-├── README.md                     # This file
-├── ARCHITECTURE.md               # Kernel architecture
-├── OBJECTS.md                    # Kernel object reference
-├── SYSCALL.md                    # System call reference
-├── PORTING.md                    # Porting to aarch64 and riscv64: what is ready, the rules
-├── FEATURES.md                   # What Rustux and Rustica do differently from Windows and Linux
-├── TESTS.md                      # Build, QEMU testing and debugging
-├── USERS.md                      # Users, permissions, login, su, sudo (step 17)
-├── SERVICES.md                   # Services (init, svc) and the system log (step 18)
-├── BOOT.md                       # The boot manager rboot, efibootmgr, bootctl (step 19)
-├── INSTALL.md                    # The installer, rustica-install (step 20)
-├── DISPLAY.md                    # The display service: GOP framebuffer (desktop step F2), virtio-gpu (F8)
-├── INPUT.md                      # The input service, mice and keyboards (desktop step F3)
-├── WINDOWS.md                    # The compositor and the window protocol (desktop step F4)
-├── GUI.md                        # The toolkit, rustica-ui, and why (desktop step F5)
-├── SESSION.md                    # The desktop session: login, panel, launcher, lock (desktop step F6)
-├── APPS.md                       # Pseudo-terminals, Terminal, Files, Settings, Text Editor, Image Viewer (desktop step F7)
-├── NETWORK.md                    # Networking: virtio-net, netd (smoltcp), ip, ping (network step D1)
-├── PACKAGES.md                   # Packages: the .rpg format, rpg, the database, signed repositories (package steps E1-E2)
-├── ROADMAP.md                    # Architecture checklist (Jan 2026 plan)
-├── HISTORY.md                    # Project history and decisions
-├── usb-keyboard.md               # USB keyboard status and debugging history
-└── design/
-    ├── capability-system.md      # Capability system design
-    ├── scheduler-and-ipc.md      # Scheduler and IPC design target
-    ├── syscall-abi-v1.md         # Planned syscall ABI (draft)
-    ├── hal-traits.md             # Planned hardware abstraction traits
-    └── planning-notes.md         # Original design notes (reference)
+src/                 the kernel (Rust): arch/ (amd64; aarch64 and riscv64 started),
+                     kobj/ (kernel objects), syscall/, mm/, process/, drivers/ (console,
+                     PS/2, USB), acpi/
+rboot/               the boot manager (a UEFI program; BOOT.md)
+build.rs             embeds userspace/bin, userspace/apps, files/ in the kernel's boot image
+files/               the boot image's /etc, /usr/share, ... (copied into / at start)
+userspace/
+  libc/              the C library (include/, src/; USERSPACE.md); <rustux/*.h> are Rustux's own interfaces
+  c-progs/           C programs: one .c file = one program in /bin (init, shell, services, drivers, commands, tests)
+  rust/              Rust programs, one Cargo package each (rustica-ui, rustica-window, Files and
+                     Settings in rustica-apps, the desktop in rustica-desktop, netd, rpg, sshd, the browser...)
+  ports/             third-party C and C++ code built for Rustux (zlib, curl, mbedTLS, FreeType,
+                     NetSurf, nginx, PHP, SQLite, libc++...; ports/README.md)
+  apps/              FoxDen apps: one folder per app ID (manifest, RPG/control, icon), programs in apps/bin
+  server/            server packages (nginx, php, sqlite3): RPG/ and their files
+  bin/               the built programs (committed: building the kernel does not need a toolchain for them)
+  build.sh, build-rust.sh   the builds of the C and Rust programs
+scripts/             tests (run-*-test.sh), packaging, publishing, release.sh
+docs/                these documents
 ```
 
----
+## Building
 
-## Completed Work ✅
+Needs: a Rust toolchain with `rust-src` (stable works: the build uses
+`RUSTC_BOOTSTRAP=1` for `-Zbuild-std`), gcc and binutils for x86-64,
+python3; for tests QEMU, OVMF, mtools.
 
-### Phase 1: Interrupt System Integration (Complete)
+```sh
+# The kernel with everything in userspace/bin and userspace/apps embedded
+cargo build --release --bin rustux --features uefi_kernel --target x86_64-unknown-uefi
+#   -> target/x86_64-unknown-uefi/release/rustux.efi
+cd rboot && cargo build --release --target x86_64-unknown-uefi   # the boot manager
 
-**Completed 2026-01-18:**
-- ✅ IDT setup and handler installation (`arch/amd64/idt.rs`)
-- ✅ GDT configuration (`arch/amd64/descriptor.rs`)
-- ✅ Timer interrupt handler (vector 32) with periodic TICK output
-- ✅ Keyboard interrupt handler (vector 33) with scancode capture
-- ✅ APIC initialization and IRQ routing
-- ✅ QEMU test infrastructure with debug logging
+# After changing userspace (the binaries are committed, so only what changed)
+userspace/build.sh                       # the C library and every C program (SKIP_TESTS=1: no QEMU run)
+userspace/build-rust.sh [PACKAGE...]     # Rust programs (all, or those packages)
+bash userspace/ports/build-ports.sh [PORT...]   # ports (netsurf also builds the browser)
 
-**Test Results:**
-```
-[1/5] Setting up GDT...
-✓ GDT configured
-[2/5] Setting up IDT...
-✓ IDT configured
-[3/5] Installing timer handler...
-✓ Timer handler at vector 32
-[3.5/5] Installing keyboard handler...
-✓ Keyboard handler at vector 33
-[4/5] Initializing APIC...
-✓ APIC initialized
-[4.5/5] Configuring keyboard IRQ...
-✓ IRQ1 → Vector 33
-[5/5] Configuring timer...
-✓ Timer configured
+./build-live-image.sh                    # a live USB image (releases use scripts/release.sh)
 ```
 
-### Core Infrastructure (Complete)
+Rebuild the kernel after any userspace change: it embeds the binaries.
+Details: `TESTS.md` (building and running in QEMU), `RUST.md` (how Rust's
+std runs on the C library), `CXX.md` (C++ with libc++), `PORTING.md`
+(other architectures), `ports/README.md` (third-party code).
 
-**Cross-Architecture Interrupt Controller Trait**
-- Location: `src/traits.rs`
-- Implemented by `X86_64InterruptController` (APIC), `Arm64InterruptController` (GIC) and `RiscvInterruptController` (PLIC), re-exported from `src/arch/mod.rs`
+## Writing programs
 
-**x86_64 APIC Implementation**
-- Location: `src/arch/amd64/apic.rs`, `src/arch/amd64/controller.rs`
-- Local APIC initialization, EOI handling, I/O APIC configuration
+### C
 
-**ACPI MADT Parsing**
-- Location: `src/acpi/`
-- `rsdp.rs` - RSDP discovery
-- `rsdt.rs` - RSDT/XSDT parsing with iterator
-- `madt.rs` - MADT parsing for IOAPIC/LAPIC discovery
-- Dynamic IOAPIC address discovery (not hardcoded)
+Put `NAME.c` in `userspace/c-progs/`; `build.sh` makes `/bin/NAME` of it.
+Plain POSIX C works: stdio, files and directories, `fork`/`exec`,
+`posix_spawn`, pipes, `poll`, threads, sockets (TCP, UDP, IPv4 and IPv6),
+DNS, time zones, termios, `mmap` (`USERSPACE.md` lists what is there and
+what is not: no signals but `SIGCHLD`, no shared libraries, no `epoll`).
+Rustux's own interfaces are in `<rustux/...>`: `syscalls.h` (every kernel
+call), `process.h` (spawning with handles), `service.h` (`/svc/NAME`
+services), `window.h` (the compositor), `sound.h`, `portal.h` (an app's
+file chooser), `device.h` and `driver.h` (drivers), `block.h`, `auth.h`.
+For ports with build systems of their own, `userspace/ports/tools/rx-cc`
+(and `rx-c++`, `rx-clang`) compile for Rustux.
 
-**Scheduler/Thread Primitives**
-- Location: `src/sched/`
-- `state.rs` - ThreadState, ThreadPriority, RunQueue
-- `thread.rs` - Thread, SavedRegisters, StackConfig
-- `scheduler.rs` - Scheduler with priority
-- `round_robin.rs` - Round-robin scheduling
+### Rust
 
-**Capability System Design**
-- Location: `docs/design/capability-system.md`
-- KernelObject trait, handle rights, per-process HandleTable
-- Interrupt objects with port binding (design only)
+A new Cargo package in `userspace/rust/` (binary named like the package,
+or listed in a `rustux-bins` file). `std` works (files, threads,
+processes, `std::net`); programs are static musl-target binaries linked
+against Rustux's C library (`RUST.md`). Crates that issue Linux system
+calls directly do not work; `rustix` is built in its libc mode.
 
----
+### Desktop programs and the look
 
-## Migration Status
+GUI programs use **rustica-ui** (immediate-mode widgets drawn with
+tiny-skia: buttons, text fields, lists, tables, tabs, menus, dialogs,
+scroll areas) on **rustica-window** (the compositor's window protocol).
+A window is one call:
 
-### Phase 2A: Keyboard Input Test Verification ✅ (Complete)
-- QEMU test runs successfully with keyboard interrupts
-- Debug log shows timer TICK messages
-- Key presses generate [KEY:XX] scancode messages
-
-### Phase 2B: Shell with Interrupt-Driven Input ✅ (Complete)
-- Shell source: `userspace/c-progs/shell.c`
-- PS/2 keyboard driver: `src/drivers/keyboard/` (`ps2.rs`, `layout.rs`)
-
-### Phase 2C: Kernel Component Migration ✅ (Complete)
-
-#### Architecture Components (`src/arch/amd64/`)
-- ✅ `registers.rs` - CPU register access
-- ✅ `tsc.rs` - Time Stamp Counter
-- ✅ `descriptor.rs` - GDT/TSS
-- ✅ `idt.rs` - Interrupt Descriptor Table
-- ✅ `syscall.rs` - Syscall entry point
-- ✅ `uspace.rs`, `uspace_entry.rs` - Userspace entry
-- ✅ `ioport.rs` - Port I/O
-- ✅ `bootstrap16.rs` - 16-bit bootstrap
-- ✅ `cache.rs` - Cache operations
-- ✅ `ops.rs` - Architecture operations
-- ✅ `faults.rs` - Page fault handling
-- ✅ `mmu.rs` - MMU operations
-- ✅ `mm/page_tables.rs` - Paging setup
-- ✅ `mexec.rs` - Userspace execution
-- ✅ `switch.S` - Context switch
-- ✅ `init.rs` - Architecture initialization
-
-#### Memory Management (`src/mm/`)
-- ✅ `pmm.rs` - Physical memory manager
-- ✅ `allocator.rs` - Kernel heap allocator (global allocator after `ExitBootServices`)
-- Virtual memory: page tables in `arch/*/mm/`, address spaces in `process/address_space.rs`
-
-#### Process & Thread Management
-- ✅ `process/mod.rs` - Process management
-- ✅ `process/table.rs` - Process table
-- ✅ `process/address_space.rs` - Per-process address spaces
-- ✅ `process/switch.rs` - Process switching
-- ✅ `sched/thread.rs` - Thread implementation
-- ✅ `init.rs` - Kernel initialization
-
-#### Synchronization Primitives (`src/sync/`)
-- ✅ `spinlock.rs` - SpinMutex / SpinLock
-- ✅ `event.rs` - Event
-- ✅ `wait_queue.rs` - Wait queue
-
-#### Objects & Capabilities (`src/object/`)
-- ✅ `handle.rs` - Handle management
-- ✅ `channel.rs` - Channel objects
-- ✅ `event.rs` - Event objects
-- ✅ `vmo.rs` - VMO (Virtual Memory Object)
-- ✅ `timer.rs` - Timer objects
-- ✅ `job.rs` - Job objects
-
-#### System Calls (`src/syscall/`)
-- ✅ `mod.rs` - Syscall dispatch and handlers
-- ✅ `fd.rs` - File descriptor table
-
-#### Executables & Filesystem
-- ✅ `exec/elf.rs` - ELF loader
-- ✅ `exec/process_loader.rs` - Process loader
-- Files are served by the filesystem service in userspace since step 8 (`docs/FS.md`); the kernel only finds `bin/init` in the boot image
-
-#### Device Drivers (`src/drivers/`)
-- ✅ `uart.rs` - 16550 UART (COM1–COM4)
-- ✅ `keyboard/` - PS/2 keyboard driver and layout
-- ✅ `display/` - Framebuffer, font, text console
-
-#### ARM64 & RISC-V Support
-- ✅ `arch/arm64/` - GIC (`interrupt/gic.rs`), MMU (`mm/`)
-- ✅ `arch/riscv64/` - PLIC (`interrupt/plic.rs`), MMU (`mm/`)
-- The build is configured for `x86_64-unknown-uefi` only.
-
-### Phase 7A: APIC and Keyboard Fixes (Merged from `loader`)
-
-These changes were made in the `loader` repository's copy of the kernel and were merged here on 2026-10-31:
-- Local APIC EOI written at offset `0xB0` (was `0x40`)
-- `IA32_APIC_BASE` MSR handling and x2APIC detection
-- PS/2 controller presence check; the kernel continues without a keyboard if none is found
-- `switch.S` is not assembled for UEFI targets (context switching unavailable)
-- The kernel global allocator is enabled by the `standalone` feature, which `uefi_kernel` turns on
-
----
-
-## Known Issues
-
-**Keyboard on real hardware.** The kernel has only a PS/2 (8042) keyboard driver. On USB-only machines no 8042 controller responds, so no keyboard input arrives. USB HID support (xHCI) is the planned fix. Experimental USB/xHCI code is in the `loader` repository (`kernel-efi/src/usb/`, latest work on branch `wip/xhci-2026-08`). See `docs/usb-keyboard.md` for the full history.
-
-**Local APIC register struct.** In `src/arch/amd64/apic.rs`, the `LocalApic` struct offsets do not match the Intel SDM layout (registers sit on 16-byte boundaries). The kernel does not use the struct: EOI (`0xB0`) and TPR (`0x80`) are written at the correct offsets.
-
----
-
-## Critical Migration Rules ⚠️
-
-### DO NOT MIGRATE (ACPI Conflicts)
-These legacy files conflict with the Rust ACPI implementation in `src/acpi/` and must not be migrated:
-
-| Old Path | Reason | Replacement |
-|----------|--------|-------------|
-| `kernel/src/kernel/arch/amd64/include/arch/amd64/acpi.rs` | ACPI header | `src/acpi/` |
-| `kernel/src/kernel/arch/amd64/acpi.S` | ACPI assembly | `src/acpi/` (Rust) |
-| `kernel/src/kernel/platform/pc/acpi.cpp` | ACPI parsing | `src/acpi/` |
-| `kernel/src/kernel/platform/pc/include/platform/pc/acpi.h` | ACPI header | `src/acpi/` |
-
----
-
-## Architecture Overview
-
-### Interrupt System
-
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                         HARDWARE                                       │
-│  ┌─────────────┐    ┌──────────────┐    ┌──────────────┐    ┌─────┐  │
-│  │   Device    │ →  │   IOAPIC     │ →  │  Local APIC  │ →  │ CPU │  │
-│  │ (Keyboard)  │    │ (Discovered  │    │   (0xFEE0...) │    │     │  │
-│  │             │    │  via ACPI)   │    │              │    │     │  │
-│  └─────────────┘    └──────────────┘    └──────────────┘    └─────┘  │
-└────────────────────────────────────────────────────────────────────────┘
+```rust
+rustica_ui::run("Hello", 360, 160, None, |ui, ctl| {
+    ui.label("Hello");
+    if ui.button("Quit") { ctl.quit = true; }
+}).unwrap();
 ```
 
-**Key Features:**
-- Dynamic IOAPIC discovery via ACPI MADT parsing
-- Cross-architecture interrupt controller trait
-- Vector-based IRQ routing (IRQ1 → Vector 33, etc.)
-- EOI handling
+The theme (colours, fonts, scale) comes from the desktop and changes live;
+use the theme's colours, never fixed ones, so every theme and mod works.
+`GUI.md` (the toolkit), `WINDOWS.md` (the protocol: windows, the clipboard,
+drag and drop, cursors, notifications), `SESSION.md` (the panel, menu,
+desktop icons, themes and wallpapers), `APPS.md` (Terminal, Files,
+Settings and the others as examples).
 
-### Boot Flow
+## Writing an app for FoxDen
 
-```
-UEFI Firmware
-    ↓
-EFI/BOOT/BOOTX64.EFI  (rustux.efi, entry point in src/main.rs)
-    ↓
-Find ACPI RSDP, ExitBootServices
-    ↓
-Kernel init (GDT, IDT, paging, heap, ACPI parsing)
-    ↓
-Interrupt controller initialization (APIC via discovered address)
-    ↓
-Scheduler starts
-    ↓
-Init (PID 1) → Shell (PID 2)
-```
+An app is a sandboxed package, kept apart from the system (`FOXDEN.md`):
 
----
+1. Its ID in reverse DNS (`org.example.notes`), a folder
+   `userspace/apps/ID/` (or your own repository) with:
+   - `manifest`: `Id`, `Name`, `Summary`, `Exec: bin/notes`, `Icon`,
+     `Categories`, `Types` (file extensions it opens), `Permissions`,
+     `Screenshots`, `Platform: 1`;
+   - `RPG/control`: `Package: ID`, `Version`, `Architecture: x86_64`,
+     `Kind: app`, `Maintainer`, `License`, `Description`;
+   - its program in `bin/`, its icon, its resources.
+2. `rpg build DIR` makes the `.rpg`; it refuses scripts, files outside
+   the app's folder, set-user bits, dependencies and unknown permissions.
+3. It runs with `appctl run ID` in a sandbox: its own folder read-only,
+   its data in `~/.local/share/apps/ID`, `~/.config/apps/ID`,
+   `~/.cache/apps/ID` (`XDG_*` point there), and only what its
+   permissions give: `network`, `files:documents` (pictures, music,
+   videos, downloads), `files:home`, `removable`, `audio`, `system`.
+4. Without a `files:` permission it still reads and writes the files the
+   user picks, through the **portal** (`<rustux/portal.h>`: `rx_portal_open`,
+   `rx_portal_save`), and can ask to open a file with its app, show it in
+   Files, open Settings > Default apps, or start another window of itself
+   (`rx_portal_launch`, `reveal`, `settings`, `again`).
+5. Rustica's own apps are published to the apps repository
+   (`scripts/build-apps.sh`, `scripts/publish-apps.sh`); outside developers
+   send theirs to `gitrustux/foxden-apps` (`FOXDEN.md`). For testing,
+   developer mode runs an app from a folder: `appctl run --dir DIR`.
+
+The app guide for writing a good app (interface rules, permissions,
+updates) is `APPS-GUIDE.md` in the project's documents; the apps that come
+with the system (`userspace/apps/preinstalled`) are worked examples.
+
+## Writing a driver
+
+Drivers are ordinary userspace programs, started by **devmgr**, one
+process per device, each with access to its own device and nothing else
+(`DRIVERS.md`):
+
+1. A C program in `userspace/c-progs/` using `<rustux/driver.h>`: the
+   device channel gives its PCI configuration space, BARs as VMOs (mapped
+   uncached), an MSI or MSI-X interrupt object, a BTI for DMA (pinned
+   buffers with device addresses), bus mastering. USB devices go through
+   the kernel's `usb_*` calls (mass storage is the example).
+2. A line in `files/etc/drivers` matching it by `vendor:device` or class;
+   devmgr starts it, restarts it if it ends (gives up after 5 quick
+   failures), and turns off its DMA and interrupts meanwhile.
+3. It serves what the system expects: a block device (`<rustux/blockdev.h>`:
+   partitions come for free), a network interface to `netd`
+   (`NETWORK.md`; `e1000e`, `igc`, `rtl8125`, `virtio-net` are examples),
+   sound to `soundd` (`SOUND.md`; `hda`).
+4. Its output goes to the kernel log (`dmesg`, `logs -k`); add a watchdog
+   and state logging from the start, as `rtl8125` has: most hardware can
+   only be tested on the hardware. Linux's drivers are the reference for
+   register values only (Linux is GPL-2, Rustux MIT).
+
+Drivers ship in the system image today; drivers as packages of their own
+are planned (FoxDen's Drivers section).
+
+## Writing a service
+
+A service is a program run by init's service manager from a unit file,
+`/etc/svc/NAME.svc` (or `/usr/lib/svc/` in the image): `exec=`, `user=`,
+`type=`, `restart=`, `needs=`, `after=`, `ready=/svc/NAME`, `env=`
+(`SERVICES.md`). It may publish `/svc/NAME` (`rx_service_publish`) for
+clients to connect to over channels, with the caller's credentials on
+every message. Its output goes to the system log (`logs -u NAME`). Manage
+with `svc start|stop|restart|enable|status NAME`.
+
+## Packages and updates
+
+Everything is a `.rpg` package (`PACKAGES.md`): the system image itself
+(`rustica-system-VERSION`, two kept, a failed boot falls back), the
+editions, server packages (`Kind` unset: installed to `/opt`, `/etc`,
+with scripts), apps (`Kind: app`). One tool, `rpg` (`update`, `upgrade`,
+`install`, `remove`, `list`, `search`, `build`, `index`); signed
+repositories (Ed25519): the system at `https://rustux.com/download/rustica`,
+apps at `https://rustux.com/download/apps` with a key of their own.
+Desktop updates go through the installer service (`/svc/packages`).
 
 ## Testing
 
-### QEMU Test
+`scripts/run-*-test.sh` boot QEMU with the built kernel and check by
+logs, screenshots and sound recordings: commands (`run-command-tests.sh`,
+which also runs `runtests` inside), filesystems, users, services, boot,
+install, network, display, input, windows, desktop, apps, FoxDen, the
+browser, sound, server, and more. `TESTS.md` describes each, and how to
+debug (QEMU's monitor, the debug console, `dmesg`). A change is tested by
+the tests that touch it before it is handed off.
 
-```bash
-./test-qemu.sh
-```
+## How changes reach the server
 
-This builds `rustux.img` with `scripts/create-bootable-image.sh` and runs:
+There is no GitHub access from development machines. Changes travel as
+**handoffs**: git bundles with an `apply.sh` in `prod/_stepNAME/` on
+rustux.com, which checks the repositories, fast-forwards them, builds,
+pushes to GitHub and publishes the apps. Then `scripts/release.sh` builds
+the numbered system release, publishes its packages and the live image
+(`BUILDING.md`). Private keys stay outside the web root and git
+(`/root/keys/`).
 
-```bash
-qemu-system-x86_64 \
-  -bios /usr/share/ovmf/OVMF.fd \
-  -drive file=rustux.img,format=raw \
-  -nographic \
-  -device isa-debugcon,iobase=0xE9,chardev=debug \
-  -chardev file,id=debug,path=/tmp/rustux-qemu-debug.log \
-  -m 512M \
-  -machine q35 \
-  -smp 1 \
-  -no-reboot \
-  -no-shutdown
-```
+## Rules for contributors
 
-The script passes if `/tmp/rustux-qemu-debug.log` contains `[TICK]` messages.
+- The docs use plain words and say what is, not what was planned; when
+  code changes, its document changes in the same commit.
+- Everything visible must stay replaceable through documented interfaces
+  (themes, icons, sounds, applets, shells): Rustica is meant to be modded
+  (the checklist's "vision" and phase M).
+- Licences: the kernel and Rustica's own code are MIT; ports keep theirs
+  (`ports/README.md`); the browser is GPL 2 as NetSurf.
+- Commands follow the naming and output rules of `gitrustux/apps`
+  (`--json` where it makes sense, `--help` always).
 
-### Expected Debug Output
+## The documents
 
-```bash
-cat /tmp/rustux-qemu-debug.log
-```
-
-Should show:
-- ACPI RSDP discovery
-- IDT/GDT configuration
-- Interrupt handler installation
-- Timer TICK messages
-- Keyboard scancode events on keypress
-
----
-
-## Key Files Reference
-
-### Core Kernel Files
-
-| File | Purpose |
-|------|---------|
-| `src/main.rs` | UEFI entry point |
-| `src/lib.rs` | Library root |
-| `src/init.rs` | Kernel initialization |
-| `src/traits.rs` | Interrupt controller trait |
-| `src/acpi/*.rs` | ACPI parsing (RSDP, RSDT, MADT) |
-| `src/arch/amd64/apic.rs` | x86_64 APIC implementation |
-| `src/sched/*.rs` | Scheduler and threads |
-| `src/mm/*.rs` | Physical memory and heap |
-| `src/process/*.rs` | Processes and address spaces |
-| `src/sync/*.rs` | Synchronization primitives |
-| `src/object/*.rs` | Kernel objects and handles |
-| `src/syscall/*.rs` | System calls |
-| `src/exec/*.rs` | ELF and process loading |
-| `src/drivers/` | UART, keyboard, display |
-
-### Documentation Files
-
-| File | Purpose |
-|------|---------|
-| `docs/README.md` | This file |
-| `docs/ARCHITECTURE.md` | Kernel architecture |
-| `docs/OBJECTS.md` | Kernel objects |
-| `docs/SYSCALL.md` | System calls |
-| `docs/PORTING.md` | Porting to other architectures |
-| `docs/FEATURES.md` | What Rustux and Rustica do differently |
-| `docs/TESTS.md` | Build, QEMU testing and debugging |
-| `docs/ROADMAP.md` | Architecture checklist |
-| `docs/HISTORY.md` | Project history and decisions |
-| `docs/usb-keyboard.md` | USB keyboard status and debugging history |
-| `docs/design/capability-system.md` | Capability system design |
-| `docs/design/scheduler-and-ipc.md` | Scheduler and IPC design target |
-| `docs/design/syscall-abi-v1.md` | Planned syscall ABI |
-| `docs/design/hal-traits.md` | Planned hardware abstraction traits |
-| `docs/design/planning-notes.md` | Original design notes |
-
----
-
-## Build Commands
-
-The UEFI binary needs the `uefi_kernel` feature, so a plain `cargo build` builds only the library.
-
-```bash
-# Build kernel and create bootable image (rustux.img)
-./build.sh
-
-# Build the kernel binary only
-cargo build --release --bin rustux --features uefi_kernel --target x86_64-unknown-uefi
-# Output: target/x86_64-unknown-uefi/release/rustux.efi
-
-# Build the Rustica live USB image
-./build-live-image.sh
-
-# Run the QEMU interrupt test
-./test-qemu.sh
-```
-
----
+| Area | Documents |
+|------|-----------|
+| Kernel | `ARCHITECTURE.md`, `OBJECTS.md`, `SYSCALL.md`, `CONCURRENCY.md`, `PORTING.md`, `design/` (original design notes) |
+| Userspace base | `USERSPACE.md` (C library, processes, shell), `RUST.md`, `CXX.md`, `COMMANDS.md`, `FS.md` (filesystems, fsd, ext4, FAT), `USERS.md`, `SERVICES.md` |
+| Booting and installing | `BOOT.md` (rboot, efibootmgr, bootctl), `INSTALL.md` |
+| Hardware | `DRIVERS.md`, `DISPLAY.md`, `INPUT.md`, `SOUND.md`, `NETWORK.md`, `usb-keyboard.md` |
+| Desktop | `WINDOWS.md`, `GUI.md`, `SESSION.md`, `APPS.md` |
+| Apps and packages | `PACKAGES.md`, `FOXDEN.md`, `BROWSER.md` |
+| Server | `SERVER.md` (nginx, PHP, SQLite) |
+| Process | `TESTS.md`, `RELEASES.md`, `ROADMAP.md`, `HISTORY.md`, `FEATURES.md` |
 
 ## License
 
-MIT - See LICENSE file for details.
+MIT; see `LICENSE`. Ported code keeps its own licence.
