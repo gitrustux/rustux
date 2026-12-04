@@ -24,6 +24,7 @@ fails and names it, so nothing breaks silently.
 ```sh
 userspace/build.sh          # the C library (once)
 userspace/build-rust.sh     # every package in userspace/rust/ -> userspace/bin/
+userspace/build-rust.sh browser rpg   # those packages alone
 ```
 
 `build-rust.sh` needs a Rust toolchain with the `rust-src` component, gcc
@@ -64,7 +65,9 @@ Two more packages make up the commands (step 11, `docs/COMMANDS.md`):
 | `vendor/` | crates patched for Rustux (`platform-info`, `kibi`, `diffutils`, `findutils`, `uu_tail`); `vendor/README.md` lists each change |
 
 A package may have a `rustux-build` file setting `CARGO_ARGS` (for example
-`--features ...`). `build-rust.sh` also passes `--cfg rustix_use_libc`, so
+`--features ...`), or `RUSTUX_SKIP` to a reason not to build it (the
+browser, `userspace/rust/browser`, links NetSurf's library from the ports'
+sysroot and is skipped without it; the netsurf port builds it, docs/BROWSER.md). `build-rust.sh` also passes `--cfg rustix_use_libc`, so
 the `rustix` crate calls the C library instead of issuing Linux `syscall`
 instructions (which fault on Rustux), and points `cc`-built C code (the
 Oniguruma regex library) at gcc with the library's headers

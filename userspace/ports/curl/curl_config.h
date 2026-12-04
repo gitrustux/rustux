@@ -80,6 +80,9 @@
 #define HAVE_ALARM 1
 #define HAVE_ATOMIC 1
 #define HAVE_BASENAME 1
+/* basename() declared (2026-12-04: without it mime.c called it undeclared,
+ * the pointer cut to 32 bits; a crash on uploads once the heap passed 4 GB) */
+#define HAVE_LIBGEN_H 1
 #define HAVE_BOOL_T 1
 #define HAVE_CLOCK_GETTIME_MONOTONIC 1
 #define HAVE_DECL_FSEEKO 1

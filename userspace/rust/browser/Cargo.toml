@@ -1,0 +1,18 @@
+[package]
+name = "browser"
+version = "0.1.0"
+edition = "2021"
+description = "Rustica's web browser (W2, 2026-12-04; docs/BROWSER.md): NetSurf's engine (the netsurf port's Rustica frontend, a C library) under a toolbar, tabs and menus of rustica-ui"
+license = "GPL-2.0-only"
+build = "build.rs"
+
+[[bin]]
+name = "netsurf"
+path = "src/main.rs"
+
+[dependencies]
+rustica-ui = { path = "../rustica-ui" }
+
+[profile.release]
+panic = "abort"
+opt-level = 3

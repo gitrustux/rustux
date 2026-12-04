@@ -455,8 +455,10 @@ pub mod keys {
     pub const X: u32 = 0x1B;
 }
 
-const MOD_CTRL: u32 = 0x11;
-const MOD_SHIFT: u32 = 0x22;
+/// Key::mods and Input::mods bits (the left and right keys)
+pub const MOD_CTRL: u32 = 0x11;
+pub const MOD_SHIFT: u32 = 0x22;
+pub const MOD_ALT: u32 = 0x44;
 
 /// Small pictures for table rows
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -559,6 +561,9 @@ impl Key {
     pub fn shift(&self) -> bool {
         self.mods & MOD_SHIFT != 0
     }
+    pub fn alt(&self) -> bool {
+        self.mods & MOD_ALT != 0
+    }
     /// Text to insert: printable, not a control character or escape sequence
     fn printable(&self) -> Option<&str> {
         if self.ctrl() || self.text.is_empty() || self.text.chars().any(|c| c.is_control()) {
@@ -589,6 +594,9 @@ pub struct Input {
     pub released: bool,
     pub wheel: f32,
     pub keys: Vec<Key>,
+    /// The modifier keys held (MOD_*, as Key::mods; from the last key
+    /// event)
+    pub mods: u32,
 }
 
 /// The clipboard, from the window system
@@ -665,6 +673,9 @@ pub struct Ui {
     selected_node: HashMap<Id, Id>,
     menu: Option<OpenMenu>,
     menu_was_open: bool,
+    /// The pop-up menu open (open_popup), if the menu is one
+    popup_id: Option<Id>,
+    popup_pressed: bool,
     modal: bool,      // a dialog is up: other widgets get no input
     modal_now: bool,
     consumed: HashSet<usize>, // keys used this frame
@@ -675,6 +686,9 @@ pub struct Ui {
     pub padding: f32,
     /// Start each frame transparent and send the alpha (the desktop role)
     pub transparent: bool,
+    /// Tab and Shift+Tab move the focus (true); false leaves them in
+    /// input.keys (the browser, while its page has the keys)
+    pub tab_moves_focus: bool,
 }
 
 fn hash(parent: Id, s: &str) -> Id {
@@ -714,6 +728,8 @@ impl Ui {
             selected_node: HashMap::new(),
             menu: None,
             menu_was_open: false,
+            popup_id: None,
+            popup_pressed: false,
             modal: false,
             modal_now: false,
             consumed: HashSet::new(),
@@ -722,6 +738,7 @@ impl Ui {
             last_click: None,
             padding: 12.0,
             transparent: false,
+            tab_moves_focus: true,
         }
     }
 
@@ -772,7 +789,7 @@ impl Ui {
         self.redraw = false;
         // Tab and Shift+Tab: move the focus (in end, once the order is known)
         for (i, k) in self.input.keys.iter().enumerate() {
-            if k.usage == keys::TAB && !k.ctrl() && !self.menu_was_open {
+            if k.usage == keys::TAB && !k.ctrl() && !self.menu_was_open && self.tab_moves_focus {
                 self.focus_move += if k.shift() { -1 } else { 1 };
                 self.consumed.insert(i);
             }
@@ -808,6 +825,10 @@ impl Ui {
             let rh = self.row_h();
             for (i, it) in items.iter().enumerate() {
                 let r = Rect::new(rect.x + 4.0 * s, rect.y + 4.0 * s + i as f32 * rh, rect.w - 8.0 * s, rh);
+                if it == "-" {
+                    self.canvas.fill_rect(Rect::new(r.x + 6.0 * s, (r.y + r.h / 2.0).round(), r.w - 12.0 * s, 1.0), th.border);
+                    continue;
+                }
                 if i == sel {
                     self.canvas.fill_rounded(r, 4.0 * s, th.accent);
                 }
@@ -936,6 +957,33 @@ impl Ui {
         let l = self.layouts.pop().unwrap();
         self.alloc(l.x - l.start_x - self.u(8.0), l.max);
         r
+    }
+
+    /// Widgets side by side in the rectangle r, wherever it is (r.h is
+    /// the bottom for remaining_height); the layout after is unchanged
+    /// (2026-12-04: the browser places its bars itself)
+    pub fn place<R>(&mut self, r: Rect, f: impl FnOnce(&mut Ui) -> R) -> R {
+        self.layouts.push(Layout { dir: Dir::Row, x: r.x, y: r.y, width: r.w, start_x: r.x, start_y: r.y, max: 0.0, bottom: r.bottom() });
+        let out = f(self);
+        self.layouts.pop();
+        out
+    }
+
+    /// Text drawn at x, y (its top) in colour c: its width
+    pub fn text_at(&mut self, x: f32, y: f32, text: &str, c: Color, bold: bool) -> f32 {
+        let px = self.font_px();
+        self.draw_text(bold, x, y, text, px, c)
+    }
+
+    /// Smaller text (0.85 of the font) at x, y: its width
+    pub fn small_text_at(&mut self, x: f32, y: f32, text: &str, c: Color) -> f32 {
+        let px = self.font_px() * 0.85;
+        self.draw_text(false, x, y, text, px, c)
+    }
+
+    pub fn small_text_width(&mut self, text: &str) -> f32 {
+        let px = self.font_px() * 0.85;
+        self.face.width(text, px)
     }
 
     /// A column of width w (0: what is left) inside a row
@@ -2283,8 +2331,8 @@ impl Ui {
             Rect::new(titles[m].x, h, w, menus[m].1.len() as f32 * rh + 8.0 * ui.scale)
         };
         let mut chosen = None;
-        let mut open = self.menu.as_ref().map(|m| (m.menu, m.item));
-        if self.modal {
+        let mut open = self.menu.as_ref().filter(|m| m.menu != usize::MAX).map(|m| (m.menu, m.item));
+        if self.modal || self.popup_id.is_some() {
             open = None;
         }
         // Keys: F10 opens; while open, the menu has them all
@@ -2365,6 +2413,9 @@ impl Ui {
             }
             self.draw_text(false, tr.x + self.u(12.0), self.u(6.0), t, px, th.text);
         }
+        if self.popup_id.is_some() {
+            return chosen;
+        }
         self.menu = open.map(|(m, i)| OpenMenu {
             menu: m,
             item: i,
@@ -2375,6 +2426,185 @@ impl Ui {
             self.redraw = true;
         }
         chosen
+    }
+
+    // ---- pop-up menus (2026-12-04, the browser) ----
+
+    /// Open a pop-up menu at x, y (its top left; kept inside the window):
+    /// items, "-" for a separator. popup(name) says what is chosen.
+    pub fn open_popup(&mut self, name: &str, x: f32, y: f32, items: &[String]) {
+        let px = self.font_px();
+        let mut w: f32 = 160.0 * self.scale;
+        for it in items {
+            w = w.max(self.face.width(it, px) + 40.0 * self.scale);
+        }
+        let h = items.len() as f32 * self.row_h() + 8.0 * self.scale;
+        let x = x.min(self.canvas.width() - w).max(0.0);
+        let y = if y + h > self.canvas.height() { (y - h).max(0.0) } else { y };
+        let first = items.iter().position(|i| i != "-").unwrap_or(0);
+        self.menu = Some(OpenMenu { menu: usize::MAX, item: first, rect: Rect::new(x, y, w, h), items: items.to_vec() });
+        self.popup_id = Some(self.id(name));
+        self.popup_pressed = false;
+        self.redraw = true;
+    }
+
+    /// Whether the pop-up menu name is open
+    pub fn popup_is_open(&self, name: &str) -> bool {
+        self.menu.is_some() && self.popup_id == Some(self.id(name))
+    }
+
+    /// Run the pop-up menu name (every frame): the item chosen, once.
+    /// Arrows move, Enter chooses, Esc or a click outside closes.
+    pub fn popup(&mut self, name: &str) -> Option<usize> {
+        if !self.popup_is_open(name) || self.modal {
+            return None;
+        }
+        let m = self.menu.as_ref().unwrap();
+        let (rect, mut item, n) = (m.rect, m.item, m.items.len());
+        let sep: Vec<bool> = m.items.iter().map(|i| i == "-").collect();
+        let mut chosen = None;
+        let mut close = false;
+        for i in 0..self.input.keys.len() {
+            if self.consumed.contains(&i) {
+                continue;
+            }
+            self.consumed.insert(i);
+            let k = self.input.keys[i].clone();
+            match k.usage {
+                keys::ESC => close = true,
+                keys::DOWN | keys::UP => {
+                    for _ in 0..n {
+                        item = if k.usage == keys::DOWN { (item + 1) % n } else { (item + n - 1) % n };
+                        if !sep[item] {
+                            break;
+                        }
+                    }
+                }
+                keys::ENTER | keys::KP_ENTER | keys::SPACE => {
+                    chosen = Some(item);
+                    close = true;
+                }
+                _ => {}
+            }
+        }
+        let (mx, my) = self.input.mouse;
+        let rh = self.row_h();
+        let over = if rect.contains(mx, my) {
+            let i = ((my - rect.y - 4.0 * self.scale) / rh).floor().max(0.0) as usize;
+            if i < n && !sep[i] { Some(i) } else { None }
+        } else {
+            None
+        };
+        if let Some(i) = over {
+            if i != item {
+                item = i;
+                self.redraw = true;
+            }
+        }
+        if self.input.pressed {
+            if rect.contains(mx, my) {
+                self.popup_pressed = true;
+            } else {
+                close = true;
+            }
+        }
+        if self.input.right_pressed && !rect.contains(mx, my) {
+            close = true;
+        }
+        if self.input.released && self.popup_pressed {
+            if let Some(i) = over {
+                chosen = Some(i);
+                close = true;
+            }
+        }
+        if close {
+            self.menu = None;
+            self.popup_id = None;
+            self.redraw = true;
+            // the click that closed it does not reach what is under it
+            self.input.pressed = false;
+            self.input.released = false;
+        } else if let Some(m) = self.menu.as_mut() {
+            m.item = item;
+        }
+        chosen
+    }
+
+    // ---- for programs that take input themselves (2026-12-04, the
+    // browser's page) ----
+
+    /// The keys no widget has taken (and none will: they are taken now),
+    /// none while a menu or dialog has them
+    pub fn take_keys(&mut self) -> Vec<Key> {
+        if self.blocked() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (i, k) in self.input.keys.iter().enumerate() {
+            if !self.consumed.contains(&i) {
+                out.push(k.clone());
+                self.consumed.insert(i);
+            }
+        }
+        out
+    }
+
+    /// Key i of input.keys is used (a shortcut): no widget gets it
+    pub fn consume_key(&mut self, i: usize) {
+        self.consumed.insert(i);
+    }
+
+    pub fn key_consumed(&self, i: usize) -> bool {
+        self.consumed.contains(&i)
+    }
+
+    /// Whether the mouse and keys reach the window's widgets (no menu or
+    /// dialog over them)
+    pub fn input_free(&self) -> bool {
+        !self.blocked()
+    }
+
+    /// No widget has the keyboard focus
+    pub fn clear_focus(&mut self) {
+        if self.focus.is_some() {
+            self.focus = None;
+            self.redraw = true;
+        }
+    }
+
+    pub fn clipboard_get(&mut self) -> String {
+        self.platform.clipboard_get()
+    }
+
+    pub fn clipboard_set(&mut self, text: &str) {
+        self.platform.clipboard_set(text);
+    }
+
+    /// Select all of text field name's text (the address bar, focused)
+    pub fn select_all(&mut self, name: &str, text: &str) {
+        let id = self.id(name);
+        let st = self.texts.entry(id).or_default();
+        st.anchor = 0;
+        st.cursor = text.chars().count();
+    }
+
+    /// A flat button of w x h pixels (no border: a toolbar's) that the
+    /// caller draws its picture into; disabled ones take no clicks
+    pub fn tool_button(&mut self, name: &str, w: f32, h: f32, enabled: bool) -> ButtonResponse {
+        let id = self.id(name);
+        let r = self.alloc(w, h);
+        let hot = enabled && self.hover(r);
+        if enabled && self.input.pressed && hot {
+            self.active = Some(id);
+        }
+        let clicked = enabled && self.input.released && self.active == Some(id) && hot;
+        let right = enabled && self.input.right_pressed && hot;
+        let th = self.theme;
+        if hot {
+            let pressed = self.active == Some(id) && self.input.down;
+            self.canvas.fill_rounded(r, self.u(6.0), if pressed { th.selection } else { th.surface_hover });
+        }
+        ButtonResponse { clicked, right_clicked: right, rect: r }
     }
 
     fn face_width_estimate(&self, text: &str, px: f32) -> f32 {

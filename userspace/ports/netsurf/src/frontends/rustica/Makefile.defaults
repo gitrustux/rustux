@@ -1,0 +1,3 @@
+# The Rustica frontend (2026-12-04, W2): the framebuffer frontend's
+# defaults (fonts, paths), which Makefile.config overrides
+include frontends/framebuffer/Makefile.defaults

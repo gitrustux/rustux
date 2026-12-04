@@ -1,0 +1,4 @@
+# Sourced by build-rust.sh: the browser links NetSurf's library, which the
+# netsurf port builds (userspace/ports/build-ports.sh netsurf, which then
+# builds this package); without it, it is not built
+[ -f "$U/build/sysroot/lib/libnetsurf-rustica.a" ] || RUSTUX_SKIP="no NetSurf library: ports/build-ports.sh netsurf builds it"

@@ -26,7 +26,12 @@
 #      the other way;
 #  11. a file upload: the file field asks the system's file chooser, and
 #      the form sends the file picked;
-#  12. a cookie that lasts is sent again after the browser is restarted.
+#  12. a cookie that lasts is sent again after the browser is restarted;
+#  13. Rustica's window around NetSurf (2026-12-04, W2): the start page,
+#      zoom (Ctrl+=, Ctrl+0), find in page (Ctrl+F), a bookmark (Ctrl+D)
+#      kept in the bookmarks file, tabs (Ctrl+T, Ctrl+W), the address bar's
+#      suggestions from the addresses visited (kept from an earlier run),
+#      words typed there searched for, full screen (F11).
 # Exit status 0 if all is well.
 #
 #   scripts/run-browser-test.sh [KERNEL.efi]
@@ -372,6 +377,11 @@ def screen():
     w, h = map(int, head[1].split())
     return w, h, head[3]
 
+import os
+def snap(name):
+    if os.environ.get('SHOTS'):
+        mon('screendump %s/%s.ppm' % (os.environ['SHOTS'], name)); time.sleep(1)
+
 def count(colour, box=(0, 0, SW, SH), tol=6):
     w, h, data = screen()
     r0, g0, b0 = colour >> 16, (colour >> 8) & 255, colour & 255
@@ -394,14 +404,18 @@ def wait_colour(colour, least, t, box=(0, 0, SW, SH)):
         time.sleep(2)
     return n
 
-def find(colour, box, tol=12):
-    """The first pixel of a colour in a box (reading order), or None"""
+def find(colour, box, tol=12, run=1):
+    """The first pixel of a colour in a box (reading order), or None; with
+    run, the first that starts a row of that many (a page's box, not a
+    stray pixel of the wallpaper)"""
     w, h, data = screen()
     r0, g0, b0 = colour >> 16, (colour >> 8) & 255, colour & 255
+    def same(x, y):
+        p = 3 * (y * w + x)
+        return abs(data[p] - r0) <= tol and abs(data[p + 1] - g0) <= tol and abs(data[p + 2] - b0) <= tol
     for y in range(box[1], box[3]):
         for x in range(box[0], box[2]):
-            p = 3 * (y * w + x)
-            if abs(data[p] - r0) <= tol and abs(data[p + 1] - g0) <= tol and abs(data[p + 2] - b0) <= tol:
+            if same(x, y) and all(same(min(x + i, w - 1), y) for i in range(0, run, 4)):
                 return x, y
     return None
 
@@ -436,7 +450,7 @@ green = wait_colour(0x12AB34, 9000, 90)
 check(green >= 9000, 'NetSurf shows the page over HTTP: its box (%d pixels of #12ab34)' % green)
 blue = count(0x3456CD)
 check(blue >= 300, 'the heading in its colour and font (%d pixels of #3456cd)' % blue)
-check(count(0x000000, (40, 100, 700, 220)) >= 200, 'the text (black pixels under the heading)')
+check(count(0x000000, (40, 100, 700, 380)) >= 200, 'the text (black pixels under the heading)')
 
 # 2. A click on the link downloads the file
 link = find(0x0000EE, (40, 200, 900, 600), 40) or find(0x0000FF, (40, 200, 900, 600), 40)
@@ -460,9 +474,9 @@ check(wait(SUM, 40, n) is not None, 'the link downloaded big.zip into ~/Download
 check(re.search(r'big\.zip\.part', log()[n:]) is None, 'no .part file left')
 desktop()
 
-# 3. A URL typed into the address bar, over HTTPS (the test CA)
-click(640, 78)
-mon('sendkey ctrl-u')
+# 3. A URL typed into the address bar, over HTTPS (the test CA): Ctrl+L
+# takes the keys to it, its text selected
+mon('sendkey ctrl-l')
 time.sleep(0.5)
 type_('https://10.0.2.2:%s/secure.html\n' % HS)
 purple = wait_colour(0xAB12CD, 50000, 90)
@@ -495,6 +509,72 @@ check(gaps and max(gaps) <= 22, 'a page whose body scrolls has one scrollbar, th
 mon('sendkey alt-f4')
 time.sleep(2)
 
+# 13. Rustica's own window around NetSurf (2026-12-04, W2): the browser's
+# lines ("browser: ...") on the console this time
+n0 = len(log())
+console('browser http://10.0.2.2:%s/ &' % HP)
+desktop()
+green0 = wait_colour(0x12AB34, 9000, 90)
+check(wait(r'browser: loaded http://10\.0\.2\.2:\d+/ "Rustica browser test"', 30, n0) is not None,
+      'the browser says the page loaded, with its title (%d pixels of its box)' % green0)
+mon('sendkey ctrl-equal'); time.sleep(0.5)
+mon('sendkey ctrl-equal'); time.sleep(4)
+green1 = count(0x12AB34)
+check(wait(r'browser: zoom 125%', 10, n0) is not None and green1 > green0 * 1.4,
+      'zoom in, twice (Ctrl+=): 125%%, the box larger (%d to %d pixels)' % (green0, green1))
+mon('sendkey ctrl-0'); time.sleep(4)
+green2 = count(0x12AB34)
+check(wait(r'browser: zoom 100%', 10, n0) is not None and abs(green2 - green0) < green0 * 0.1,
+      'Ctrl+0: 100%% again (%d pixels)' % green2)
+mon('sendkey ctrl-f'); time.sleep(1)
+type_('bold')
+check(wait(r'browser: find: found', 10, n0) is not None, 'find in page (Ctrl+F): "bold" found')
+n1 = len(log())
+type_('xyz')
+check(wait(r'browser: find: not found', 10, n1) is not None, '"boldxyz" not found')
+mon('sendkey esc'); time.sleep(1)
+mon('sendkey ctrl-d')
+check(wait(r'browser: bookmark added http://10\.0\.2\.2:%s/' % HP, 10, n0) is not None, 'Ctrl+D bookmarks the page')
+n1 = len(log())
+mon('sendkey ctrl-t')
+check(wait(r'browser: tab new 2 of 2', 10, n1) is not None and wait(r'browser: loaded file:///\S+/start\.html "New tab"', 20, n1) is not None,
+      'Ctrl+T: a second tab, the start page')
+time.sleep(2)
+# The new tab's address bar has the keys: part of an address visited in
+# section 6 (by another run of the browser), then the third suggestion
+# (after "Go to" and "Search"): that address
+type_('10.0.2.2/scr')
+time.sleep(2)
+snap('suggest')
+for _ in range(3):
+    mon('sendkey down')
+mon('sendkey ret')
+check(wait(r'browser: load http://10\.0\.2\.2:%s/scroll\.html' % HP, 15, n1) is not None,
+      'the address bar suggests an address visited in an earlier run, and loads it')
+purple = wait_colour(0xAB12CD, 50000, 30)
+check(purple >= 50000, 'that page shown (%d pixels of #ab12cd)' % purple)
+n1 = len(log())
+mon('sendkey ctrl-l'); time.sleep(0.5)
+type_('rustica web\n')
+check(wait(r'browser: load https://html\.duckduckgo\.com/html/\?q=rustica\+web', 10, n1) is not None,
+      'words typed into the address bar are searched for (DuckDuckGo)')
+time.sleep(2)
+mon('sendkey ctrl-w')
+check(wait(r'browser: tab closed, 1 left', 10, n1) is not None, 'Ctrl+W closes the tab')
+green3 = wait_colour(0x12AB34, 9000, 20)
+check(green3 >= 9000, 'the first tab shown again (%d pixels of its box)' % green3)
+mon('sendkey f11'); time.sleep(4)
+white = count(0xFFFFFF)
+check(wait(r'browser: full screen on', 10, n1) is not None and white > SW * SH * 0.85,
+      'F11: full screen, the page over the whole screen (%d white pixels)' % white)
+mon('sendkey f11'); time.sleep(3)
+check(wait(r'browser: full screen off', 10, n1) is not None, 'F11 again: a window again')
+mon('sendkey alt-f4')
+time.sleep(3)
+n = console('cat /root/.local/share/apps/org.rustica.browser/bookmarks.tsv; echo BM-$((40+2))', 3)
+wait(r'BM-42', 20, n)
+check(re.search(r'Rustica browser test\thttp://10\.0\.2\.2:%s/' % HP, log()[n:]) is not None, 'the bookmark kept in bookmarks.tsv')
+
 # 7. A heavy page, as a news portal's (160 pictures from 40 host names,
 # each looked up by DNS, connections kept open), then another site in the
 # same window, then Back: they must still load (2026-11-27: after a heavy
@@ -505,44 +585,24 @@ desktop()
 orange = wait_colour(0xC87828, 30000, 120)
 check(orange >= 30000, 'a heavy page: 160 pictures from 40 host names, each looked up (%d pixels of them)' % orange)
 time.sleep(5)
-import os
-def snap(name):
-    if os.environ.get('SHOTS'):
-        mon('screendump %s/%s.ppm' % (os.environ['SHOTS'], name)); time.sleep(1)
 snap('heavy1')
-# The address bar: the first row with a long run of white (wherever the
-# window was placed)
-w, h, data = screen()
-bar = None
-for y in range(40, 500):
-    run = best = 0
-    for x in range(0, w, 2):
-        p = 3 * (y * w + x)
-        run = run + 2 if data[p] == 255 and data[p + 1] == 255 and data[p + 2] == 255 else 0
-        best = max(best, run)
-    if best > 500:
-        bar = y
-        break
-check(bar is not None, 'the browser window\'s address bar found (row %s)' % bar)
-if bar is not None:
-    left = next(x for x in range(w) if data[3 * ((bar + 8) * w + x)] == 255 and data[3 * ((bar + 8) * w + x) + 1] == 255)
-    click(left + 300, bar + 10)
-    mon('sendkey ctrl-u')
-    time.sleep(0.5)
-    type_('http://after.rx.test:%s/after.html\n' % HK)
-    blue = wait_colour(0x2468AC, 50000, 60)
-    snap('heavy2')
-    check(blue >= 50000, 'after it, another site (looked up too) loads in the same window (%d pixels of #2468ac)' % blue)
-    # Back: the toolbar's first button, left of the address bar
-    click(left - 120, bar + 12)
-    back = wait_colour(0xC87828, 30000, 60)
-    snap('heavy3')
-    check(back >= 30000, 'Back shows the heavy page again (%d pixels of its pictures)' % back)
-    n = console('ps | grep -E "PID|netsurf|netd"; free; echo SOCKETS; ss | wc -l', 3)
-    print(log()[n:][-1500:])
-    if blue < 50000 or back < 30000:
-        n = console('tail -25 /tmp/ns4.log', 3)
-        print(log()[n:][-3000:])
+# The address bar by its shortcut (Ctrl+L), then another address
+mon('sendkey ctrl-l')
+time.sleep(0.5)
+type_('http://after.rx.test:%s/after.html\n' % HK)
+blue = wait_colour(0x2468AC, 50000, 60)
+snap('heavy2')
+check(blue >= 50000, 'after it, another site (looked up too) loads in the same window (%d pixels of #2468ac)' % blue)
+# Back: Alt+Left
+mon('sendkey alt-left')
+back = wait_colour(0xC87828, 30000, 60)
+snap('heavy3')
+check(back >= 30000, 'Back shows the heavy page again (%d pixels of its pictures)' % back)
+n = console('ps | grep -E "PID|netsurf|netd"; free; echo SOCKETS; ss | wc -l', 3)
+print(log()[n:][-1500:])
+if blue < 50000 or back < 30000:
+    n = console('tail -25 /tmp/ns4.log', 3)
+    print(log()[n:][-3000:])
 mon('sendkey alt-f4')
 time.sleep(2)
 
@@ -578,7 +638,7 @@ xhr = wait_colour(0xC08020, 30000, 20)
 check(xhr >= 30000, 'XMLHttpRequest: a page fetched from its own origin (status, text, a header), another origin refused, location.protocol (%d pixels of #c08020)' % xhr)
 purple = wait_colour(0x8020C0, 20000, 30)
 check(purple >= 20000, 'a timer adds an element to the page (%d pixels of #8020c0)' % purple)
-at = find(0x208040, (0, 0, SW, SH))
+at = find(0x208040, (0, 0, SW, SH), run=200)
 if at:
     click(at[0] + 100, at[1] + 100)
 red = wait_colour(0xC02040, 30000, 30)
@@ -594,7 +654,7 @@ time.sleep(2)
 console('browser http://10.0.2.2:%s/clip.html > /tmp/ns6.log 2>&1 &' % HP)
 desktop()
 wait_colour(0x3C6E91, 20000, 60)
-at = find(0x3C6E91, (0, 0, SW, SH))
+at = find(0x3C6E91, (0, 0, SW, SH), run=200)
 check(at is not None, 'the clipboard page is shown')
 if at:
     click(at[0] + 100, at[1] + 60 + 15)
@@ -622,7 +682,7 @@ n0 = len(log())
 console('browser http://10.0.2.2:%s/upload.html > /tmp/ns7.log 2>&1 &' % HP)
 desktop()
 wait_colour(0x7A4E1C, 20000, 60)
-at = find(0x7A4E1C, (0, 0, SW, SH))
+at = find(0x7A4E1C, (0, 0, SW, SH), run=200)
 check(at is not None, 'the upload page is shown')
 if at:
     click(at[0] + 100, at[1] + 60 + 20)
@@ -654,7 +714,7 @@ n = console('cat /tmp/ns.log /tmp/ns2.log /tmp/ns5.log /tmp/ns6.log /tmp/ns7.log
 wait(r'END-42', 30, n)
 out = log()[n:]
 check('appctl: org.rustica.browser: the user chose /root/Documents/note.txt (open)' in log()[n0:] and
-      'netsurf: upload: note.txt' in out, 'the file field asked the file chooser, which gave the browser note.txt')
+      'browser: upload: note.txt' in out, 'the file field asked the file chooser, which gave the browser note.txt')
 check(not re.search(r'FAULT|panic|Segmentation', out), 'nothing went wrong in NetSurf\'s output')
 if fails:
     print(log()[-3000:])

@@ -837,7 +837,16 @@ a box when the field has it); a file upload (W2b): the form's file field
 opens the file chooser, `note.txt` typed in it, the form sent, and the
 server colors its answer only if it got the file's name and text; a cookie
 that lasts an hour, set by one page, comes back to the server after the
-browser was closed and started again. About 15 minutes. The network test
+browser was closed and started again. Rustica's window (2026-12-04, W2
+step WF1; the browser's `browser: ...` lines on the console): zoom in
+twice (Ctrl+=: 125%, the box larger) and back (Ctrl+0), find in page
+(Ctrl+F: found, then not found), Ctrl+D bookmarks the page (kept in
+`bookmarks.tsv`), Ctrl+T opens the start page in a second tab, where
+`10.0.2.2/scr` typed into the address bar suggests the page visited in an
+earlier run (the third suggestion, Down and Enter), words typed are
+searched for (DuckDuckGo's address), Ctrl+W closes the tab, F11 full
+screen and back. The address bar is reached with Ctrl+L and Back is
+Alt+Left. About 25 minutes. The network test
 also checks libcurl with `curltest` (an unknown CA refused, HTTPS with
 `--cacert`, HTTP by name through its resolver thread) and, against a
 Hypercorn server on the host (`pip install hypercorn h2 brotli

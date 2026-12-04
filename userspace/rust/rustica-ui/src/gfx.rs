@@ -238,6 +238,40 @@ impl Canvas {
         self.pixmap.fill_path(path, &p, FillRule::Winding, Transform::identity(), self.clip.as_ref().map(|(_, m)| m));
     }
 
+    /// A path's outline, width pixels wide, with round ends and corners
+    /// (2026-12-04: the browser's toolbar pictures)
+    pub fn stroke_path(&mut self, path: &tiny_skia::Path, width: f32, c: Color) {
+        let p = paint(c);
+        let stroke = tiny_skia::Stroke { width, line_cap: tiny_skia::LineCap::Round, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
+        self.pixmap.stroke_path(path, &p, &stroke, Transform::identity(), self.clip.as_ref().map(|(_, m)| m));
+    }
+
+    /// Pixels of 0x00RRGGBB (rows `stride` apart), w x h, copied in at x, y
+    /// as they are (2026-12-04: the browser's pages, drawn by NetSurf)
+    pub fn blit_xrgb(&mut self, src: &[u32], stride: usize, w: usize, h: usize, x: i32, y: i32) {
+        let (cw, ch) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
+        let x0 = x.max(0);
+        let x1 = (x + w as i32).min(cw);
+        if x1 <= x0 {
+            return;
+        }
+        let data = self.pixmap.data_mut();
+        for row in 0..h as i32 {
+            let ty = y + row;
+            if ty < 0 || ty >= ch {
+                continue;
+            }
+            let s = &src[row as usize * stride..];
+            let d = &mut data[(ty * cw + x0) as usize * 4..(ty * cw + x1) as usize * 4];
+            for (o, p) in d.chunks_exact_mut(4).zip(&s[(x0 - x) as usize..(x1 - x) as usize]) {
+                o[0] = (p >> 16) as u8;
+                o[1] = (p >> 8) as u8;
+                o[2] = *p as u8;
+                o[3] = 255;
+            }
+        }
+    }
+
     /// A path filled even-odd (its inner shapes cut out)
     pub fn fill_path_evenodd(&mut self, path: &tiny_skia::Path, c: Color) {
         let p = paint(c);

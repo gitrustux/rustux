@@ -31,15 +31,81 @@ appctl run org.rustica.browser URL      # NetSurf itself
 A file given to `browser` goes into the app's sandbox with `appctl open`
 (that file alone); a URL with `appctl run`.
 
+## The window (W2, 2026-12-04)
+
+The window around the pages is Rustica's own, drawn with rustica-ui in the
+desktop's theme (and redrawn when the theme changes); NetSurf only draws
+the pages:
+
+- **Tabs** above the toolbar: `+` (Ctrl+T) opens one on the home page,
+  `×` (Ctrl+W) closes one (the last closes the window), Ctrl+Tab and
+  Ctrl+Shift+Tab go round them; a link that opens a new window opens a
+  tab.
+- **The toolbar**: Back, Forward (Alt+Left, Alt+Right), Reload, which is
+  Stop while a page loads (Ctrl+R or F5; with Shift, everything again),
+  Home (Alt+Home), the address bar, the star, the menu (≡). A line runs
+  under the toolbar while the page loads.
+- **The address bar** (Ctrl+L, F6 or Alt+D) takes an address or words to
+  search for: `rustux.com` loads `https://rustux.com`, an IP address or
+  `localhost` `http://`, a path a local file, anything else is searched
+  for with the search engine chosen in the menu (DuckDuckGo's HTML page,
+  which needs no JavaScript, unless another is chosen: Mojeek, Wikipedia,
+  Google, Bing). As you type it suggests: going to the address, searching,
+  the bookmarks that match and the addresses visited before (NetSurf's
+  history of addresses, kept in the app's data folder as `URLs`); Up and
+  Down choose, Enter goes, Esc closes the list.
+- **Bookmarks**: the star (Ctrl+D) bookmarks the page or removes its
+  bookmark; the **bookmarks bar** under the toolbar shows them (Ctrl+Shift+B
+  hides it; those that do not fit are under `»`; right-click one to remove
+  it). They are kept in `bookmarks.tsv` in the app's data folder (a title
+  and an address a line), three to start with.
+- **The start page**, the home page unless another is chosen ("Use this
+  page as the home page" in the menu): a search box and the bookmarks as
+  tiles, in the theme's colours (`start.html` in the app's data folder,
+  made again when the bookmarks or the theme change).
+- **Find in page** (Ctrl+F): a bar at the bottom; every match is
+  highlighted as you type, Enter (or F3) goes to the next, Shift+Enter
+  (Shift+F3) the one before, "Match case", "Not found"; Esc closes it.
+- **Zoom**: Ctrl+= and Ctrl+− (or Ctrl and the wheel) in steps from 30% to
+  300%, Ctrl+0 back to 100%; the address bar shows the zoom when it is not
+  100% (click it for 100%). Pages start at the desktop's scale (Settings
+  > Appearance).
+- **Full screen**: F11, the page alone on the screen.
+- **The status**: a link's address under the pointer, the page's progress
+  while it loads, and notes (a download done, a bookmark added) at the
+  bottom left; a thin scroll bar at the right shows where the page is and
+  can be dragged.
+
+Settings (`browser.conf` in the app's config folder): `home=` (`start` or
+an address), `search=` (an engine's name), `bookmarks_bar=` (1 or 0). The
+browser prints `browser: ...` lines (pages loaded, searches, tabs,
+bookmarks) for the tests.
+
 ## How it is built
 
-NetSurf runs on its **framebuffer frontend** (the one NetSurf keeps for
-Linux framebuffers and SDL), over **libnsfb**, which gained a surface of
-our own, `rustica` (`userspace/ports/libnsfb/rustica.c`): a window of the
-compositor (`<rustux/window.h>`), its buffer the framebuffer, a commit for
-each changed box, the compositor's pointer. Keys come as HID usages; a key
-press that makes text comes with the text the user's keyboard layout
-makes, so every layout types what it should.
+The browser is a Rust program (`userspace/rust/browser`, on rustica-ui)
+that links NetSurf's core as a C library. NetSurf has a **frontend of
+ours**, `rustica` (`frontends/rustica` in the port: `rustica.c`, its
+interface `rxns.h`): the core's window, scheduler, clipboard, download and
+search tables, and functions for the Rust side to open tabs, load
+addresses, pass the mouse and keys, and get the pages' pixels. Pages are
+drawn by the framebuffer frontend's plotters and FreeType fonts (the files
+of `frontends/framebuffer` it reuses: `framebuffer.c`, `font_freetype.c`,
+`bitmap.c`, `fetch.c`, `schedule.c`, `findfile.c`) into a libnsfb **RAM
+surface** the size of the page's area, which the program copies into its
+window; scrolling moves what stays visible and redraws the rest. The
+program runs NetSurf on its one thread: each time round its loop it runs
+NetSurf's timers and fetches, and it draws a frame only when the page or
+what the window shows changed (rustica-ui's `Control::tick`).
+
+The netsurf port's recipe builds NetSurf with `TARGET=rustica` (`nsrx`, a
+small program that shows everything links), archives it as
+`libnetsurf-rustica.a` with the libraries it needs listed in
+`netsurf-rustica.ldflags` (both in the ports' sysroot), then builds the
+browser (`userspace/build-rust.sh browser`) into
+`userspace/apps/bin/netsurf`. Until 2026-12-04 NetSurf ran on its
+framebuffer frontend over libnsfb's Rustica surface (a compositor window
+as the framebuffer, its own toolbar); that surface remains in libnsfb.
 
 Everything it needs is ported in `userspace/ports/` (`README.md` there):
 libcurl over mbedTLS for HTTP and HTTPS (with nghttp2 for HTTP/2, and
@@ -52,6 +118,9 @@ the other apps' programs.
 Our changes to NetSurf are in `userspace/ports/netsurf/rustica.patch`
 (applied in `src/`):
 
+- `frontends/rustica` (new, 2026-12-04): Rustica's frontend (above), and
+  `rustica` among the targets NetSurf's Makefile accepts
+  (`frontends/Makefile.hts`);
 - `frontends/framebuffer/download.c` (new): downloads, which the
   framebuffer frontend did not have (below);
 - the layout's text for key presses (`fbtk/event.c`);
@@ -80,9 +149,9 @@ Our changes to NetSurf are in `userspace/ports/netsurf/rustica.patch`
   the polyfills (below);
 - HTTP/2 over TLS (ALPN) and `Accept-Encoding` with every encoding libcurl
   has (gzip, deflate, Brotli, Zstandard) in the curl fetcher;
-- the clipboard through the compositor's (`frontends/framebuffer/clipboard.c`,
-  libnsfb's `nsfb_rustica_clipboard_set`/`_get`), and file fields through
-  the system's file chooser (`gui_window_file_gadget_open`, below);
+- the clipboard through the compositor's (the frontend's clipboard table;
+  rustica-ui's clipboard), and file fields through the system's file
+  chooser (`gui_window_file_gadget_open`, below);
 - a click's position sent with it: the first click into a window that was
   behind another went to where the pointer had last been in it.
 
@@ -135,9 +204,9 @@ monospace (cursive and fantasy use Noto Serif Italic and Noto Sans Bold).
 
 A link to something NetSurf does not show (or a download a site asks for)
 is saved in `~/Downloads`: written as `NAME.part`, renamed `NAME` when it
-is complete (`NAME (2).EXT` and so on if the name is taken). The window's
-status line shows the progress ("Downloading NAME: 45% (1.2 MB of 2.7 MB)");
-a notification says when it is done or failed.
+is complete (`NAME (2).EXT` and so on if the name is taken). The status
+says it started; a notification says when it is done or failed. (A
+downloads window comes next, WF2.)
 
 ## HTTPS
 
@@ -149,10 +218,10 @@ mixed with the clocks).
 ## Not yet
 
 - **Modern JavaScript**: Duktape is ES5.1 (above).
-- **Bookmarks and history windows, tabs**: NetSurf's core has them; the
-  framebuffer frontend has no windows for them. The next step is a
-  Rustica frontend in rustica-ui (toolbar, tabs, bookmarks, a downloads
-  list, the theme's colours) on the same core.
+- **The rest of the window** (`CHECKLIST.md`, W2: WF2 and WF3): a history
+  window, a downloads window, a context menu on pages and links, tabs
+  dragged; a settings window, private windows, the session restored, the
+  site's information (its certificate), clearing the data.
 - SVG and WebP images, video.
 - A modern engine (Servo or Ladybird) remains the goal for later
   (`CHECKLIST.md` phase W).
@@ -167,6 +236,8 @@ address bar loads over HTTPS, a local file by its path, a page whose body
 scrolls with one scrollbar, an unknown CA refused, a heavy page, hundreds
 of sockets, JavaScript (scripts run and change the page, a timer, a click
 handler, XMLHttpRequest), the clipboard both ways with another window, a
-file upload through the file chooser, a cookie kept across a restart. The
-network test also checks libcurl (`curltest`): HTTPS, HTTP/2, Brotli and
+file upload through the file chooser, a cookie kept across a restart;
+Rustica's window: the start page, zoom, find in page, a bookmark kept,
+tabs, the address bar's suggestions from an earlier run's history and its
+searches, full screen. The network test also checks libcurl (`curltest`): HTTPS, HTTP/2, Brotli and
 Zstandard.

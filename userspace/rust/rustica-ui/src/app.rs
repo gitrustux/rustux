@@ -46,6 +46,9 @@ pub enum Request {
     Fullscreen(bool),
     /// The window's title (sent only when it changes)
     Title(String),
+    /// The pointer's shape over the window (sent only when it changes;
+    /// 2026-12-04, the browser)
+    Cursor(rustica_window::Cursor),
 }
 
 /// What the frame function asks for, and what it is told
@@ -62,6 +65,10 @@ pub struct Control {
     pub events: Vec<Event>,
     /// Wakes the loop from another thread (a frame is drawn)
     pub waker: Option<rustica_window::Waker>,
+    /// Called when wake_after ends with no input: true draws a frame,
+    /// false waits again (2026-12-04: the browser runs NetSurf's timers
+    /// here and draws only when a page changed)
+    pub tick: Option<Box<dyn FnMut(&mut Control) -> bool>>,
 }
 
 /// The scale: RUSTICA_SCALE=2 doubles everything; else the user's
@@ -96,6 +103,7 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
     let mut ui = Ui::new(face, bold, scale, Box::new(Clipboard(win.clone())));
     let mut ctl = Control::default();
     let mut shown_title = title.to_string();
+    let mut shown_cursor = rustica_window::Cursor::Arrow;
     ctl.waker = Some(win.borrow().waker());
     let mut draw = |ui: &mut Ui, ctl: &mut Control, commit: bool| {
         loop {
@@ -128,6 +136,12 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
                         shown_title = t;
                     }
                 }
+                Request::Cursor(c) => {
+                    if c != shown_cursor {
+                        w.set_cursor(c);
+                        shown_cursor = c;
+                    }
+                }
             }
         }
         ctl.events.clear();
@@ -152,7 +166,14 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
         let first = win.borrow_mut().next_event(wake);
         let Some(first) = first else {
             if wake.is_some() && win.borrow().is_alive() {
-                draw(&mut ui, &mut ctl, true);
+                let mut tick = ctl.tick.take();
+                let go = tick.as_mut().map(|t| t(&mut ctl)).unwrap_or(true);
+                if ctl.tick.is_none() {
+                    ctl.tick = tick;
+                }
+                if go {
+                    draw(&mut ui, &mut ctl, true);
+                }
                 continue;
             }
             return Ok(()); // the compositor is gone
@@ -193,10 +214,11 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
                     dirty = true;
                 }
                 Event::Key { usage, mods, pressed: true, text, .. } => {
+                    ui.input.mods = mods;
                     ui.input.keys.push(Key { usage, mods, text });
                     now = true;
                 }
-                Event::Key { .. } => {}
+                Event::Key { mods, .. } => ui.input.mods = mods,
                 Event::Focus(_) | Event::State { .. } => {
                     ctl.events.push(e);
                     dirty = true;

@@ -1,6 +1,8 @@
 #!/bin/bash
 # Build the Rust programs in userspace/rust/ (one Cargo package each) into
-# userspace/bin/. Like the C programs, the binaries are committed; run
+# userspace/bin/; names as arguments build those packages alone (the
+# browser's is built by the netsurf port's recipe, after the library it
+# links). Like the C programs, the binaries are committed; run
 # this after changing them. docs/RUST.md explains how Rust's std runs on
 # Rustux.
 #
@@ -23,11 +25,17 @@ TARGET=x86_64-unknown-linux-musl
 export CC_x86_64_unknown_linux_musl=${CC:-gcc} AR_x86_64_unknown_linux_musl=${AR:-ar}
 export CFLAGS_x86_64_unknown_linux_musl="-ffreestanding -nostdinc -isystem $(${CC:-gcc} -print-file-name=include)
     -I$U/libc/include -fno-stack-protector -fno-pie -fno-builtin -O2"
-for dir in rust/*/; do
-    [ -f "$dir/Cargo.toml" ] || continue
+dirs=(rust/*/)
+[ $# -gt 0 ] && dirs=("${@/#/rust/}")
+for dir in "${dirs[@]}"; do
+    dir=${dir%/}/
+    [ -f "$dir/Cargo.toml" ] || { [ $# -gt 0 ] && { echo "no package: $dir" >&2; exit 1; }; continue; }
     name=$(basename "$dir")
     CARGO_ARGS=()
+    RUSTUX_SKIP=
     [ -f "$dir/rustux-build" ] && . "$dir/rustux-build"
+    # (rustux-build may say to skip it: the browser without NetSurf's library)
+    [ -n "$RUSTUX_SKIP" ] && { echo "skipped: $name ($RUSTUX_SKIP)"; continue; }
     # cargo doesn't see changes to the C library: always link again
     rm -f "build/rust/$TARGET/release/$name" "build/rust/$TARGET/release/deps/${name//-/_}"-*
     for f in "$dir/rustux-bins" "$dir/rustux-apps"; do

@@ -1,0 +1,3 @@
+# -*- mode: makefile-gmake -*-
+# The Rustica frontend: the framebuffer frontend's tools
+include frontends/framebuffer/Makefile.tools

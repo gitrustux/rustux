@@ -97,6 +97,20 @@ iced is the fallback to build next (MIT, tiny-skia renderer).
   `gfx::scale_square` (a picture scaled smoothly to a square); every
   window says which app it belongs to (`APP_ID`, else the program's
   name: `SET_APP`, `WINDOWS.md`), for the panel's icons.
+- **2026-12-04** added, for the browser (`BROWSER.md`): pop-up menus
+  anywhere (`open_popup`, `popup`, `popup_is_open`; `-` is a separator,
+  also in menu bars' drop-downs), flat toolbar buttons the program draws
+  into (`tool_button`), `place` (widgets in a rectangle of the program's
+  choosing), `text_at`, `small_text_at`, `small_text_width`,
+  `select_all` (a text field's text), `clear_focus`, `take_keys`,
+  `consume_key`, `key_consumed` and `input_free` (for a program that takes
+  input itself: the browser's page), `tab_moves_focus`, the clipboard
+  (`clipboard_get`, `clipboard_set`), `Input::mods` (the modifiers held,
+  for clicks), `Key::alt()` and the `MOD_*` bits, `Request::Cursor` (the
+  pointer's shape), `Control::tick` (run when `wake_after` ends: true
+  draws a frame, false waits again), `Canvas::stroke_path` and
+  `Canvas::blit_xrgb` (pixels copied in as they are), and
+  `rustica_ui::tiny_skia`.
 - **Running** (`app.rs`): `rustica_ui::run(title, w, h, position, frame)`
   opens the window, turns the compositor's events into input, calls the
   frame function, copies the canvas into the window's buffer and commits.
