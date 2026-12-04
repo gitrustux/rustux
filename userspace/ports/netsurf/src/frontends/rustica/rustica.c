@@ -52,7 +52,9 @@
 #include "desktop/download.h"
 #include "desktop/search.h"
 #include "content/fetch.h"
+#include "content/hlcache.h"
 #include "content/handlers/html/html.h"
+#include "netsurf/content.h"
 
 #include "framebuffer/framebuffer.h"
 #include "framebuffer/schedule.h"
@@ -85,6 +87,7 @@ struct gui_window {
 	int found;		/* the last find: -1, 0, 1 */
 	bool caret;
 	int cx, cy, ch;		/* the caret in the page */
+	bool download_only;	/* its first page was a download */
 };
 
 static struct gui_window *windows;	/* all, newest first */
@@ -576,6 +579,7 @@ static struct gui_search_table search_table = {
 
 struct gui_download_window {
 	struct gui_window *parent;
+	download_context *ctx;	/* while running */
 	FILE *f;
 	char path[1024];	/* the file when complete */
 	char part[1040];	/* while it is written */
@@ -621,6 +625,9 @@ download_create(download_context *ctx, struct gui_window *parent)
 	if (dw == NULL)
 		return NULL;
 	dw->parent = parent;
+	dw->ctx = ctx;
+	if (parent != NULL && !browser_window_has_content(parent->bw))
+		parent->download_only = true;
 	dw->total = download_context_get_total_length(ctx);
 
 	snprintf(dir, sizeof dir, "%s/Downloads", home && *home ? home : "/tmp");
@@ -670,6 +677,8 @@ download_create(download_context *ctx, struct gui_window *parent)
 
 static nserror download_data(struct gui_download_window *dw, const char *data, unsigned int size)
 {
+	if (dw->state == 3)
+		return NSERROR_OK;
 	if (fwrite(data, 1, size, dw->f) != size)
 		return NSERROR_SAVE_FAILED;
 	dw->done += size;
@@ -679,6 +688,9 @@ static nserror download_data(struct gui_download_window *dw, const char *data, u
 static void download_error(struct gui_download_window *dw, const char *error_msg)
 {
 	char msg[1200];
+	dw->ctx = NULL;
+	if (dw->state == 3)
+		return;
 	fclose(dw->f);
 	dw->f = NULL;
 	unlink(dw->part);
@@ -691,6 +703,9 @@ static void download_error(struct gui_download_window *dw, const char *error_msg
 static void download_done(struct gui_download_window *dw)
 {
 	char msg[1200], a[32];
+	dw->ctx = NULL;
+	if (dw->state == 3)
+		return;
 	int ok = fclose(dw->f) == 0 && rename(dw->part, dw->path) == 0;
 	dw->f = NULL;
 	human(dw->done, a, sizeof a);
@@ -975,6 +990,7 @@ void rxns_state(rxns_tab *t, struct rxns_state *s)
 	s->scroll_x = t->scrollx;
 	s->scroll_y = t->scrolly;
 	s->zoom = browser_window_get_scale(t->bw);
+	s->download_only = t->download_only && !browser_window_has_content(t->bw) && !t->loading;
 }
 
 void rxns_zoom(rxns_tab *t, float v, int absolute)
@@ -1184,4 +1200,154 @@ const char *rxns_message(void)
 		return NULL;
 	have_message = false;
 	return message;
+}
+
+/* ---- WF2 (2026-12-04): the right-click menu, history, downloads ---- */
+
+int rxns_download_cancel(int i)
+{
+	struct gui_download_window *dw = downloads;
+	while (dw != NULL && i-- > 0)
+		dw = dw->next;
+	if (dw == NULL || dw->state != 0)
+		return 0;
+	dw->state = 3;
+	snprintf(dw->error, sizeof dw->error, "cancelled");
+	if (dw->f != NULL) {
+		fclose(dw->f);
+		dw->f = NULL;
+		unlink(dw->part);
+	}
+	if (dw->ctx != NULL)
+		download_context_abort(dw->ctx);
+	printf("browser: download cancelled %s\n", dw->name);
+	fflush(stdout);
+	return 1;
+}
+
+static char *dup_url(nsurl *u)
+{
+	return u != NULL ? strdup(nsurl_access(u)) : NULL;
+}
+
+int rxns_features(rxns_tab *t, int x, int y, struct rxns_features *f)
+{
+	struct browser_window_features bf;
+	memset(f, 0, sizeof *f);
+	memset(&bf, 0, sizeof bf);
+	if (browser_window_get_features(t->bw, x + t->scrollx, y + t->scrolly, &bf) != NSERROR_OK)
+		return 0;
+	f->link = dup_url(bf.link);
+	if (bf.link != NULL && bf.link_title != NULL && bf.link_title_length > 0)
+		f->link_title = strndup(bf.link_title, bf.link_title_length);
+	if (bf.object != NULL)
+		f->image = dup_url(hlcache_handle_get_url(bf.object));
+	f->editable = bf.form_features == CTX_FORM_TEXT;
+	browser_editor_flags ef = browser_window_get_editor_flags(t->bw);
+	f->can_copy = (ef & BW_EDITOR_CAN_COPY) != 0;
+	f->can_cut = (ef & BW_EDITOR_CAN_CUT) != 0;
+	f->can_paste = (ef & BW_EDITOR_CAN_PASTE) != 0;
+	return 1;
+}
+
+void rxns_features_free(struct rxns_features *f)
+{
+	free(f->link);
+	free(f->link_title);
+	free(f->image);
+	memset(f, 0, sizeof *f);
+}
+
+int rxns_save(rxns_tab *t, const char *text)
+{
+	nsurl *url, *ref = NULL;
+	nserror ret;
+	if (make_url(text, &url) != NSERROR_OK)
+		return -1;
+	struct hlcache_handle *h = browser_window_get_content(t->bw);
+	if (h != NULL)
+		ref = hlcache_handle_get_url(h);
+	ret = browser_window_navigate(t->bw, url, ref, BW_NAVIGATE_DOWNLOAD, NULL, NULL, NULL);
+	nsurl_unref(url);
+	return ret == NSERROR_OK ? 0 : -1;
+}
+
+int rxns_source(rxns_tab *t, const char *path)
+{
+	struct hlcache_handle *h = browser_window_get_content(t->bw);
+	size_t n = 0;
+	const uint8_t *data;
+	FILE *f;
+	if (h == NULL || (data = content_get_source_data(h, &n)) == NULL)
+		return -1;
+	f = fopen(path, "wb");
+	if (f == NULL)
+		return -1;
+	if (n > 0 && fwrite(data, 1, n, f) != n) {
+		fclose(f);
+		return -1;
+	}
+	return fclose(f) == 0 ? 0 : -1;
+}
+
+static struct rxns_visit *visits;
+static int visits_n, visits_cap;
+
+static bool visit_one(struct nsurl *url, const struct url_data *data)
+{
+	if (data->visits == 0 || data->last_visit == 0)
+		return true;
+	if (visits_n == visits_cap) {
+		int cap = visits_cap ? visits_cap * 2 : 256;
+		struct rxns_visit *v = realloc(visits, cap * sizeof *v);
+		if (v == NULL)
+			return false;
+		visits = v;
+		visits_cap = cap;
+	}
+	struct rxns_visit *v = &visits[visits_n++];
+	v->url = strdup(nsurl_access(url));
+	v->title = strdup(data->title != NULL ? data->title : "");
+	v->time = (long long)data->last_visit;
+	v->visits = (int)data->visits;
+	return true;
+}
+
+int rxns_history(struct rxns_visit **out)
+{
+	visits = NULL;
+	visits_n = visits_cap = 0;
+	urldb_iterate_entries(visit_one);
+	*out = visits;
+	return visits_n;
+}
+
+void rxns_history_free(struct rxns_visit *v, int n)
+{
+	for (int i = 0; i < n; i++) {
+		free(v[i].url);
+		free(v[i].title);
+	}
+	free(v);
+}
+
+void rxns_history_forget(const char *text)
+{
+	nsurl *url;
+	if (nsurl_create(text, &url) != NSERROR_OK)
+		return;
+	urldb_reset_url_visit_data(url);
+	nsurl_unref(url);
+}
+
+static bool forget_one(struct nsurl *url, const struct url_data *data)
+{
+	if (data->visits != 0)
+		urldb_reset_url_visit_data(url);
+	return true;
+}
+
+void rxns_history_clear(void)
+{
+	urldb_iterate_entries(forget_one);
 }

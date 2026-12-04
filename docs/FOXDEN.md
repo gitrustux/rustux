@@ -319,6 +319,24 @@ the app that asks. (The plan named a session service, `/svc/portal`; a
 user's session may not publish services, and appctl already knows the app
 and is the user, so the chooser lives there.)
 
+**Opening a file with another app** (2026-12-04, for the browser's
+downloads): a sandboxed app cannot start programs, so it asks appctl on
+the same channel:
+
+```c
+rx_portal_launch("/root/Downloads/report.pdf"); // with the app for its type
+rx_portal_reveal("/root/Downloads/report.pdf"); // Files, the file selected
+```
+
+appctl does it only for a path inside one of the user's folders the app
+was given (a `files:` permission, `removable`, a file it was opened with;
+not the app's own data folders), without `.` or `..`, that exists (a
+regular file to launch): it starts `files --open FILE` (the app the user
+has for that kind of file, as a double click in Files; Files itself
+showing it in its folder when no app opens it) or `files DIR --select
+NAME`, as the user outside the sandbox, and answers `ok`; otherwise
+`-EACCES` (and logs the refusal) or the error.
+
 `scripts/run-appupdates-test.sh` (`TESTS.md`): a Calculator update
 installs by itself, a System Monitor update asking for `network` waits
 until the user says yes, the panel notifies both; an app without `files:`

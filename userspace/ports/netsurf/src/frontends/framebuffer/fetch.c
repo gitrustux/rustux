@@ -87,6 +87,21 @@ static const char *fetch_filetype(const char *unix_path)
 		return "image/svg";
 	if (2 < l && strcasecmp(unix_path + l - 3, "bmp") == 0)
 		return "image/bmp";
+	/* Rustica (2026-12-04): text files as text (the browser's page
+	 * sources, files opened from Files), WebP and icons */
+	{
+		static const char *text[] = { ".txt", ".text", ".log", ".md", ".c",
+			".h", ".rs", ".py", ".sh", ".json", ".conf", ".ini", ".csv", NULL };
+		for (int i = 0; text[i] != NULL; i++) {
+			int n = strlen(text[i]);
+			if (n < l && strcasecmp(unix_path + l - n, text[i]) == 0)
+				return "text/plain";
+		}
+	}
+	if (3 < l && strcasecmp(unix_path + l - 4, "webp") == 0)
+		return "image/webp";
+	if (2 < l && strcasecmp(unix_path + l - 3, "ico") == 0)
+		return "image/x-icon";
 	return "text/html";
 }
 

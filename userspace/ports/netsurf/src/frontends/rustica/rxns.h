@@ -63,6 +63,8 @@ struct rxns_state {
 	/** The page's size and where it is scrolled to (pixels) */
 	int width, height, scroll_x, scroll_y;
 	float zoom;
+	/** The tab has no page: what it opened was a download (WF2) */
+	int download_only;
 };
 void rxns_state(rxns_tab *t, struct rxns_state *s);
 
@@ -112,12 +114,49 @@ struct rxns_download {
 	const char *name;  /* the file's name in Downloads */
 	const char *path;
 	unsigned long long done, total; /* total 0: unknown */
-	int state;         /* 0 running, 1 done, 2 failed */
+	int state;         /* 0 running, 1 done, 2 failed, 3 cancelled */
 	const char *error;
 };
 /** Download i: 1, or 0 past the last */
 int rxns_download(int i, struct rxns_download *d);
 /** A line to tell the user (a download finished...), once, or NULL */
 const char *rxns_message(void);
+
+/* ---- WF2 (2026-12-04) ---- */
+
+/** Download i stopped, its part file removed (state 3): 1, or 0 if it was
+ * not running */
+int rxns_download_cancel(int i);
+
+/** What is at x, y of the page (the right-click menu); strings malloc'd,
+ * freed by rxns_features_free */
+struct rxns_features {
+	char *link;        /* a link's address, or NULL */
+	char *link_title;
+	char *image;       /* a picture's (an object's) address, or NULL */
+	int editable;      /* a text field */
+	int can_copy, can_cut, can_paste;
+};
+int rxns_features(rxns_tab *t, int x, int y, struct rxns_features *f);
+void rxns_features_free(struct rxns_features *f);
+
+/** Download url (to ~/Downloads, as a link that downloads): 0 or -1 */
+int rxns_save(rxns_tab *t, const char *url);
+/** The page's source into the file path: 0 or -1 */
+int rxns_source(rxns_tab *t, const char *path);
+
+/** The pages visited (each with its last visit, seconds since 1970) */
+struct rxns_visit {
+	char *url;
+	char *title;
+	long long time;
+	int visits;
+};
+/** All of them, in no order, into *out (rxns_history_free): how many */
+int rxns_history(struct rxns_visit **out);
+void rxns_history_free(struct rxns_visit *v, int n);
+/** A page out of the history (its address kept for the cookies' sake) */
+void rxns_history_forget(const char *url);
+void rxns_history_clear(void);
 
 #endif

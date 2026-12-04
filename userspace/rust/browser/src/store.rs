@@ -126,6 +126,8 @@ pub fn as_address(input: &str) -> Option<String> {
 pub struct Bookmark {
     pub title: String,
     pub url: String,
+    /// Its folder ("": the bookmarks bar's own; WF2)
+    pub folder: String,
 }
 
 pub fn load_bookmarks() -> Vec<Bookmark> {
@@ -134,15 +136,16 @@ pub fn load_bookmarks() -> Vec<Bookmark> {
         Ok(text) => text
             .lines()
             .filter_map(|l| {
-                let (t, u) = l.split_once('\t')?;
-                (!u.is_empty()).then(|| Bookmark { title: t.into(), url: u.into() })
+                let mut f = l.split('\t');
+                let (t, u, d) = (f.next()?, f.next()?, f.next().unwrap_or(""));
+                (!u.is_empty()).then(|| Bookmark { title: t.into(), url: u.into(), folder: d.into() })
             })
             .collect(),
         // The first time: a few to start with
         Err(_) => vec![
-            Bookmark { title: "Rustux".into(), url: "https://rustux.com/".into() },
-            Bookmark { title: "Wikipedia".into(), url: "https://en.wikipedia.org/".into() },
-            Bookmark { title: "NetSurf".into(), url: "https://www.netsurf-browser.org/".into() },
+            Bookmark { title: "Rustux".into(), url: "https://rustux.com/".into(), folder: String::new() },
+            Bookmark { title: "Wikipedia".into(), url: "https://en.wikipedia.org/".into(), folder: String::new() },
+            Bookmark { title: "NetSurf".into(), url: "https://www.netsurf-browser.org/".into(), folder: String::new() },
         ],
     }
 }
@@ -150,9 +153,103 @@ pub fn load_bookmarks() -> Vec<Bookmark> {
 pub fn save_bookmarks(b: &[Bookmark]) {
     let mut text = String::new();
     for m in b {
-        text.push_str(&format!("{}\t{}\n", m.title.replace(['\t', '\n'], " "), m.url));
+        let clean = |t: &str| t.replace(['\t', '\n'], " ");
+        if m.folder.is_empty() {
+            text.push_str(&format!("{}\t{}\n", clean(&m.title), m.url));
+        } else {
+            text.push_str(&format!("{}\t{}\t{}\n", clean(&m.title), m.url, clean(&m.folder)));
+        }
     }
     let _ = std::fs::write(data_dir().join("bookmarks.tsv"), text);
+}
+
+/// The folders, in the order they first appear
+pub fn folders(b: &[Bookmark]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for m in b {
+        if !m.folder.is_empty() && !out.contains(&m.folder) {
+            out.push(m.folder.clone());
+        }
+    }
+    out
+}
+
+/// Bookmarks in the HTML format every browser imports (Netscape's):
+/// folders as H3 headings with their own lists
+pub fn export_html(b: &[Bookmark]) -> String {
+    let mut o = String::from(
+        "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n",
+    );
+    for m in b.iter().filter(|m| m.folder.is_empty()) {
+        o.push_str(&format!("    <DT><A HREF=\"{}\">{}</A>\n", html(&m.url), html(&m.title)));
+    }
+    for f in folders(b) {
+        o.push_str(&format!("    <DT><H3>{}</H3>\n    <DL><p>\n", html(&f)));
+        for m in b.iter().filter(|m| m.folder == f) {
+            o.push_str(&format!("        <DT><A HREF=\"{}\">{}</A>\n", html(&m.url), html(&m.title)));
+        }
+        o.push_str("    </DL><p>\n");
+    }
+    o.push_str("</DL><p>\n");
+    o
+}
+
+fn unhtml(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+/// Bookmarks from that format (other browsers' exports): the links, each
+/// in the folder of the innermost H3 around it (nested folders joined
+/// with " / ")
+pub fn import_html(text: &str) -> Vec<Bookmark> {
+    let mut out = Vec::new();
+    let mut stack: Vec<String> = Vec::new();
+    let mut pending: Option<String> = None;
+    let lower = text.to_ascii_lowercase();
+    let mut i = 0;
+    while let Some(off) = lower[i..].find('<') {
+        let at = i + off;
+        let end = match lower[at..].find('>') {
+            Some(e) => at + e,
+            None => break,
+        };
+        let tag = &lower[at + 1..end];
+        if tag.starts_with("h3") {
+            let close = lower[end..].find("</h3>").map(|c| end + c).unwrap_or(end);
+            pending = Some(unhtml(text[end + 1..close].trim()));
+            i = close.max(end + 1);
+            continue;
+        } else if tag.starts_with("dl") {
+            stack.push(pending.take().unwrap_or_default());
+        } else if tag.starts_with("/dl") {
+            stack.pop();
+        } else if tag.starts_with("a ") || tag == "a" {
+            let attrs = &text[at + 1..end];
+            let href = attrs
+                .to_ascii_lowercase()
+                .find("href=")
+                .and_then(|h| {
+                    let rest = &attrs[h + 5..];
+                    let q = rest.chars().next()?;
+                    if q == '"' || q == '\'' {
+                        rest[1..].find(q).map(|e| rest[1..1 + e].to_string())
+                    } else {
+                        Some(rest.split_whitespace().next().unwrap_or("").to_string())
+                    }
+                })
+                .unwrap_or_default();
+            let close = lower[end..].find("</a>").map(|c| end + c).unwrap_or(end);
+            let title = unhtml(text[end + 1..close].trim());
+            let folder = stack.iter().filter(|f| !f.is_empty()).cloned().collect::<Vec<_>>().join(" / ");
+            if !href.is_empty() && !href.starts_with("javascript:") && !href.starts_with("place:") {
+                out.push(Bookmark { title: if title.is_empty() { href.clone() } else { title }, url: unhtml(&href), folder });
+            }
+            i = close.max(end + 1);
+            continue;
+        }
+        i = end + 1;
+    }
+    out
 }
 
 fn html(s: &str) -> String {
@@ -171,7 +268,15 @@ pub fn write_start_page(b: &[Bookmark], th: &rustica_ui::Theme, engine: &str) ->
         None => (ENGINES[0].1.to_string(), "q".to_string()),
     };
     let mut tiles = String::new();
-    for m in b {
+    let mut sections: Vec<(String, Vec<&Bookmark>)> = vec![(String::new(), b.iter().filter(|m| m.folder.is_empty()).collect())];
+    for f in folders(b) {
+        sections.push((f.clone(), b.iter().filter(|m| m.folder == f).collect()));
+    }
+    for (name, marks) in sections {
+    if !name.is_empty() {
+        tiles.push_str(&format!("<h2>{}</h2>\n", html(&name)));
+    }
+    for m in marks {
         let host = m.url.split("://").nth(1).unwrap_or(&m.url).split('/').next().unwrap_or("").trim_start_matches("www.");
         let letter = m.title.chars().next().unwrap_or('?').to_uppercase().to_string();
         tiles.push_str(&format!(
@@ -181,6 +286,7 @@ pub fn write_start_page(b: &[Bookmark], th: &rustica_ui::Theme, engine: &str) ->
             html(&m.title),
             html(host)
         ));
+    }
     }
     let page = format!(
         r#"<!DOCTYPE html>
@@ -199,6 +305,7 @@ a.tile:hover {{ border-color: {accent}; }}
 .letter {{ display: block; width: 1.8em; height: 1.8em; line-height: 1.8em; margin: 0 auto 0.4em auto; background: {accent}; color: {accent_text}; font-size: 1.3em; font-weight: bold; }}
 .name {{ display: block; font-weight: bold; overflow: hidden; white-space: nowrap; }}
 .host {{ display: block; color: {dim}; font-size: 0.85em; overflow: hidden; white-space: nowrap; }}
+h2 {{ font-size: 1em; font-weight: bold; color: {dim}; margin: 1.5em 0 0.3em 0; }}
 p.hint {{ color: {dim}; font-size: 0.85em; margin-top: 2.5em; }}
 </style></head>
 <body><div class="wrap">
@@ -236,5 +343,20 @@ mod tests {
         assert_eq!(as_address("rust programming"), None);
         assert_eq!(as_address("rust"), None);
         assert_eq!(as_address("about:credits"), Some("about:credits".into()));
+    }
+    #[test]
+    fn bookmarks_html() {
+        let b = vec![
+            Bookmark { title: "A & B".into(), url: "https://a.example/?x=1&y=2".into(), folder: String::new() },
+            Bookmark { title: "C".into(), url: "https://c.example/".into(), folder: "Work".into() },
+        ];
+        let back = import_html(&export_html(&b));
+        assert_eq!(back, b);
+        let ff = "<DL><p><DT><H3 ADD_DATE=\"1\">Toolbar</H3><DL><p><DT><A HREF=\"https://x.example/\" ADD_DATE=\"2\">X</A><DT><H3>Sub</H3><DL><p><DT><A HREF='https://y.example/'>Y</A></DL><p></DL><p><DT><A HREF=\"https://z.example/\">Z</A></DL>";
+        let got = import_html(ff);
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0].folder, "Toolbar");
+        assert_eq!(got[1].folder, "Toolbar / Sub");
+        assert_eq!(got[2].folder, "");
     }
 }

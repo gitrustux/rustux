@@ -597,6 +597,11 @@ pub struct Input {
     /// The modifier keys held (MOD_*, as Key::mods; from the last key
     /// event)
     pub mods: u32,
+    /// The buttons held (bit 0 left, 1 right, 2 middle, 3 back, 4
+    /// forward) and those that went down this frame (2026-12-04: the
+    /// browser's middle click and back and forward buttons)
+    pub buttons: u32,
+    pub buttons_pressed: u32,
 }
 
 /// The clipboard, from the window system
@@ -676,6 +681,8 @@ pub struct Ui {
     /// The pop-up menu open (open_popup), if the menu is one
     popup_id: Option<Id>,
     popup_pressed: bool,
+    /// The pointer when the pop-up last looked (only a move picks a row)
+    popup_mouse: (f32, f32),
     modal: bool,      // a dialog is up: other widgets get no input
     modal_now: bool,
     consumed: HashSet<usize>, // keys used this frame
@@ -730,6 +737,7 @@ impl Ui {
             menu_was_open: false,
             popup_id: None,
             popup_pressed: false,
+            popup_mouse: (-1.0, -1.0),
             modal: false,
             modal_now: false,
             consumed: HashSet::new(),
@@ -822,19 +830,30 @@ impl Ui {
             self.canvas.fill_rounded(Rect::new(rect.x + 3.0 * s, rect.y + 3.0 * s, rect.w, rect.h), 6.0 * s, 0x16171F);
             self.canvas.fill_rounded(rect, 6.0 * s, th.surface);
             self.canvas.stroke_rounded(rect, 6.0 * s, 1.0, th.border);
-            let rh = self.row_h();
+            let rows = self.menu_rows(&items);
             for (i, it) in items.iter().enumerate() {
-                let r = Rect::new(rect.x + 4.0 * s, rect.y + 4.0 * s + i as f32 * rh, rect.w - 8.0 * s, rh);
+                let (ry, rh) = rows[i];
+                let r = Rect::new(rect.x + 4.0 * s, rect.y + 4.0 * s + ry, rect.w - 8.0 * s, rh);
                 if it == "-" {
                     self.canvas.fill_rect(Rect::new(r.x + 6.0 * s, (r.y + r.h / 2.0).round(), r.w - 12.0 * s, 1.0), th.border);
                     continue;
                 }
-                if i == sel {
+                // "\u{2}LABEL": shown dimmed, not chosen; "LABEL\tKEYS":
+                // the keys at the right, dimmed (2026-12-04)
+                let off = it.starts_with('\u{2}');
+                let text = it.trim_start_matches('\u{2}');
+                let (label, keys_) = text.split_once('\t').unwrap_or((text, ""));
+                if i == sel && !off {
                     self.canvas.fill_rounded(r, 4.0 * s, th.accent);
                 }
-                let c = if i == sel { th.accent_text } else { th.text };
+                let c = if off { mix(th.dim, th.surface, 0.4) } else if i == sel { th.accent_text } else { th.text };
                 let px = self.font_px();
-                self.draw_text(false, r.x + 10.0 * s, r.y + self.u(6.0), it, px, c);
+                self.draw_text(false, r.x + 10.0 * s, r.y + self.u(6.0), label, px, c);
+                if !keys_.is_empty() {
+                    let kw = self.face.width(keys_, px * 0.9);
+                    let kc = if i == sel && !off { th.accent_text } else { th.dim };
+                    self.draw_text(false, r.right() - 10.0 * s - kw, r.y + self.u(7.0), keys_, px * 0.9, kc);
+                }
             }
         }
         if self.focus_move != 0 && !self.focus_order.is_empty() {
@@ -860,6 +879,7 @@ impl Ui {
         }
         self.input.pressed = false;
         self.input.right_pressed = false;
+        self.input.buttons_pressed = 0;
         self.input.released = false;
         self.input.wheel = 0.0;
         self.input.keys.clear();
@@ -2436,16 +2456,39 @@ impl Ui {
         let px = self.font_px();
         let mut w: f32 = 160.0 * self.scale;
         for it in items {
-            w = w.max(self.face.width(it, px) + 40.0 * self.scale);
+            let t = it.trim_start_matches('\u{2}');
+            let tw = match t.split_once('\t') {
+                Some((l, k)) => self.face.width(l, px) + self.face.width(k, px * 0.9) + 48.0 * self.scale,
+                None => self.face.width(t, px),
+            };
+            w = w.max(tw + 40.0 * self.scale);
         }
-        let h = items.len() as f32 * self.row_h() + 8.0 * self.scale;
+        let rows = self.menu_rows(items);
+        let h = rows.last().map(|r| r.0 + r.1).unwrap_or(0.0) + 8.0 * self.scale;
         let x = x.min(self.canvas.width() - w).max(0.0);
         let y = if y + h > self.canvas.height() { (y - h).max(0.0) } else { y };
-        let first = items.iter().position(|i| i != "-").unwrap_or(0);
+        let first = items.iter().position(|i| i != "-" && !i.starts_with('\u{2}')).unwrap_or(0);
         self.menu = Some(OpenMenu { menu: usize::MAX, item: first, rect: Rect::new(x, y, w, h), items: items.to_vec() });
         self.popup_id = Some(self.id(name));
         self.popup_pressed = false;
+        self.popup_mouse = self.input.mouse;
         self.redraw = true;
+    }
+
+    /// Where each row of a drop-down is (its top and height): separators
+    /// half a row
+    fn menu_rows(&self, items: &[String]) -> Vec<(f32, f32)> {
+        let rh = self.row_h();
+        let mut y = 0.0;
+        items
+            .iter()
+            .map(|it| {
+                let h = if it == "-" { (rh / 2.0).round() } else { rh };
+                let r = (y, h);
+                y += h;
+                r
+            })
+            .collect()
     }
 
     /// Whether the pop-up menu name is open
@@ -2461,7 +2504,8 @@ impl Ui {
         }
         let m = self.menu.as_ref().unwrap();
         let (rect, mut item, n) = (m.rect, m.item, m.items.len());
-        let sep: Vec<bool> = m.items.iter().map(|i| i == "-").collect();
+        let sep: Vec<bool> = m.items.iter().map(|i| i == "-" || i.starts_with('\u{2}')).collect();
+        let rows = self.menu_rows(&m.items.clone());
         let mut chosen = None;
         let mut close = false;
         for i in 0..self.input.keys.len() {
@@ -2488,14 +2532,17 @@ impl Ui {
             }
         }
         let (mx, my) = self.input.mouse;
-        let rh = self.row_h();
         let over = if rect.contains(mx, my) {
-            let i = ((my - rect.y - 4.0 * self.scale) / rh).floor().max(0.0) as usize;
+            let yy = my - rect.y - 4.0 * self.scale;
+            let i = rows.iter().position(|&(ry, rh)| yy >= ry && yy < ry + rh).unwrap_or(n);
             if i < n && !sep[i] { Some(i) } else { None }
         } else {
             None
         };
-        if let Some(i) = over {
+        // The row under the pointer once it moves (keys choose otherwise)
+        let moved = (mx, my) != self.popup_mouse;
+        self.popup_mouse = (mx, my);
+        if let Some(i) = over.filter(|_| moved) {
             if i != item {
                 item = i;
                 self.redraw = true;

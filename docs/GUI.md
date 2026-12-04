@@ -110,7 +110,10 @@ iced is the fallback to build next (MIT, tiny-skia renderer).
   pointer's shape), `Control::tick` (run when `wake_after` ends: true
   draws a frame, false waits again), `Canvas::stroke_path` and
   `Canvas::blit_xrgb` (pixels copied in as they are), and
-  `rustica_ui::tiny_skia`.
+  `rustica_ui::tiny_skia`. Then (WF2): `Input::buttons` and
+  `buttons_pressed` (the middle, back and forward buttons), and in
+  drop-downs `LABEL\tKEYS` (the keys in a column at the right),
+  `\u{2}LABEL` (dimmed, not chosen) and separators half a row high.
 - **Running** (`app.rs`): `rustica_ui::run(title, w, h, position, frame)`
   opens the window, turns the compositor's events into input, calls the
   frame function, copies the canvas into the window's buffer and commits.

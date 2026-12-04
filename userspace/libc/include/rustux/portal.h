@@ -33,6 +33,13 @@ extern "C" {
 int rx_portal_open(const char *title, const char *patterns, char *name, size_t cap);
 // suggested: the name the chooser offers ("note.txt"), or 0
 int rx_portal_save(const char *title, const char *suggested, char *name, size_t cap);
+// A file in one of the folders the app was given (its files: permissions)
+// opened with the app the user has for its type (launch), or shown in Files
+// (reveal; a folder opened there): 0, or a negative errno (-EACCES outside
+// those folders, -ENOENT, -ENOSYS without appctl). 2026-12-04, the
+// browser's downloads.
+int rx_portal_launch(const char *path);
+int rx_portal_reveal(const char *path);
 
 #ifdef __cplusplus
 }

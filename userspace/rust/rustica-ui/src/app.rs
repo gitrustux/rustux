@@ -200,6 +200,11 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
                         now = true;
                     }
                     inp.right_held = buttons & 2 != 0;
+                    if buttons & !inp.buttons & !3 != 0 {
+                        now = true;
+                    }
+                    inp.buttons_pressed |= buttons & !inp.buttons;
+                    inp.buttons = buttons;
                     let down = buttons & 1 != 0;
                     if down != inp.down {
                         inp.down = down;

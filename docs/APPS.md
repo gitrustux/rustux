@@ -81,7 +81,7 @@ master and wakes the window's event loop (`rx_window_wake`, `WINDOWS.md`).
 
 ## Files
 
-`files [FOLDER]`: a menu bar (File, Edit, View, Go), Back, Up, New folder
+`files [FOLDER] [--select NAME]` (NAME selected; 2026-12-04), `files --open FILE` (the file opened with its app, no window: appctl's portal for sandboxed apps, `FOXDEN.md`): a menu bar (File, Edit, View, Go), Back, Up, New folder
 and the path (type one and Enter), the side bar and the folder as a table
 (name with an icon, size, modified; folders first).
 

@@ -575,6 +575,65 @@ n = console('cat /root/.local/share/apps/org.rustica.browser/bookmarks.tsv; echo
 wait(r'BM-42', 20, n)
 check(re.search(r'Rustica browser test\thttp://10\.0\.2\.2:%s/' % HP, log()[n:]) is not None, 'the bookmark kept in bookmarks.tsv')
 
+# 14. The rest of the window (2026-12-04, W2 step WF2): the right-click
+# menu, a middle click, the library (history, downloads), reopening a
+# closed tab, the page's source
+def btn(x, y, name):
+    to(x, y)
+    qmp_events([{'type': 'btn', 'data': {'down': True, 'button': name}}])
+    qmp_events([{'type': 'btn', 'data': {'down': False, 'button': name}}])
+    time.sleep(0.5)
+n0 = len(log())
+console('rm -f /root/Downloads/big*.zip; browser http://10.0.2.2:%s/ &' % HP)
+desktop()
+wait_colour(0x12AB34, 9000, 90)
+link = find(0x0000EE, (40, 200, 900, 600), 40) or find(0x0000FF, (40, 200, 900, 600), 40)
+check(link is not None, 'the page and its link (%s)' % (link,))
+if link:
+    btn(link[0] + 20, link[1] + 6, 'right')
+    check(wait(r'browser: context menu link', 10, n0) is not None, 'a right click on the link opens the menu for links')
+    snap('context')
+    # Open in new tab, Open behind, Copy link address: the third
+    mon('sendkey down'); mon('sendkey down'); mon('sendkey ret')
+    time.sleep(1)
+    n = console('wintest p -P -p 900,500')
+    check(wait(r'wintest p: pasted "http://10\.0\.2\.2:%s/big\.zip"' % HP, 10, n) is not None, '"Copy link address" puts the address on the clipboard')
+    desktop()
+    n1 = len(log())
+    btn(link[0] + 20, link[1] + 6, 'middle')
+    check(wait(r'browser: tab behind 2 of 2', 10, n1) is not None, 'a middle click on the link opens it in a tab behind')
+    check(wait(r'browser: downloaded big\.zip 2500000 ok', 60, n1) is not None and wait(r'browser: tab closed \(a download\), 1 left', 20, n1) is not None,
+          'it was a download: done, and the empty tab closed')
+    mon('sendkey ctrl-j'); time.sleep(2)
+    snap('downloads')
+    check(wait(r'browser: library downloads', 10, n1) is not None, 'Ctrl+J: the downloads in the library')
+    mon('sendkey ctrl-h'); time.sleep(2)
+    snap('history')
+    check(wait(r'browser: library history', 10, n1) is not None, 'Ctrl+H: the history')
+    mon('sendkey esc'); time.sleep(1)
+    green = wait_colour(0x12AB34, 9000, 10)
+    check(green >= 9000, 'Esc: the page again (%d pixels of its box)' % green)
+    # A page in a new tab, closed, then reopened
+    n1 = len(log())
+    mon('sendkey ctrl-t'); time.sleep(2)
+    type_('10.0.2.2:%s/scroll.html\n' % HP)
+    wait(r'browser: loaded http://10\.0\.2\.2:\d+/scroll\.html', 30, n1)
+    mon('sendkey ctrl-w'); time.sleep(1)
+    mon('sendkey ctrl-shift-t')
+    check(wait(r'browser: tab reopened http://10\.0\.2\.2:%s/scroll\.html' % HP, 10, n1) is not None, 'Ctrl+Shift+T reopens the tab closed')
+    purple = wait_colour(0xAB12CD, 50000, 30)
+    check(purple >= 50000, 'and shows its page (%d pixels of #ab12cd)' % purple)
+    mon('sendkey ctrl-w'); time.sleep(1)
+    n1 = len(log())
+    mon('sendkey ctrl-u')
+    check(wait(r'browser: loaded file:///\S+/source-1\.txt', 20, n1) is not None, 'Ctrl+U: the page\'s source in a new tab')
+    time.sleep(2)
+    snap('source')
+    g = count(0x12AB34)
+    check(g < 500 and count(0x000000) > 500, 'as text, not as the page (%d pixels of the box)' % g)
+mon('sendkey alt-f4')
+time.sleep(3)
+
 # 7. A heavy page, as a news portal's (160 pictures from 40 host names,
 # each looked up by DNS, connections kept open), then another site in the
 # same window, then Back: they must still load (2026-11-27: after a heavy

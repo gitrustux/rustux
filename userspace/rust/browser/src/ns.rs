@@ -27,10 +27,11 @@ pub struct State {
     pub scroll_x: c_int,
     pub scroll_y: c_int,
     pub zoom: f32,
+    /// The tab's only page was a download (nothing to show)
+    pub download_only: c_int,
 }
 
 #[repr(C)]
-#[allow(dead_code)]
 struct RawDownload {
     name: *const c_char,
     path: *const c_char,
@@ -70,9 +71,130 @@ extern "C" {
     fn rxns_clipboard_take() -> *mut c_char;
     fn rxns_free(p: *mut c_void);
     fn rxns_complete(prefix: *const c_char, out: *mut *mut c_char, max: c_int) -> c_int;
-    #[allow(dead_code)]
     fn rxns_download(i: c_int, d: *mut RawDownload) -> c_int;
     fn rxns_message() -> *const c_char;
+    fn rxns_download_cancel(i: c_int) -> c_int;
+    fn rxns_features(t: *mut RxTab, x: c_int, y: c_int, f: *mut RawFeatures) -> c_int;
+    fn rxns_features_free(f: *mut RawFeatures);
+    fn rxns_save(t: *mut RxTab, url: *const c_char) -> c_int;
+    fn rxns_source(t: *mut RxTab, path: *const c_char) -> c_int;
+    fn rxns_history(out: *mut *mut RawVisit) -> c_int;
+    fn rxns_history_free(v: *mut RawVisit, n: c_int);
+    fn rxns_history_forget(url: *const c_char);
+    fn rxns_history_clear();
+    // The C library's portal (appctl: the file chooser, opening files)
+    fn rx_portal_open(title: *const c_char, patterns: *const c_char, name: *mut c_char, cap: usize) -> c_int;
+    fn rx_portal_save(title: *const c_char, suggested: *const c_char, name: *mut c_char, cap: usize) -> c_int;
+    fn rx_portal_launch(path: *const c_char) -> c_int;
+    fn rx_portal_reveal(path: *const c_char) -> c_int;
+}
+
+#[repr(C)]
+struct RawFeatures {
+    link: *mut c_char,
+    link_title: *mut c_char,
+    image: *mut c_char,
+    editable: c_int,
+    can_copy: c_int,
+    can_cut: c_int,
+    can_paste: c_int,
+}
+
+#[repr(C)]
+struct RawVisit {
+    url: *mut c_char,
+    title: *mut c_char,
+    time: i64,
+    visits: c_int,
+}
+
+/// What is under the pointer (the right-click menu)
+#[derive(Default, Debug, Clone)]
+pub struct Features {
+    pub link: Option<String>,
+    pub link_title: String,
+    pub image: Option<String>,
+    pub editable: bool,
+    pub can_copy: bool,
+    pub can_cut: bool,
+    pub can_paste: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Visit {
+    pub url: String,
+    pub title: String,
+    /// Seconds since 1970
+    pub time: i64,
+    #[allow(dead_code)] // (the history's order could use it)
+    pub visits: i32,
+}
+
+/// The pages visited, newest first
+pub fn history() -> Vec<Visit> {
+    let mut p: *mut RawVisit = std::ptr::null_mut();
+    let n = unsafe { rxns_history(&mut p) };
+    let mut v = Vec::new();
+    if !p.is_null() {
+        for r in unsafe { std::slice::from_raw_parts(p, n.max(0) as usize) } {
+            v.push(Visit { url: text(r.url), title: text(r.title), time: r.time, visits: r.visits });
+        }
+        unsafe { rxns_history_free(p, n) };
+    }
+    v.sort_by(|a, b| b.time.cmp(&a.time));
+    v
+}
+
+pub fn history_forget(url: &str) {
+    let c = cstr(url);
+    unsafe { rxns_history_forget(c.as_ptr()) }
+}
+
+pub fn history_clear() {
+    unsafe { rxns_history_clear() }
+}
+
+pub fn download_cancel(i: usize) -> bool {
+    unsafe { rxns_download_cancel(i as c_int) != 0 }
+}
+
+/// The file chooser: a file to read (its name and contents)
+pub fn portal_open(title: &str, patterns: &str) -> Result<(String, Vec<u8>), i32> {
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+    let (t, p) = (cstr(title), cstr(patterns));
+    let mut name = vec![0 as c_char; 256];
+    let fd = unsafe { rx_portal_open(t.as_ptr(), p.as_ptr(), name.as_mut_ptr(), name.len()) };
+    if fd < 0 {
+        return Err(-fd);
+    }
+    let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
+    let mut data = Vec::new();
+    f.read_to_end(&mut data).map_err(|e| e.raw_os_error().unwrap_or(5))?;
+    Ok((text(name.as_ptr()), data))
+}
+
+/// The file chooser: a file to write (its name), written with data
+pub fn portal_save(title: &str, suggested: &str, data: &[u8]) -> Result<String, i32> {
+    use std::io::Write;
+    use std::os::fd::FromRawFd;
+    let (t, p) = (cstr(title), cstr(suggested));
+    let mut name = vec![0 as c_char; 256];
+    let fd = unsafe { rx_portal_save(t.as_ptr(), p.as_ptr(), name.as_mut_ptr(), name.len()) };
+    if fd < 0 {
+        return Err(-fd);
+    }
+    let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
+    f.write_all(data).map_err(|e| e.raw_os_error().unwrap_or(5))?;
+    Ok(text(name.as_ptr()))
+}
+
+/// A file opened with its app (or a folder's file shown in Files): 0 or
+/// an errno
+pub fn portal_launch(path: &str, reveal: bool) -> i32 {
+    let c = cstr(path);
+    let r = unsafe { if reveal { rx_portal_reveal(c.as_ptr()) } else { rx_portal_launch(c.as_ptr()) } };
+    -r.min(0)
 }
 
 fn text(p: *const c_char) -> String {
@@ -197,18 +319,16 @@ pub fn complete(prefix: &str, max: usize) -> Vec<String> {
     v
 }
 
-#[allow(dead_code)] // the downloads window (WF2)
 pub struct Download {
     pub name: String,
     pub path: String,
     pub done: u64,
     pub total: u64,
-    /// 0 running, 1 done, 2 failed
+    /// 0 running, 1 done, 2 failed, 3 cancelled
     pub state: i32,
     pub error: String,
 }
 
-#[allow(dead_code)]
 pub fn downloads() -> Vec<Download> {
     let mut v = Vec::new();
     let mut i = 0;
@@ -307,6 +427,43 @@ impl Tab {
     }
     pub fn scroll(self, x: i32, y: i32, absolute: bool) {
         unsafe { rxns_scroll(self.0, x, y, absolute as c_int) }
+    }
+    /// What is at x, y of the page
+    pub fn features(self, x: i32, y: i32) -> Features {
+        let mut r = RawFeatures {
+            link: std::ptr::null_mut(),
+            link_title: std::ptr::null_mut(),
+            image: std::ptr::null_mut(),
+            editable: 0,
+            can_copy: 0,
+            can_cut: 0,
+            can_paste: 0,
+        };
+        if unsafe { rxns_features(self.0, x, y, &mut r) } == 0 {
+            return Features::default();
+        }
+        let opt = |p: *mut c_char| if p.is_null() { None } else { Some(text(p)) };
+        let f = Features {
+            link: opt(r.link),
+            link_title: text(r.link_title),
+            image: opt(r.image),
+            editable: r.editable != 0,
+            can_copy: r.can_copy != 0,
+            can_cut: r.can_cut != 0,
+            can_paste: r.can_paste != 0,
+        };
+        unsafe { rxns_features_free(&mut r) };
+        f
+    }
+    /// Download url into ~/Downloads
+    pub fn save(self, url: &str) -> bool {
+        let c = cstr(url);
+        unsafe { rxns_save(self.0, c.as_ptr()) == 0 }
+    }
+    /// The page's source into path
+    pub fn source(self, path: &str) -> bool {
+        let c = cstr(path);
+        unsafe { rxns_source(self.0, c.as_ptr()) == 0 }
     }
     /// Find text (empty: stop)
     pub fn find(self, t: &str, flags: i32) {

@@ -365,8 +365,13 @@ fn overlaps(maps: &BTreeMap<u64, Mapping>, start: u64, end: u64) -> bool {
 }
 
 fn find_gap(maps: &BTreeMap<u64, Mapping>, lo: u64, hi: u64, len: u64) -> Option<u64> {
+    // Only the mapping that starts below lo can reach past it; begin there
+    // rather than at the start of the tree (processes can hold thousands)
     let mut cand = lo;
-    for (&k, m) in maps.range(..hi) {
+    if let Some((&k, m)) = maps.range(..lo).next_back() {
+        cand = cand.max(k + m.size);
+    }
+    for (&k, m) in maps.range(lo..hi) {
         if k + m.size <= cand {
             continue;
         }

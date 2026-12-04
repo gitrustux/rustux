@@ -616,6 +616,12 @@ page freeing hides it, and it happens on one CPU too: most likely a race
 in the kernel or fsd while one process is torn down and the next starts.
 To reproduce: a worktree at `8f9d31d` with S1's `viewer` copied into
 `userspace/apps/bin`, the kernel built, this test run.
+WF2 (2026-12-04): while it spins the editor's memory grows steadily and
+the CPU is in the kernel's `vmar::find_gap`: malloc maps every block over
+4 KB on its own, so the editor holds thousands of mappings, and each new
+one searched them all from the start. `find_gap` now starts at the
+search's start; the loop goes on (something keeps allocating, most likely
+the font loading), still about one run in two.
 
 ## FoxDen test (FoxDen step FD5)
 
@@ -845,7 +851,12 @@ twice (Ctrl+=: 125%, the box larger) and back (Ctrl+0), find in page
 `10.0.2.2/scr` typed into the address bar suggests the page visited in an
 earlier run (the third suggestion, Down and Enter), words typed are
 searched for (DuckDuckGo's address), Ctrl+W closes the tab, F11 full
-screen and back. The address bar is reached with Ctrl+L and Back is
+screen and back. WF2 (2026-12-04): a right click on the link opens the
+menu for links, whose "Copy link address" reaches `wintest`'s paste; a
+middle click opens the link in a tab behind (a download: done, and the
+empty tab closes); Ctrl+J and Ctrl+H open the library, Esc closes it;
+Ctrl+Shift+T reopens a closed tab with its page; Ctrl+U shows the page's
+source as text. The address bar is reached with Ctrl+L and Back is
 Alt+Left. About 25 minutes. The network test
 also checks libcurl with `curltest` (an unknown CA refused, HTTPS with
 `--cacert`, HTTP by name through its resolver thread) and, against a

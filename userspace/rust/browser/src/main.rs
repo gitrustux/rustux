@@ -15,6 +15,7 @@
 //!
 //! Prints "browser: ..." lines for the tests.
 
+mod library;
 mod ns;
 mod store;
 
@@ -37,6 +38,10 @@ fn say(s: &str) {
 // HID usages of the shortcuts' keys
 const K_B: u32 = 0x05;
 const K_D: u32 = 0x07;
+const K_H: u32 = 0x0B;
+const K_J: u32 = 0x0D;
+const K_O: u32 = 0x12;
+const K_U: u32 = 0x18;
 const K_F: u32 = 0x09;
 const K_L: u32 = 0x0F;
 const K_Q: u32 = 0x14;
@@ -81,6 +86,28 @@ enum Act {
     Engine(String),
     About,
     Quit,
+    // WF2
+    /// A new tab with this address (true: behind the current one)
+    OpenTab(String, bool),
+    ReopenTab,
+    CopyText(String),
+    /// Download this address
+    Save(String),
+    /// A NetSurf key into the page (copy, cut, select all)
+    Key(u32),
+    Paste,
+    ViewSource,
+    Library(usize),
+    CloseLibrary,
+    CancelDownload(usize),
+    /// A file opened with its app, or shown in Files (appctl's portal)
+    Launch(String),
+    Reveal(String),
+    EditBookmarks,
+    /// Every bookmark of a folder, each in a tab
+    OpenAll(String),
+    ImportBookmarks,
+    ExportBookmarks,
 }
 
 struct TabUi {
@@ -104,6 +131,7 @@ struct Shown {
     url: String,
     status: String,
     tabs: Vec<(String, bool)>,
+    downloads: Vec<(u64, i32)>,
 }
 
 struct Browser {
@@ -131,6 +159,17 @@ struct Browser {
     last_frame: Instant,
     menu_acts: Vec<Option<Act>>,
     quit: bool,
+    // WF2
+    /// The tabs closed, newest last (Ctrl+Shift+T)
+    closed: Vec<String>,
+    library: Option<library::Lib>,
+    /// Downloads removed from the library's list
+    hidden_downloads: Vec<usize>,
+    /// A tab being dragged: its index and where it was grabbed
+    tab_drag: Option<(usize, f32, bool)>,
+    sources: u32,
+    /// The source files shown, and whose source each is
+    source_of: Vec<(String, String)>,
 }
 
 /// A small picture in a toolbar button
@@ -147,6 +186,7 @@ enum Glyph {
     Down,
     Close,
     Plus,
+    Download,
 }
 
 fn glyph(ui: &mut Ui, g: Glyph, r: Rect, c: u32) {
@@ -214,6 +254,11 @@ fn glyph(ui: &mut Ui, g: Glyph, r: Rect, c: u32) {
         }
         Glyph::Up => line(&mut pb, &[(0.15, 0.68), (0.5, 0.32), (0.85, 0.68)]),
         Glyph::Down => line(&mut pb, &[(0.15, 0.32), (0.5, 0.68), (0.85, 0.32)]),
+        Glyph::Download => {
+            line(&mut pb, &[(0.5, 0.05), (0.5, 0.68)]);
+            line(&mut pb, &[(0.22, 0.42), (0.5, 0.7), (0.78, 0.42)]);
+            line(&mut pb, &[(0.1, 0.92), (0.9, 0.92)]);
+        }
         Glyph::Plus => {
             line(&mut pb, &[(0.5, 0.12), (0.5, 0.88)]);
             line(&mut pb, &[(0.12, 0.5), (0.88, 0.5)]);
@@ -225,6 +270,25 @@ fn glyph(ui: &mut Ui, g: Glyph, r: Rect, c: u32) {
         }
         ui.canvas.stroke_path(&path, (1.7 * s).max(1.5), c);
     }
+}
+
+/// A menu's labels for open_popup: "        " before a shortcut becomes
+/// its column (a tab), and items with nothing to do are dimmed
+fn menu_labels(items: &[(String, Option<Act>)]) -> Vec<String> {
+    items
+        .iter()
+        .map(|(l, a)| {
+            let l = match l.split_once("        ") {
+                Some((a, b)) => format!("{a}\t{}", b.trim()),
+                None => l.clone(),
+            };
+            if a.is_none() && l != "-" {
+                format!("\u{2}{l}")
+            } else {
+                l
+            }
+        })
+        .collect()
 }
 
 fn cursor_of(p: i32) -> Cursor {
@@ -274,6 +338,23 @@ impl Browser {
         }
     }
 
+    /// A tab's title as shown: "New tab" for the start page, "Source of
+    /// ADDRESS" for a page's source
+    fn title_of(&self, t: ns::Tab, title: String) -> String {
+        let url = t.url();
+        if url == self.start_url || (title.is_empty() && url.is_empty()) {
+            return "New tab".into();
+        }
+        if let Some((_, of)) = self.source_of.iter().find(|(p, _)| *p == url) {
+            return format!("Source of {of}");
+        }
+        if title.is_empty() {
+            url
+        } else {
+            title
+        }
+    }
+
     fn home_url(&self) -> String {
         if self.settings.home == "start" {
             self.start_url.clone()
@@ -317,6 +398,22 @@ impl Browser {
         self.load(&url);
     }
 
+    /// A tab for url after the current one; bg: left behind it
+    fn open_tab(&mut self, url: String, bg: bool, ui: &mut Ui) {
+        let Some(t) = ns::Tab::new(Some(&url), Some(self.tab())) else { return };
+        let address = self.shown_address(&url);
+        // after the tabs this one opened before it, as other browsers
+        let at = self.cur + 1;
+        self.tabs.insert(at, TabUi { tab: t, address, editing: false, was_loading: true });
+        if bg {
+            self.note = Some(("Opened in a new tab".into(), Instant::now()));
+            say(&format!("tab behind {} of {}", at + 1, self.tabs.len()));
+        } else {
+            self.switch(at, ui);
+            say(&format!("tab new {} of {}", self.cur + 1, self.tabs.len()));
+        }
+    }
+
     fn new_tab(&mut self, url: Option<String>, ui: &mut Ui) {
         let url = url.unwrap_or_else(|| self.home_url());
         let Some(t) = ns::Tab::new(Some(&url), Some(self.tab())) else { return };
@@ -348,10 +445,18 @@ impl Browser {
 
     fn close_tab(&mut self, i: usize, ui: &mut Ui) {
         if self.tabs.len() == 1 {
+            say("last tab closed: quit");
             self.quit = true;
             return;
         }
         let t = self.tabs.remove(i);
+        let u = t.tab.url();
+        if !u.is_empty() && u != self.start_url {
+            self.closed.push(u);
+            if self.closed.len() > 25 {
+                self.closed.remove(0);
+            }
+        }
         t.tab.close();
         if self.cur > i || self.cur >= self.tabs.len() {
             self.cur = self.cur.saturating_sub(1);
@@ -415,7 +520,7 @@ impl Browser {
                 } else {
                     let title = t.title();
                     let title = if title.trim().is_empty() { bare(&url).to_string() } else { title };
-                    self.bookmarks.push(Bookmark { title, url: url.clone() });
+                    self.bookmarks.push(Bookmark { title, url: url.clone(), folder: String::new() });
                     self.note = Some(("Bookmarked".into(), Instant::now()));
                     say(&format!("bookmark added {url}"));
                 }
@@ -480,6 +585,72 @@ impl Browser {
             }
             Act::About => self.load("about:credits"),
             Act::Quit => self.quit = true,
+            Act::OpenTab(url, bg) => self.open_tab(url, bg, ui),
+            Act::ReopenTab => {
+                if let Some(u) = self.closed.pop() {
+                    say(&format!("tab reopened {u}"));
+                    self.open_tab(u, false, ui);
+                }
+            }
+            Act::CopyText(text) => {
+                ui.clipboard_set(&text);
+                self.note = Some(("Copied".into(), Instant::now()));
+            }
+            Act::Save(url) => {
+                say(&format!("save {url}"));
+                if !t.save(&url) {
+                    self.note = Some((format!("Cannot save {url}"), Instant::now()));
+                }
+            }
+            Act::Key(k) => {
+                t.key(k);
+            }
+            Act::Paste => {
+                ns::clipboard_offer(&ui.clipboard_get());
+                t.key(ns::key::PASTE);
+            }
+            Act::ViewSource => {
+                let url = t.url();
+                self.sources += 1;
+                let dir = std::env::var("XDG_CACHE_HOME").unwrap_or_else(|_| "/tmp".into());
+                let path = format!("{dir}/source-{}.txt", self.sources);
+                if t.source(&path) {
+                    say(&format!("source of {url}"));
+                    self.source_of.push((format!("file://{path}"), url.clone()));
+                    self.open_tab(path, false, ui);
+                } else {
+                    self.note = Some(("This page has no source to show".into(), Instant::now()));
+                }
+            }
+            Act::Library(tab) => self.open_library(tab, ui),
+            Act::CloseLibrary => self.close_library(ui),
+            Act::CancelDownload(i) => {
+                ns::download_cancel(i);
+            }
+            Act::Launch(path) => self.launch(&path, false),
+            Act::Reveal(path) => self.launch(&path, true),
+            Act::EditBookmarks => self.open_library(library::BOOKMARKS, ui),
+            Act::OpenAll(f) => {
+                let urls: Vec<String> = self.bookmarks.iter().filter(|m| m.folder == f).map(|m| m.url.clone()).collect();
+                for u in urls {
+                    self.open_tab(u, true, ui);
+                }
+            }
+            Act::ImportBookmarks => self.import_bookmarks(ui),
+            Act::ExportBookmarks => self.export_bookmarks(),
+        }
+    }
+
+    fn launch(&mut self, path: &str, reveal: bool) {
+        {
+            {
+                let e = ns::portal_launch(path, reveal);
+                if e != 0 {
+                    self.note = Some((format!("Cannot open {path} (error {e})"), Instant::now()));
+                } else {
+                    say(&format!("{} {path}", if reveal { "reveal" } else { "launch" }));
+                }
+            }
         }
     }
 
@@ -499,6 +670,19 @@ impl Browser {
                 ui.clipboard_set(&c);
             }
         }
+        // A tab opened for a link that turned out a download, which has
+        // nothing to show: closed (not the last)
+        if self.tabs.len() > 1 {
+            if let Some(i) = self.tabs.iter().position(|tu| tu.tab.state().download_only != 0) {
+                let t = self.tabs.remove(i);
+                t.tab.close();
+                if self.cur > i || self.cur >= self.tabs.len() {
+                    self.cur = self.cur.saturating_sub(1);
+                }
+                self.tab().activate();
+                say(&format!("tab closed (a download), {} left", self.tabs.len()));
+            }
+        }
         for tu in &mut self.tabs {
             let loading = tu.tab.state().loading != 0;
             if tu.was_loading && !loading {
@@ -516,6 +700,7 @@ impl Browser {
             url: t.url(),
             status: t.status(),
             tabs: self.tabs.iter().map(|tu| (tu.tab.title(), tu.tab.state().loading != 0)).collect(),
+            downloads: ns::downloads().iter().map(|d| (d.done >> 16, d.state)).collect(),
         }
     }
 
@@ -599,12 +784,26 @@ impl Browser {
         }
         let find_h = if self.find.is_some() { bar_h } else { 0.0 };
         let content = Rect::new(0.0, y, w, (h - y - find_h).max(1.0));
-        self.page(ui, content);
+        if self.library.is_some() {
+            self.content = content;
+            self.library(ui, ctl, content);
+        } else {
+            self.page(ui, content);
+        }
         if self.find.is_some() {
             self.find_bar(ui, ctl, Rect::new(0.0, h - find_h, w, find_h));
         }
         self.suggestions(ui);
-        self.page_input(ui, content);
+        if self.library.is_none() {
+            self.page_input(ui, content);
+        }
+        // The mouse's back and forward buttons (buttons 4 and 5)
+        if ui.input.buttons_pressed & 8 != 0 {
+            self.act(Act::Back, ui, ctl);
+        }
+        if ui.input.buttons_pressed & 16 != 0 {
+            self.act(Act::Forward, ui, ctl);
+        }
         self.popups(ui, ctl);
         if self.quit {
             ctl.quit = true;
@@ -615,10 +814,10 @@ impl Browser {
         // The window's title and pointer
         let t = self.tab();
         let title = t.title();
-        let title = if t.url() == self.start_url || title.is_empty() { "New tab".to_string() } else { title };
+        let title = self.title_of(t, title);
         ctl.requests.push(Request::Title(format!("{title} \u{2014} NetSurf")));
         let (mx, my) = ui.input.mouse;
-        let over_page = content.contains(mx, my) && ui.input_free() && self.scroll_drag.is_none() && mx < content.right() - ui.u(12.0);
+        let over_page = self.library.is_none() && content.contains(mx, my) && ui.input_free() && self.scroll_drag.is_none() && mx < content.right() - ui.u(12.0);
         ctl.requests.push(Request::Cursor(if over_page { cursor_of(t.state().pointer) } else { Cursor::Arrow }));
         let found = t.state().found;
         if found != self.shown.state.found && found >= 0 {
@@ -646,7 +845,17 @@ impl Browser {
                 keys::LEFT if al => Act::Back,
                 keys::RIGHT if al => Act::Forward,
                 keys::HOME if al => Act::Home,
+                K_T if c && sh => Act::ReopenTab,
                 K_T if c => Act::NewTab,
+                K_H if c => Act::Library(library::HISTORY),
+                K_J if c => Act::Library(library::DOWNLOADS),
+                K_O if c && sh => Act::Library(library::BOOKMARKS),
+                K_U if c => Act::ViewSource,
+                keys::ESC if self.library.is_some() && !ui.has_focus("bm-title") && !ui.has_focus("bm-url") && !ui.has_focus("bm-folder") => {
+                    ui.consume_key(i);
+                    self.close_library(ui);
+                    continue;
+                }
                 K_W if c => Act::CloseTab,
                 keys::TAB if c => {
                     let n = self.tabs.len();
@@ -719,7 +928,7 @@ impl Browser {
             let tr = Rect::new(x, r.y + ui.u(4.0), tw - ui.u(2.0), th_);
             let t = self.tabs[i].tab;
             let title = t.title();
-            let title = if t.url() == self.start_url || title.is_empty() { "New tab".to_string() } else { title };
+            let title = self.title_of(t, title);
             let active = i == self.cur;
             let hot = ui.hover(tr);
             let bg = if active { th.surface } else if hot { th.surface_hover } else { mix(th.surface, th.background, 0.5) };
@@ -747,7 +956,39 @@ impl Browser {
                     close = Some(i);
                 } else {
                     switch_to = Some(i);
+                    self.tab_drag = Some((i, ui.input.mouse.0, false));
                 }
+            }
+            if ui.input.buttons_pressed & 4 != 0 && ui.hover(tr) {
+                close = Some(i);
+            }
+        }
+        // Dragging a tab sideways moves it among the others
+        if let Some((i, x0, moved)) = self.tab_drag {
+            if !ui.input.down {
+                self.tab_drag = None;
+            } else {
+                let mx = ui.input.mouse.0;
+                let moved = moved || (mx - x0).abs() > ui.u(8.0);
+                let mut i = i;
+                if moved {
+                    let to = (((mx - r.x - pad) / tw).floor().max(0.0) as usize).min(n - 1);
+                    if to != i {
+                        let t = self.tabs.remove(i);
+                        self.tabs.insert(to, t);
+                        if self.cur == i {
+                            self.cur = to;
+                        } else if i < self.cur && to >= self.cur {
+                            self.cur -= 1;
+                        } else if i > self.cur && to <= self.cur {
+                            self.cur += 1;
+                        }
+                        say(&format!("tab moved to {}", to + 1));
+                        i = to;
+                        switch_to = None;
+                    }
+                }
+                self.tab_drag = Some((i, x0, moved));
             }
         }
         let new = ui.place(Rect::new(r.x + pad + n as f32 * tw + ui.u(4.0), r.y + ui.u(5.0), plus, plus), |ui| {
@@ -780,9 +1021,11 @@ impl Browser {
         let zoom = self.zoom_pct(ui);
         let badge = format!("{zoom}%");
         let badge_w = if zoom != 100 { ui.small_text_width(&badge) + ui.u(16.0) } else { 0.0 };
+        let dls = ns::downloads();
+        let has_dl = !dls.is_empty();
         let mut acts = Vec::new();
         let field_x = r.x + pad + 4.0 * (b + gap);
-        let field_w = (r.w - field_x - pad - 2.0 * (b + gap) - if zoom != 100 { badge_w + gap } else { 0.0 }).max(ui.u(80.0));
+        let field_w = (r.w - field_x - pad - 2.0 * (b + gap) - if zoom != 100 { badge_w + gap } else { 0.0 } - if has_dl { b + gap } else { 0.0 }).max(ui.u(80.0));
         let field_w = ui.u(field_w / ui.scale);
         self.field = Rect::new(field_x, y, field_w, b);
         let focused_before = ui.has_focus("url");
@@ -828,6 +1071,20 @@ impl Browser {
                 ui.small_text_at(zb.rect.x + (zb.rect.w - tw) / 2.0, zb.rect.y + ui.u(7.0), &badge, th.text);
                 if zb.clicked {
                     acts.push(Act::ZoomReset);
+                }
+            }
+            if has_dl {
+                let db = ui.tool_button("downloads", b, b, true);
+                glyph(ui, Glyph::Download, db.rect, th.text);
+                // the running downloads' progress under it
+                let (done, total): (u64, u64) = dls.iter().filter(|d| d.state == 0).fold((0, 0), |a, d| (a.0 + d.done, a.1 + d.total.max(d.done)));
+                if total > 0 {
+                    let bar = Rect::new(db.rect.x + ui.u(6.0), db.rect.bottom() - ui.u(5.0), db.rect.w - ui.u(12.0), ui.u(3.0));
+                    ui.canvas.fill_rect(bar, th.border);
+                    ui.canvas.fill_rect(Rect::new(bar.x, bar.y, (bar.w * done as f32 / total as f32).max(1.0), bar.h), th.accent);
+                }
+                if db.clicked {
+                    acts.push(Act::Library(library::DOWNLOADS));
                 }
             }
             let mn = ui.tool_button("menu", b, b, true);
@@ -890,6 +1147,11 @@ impl Browser {
         let url = t.url();
         let mut items: Vec<(String, Option<Act>)> = vec![
             ("New tab        Ctrl+T".into(), Some(Act::NewTab)),
+            ("Reopen closed tab        Ctrl+Shift+T".into(), if self.closed.is_empty() { None } else { Some(Act::ReopenTab) }),
+            ("-".into(), None),
+            ("History        Ctrl+H".into(), Some(Act::Library(library::HISTORY))),
+            ("Downloads        Ctrl+J".into(), Some(Act::Library(library::DOWNLOADS))),
+            ("Bookmarks        Ctrl+Shift+O".into(), Some(Act::Library(library::BOOKMARKS))),
             ("-".into(), None),
             (
                 if self.bookmarked(&url).is_some() { "Remove bookmark        Ctrl+D" } else { "Bookmark this page        Ctrl+D" }.into(),
@@ -897,6 +1159,8 @@ impl Browser {
             ),
             (format!("{} Bookmarks bar        Ctrl+Shift+B", if self.settings.bookmarks_bar { "\u{2713}" } else { "   " }), Some(Act::ToggleBar)),
             ("Find in page\u{2026}        Ctrl+F".into(), Some(Act::Find)),
+            ("View page source        Ctrl+U".into(), Some(Act::ViewSource)),
+            ("Save page\u{2026}".into(), Some(Act::Save(url.clone()))),
             ("-".into(), None),
             ("Zoom in        Ctrl++".into(), Some(Act::ZoomIn)),
             (format!("Zoom {zoom}% (reset)        Ctrl+0"), Some(Act::ZoomReset)),
@@ -912,7 +1176,7 @@ impl Browser {
         items.push(("-".into(), None));
         items.push(("About NetSurf".into(), Some(Act::About)));
         items.push(("Quit        Ctrl+Q".into(), Some(Act::Quit)));
-        let labels: Vec<String> = items.iter().map(|i| i.0.clone()).collect();
+        let labels = menu_labels(&items);
         self.menu_acts = items.into_iter().map(|i| i.1).collect();
         ui.open_popup("menu", at.right() - ui.u(300.0), at.bottom() + ui.u(4.0), &labels);
     }
@@ -927,43 +1191,92 @@ impl Browser {
         let mut x = r.x + pad;
         let mut open = None;
         let mut ctx = None;
-        let mut hidden = Vec::new();
-        for (i, b) in self.bookmarks.clone().iter().enumerate() {
-            let label = ui.elide(&b.title, ui.u(150.0), false);
+        let mut folder_at = None;
+        // The bar's own bookmarks, then a button for each folder (WF2)
+        enum Item {
+            Mark(usize),
+            Folder(String),
+        }
+        let mut items: Vec<Item> = (0..self.bookmarks.len()).filter(|&i| self.bookmarks[i].folder.is_empty()).map(Item::Mark).collect();
+        items.extend(store::folders(&self.bookmarks).into_iter().map(Item::Folder));
+        let mut hidden: Vec<usize> = Vec::new();
+        let mut hidden_folders: Vec<String> = Vec::new();
+        for (k, it) in items.iter().enumerate() {
+            let label = match it {
+                Item::Mark(i) => ui.elide(&self.bookmarks[*i].title, ui.u(150.0), false),
+                Item::Folder(f) => format!("{} \u{25be}", ui.elide(f, ui.u(130.0), false)),
+            };
             let w = ui.small_text_width(&label) + ui.u(20.0);
-            if x + w > r.right() - pad - more_w || !hidden.is_empty() {
-                hidden.push(i);
+            if x + w > r.right() - pad - more_w || !hidden.is_empty() || !hidden_folders.is_empty() {
+                match it {
+                    Item::Mark(i) => hidden.push(*i),
+                    Item::Folder(f) => hidden_folders.push(f.clone()),
+                }
                 continue;
             }
-            let br = ui.place(Rect::new(x, r.y + ui.u(3.0), w, h), |ui| ui.tool_button(&format!("bm{i}"), w, h, true));
+            let br = ui.place(Rect::new(x, r.y + ui.u(3.0), w, h), |ui| ui.tool_button(&format!("bmbar{k}"), w, h, true));
             ui.small_text_at(br.rect.x + ui.u(10.0), br.rect.y + (h - ui.line_h() * 0.85) / 2.0, &label, th.text);
-            if br.clicked {
-                open = Some(b.url.clone());
-            }
-            if br.right_clicked {
-                ctx = Some((i, br.rect));
+            match it {
+                Item::Mark(i) => {
+                    if br.clicked {
+                        open = Some((self.bookmarks[*i].url.clone(), false));
+                    }
+                    if br.right_clicked {
+                        ctx = Some((*i, br.rect));
+                    }
+                    if ui.input.buttons_pressed & 4 != 0 && ui.hover(br.rect) {
+                        open = Some((self.bookmarks[*i].url.clone(), true));
+                    }
+                }
+                Item::Folder(f) => {
+                    if br.clicked {
+                        folder_at = Some((f.clone(), br.rect));
+                    }
+                }
             }
             x += w + ui.u(2.0);
         }
         if self.bookmarks.is_empty() {
             ui.small_text_at(x + ui.u(4.0), r.y + (r.h - ui.line_h() * 0.85) / 2.0, "Bookmarks: the star in the address bar adds the page", th.dim);
         }
-        if !hidden.is_empty() {
+        if !hidden.is_empty() || !hidden_folders.is_empty() {
             let mr = ui.place(Rect::new(r.right() - pad - more_w, r.y + ui.u(3.0), more_w, h), |ui| ui.tool_button("bm-more", more_w, h, true));
             ui.small_text_at(mr.rect.x + ui.u(9.0), mr.rect.y + (h - ui.line_h() * 0.85) / 2.0, "\u{bb}", th.text);
             if mr.clicked {
-                let labels: Vec<String> = hidden.iter().map(|&i| self.bookmarks[i].title.clone()).collect();
+                let mut labels: Vec<String> = hidden.iter().map(|&i| self.bookmarks[i].title.clone()).collect();
                 self.menu_acts = hidden.iter().map(|&i| Some(Act::Open(self.bookmarks[i].url.clone()))).collect();
-                ui.open_popup("menu", mr.rect.right() - ui.u(220.0), mr.rect.bottom() + ui.u(2.0), &labels);
+                for f in &hidden_folders {
+                    for m in self.bookmarks.iter().filter(|m| &m.folder == f) {
+                        labels.push(format!("{f} \u{203a} {}", m.title));
+                        self.menu_acts.push(Some(Act::Open(m.url.clone())));
+                    }
+                }
+                ui.open_popup("menu", mr.rect.right() - ui.u(260.0), mr.rect.bottom() + ui.u(2.0), &labels);
             }
+        }
+        if let Some((f, rect)) = folder_at {
+            let marks: Vec<&Bookmark> = self.bookmarks.iter().filter(|m| m.folder == f).collect();
+            let mut labels: Vec<String> = marks.iter().map(|m| m.title.clone()).collect();
+            self.menu_acts = marks.iter().map(|m| Some(Act::Open(m.url.clone()))).collect();
+            labels.push("-".into());
+            self.menu_acts.push(None);
+            labels.push("Open all in tabs".into());
+            self.menu_acts.push(Some(Act::OpenAll(f.clone())));
+            ui.open_popup("menu", rect.x, rect.bottom() + ui.u(2.0), &labels);
         }
         if let Some((i, rect)) = ctx {
             let url = self.bookmarks[i].url.clone();
-            self.menu_acts = vec![Some(Act::Open(url)), Some(Act::RemoveBookmark(i))];
-            ui.open_popup("menu", rect.x, rect.bottom() + ui.u(2.0), &["Open".to_string(), "Remove bookmark".to_string()]);
+            self.menu_acts = vec![Some(Act::Open(url.clone())), Some(Act::OpenTab(url, false)), Some(Act::EditBookmarks), Some(Act::RemoveBookmark(i))];
+            let labels = ["Open", "Open in new tab", "Edit bookmarks\u{2026}", "Remove bookmark"].map(String::from);
+            ui.open_popup("menu", rect.x, rect.bottom() + ui.u(2.0), &labels);
         }
-        if let Some(u) = open {
-            self.load(&u);
+        match open {
+            Some((u, false)) => self.load(&u),
+            Some((u, true)) => {
+                let mut dummy = Control::default();
+                self.act(Act::OpenTab(u, true), ui, &mut dummy);
+            }
+            None => {}
         }
     }
 
@@ -1195,6 +1508,51 @@ impl Browser {
         }
     }
 
+    fn context_menu(&mut self, ui: &mut Ui, t: ns::Tab, x: i32, y: i32, at: (f32, f32)) {
+        let f = t.features(x, y);
+        let st = t.state();
+        let mut items: Vec<(String, Option<Act>)> = Vec::new();
+        if let Some(l) = &f.link {
+            items.push(("Open link in new tab".into(), Some(Act::OpenTab(l.clone(), false))));
+            items.push(("Open link behind this tab".into(), Some(Act::OpenTab(l.clone(), true))));
+            items.push(("Copy link address".into(), Some(Act::CopyText(l.clone()))));
+            if !f.link_title.trim().is_empty() {
+                items.push(("Copy link text".into(), Some(Act::CopyText(f.link_title.trim().to_string()))));
+            }
+            items.push(("Save link\u{2026}".into(), Some(Act::Save(l.clone()))));
+            items.push(("-".into(), None));
+        }
+        if let Some(i) = &f.image {
+            items.push(("Open image in new tab".into(), Some(Act::OpenTab(i.clone(), false))));
+            items.push(("Copy image address".into(), Some(Act::CopyText(i.clone()))));
+            items.push(("Save image\u{2026}".into(), Some(Act::Save(i.clone()))));
+            items.push(("-".into(), None));
+        }
+        if f.can_cut {
+            items.push(("Cut        Ctrl+X".into(), Some(Act::Key(ns::key::CUT))));
+        }
+        if f.can_copy {
+            items.push(("Copy        Ctrl+C".into(), Some(Act::Key(ns::key::COPY))));
+        }
+        if f.can_paste || f.editable {
+            items.push(("Paste        Ctrl+V".into(), Some(Act::Paste)));
+        }
+        items.push(("Select all        Ctrl+A".into(), Some(Act::Key(ns::key::SELECT_ALL))));
+        items.push(("-".into(), None));
+        items.push(("Back        Alt+Left".into(), if st.can_back != 0 { Some(Act::Back) } else { None }));
+        items.push(("Forward        Alt+Right".into(), if st.can_forward != 0 { Some(Act::Forward) } else { None }));
+        items.push(("Reload        Ctrl+R".into(), Some(Act::Reload(false))));
+        items.push(("-".into(), None));
+        let url = t.url();
+        items.push((if self.bookmarked(&url).is_some() { "Remove bookmark" } else { "Bookmark this page" }.into(), Some(Act::Bookmark)));
+        items.push(("Save page\u{2026}".into(), Some(Act::Save(url))));
+        items.push(("View page source        Ctrl+U".into(), Some(Act::ViewSource)));
+        say(&format!("context menu{}{}", if f.link.is_some() { " link" } else { "" }, if f.image.is_some() { " image" } else { "" }));
+        let labels = menu_labels(&items);
+        self.menu_acts = items.into_iter().map(|i| i.1).collect();
+        ui.open_popup("menu", at.0, at.1, &labels);
+    }
+
     fn page_input(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.tab();
         let (mx, my) = ui.input.mouse;
@@ -1210,9 +1568,16 @@ impl Browser {
             t.mouse(1, 1, x, y, mods);
             self.pressed = true;
         }
+        // Right click: the menu of what is under the pointer (WF2)
         if ui.input.right_pressed && inside {
-            t.mouse(1, 2, x, y, mods);
-            self.right_down = true;
+            self.context_menu(ui, t, x, y, (mx, my));
+        }
+        // Middle click on a link: it opens in a tab behind this one
+        if ui.input.buttons_pressed & 4 != 0 && inside {
+            if let Some(l) = t.features(x, y).link {
+                let mut dummy = Control::default();
+                self.act(Act::OpenTab(l, true), ui, &mut dummy);
+            }
         }
         if (x, y) != self.mouse && (inside || self.pressed) {
             t.mouse(0, 0, x, y, mods);
@@ -1394,6 +1759,12 @@ fn main() {
         last_frame: Instant::now(),
         menu_acts: Vec::new(),
         quit: false,
+        closed: Vec::new(),
+        library: None,
+        hidden_downloads: Vec::new(),
+        tab_drag: None,
+        sources: 0,
+        source_of: Vec::new(),
     };
     let first = match &arg {
         Some(a) if a.starts_with('/') => a.clone(),
@@ -1427,6 +1798,7 @@ fn main() {
         }
         br.frame(ui, ctl);
     });
+    say("window closed");
     ns::finish();
     if let Err(e) = r {
         eprintln!("browser: {e}");

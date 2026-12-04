@@ -1052,11 +1052,54 @@ impl Files {
 }
 
 fn main() {
-    let start = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| sys::home()));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // files --open FILE: the file opened with its app, no window
+    // (2026-12-04: appctl's portal, for the browser's downloads)
+    if args.first().map(|a| a.as_str()) == Some("--open") {
+        let Some(p) = args.get(1).map(PathBuf::from) else {
+            eprintln!("files: --open FILE");
+            std::process::exit(2);
+        };
+        match sys::app_for(&p) {
+            Some(app) => {
+                let dir = p.parent().map(|d| d.to_path_buf());
+                if let Err(e) = sys::launch(&app.exec, &[&p.display().to_string()], dir.as_deref()) {
+                    eprintln!("files: {}: {e}", app.exec);
+                    std::process::exit(1);
+                }
+                say(&format!("open {} with {}", p.display(), app.exec));
+                return;
+            }
+            None => {
+                // Nothing opens it: show it in its folder instead
+                let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_else(sys::home);
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let _ = std::process::Command::new("/bin/files").arg(dir).arg("--select").arg(name).spawn();
+                return;
+            }
+        }
+    }
+    // files [DIR] [--select NAME]
+    let mut select = None;
+    let mut dir = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--select" {
+            select = args.get(i + 1).cloned();
+            i += 2;
+            continue;
+        }
+        dir = Some(PathBuf::from(&args[i]));
+        i += 1;
+    }
+    let start = dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| sys::home()));
     if start == trash_dir().join("files") {
         let _ = std::fs::create_dir_all(&start);
     }
     let mut f = Files::new(start);
+    if let Some(n) = select {
+        f.selected = f.entries.iter().position(|e| e.name == n);
+    }
     say(&format!("started in {}", f.cwd.display()));
     let r = rustica_ui::run("Files", 860, 560, None, |ui, ctl| {
         let title = format!("{} — Files", f.cwd.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into()));

@@ -1,5 +1,5 @@
 Package: org.rustica.browser
-Version: 3.12.0-3
+Version: 3.12.0-4
 Architecture: x86_64
 Kind: app
 Maintainer: The Rustux Authors <gitrustux@rustux>
@@ -9,8 +9,10 @@ Description: NetSurf web browser
  NetSurf (netsurf-browser.org), a small web browser with its own HTML and
  CSS engine, on Rustica, in a window of Rustica's own: tabs, an address bar
  that searches too (with suggestions), bookmarks and a start page, find in
- page, zoom and full screen, in the desktop's theme. Pages over HTTP/1.1 and HTTP/2, HTTPS, Brotli and
- Zstandard; JavaScript (Duktape, ES5.1) with XMLHttpRequest; the clipboard
- shared with other apps; file uploads through the file chooser; downloads
- go to your Downloads folder. Its source and Rustica's changes are in the
+ page, zoom and full screen, in the desktop's theme; a right-click menu,
+ history, downloads and bookmarks (with folders, import and export).
+ Pages over HTTP/1.1 and HTTP/2, HTTPS, Brotli and Zstandard; JavaScript
+ (Duktape, ES5.1) with XMLHttpRequest; the clipboard shared with other
+ apps; file uploads through the file chooser; downloads go to your
+ Downloads folder. Its source and Rustica's changes are in the
  rustux repository (userspace/ports/netsurf).

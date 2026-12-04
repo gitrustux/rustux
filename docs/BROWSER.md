@@ -76,6 +76,50 @@ the pages:
   bottom left; a thin scroll bar at the right shows where the page is and
   can be dragged.
 
+Added in step WF2 (2026-12-04):
+
+- **The right-click menu** on a page: for a link, open it in a new tab or
+  behind this one, copy its address or its text, save it; for a picture,
+  open it in a tab, copy its address, save it; Cut, Copy, Paste and Select
+  all where they apply; Back, Forward, Reload; bookmark the page, save it,
+  view its source. Items that cannot be used are dimmed, and every menu
+  shows its shortcuts in a column of their own.
+- **The mouse**: a middle click on a link opens it in a tab behind this
+  one (on a tab: closes it); the mouse's back and forward buttons go back
+  and forward; tabs are dragged to another place in the row. A tab opened
+  for a link that turns out to be a download closes by itself.
+- **Reopen a closed tab**: Ctrl+Shift+T (the last 25), also in the menu.
+- **The library** (over the page; Esc or × closes it), with a search
+  field:
+  - **History** (Ctrl+H): the pages visited by day (Today, Yesterday,
+    dates), newest first, with the time; a click opens one, a middle click
+    in a tab behind, × forgets it, "Clear history..." forgets them all
+    (NetSurf's database of addresses; cookies are kept);
+  - **Downloads** (Ctrl+J, or the arrow that appears in the toolbar with
+    the running downloads' progress under it): each file with its
+    progress, Cancel while it downloads, then Open (with the app that
+    opens its kind, as Files does) and Show in folder (Files with it
+    selected), Remove from the list; "Open the Downloads folder";
+  - **Bookmarks** (Ctrl+Shift+O): by folder, each edited (title,
+    address, folder), moved up or down in its folder, removed; Add... for
+    the page shown; **Import...** and **Export...** in the HTML format every
+    browser imports and exports (Netscape's: folders as headings, nested
+    folders joined with " / "), through the file chooser.
+- **Bookmark folders**: a bookmark's folder is a name (empty: the
+  bookmarks bar's own); the bar shows its own bookmarks, then a button
+  for each folder with its bookmarks and "Open all in tabs"; the start
+  page shows each folder under its name. `bookmarks.tsv` gained the folder
+  as a third column.
+- **View page source** (Ctrl+U): the page's source, as NetSurf received
+  it, in a new tab as text (local `.txt`, `.md`, `.json`, `.log` and
+  source files now show as text, WebP and icons as pictures).
+
+Opening a downloaded file or showing it in Files goes through appctl's
+portal (`<rustux/portal.h>`: `rx_portal_launch`, `rx_portal_reveal`;
+`FOXDEN.md`): the browser's sandbox cannot start other programs, so appctl
+does it for files in the folders the app was given, with `files --open
+FILE` or `files DIR --select NAME`.
+
 Settings (`browser.conf` in the app's config folder): `home=` (`start` or
 an address), `search=` (an engine's name), `bookmarks_bar=` (1 or 0). The
 browser prints `browser: ...` lines (pages loaded, searches, tabs,
@@ -118,6 +162,8 @@ the other apps' programs.
 Our changes to NetSurf are in `userspace/ports/netsurf/rustica.patch`
 (applied in `src/`):
 
+- `frontends/framebuffer/fetch.c`: text files as `text/plain`, WebP and
+  icons as pictures (2026-12-04);
 - `frontends/rustica` (new, 2026-12-04): Rustica's frontend (above), and
   `rustica` among the targets NetSurf's Makefile accepts
   (`frontends/Makefile.hts`);
@@ -218,10 +264,9 @@ mixed with the clocks).
 ## Not yet
 
 - **Modern JavaScript**: Duktape is ES5.1 (above).
-- **The rest of the window** (`CHECKLIST.md`, W2: WF2 and WF3): a history
-  window, a downloads window, a context menu on pages and links, tabs
-  dragged; a settings window, private windows, the session restored, the
-  site's information (its certificate), clearing the data.
+- **The rest of the window** (`CHECKLIST.md`, W2 step WF3): a settings
+  window, private windows, the session restored, the site's information
+  (its certificate), clearing the data; pausing and resuming downloads.
 - SVG and WebP images, video.
 - A modern engine (Servo or Ladybird) remains the goal for later
   (`CHECKLIST.md` phase W).
@@ -239,5 +284,7 @@ handler, XMLHttpRequest), the clipboard both ways with another window, a
 file upload through the file chooser, a cookie kept across a restart;
 Rustica's window: the start page, zoom, find in page, a bookmark kept,
 tabs, the address bar's suggestions from an earlier run's history and its
-searches, full screen. The network test also checks libcurl (`curltest`): HTTPS, HTTP/2, Brotli and
+searches, full screen; the right-click menu and its "Copy link address", a
+middle click opening a tab behind (a download: the tab closes), the
+library's downloads and history, Ctrl+Shift+T, the page's source. The network test also checks libcurl (`curltest`): HTTPS, HTTP/2, Brotli and
 Zstandard.

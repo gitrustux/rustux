@@ -7,7 +7,9 @@
 // The file chooser's client (<rustux/portal.h>): a request on the channel
 // appctl hands the app (RX_PA_PORTAL): "open\nTITLE\nPATTERNS" or
 // "save\nTITLE\nNAME"; the answer "ok NAME" with the file's connection,
-// "cancel", or "error ERRNO MESSAGE".
+// "cancel", or "error ERRNO MESSAGE". Since 2026-12-04 also "launch\n\nPATH"
+// (open a file of the app's folders with its own app) and
+// "reveal\n\nPATH" (show it in Files): "ok" or "error ERRNO MESSAGE".
 
 #include "libc.h"
 #include <errno.h>
@@ -66,6 +68,10 @@ static int ask(const char *verb, const char *title, const char *extra, int flags
     }
     pthread_mutex_unlock(&lock);
     rep[got] = 0;
+    if (!strcmp(rep, "ok") && flags < 0) {
+        if (nh) rx_handle_close(h);
+        return 0;
+    }
     if (!strncmp(rep, "ok ", 3) && nh == 1) {
         if (name && cap) snprintf(name, cap, "%s", rep + 3);
         int fd = rx_fd_from_handle(h, flags);
@@ -87,4 +93,12 @@ int rx_portal_open(const char *title, const char *patterns, char *name, size_t c
 
 int rx_portal_save(const char *title, const char *suggested, char *name, size_t cap) {
     return ask("save", title, suggested, O_WRONLY, name, cap);
+}
+
+int rx_portal_launch(const char *path) {
+    return ask("launch", "", path, -1, 0, 0);
+}
+
+int rx_portal_reveal(const char *path) {
+    return ask("reveal", "", path, -1, 0, 0);
 }

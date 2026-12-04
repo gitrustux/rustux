@@ -342,6 +342,69 @@ static float user_scale(const char *home) {
 
 extern char **environ;
 
+// "launch" or "reveal" PATH (2026-12-04): a file in one of the user's
+// folders the app was given (not its own data) opened with the user's app
+// for its type, or shown in Files, through Files (`files --open FILE`,
+// `files DIR --select NAME`), started as the user outside the sandbox
+static void portal_launch(rx_handle_t ch, int reveal, const char *path) {
+    char msg[700];
+    size_t n = strlen(path);
+    int ok = path[0] == '/' && !strstr(path, "/../") && !strstr(path, "/./") && !(n >= 3 && !strcmp(path + n - 3, "/..")) && n < 600;
+    int inside = 0;
+    for (int i = 0; ok && i < vn; i++) {
+        size_t l = strlen(vpath[i]);
+        if (vmode[i] != RX_FS_VIEW_RW || strstr(vpath[i], "/.local/share/apps/") || strstr(vpath[i], "/.config/apps/") ||
+            strstr(vpath[i], "/.cache/apps/"))
+            continue;
+        if (!strncmp(path, vpath[i], l) && (path[l] == '/' || (reveal && path[l] == 0))) inside = 1;
+    }
+    struct stat st;
+    if (!ok || !inside) {
+        snprintf(msg, sizeof msg, "error %d not in a folder the app was given", EACCES);
+        rx_channel_write(ch, 0, msg, (uint32_t)strlen(msg), 0, 0);
+        printf("appctl: %s: refused to %s %s\n", ID, reveal ? "show" : "open", path);
+        fflush(stdout);
+        return;
+    }
+    if (stat(path, &st) < 0 || (!reveal && !S_ISREG(st.st_mode))) {
+        snprintf(msg, sizeof msg, "error %d %s", errno ? errno : EISDIR, strerror(errno ? errno : EISDIR));
+        rx_channel_write(ch, 0, msg, (uint32_t)strlen(msg), 0, 0);
+        return;
+    }
+    char dir[600];
+    const char *base = strrchr(path, '/') + 1;
+    snprintf(dir, sizeof dir, "%.*s", (int)(base - path - 1), path);
+    char *argv[6];
+    int a = 0;
+    argv[a++] = "/bin/files";
+    if (reveal && !S_ISDIR(st.st_mode)) {
+        argv[a++] = dir[0] ? dir : "/";
+        argv[a++] = "--select";
+        argv[a++] = (char *)base;
+    } else if (reveal) {
+        argv[a++] = (char *)path;
+    } else {
+        argv[a++] = "--open";
+        argv[a++] = (char *)path;
+    }
+    argv[a] = 0;
+    char *envp[64];
+    int ne = 0;
+    for (char **e = environ; *e && ne < 63; e++)
+        if (strncmp(*e, "RUSTICA_WINDOW_AT=", 18)) envp[ne++] = *e;
+    envp[ne] = 0;
+    rx_handle_t proc = 0;
+    if (rx_spawn("/bin/files", argv, envp, RX_SPAWN_CLONE_ALL, 0, 0, &proc) != RX_OK) {
+        snprintf(msg, sizeof msg, "error %d Files did not start", ENOENT);
+        rx_channel_write(ch, 0, msg, (uint32_t)strlen(msg), 0, 0);
+        return;
+    }
+    rx_handle_close(proc);
+    rx_channel_write(ch, 0, "ok", 2, 0, 0);
+    printf("appctl: %s: %s %s\n", ID, reveal ? "shows" : "opens", path);
+    fflush(stdout);
+}
+
 // A request of the app's on its chooser channel: "open\nTITLE\nPATTERNS"
 // or "save\nTITLE\nNAME". Answered "ok NAME" with the file's
 // connection, "cancel", or "error ERRNO MESSAGE".
@@ -359,6 +422,10 @@ static void portal_request(rx_handle_t ch, const char *home, const char *app_nam
         if (extra) *extra++ = 0;
     }
     int save = !strcmp(verb, "save");
+    if (title && extra && (!strcmp(verb, "launch") || !strcmp(verb, "reveal"))) {
+        portal_launch(ch, !strcmp(verb, "reveal"), extra);
+        return;
+    }
     if (!title || (!save && strcmp(verb, "open"))) {
         const char *e = "error 22 open or save";
         rx_channel_write(ch, 0, e, (uint32_t)strlen(e), 0, 0);
