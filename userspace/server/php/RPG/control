@@ -1,5 +1,5 @@
 Package: php
-Version: 8.5.13-1
+Version: 8.5.13-2
 Architecture: x86_64
 Section: server
 Maintainer: The Rustux Authors
@@ -9,4 +9,5 @@ Description: PHP: the php command and php-cgi behind nginx
  service on 127.0.0.1:9000, run as www-data; with nginx, .php files in its
  sites run. With SQLite (pdo_sqlite, sqlite3), curl, mbstring, iconv,
  zlib, bcmath, calendar, ctype, filter, session, tokenizer, and PCRE2.
- /etc/php/php.ini, more in /etc/php/conf.d. One request at a time yet.
+ /etc/php/php.ini, more in /etc/php/conf.d. Four PHP processes answer
+ requests (PHP_FCGI_CHILDREN in /etc/svc/php-cgi.svc).

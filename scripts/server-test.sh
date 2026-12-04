@@ -5,6 +5,21 @@ if [ "$1" = log ]; then
     cat /var/log/nginx/access.log
     exit 0
 fi
+# The processes: nginx's master and workers, php-cgi's parent and children
+if [ "$1" = ps ]; then
+    echo PS-START
+    ps | grep -E " (nginx|php-cgi)"
+    echo PS-END
+    exit 0
+fi
+# A worker killed: the master starts another (SIGCHLD)
+if [ "$1" = killworker ]; then
+    set -- $(ps | grep www-data | grep nginx | head -n 1)
+    echo "KILLED $1"
+    kill $1
+    sleep 3
+    exit 0
+fi
 
 # 1. The packages (rpg install: their files, users, services)
 rpg install -y /mnt/pkgs/sqlite3_*.rpg /mnt/pkgs/nginx_*.rpg /mnt/pkgs/php_*.rpg

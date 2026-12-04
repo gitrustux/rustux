@@ -48,6 +48,9 @@ pub mod syscall;
 // User space entry
 pub mod uspace_entry;
 
+// The first entry of a forked thread (process_fork)
+pub mod fork;
+
 // Kernel to userspace transition (mexec)
 pub mod mexec;
 

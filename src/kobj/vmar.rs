@@ -45,6 +45,9 @@ pub mod opts {
     /// Commit every page now (fails with ERR_NO_MEMORY instead of a later
     /// page fault): for memory that must be there (Zircon's MAP_RANGE)
     pub const MAP_RANGE: u32 = 1 << 10;
+    /// Shared with the child after `process_fork` instead of copied
+    /// (mmap's MAP_SHARED: shared memory between a server's processes)
+    pub const FORK_SHARE: u32 = 1 << 20;
     pub const PERMS: u32 = PERM_READ | PERM_WRITE | PERM_EXECUTE;
 }
 
@@ -55,6 +58,8 @@ pub struct Mapping {
     pub perms: u32,
     /// Highest permissions allowed (from the handles used to map it)
     pub max_perms: u32,
+    /// Shared with a forked child rather than copied (opts::FORK_SHARE)
+    pub fork_share: bool,
 }
 
 struct Inner {
@@ -111,6 +116,14 @@ impl Aspace {
     /// `addr` if given, else at the lowest free address. Returns the address.
     pub fn map(&self, lo: u64, hi: u64, addr: Option<u64>, vmo: Arc<Vmo>, vmo_offset: u64, len: u64,
                perms: u32, max_perms: u32) -> Result<u64, RxStatus> {
+        self.map_ex(lo, hi, addr, vmo, vmo_offset, len, perms, max_perms, false)
+    }
+
+    /// [`map`](Self::map), saying whether a forked child shares the
+    /// mapping (`fork_share`) or gets a copy
+    #[allow(clippy::too_many_arguments)]
+    pub fn map_ex(&self, lo: u64, hi: u64, addr: Option<u64>, vmo: Arc<Vmo>, vmo_offset: u64, len: u64,
+                  perms: u32, max_perms: u32, fork_share: bool) -> Result<u64, RxStatus> {
         if len == 0 || vmo_offset % PAGE != 0 || !perms_valid(perms) {
             return Err(RxStatus::ERR_INVALID_ARGS);
         }
@@ -155,7 +168,7 @@ impl Aspace {
                 }
             }
         }
-        inner.maps.insert(base, Mapping { size: len, vmo, vmo_offset, perms, max_perms });
+        inner.maps.insert(base, Mapping { size: len, vmo, vmo_offset, perms, max_perms, fork_share });
         Ok(base)
     }
 
@@ -273,6 +286,35 @@ impl Aspace {
             .map_err(|_| RxStatus::ERR_NO_MEMORY)
     }
 
+    /// `process_fork`: give `child` (a new, empty address space) the same
+    /// mappings at the same addresses. Memory the process can write is
+    /// copied (every committed page, now: copy-on-write later), once per
+    /// VMO, so two mappings of one VMO stay two views of one copy; memory
+    /// it cannot write (program text, the boot image's files), device
+    /// memory and FORK_SHARE mappings are shared. Returns each copied VMO
+    /// with its copy (the caller gives the child's VMO handles the copies).
+    pub fn fork_into(&self, child: &Aspace) -> Result<Vec<(Arc<Vmo>, Arc<Vmo>)>, RxStatus> {
+        use super::vmo::VmoKind;
+        let inner = self.inner.lock();
+        if inner.dead {
+            return Err(RxStatus::ERR_BAD_STATE);
+        }
+        // The VMOs to copy: written through some private mapping
+        let mut copies: Vec<(Arc<Vmo>, Arc<Vmo>)> = Vec::new();
+        for m in inner.maps.values() {
+            let private = !m.fork_share && matches!(m.vmo.kind, VmoKind::Paged);
+            if private && m.perms & opts::PERM_WRITE != 0 && !copies.iter().any(|(o, _)| Arc::ptr_eq(o, &m.vmo)) {
+                let c = m.vmo.snapshot(0, m.vmo.size())?;
+                copies.push((m.vmo.clone(), c));
+            }
+        }
+        for (&addr, m) in inner.maps.iter() {
+            let vmo = copies.iter().find(|(o, _)| Arc::ptr_eq(o, &m.vmo)).map_or_else(|| m.vmo.clone(), |(_, c)| c.clone());
+            child.map_ex(ROOT_BASE, ROOT_END, Some(addr), vmo, m.vmo_offset, m.size, m.perms, m.max_perms, m.fork_share)?;
+        }
+        Ok(copies)
+    }
+
     /// The process is gone: drop every mapping (returned so the caller drops
     /// them outside locks) and refuse new ones. The page tables are not
     /// touched; they are never used again.
@@ -352,6 +394,7 @@ fn split_at(maps: &mut BTreeMap<u64, Mapping>, addr: u64) {
         vmo_offset: m.vmo_offset + front,
         perms: m.perms,
         max_perms: m.max_perms,
+        fork_share: m.fork_share,
     };
     m.size = front;
     maps.insert(addr, tail);

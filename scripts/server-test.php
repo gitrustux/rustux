@@ -2,6 +2,12 @@
 // scripts/run-server-test.sh's PHP page: served by nginx through php-cgi
 // (FastCGI); a query string, a POSTed form, SQLite through PDO.
 header('Content-Type: text/plain; charset=utf-8');
+// A slow request (another PHP process answers meanwhile)
+if (isset($_GET['sleep'])) {
+    sleep((int)$_GET['sleep']);
+    echo "slept ", getmypid(), "\n";
+    exit;
+}
 $name = $_GET['name'] ?? 'nobody';
 echo 'Hello, ', htmlspecialchars($name), "\n";
 echo 'PHP ', PHP_MAJOR_VERSION, '.', PHP_MINOR_VERSION, "\n";

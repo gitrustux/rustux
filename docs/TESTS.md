@@ -875,5 +875,15 @@ running. From the host with curl: the page with its type and `Server:
 nginx`, a PNG with its length, a 404, gzip for a large text file, the
 listing, then PHP through FastCGI (a query string, `PHP 8.5`, PDO with
 SQLite, `json_encode`, `preg_replace`, a POSTed form), `/hello/Fox`
-rewritten to the PHP page, and the access log with the requests. About 2
-minutes.
+rewritten to the PHP page, and the access log with the requests. Then
+(since `fork`, 2026-12-03) the processes: nginx's master as root and its
+workers as `www-data`, php-cgi's parent and four children, a 4-second PHP
+request not holding up a quick one, a worker killed and replaced by the
+master. About 2 minutes.
+
+`fork.sh` in `runtests` (2026-12-03) runs `forktest`: a forked child's
+copy of memory, `MAP_SHARED` memory, `getpid`/`getppid` and `waitpid`'s
+status, a pipe, an open file shared with its offset, files the child
+opens, a child that forks, 100 forks in a row, a fork beside another
+thread, three children accepting from one listening socket, and fork then
+exec (a pipe as the program's output, its exit status, a missing file).

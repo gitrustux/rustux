@@ -55,6 +55,9 @@ void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
         return MAP_FAILED;
     }
     uint32_t perm = RX_VM_PERM_READ | RX_VM_PERM_WRITE; // mapped writable; mprotect narrows it
+    // MAP_SHARED: the same memory in a child made by fork (anonymous
+    // shared memory between a server's processes); MAP_PRIVATE: a copy
+    if (flags & MAP_SHARED) perm |= RX_VM_FORK_SHARE;
     uint64_t offset = 0, out = 0;
     if (flags & MAP_FIXED) {
         if ((uint64_t)addr < RX_ROOT_VMAR_BASE) {
@@ -246,6 +249,9 @@ int fcntl(int fd, int cmd, ...) {
     if (!f) return -1;
     switch (cmd) {
     case F_GETFD: return f->cloexec ? FD_CLOEXEC : 0;
+    // The process to send SIGIO and SIGURG to: accepted, never sent
+    case F_SETOWN: return 0;
+    case F_GETOWN: return 0;
     case F_SETFD: f->cloexec = (arg & FD_CLOEXEC) != 0; return 0;
     case F_GETFL: return f->flags;
     case F_SETFL: f->flags = (f->flags & O_ACCMODE) | ((int)arg & (O_APPEND | O_NONBLOCK)); return 0;
@@ -373,6 +379,10 @@ int ioctl(int fd, unsigned long req, ...) {
     case FIONBIO:
         if (*(int *)arg) f->flags |= O_NONBLOCK;
         else f->flags &= ~O_NONBLOCK;
+        return 0;
+    case FIOASYNC:
+        // SIGIO when data arrives: accepted, never sent (nginx asks it of
+        // its channels to its workers and gives up without it)
         return 0;
     case TCGETS: return tcgetattr(fd, arg);
     case TCSETS: case TCSETSW: case TCSETSF: return tcsetattr(fd, TCSANOW, arg);
@@ -554,8 +564,29 @@ int pause(void) {
     return fail(EINTR);
 }
 
-// Signals are never delivered, so waiting for one is waiting for good
-int sigsuspend(const sigset_t *mask) { (void)mask; return pause(); }
+// Signals are not delivered, but one: SIGCHLD, when a child (started
+// with fork, posix_spawn or spawn) ends while the process waits in
+// sigsuspend with a handler for it (2026-12-03: nginx's master learns so
+// that a worker ended and starts another). The handler runs inside
+// sigsuspend, as POSIX allows; then it returns -1 with EINTR. Otherwise
+// waiting for a signal is waiting for good.
+int __spawn_wait_child_end(void);
+int sigsuspend(const sigset_t *mask) {
+    struct sigaction a = actions[SIGCHLD];
+    int want = a.sa_handler != SIG_DFL && a.sa_handler != SIG_IGN && !(mask && sigismember(mask, SIGCHLD));
+    if (want && __spawn_wait_child_end()) {
+        if (a.sa_flags & SA_SIGINFO) {
+            siginfo_t info;
+            memset(&info, 0, sizeof info);
+            info.si_signo = SIGCHLD;
+            a.sa_sigaction(SIGCHLD, &info, 0);
+        } else {
+            a.sa_handler(SIGCHLD);
+        }
+        return fail(EINTR);
+    }
+    return pause();
+}
 
 unsigned int alarm(unsigned int seconds) { (void)seconds; return 0; }
 #include <sys/time.h>
@@ -648,14 +679,39 @@ pid_t getpgid(pid_t p) { return p ? p : getpid(); }
 pid_t getsid(pid_t p) { return p ? p : getpid(); }
 int getdtablesize(void) { return 1024; }
 int setpgid(pid_t p, pid_t g) { (void)p; (void)g; return 0; }
-pid_t getppid(void) { return 0; }
+// The parent's process id in a child made by fork; 0 otherwise (a
+// program started with spawn does not know its parent)
+pid_t __rx_ppid;
+pid_t getppid(void) { return __rx_ppid; }
 int chroot(const char *path) { (void)path; return fail(EPERM); }
 
-// Programs are started with posix_spawn (or rx_spawn): no fork, no exec
-pid_t fork(void) { return fail(ENOSYS); }
-int execve(const char *path, char *const argv[], char *const envp[]) { (void)path; (void)argv; (void)envp; return fail(ENOSYS); }
+// fork is in fork.c, execve in pspawn.c (2026-12-03)
 int execv(const char *path, char *const argv[]) { return execve(path, argv, environ); }
-int execvp(const char *file, char *const argv[]) { return execve(file, argv, environ); }
+// The file in each directory of PATH (/bin:/opt/bin when unset) in turn,
+// as given if it has a '/'
+int execvp(const char *file, char *const argv[]) {
+    if (!file || !*file) return fail(ENOENT);
+    if (strchr(file, '/')) return execve(file, argv, environ);
+    const char *path = getenv("PATH");
+    if (!path || !*path) path = "/bin:/opt/bin";
+    char buf[4096];
+    int err = ENOENT;
+    for (const char *p = path; ; ) {
+        const char *c = strchr(p, ':');
+        size_t n = c ? (size_t)(c - p) : strlen(p);
+        if (n + strlen(file) + 2 < sizeof buf) {
+            memcpy(buf, n ? p : ".", n ? n : 1);
+            size_t k = n ? n : 1;
+            buf[k] = '/';
+            strcpy(buf + k + 1, file);
+            execve(buf, argv, environ);
+            if (errno != ENOENT) err = errno;
+        }
+        if (!c) break;
+        p = c + 1;
+    }
+    return fail(err);
+}
 
 // Sockets are in net.c (network step D2)
 

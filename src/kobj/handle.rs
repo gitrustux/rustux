@@ -147,6 +147,20 @@ impl HandleTable {
         out
     }
 
+    /// `process_fork`: a table with the same handles at the same values
+    /// (the C library's fd table and globals name them), each object passed
+    /// through `map` (the child's own process, thread, root VMAR and copied
+    /// VMOs in place of the parent's). None if memory runs out.
+    pub fn fork_clone(&self, mut map: impl FnMut(&KObject) -> KObject) -> Option<HandleTable> {
+        let mut slots = Vec::new();
+        slots.try_reserve_exact(self.slots.len()).ok()?;
+        for s in self.slots.iter() {
+            let entry = s.entry.as_ref().map(|e| Entry { object: map(&e.object), rights: e.rights });
+            slots.push(Slot { generation: s.generation, entry });
+        }
+        Some(HandleTable { slots })
+    }
+
     pub fn count(&self) -> usize {
         self.slots.iter().filter(|s| s.entry.is_some()).count()
     }

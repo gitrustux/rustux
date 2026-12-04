@@ -1,0 +1,19 @@
+forktest: fork
+  ok   fork returns the child's id in the parent
+  ok   the child sees 0, its own id and its parent's (getppid); waitpid gets its status
+  ok   the child has a copy of the memory (globals, the heap) and can allocate
+  ok   the child's writes do not reach the parent
+  ok   MAP_SHARED memory is shared with the child
+  ok   MAP_PRIVATE memory is the child's own
+  ok   a pipe from the child to the parent (end of file once it exits)
+  ok   an open file is shared, offset and all (as on Unix)
+  ok   the child opens and writes files of its own
+  ok   a forked child forks and waits for its own child
+  ok   100 forks in a row, each waited for
+  ok   fork beside another thread (the child has only the caller's)
+  ok   three children accept from one listening socket: 6 connections answered
+  ok   every child served some of them
+  ok   fork, then exec a program with a pipe as its output (execlp, PATH)
+  ok   the exec'd program's exit status reaches waitpid
+  ok   exec of a missing file fails with ENOENT (and returns)
+forktest: all passed

@@ -15,7 +15,10 @@
 #      rewrite (PCRE2), the access log;
 #   4. PHP: nginx passing .php to php-cgi over FastCGI, a page that runs
 #      PHP, reads a query string and a POSTed form, uses SQLite through
-#      PDO, JSON and PCRE.
+#      PDO, JSON and PCRE;
+#   5. several processes (fork, 2026-12-03): nginx's master as root and its
+#      workers as www-data, php-cgi's parent and four children, a slow PHP
+#      request not holding up a quick one, a killed worker replaced.
 # Exit status 0 if all is well.
 #
 #   scripts/run-server-test.sh [KERNEL.efi]
@@ -154,7 +157,7 @@ if m:
     if 'INSTALLED status=0' in out:
         check('syntax is ok' in out and 'test is successful' in out, 'nginx -t: the configuration with default.d is good')
         check(re.search(r'nginx\s.*running', out) is not None and re.search(r'php-cgi\s.*running', out) is not None, 'svc list: the nginx and php-cgi services run')
-        check('NGINX-UP' in out, 'nginx listens on port 80 (one process)')
+        check('NGINX-UP' in out, 'nginx listens on port 80')
         r = curl('/')
         check(' 200 ' in r.splitlines()[0] if r else False, 'GET / from the host: 200 (%s)' % (r.splitlines()[0] if r else 'no answer'))
         check('Rustica serves this' in r and re.search(r'(?im)^content-type: text/html', r) is not None, 'the page and its type')
@@ -182,6 +185,45 @@ if m:
             check('posted: from a form' in r, 'PHP: a POSTed form')
         else:
             check(False, 'php-cgi listens on 127.0.0.1:9000 (as www-data)')
+        # 5. Several processes (fork): nginx's workers as www-data, PHP's
+        #    children; a slow PHP request does not hold up another; a
+        #    killed worker is replaced
+        def procs():
+            m0 = len(log())
+            type_('sh /mnt/t.sh ps\n')
+            wait(r'PS-END\r?\n', 20, m0)
+            seg = log()[m0:]
+            seg = seg[seg.rfind('PS-START'):]
+            rows = [l.split() for l in seg.splitlines() if re.match(r'\s*\d+\s', l)]
+            return [(r[0], r[1], r[-1]) for r in rows if len(r) >= 7]
+        ps1 = procs()
+        masters = [p for p in ps1 if p[2] == 'nginx' and p[1] == 'root']
+        workers = [p for p in ps1 if p[2] == 'nginx' and p[1] == 'www-data']
+        phps = [p for p in ps1 if p[2] == 'php-cgi' and p[1] == 'www-data']
+        check(len(masters) == 1 and len(workers) >= 2, 'nginx: a master as root and its workers as www-data (%d, %d)' % (len(masters), len(workers)))
+        check(len(phps) == 5, 'php-cgi: a parent and four children (%d processes)' % len(phps))
+        import threading
+        slow = {}
+        def slow_req():
+            slow['r'] = curl('/test.php?sleep=4')
+        th = threading.Thread(target=slow_req)
+        t0 = time.time()
+        th.start()
+        time.sleep(0.8)
+        r = curl('/test.php?name=Quick')
+        quick = time.time() - t0
+        th.join()
+        check('Hello, Quick' in r and quick < 3.5 and 'slept' in slow.get('r', ''), 'a slow PHP request does not hold up another (%.1f s)' % quick)
+        m0 = len(log())
+        type_('sh /mnt/t.sh killworker\n')
+        k = wait(r'KILLED (\d+)', 20, m0)
+        time.sleep(5)
+        ps2 = procs()
+        workers2 = [p for p in ps2 if p[2] == 'nginx' and p[1] == 'www-data']
+        gone = k is not None and all(p[0] != k.group(1) for p in workers2)
+        check(gone and len(workers2) == len(workers), 'a killed worker is replaced by the master (SIGCHLD)')
+        r = curl('/')
+        check(' 200 ' in (r.splitlines()[0] if r else ''), 'and nginx still serves')
         type_('sh /mnt/t.sh log\n')
         time.sleep(4)
         out = log()[n:]

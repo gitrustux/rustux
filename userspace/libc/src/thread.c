@@ -650,3 +650,17 @@ int pthread_cond_broadcast(pthread_cond_t *c) {
     __futex_wake(&c->__i[0], 0x7fffffff);
     return 0;
 }
+
+// fork (fork.c): the thread library's locks held across it (0: before;
+// 1: after, in the parent; 2: after, in the child, the one thread left)
+void __thread_fork(int phase) {
+    if (phase == 0) {
+        __lock(&keys_lock);
+        __lock(&list_lock);
+        __lock(&futex_lock);
+        return;
+    }
+    __unlock(&futex_lock);
+    __unlock(&list_lock);
+    __unlock(&keys_lock);
+}

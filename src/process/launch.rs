@@ -144,6 +144,38 @@ pub fn start_thread(thread: &Arc<Thread>, first: bool, entry: u64, sp: u64, arg1
     Ok(tid)
 }
 
+/// Start the one thread of a forked process (`process_fork`): it leaves
+/// the system call the calling thread is in (`parent_top`, the top of the
+/// caller's kernel stack), with RAX = `rax`. Returns the scheduler id.
+pub fn start_forked(thread: &Arc<Thread>, parent_top: u64, rax: u64) -> Result<u32, RxStatus> {
+    let process = &thread.process;
+    process.can_add_thread(true)?;
+    reap();
+    let kstack = run::alloc_kernel_stack().map_err(|_| RxStatus::ERR_NO_MEMORY)?;
+    let free_stack = || {
+        let base = kstack - (run::KERNEL_STACK_PAGES as u64 * 4096);
+        pmm::pmm_free_contiguous(kernel_map::virt_to_phys(base), run::KERNEL_STACK_PAGES);
+    };
+    let mut table = PROCESS_TABLE.lock();
+    let Some(tid) = table.alloc_pid() else {
+        drop(table);
+        free_stack();
+        return Err(RxStatus::ERR_NO_MEMORY);
+    };
+    if let Err(e) = process.add_thread(tid, true).and_then(|_| thread.set_running(tid)) {
+        drop(table);
+        free_stack();
+        return Err(e);
+    }
+    let ppid = table.current_pid().unwrap_or(0);
+    let mut e = table::Process::new(tid, ppid, thread.clone(), kstack, 0, 0);
+    e.kernel_rsp = unsafe { run::prepare_fork_stack(kstack, parent_top, rax) };
+    e.set_name(process.name.clone());
+    run::reset_flags(tid);
+    table.insert(e);
+    Ok(tid)
+}
+
 fn rd16(b: &[u8], o: usize) -> Option<u64> {
     Some(u16::from_le_bytes(b.get(o..o + 2)?.try_into().ok()?) as u64)
 }

@@ -3,6 +3,11 @@
 R=${RPG_ROOT:-/}
 R=${R%/}
 mkdir -p "$R/var/log/nginx" "$R/var/lib/nginx/body" "$R/var/lib/nginx/proxy" "$R/var/lib/nginx/fastcgi" "$R/var/www/html"
+# The workers' user (the php package makes it too); its temporary files
+if [ -z "$R" ]; then
+    id www-data >/dev/null 2>&1 || useradd -u 33 -d /var/www -s /bin/false -c "web server" www-data
+    chown www-data "$R/var/lib/nginx/body" "$R/var/lib/nginx/proxy" "$R/var/lib/nginx/fastcgi"
+fi
 # The welcome page, unless the site has one
 [ -e "$R/var/www/html/index.html" ] || [ -e "$R/var/www/html/index.php" ] || cp "$R/opt/nginx/html/index.html" "$R/var/www/html/index.html"
 # Started on the running system only (not into another root: the installer)

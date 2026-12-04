@@ -96,7 +96,8 @@ int posix_spawnattr_setpgroup(posix_spawnattr_t *a, pid_t g) { a->__pgrp = g; re
 // ---- children ----
 
 #define MAX_CHILDREN 64
-static struct { pid_t pid; rx_handle_t proc; } children[MAX_CHILDREN];
+// announced: its end has been told to a SIGCHLD handler (sigsuspend)
+static struct { pid_t pid; rx_handle_t proc; int announced; } children[MAX_CHILDREN];
 static volatile int children_lock;
 
 static uint64_t koid_of(rx_handle_t h) {
@@ -110,6 +111,7 @@ static int remember(pid_t pid, rx_handle_t proc) {
         if (!children[i].pid) {
             children[i].pid = pid;
             children[i].proc = proc;
+            children[i].announced = 0;
             __unlock(&children_lock);
             return 0;
         }
@@ -418,4 +420,106 @@ int pclose(FILE *f) {
         if (errno != EINTR) return -1;
     }
     return st;
+}
+
+// fork (fork.c): the child is not its parent's children's parent: their
+// handles in its table are closed; popen's streams likewise
+void __spawn_fork(int phase) {
+    if (phase == 0) {
+        pthread_mutex_lock(&popen_lock);
+        __lock(&children_lock);
+        return;
+    }
+    if (phase == 2) {
+        for (int i = 0; i < MAX_CHILDREN; i++) {
+            if (children[i].proc) rx_handle_close(children[i].proc);
+            children[i].pid = 0;
+            children[i].proc = 0;
+        }
+        memset(popen_children, 0, sizeof popen_children);
+    }
+    __unlock(&children_lock);
+    pthread_mutex_unlock(&popen_lock);
+}
+
+// A child made by fork, for waitpid and kill
+void __spawn_remember(pid_t pid, rx_handle_t proc) {
+    if (remember(pid, proc) < 0) rx_handle_close(proc);
+}
+
+// sigsuspend (posix.c): wait until a child whose end has not been
+// announced ends; 1 then (each child that has ended is announced once).
+// No such child: wait for good (no signal can come).
+int __spawn_wait_child_end(void) {
+    for (;;) {
+        rx_wait_item_t items[MAX_CHILDREN];
+        int idx[MAX_CHILDREN], n = 0;
+        __lock(&children_lock);
+        for (int i = 0; i < MAX_CHILDREN; i++) {
+            if (children[i].pid && !children[i].announced) {
+                items[n].handle = children[i].proc;
+                items[n].waitfor = RX_PROCESS_TERMINATED;
+                items[n].pending = 0;
+                idx[n++] = i;
+            }
+        }
+        __unlock(&children_lock);
+        if (!n) {
+            pause();
+            return 0;
+        }
+        if (rx_object_wait_many(items, (uint64_t)n, RX_TIME_INFINITE) != RX_OK) return 0;
+        int any = 0;
+        __lock(&children_lock);
+        for (int k = 0; k < n; k++) {
+            int i = idx[k];
+            if ((items[k].pending & RX_PROCESS_TERMINATED) && children[i].proc == items[k].handle) {
+                children[i].announced = 1;
+                any = 1;
+            }
+        }
+        __unlock(&children_lock);
+        if (any) return 1;
+    }
+}
+
+// execve (2026-12-03, with fork: docs/USERSPACE.md "fork and exec"). A
+// Rustux process cannot load another program into itself yet, so the
+// program starts as a new process with this one's open files (those
+// without FD_CLOEXEC, 16 at most; sockets and pseudo-terminals stay
+// behind), its directory and `envp`; this process closes its own files
+// (a pipe's reader sees its end when the program's ends) and waits for the
+// program, then ends with its exit code: whoever waits for this process
+// gets the program's status. Unlike Unix, the program has a process id of
+// its own, and this process remains (doing nothing) until it ends.
+int execve(const char *path, char *const argv[], char *const envp[]) {
+    rx_spawn_handle_t hs[16];
+    uint32_t nh = 0;
+    for (int fd = 0; fd < MAX_FDS && nh < 16; fd++) {
+        struct fd *f = &__fds[fd];
+        if (f->cloexec) continue;
+        if (f->kind != RX_FD_FILE && f->kind != RX_FD_PIPE && f->kind != RX_FD_CONSOLE) continue;
+        rx_handle_t h = __fd_export(fd);
+        if (!h) continue;
+        hs[nh].info = RX_FD_INFO(fd, f->kind);
+        hs[nh++].handle = h;
+    }
+    char dir[PATH_MAX];
+    if (!getcwd(dir, sizeof dir)) strcpy(dir, "/");
+    char **env = with_pwd(envp ? envp : environ, dir);
+    if (!env) {
+        for (uint32_t i = 0; i < nh; i++) rx_handle_close(hs[i].handle);
+        errno = ENOMEM;
+        return -1;
+    }
+    rx_handle_t proc;
+    errno = 0;
+    rx_status_t r = rx_spawn(path, argv, env, RX_SPAWN_CLONE_NS, hs, nh, &proc);
+    if (r != RX_OK) {
+        if (!errno) errno = ENOENT;
+        return -1;
+    }
+    for (int fd = 0; fd < MAX_FDS; fd++)
+        if (__fds[fd].kind != RX_FD_NONE && __fds[fd].kind != RX_FD_RESERVED) close(fd);
+    rx_exit(rx_wait_process(proc));
 }

@@ -94,6 +94,8 @@ typedef int64_t rx_status_t;
 // Commit every page now (else each is committed when first touched:
 // demand paging); fails with RX_ERR_NO_MEMORY instead of a later fault
 #define RX_VM_MAP_RANGE    (1u << 10)
+// Shared with a child made by rx_process_fork instead of copied (MAP_SHARED)
+#define RX_VM_FORK_SHARE   (1u << 20)
 
 // Every process's root VMAR is [0x10000, 0x7ffffffff000). Mappings
 // without RX_VM_SPECIFIC go at or above 4 GiB when there is room.
@@ -286,6 +288,12 @@ static inline rx_status_t rx_vmo_replace_as_executable(rx_handle_t h, rx_handle_
 static inline rx_status_t rx_process_create(rx_handle_t job, const char *name, uint64_t name_len, uint32_t options,
                                             rx_handle_t *proc_out, rx_handle_t *vmar_out) {
     return RX_SYS6(0x01, job, name, name_len, options, proc_out, vmar_out);
+}
+// process_fork (2026-12-03, docs/SYSCALL.md): RX_OK in the parent with the
+// child's process handle in *proc_out; RX_FORK_CHILD in the child
+#define RX_FORK_CHILD 1
+static inline rx_status_t rx_process_fork(uint32_t options, rx_handle_t *proc_out) {
+    return RX_SYS(0x0F, options, proc_out, 0, 0);
 }
 static inline rx_status_t rx_process_start(rx_handle_t proc, rx_handle_t thread, uint64_t entry, uint64_t stack,
                                            rx_handle_t arg1, uint64_t arg2) {

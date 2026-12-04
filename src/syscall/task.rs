@@ -102,6 +102,98 @@ pub fn sys_process_start(args: SyscallArgs) -> SyscallRet {
     })())
 }
 
+/// What a forked child's `process_fork` returns (the parent gets 0)
+pub const FORK_CHILD: i64 = 1;
+
+/// process_fork(options, *proc_out) — POSIX fork (2026-12-03, the server
+/// stack's second step, docs/SYSCALL.md "process_fork"): a new process in
+/// the caller's job, a copy of the caller: its memory (memory it can
+/// write copied, the rest and FORK_SHARE mappings shared), its handles
+/// at the same values (to the same objects, but the caller's own process,
+/// root VMAR, calling thread and copied VMOs become the child's), its
+/// credentials and name, and one thread: a copy of the calling thread,
+/// which leaves this call with FORK_CHILD. The parent gets 0 and the
+/// child's process handle in *proc_out. The caller's other threads are
+/// not copied.
+pub fn sys_process_fork(args: SyscallArgs) -> SyscallRet {
+    let (options, out) = (args.arg_u32(0), args.arg(1));
+    ret((|| {
+        if options != 0 {
+            return Err(RxStatus::ERR_INVALID_ARGS);
+        }
+        user::check(out, 4, true)?;
+        let (tid, me) = run::current_thread().ok_or(RxStatus::ERR_BAD_STATE)?;
+        let parent = me.process.clone();
+        let parent_top = crate::process::table::with_process(tid, |e| e.kernel_stack).ok_or(RxStatus::ERR_BAD_STATE)?;
+        let creds = *parent.creds.lock();
+        let child = launch::new_process(&parent.job, &parent.name, creds)?;
+        let kill = |c: &Arc<Process>| {
+            let _ = c.begin_kill(task::RETCODE_KILLED);
+            drop(c.finalize());
+        };
+        let copies = match parent.aspace.fork_into(&child.aspace) {
+            Ok(c) => c,
+            Err(e) => {
+                kill(&child);
+                return Err(e);
+            }
+        };
+        let thread = match Thread::new(&child) {
+            Ok(t) => t,
+            Err(e) => {
+                kill(&child);
+                return Err(e);
+            }
+        };
+        thread.fs_base.store(me.fs_base.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
+        // The child's handles: the parent's, with its own objects swapped in
+        let mut vmars: alloc::vec::Vec<(Arc<Vmar>, Arc<Vmar>)> = alloc::vec::Vec::new();
+        let table = parent.handles.lock().fork_clone(|o| match o {
+            KObject::Process(p) if Arc::ptr_eq(p, &parent) => KObject::Process(child.clone()),
+            KObject::Thread(t) if Arc::ptr_eq(t, &me) => KObject::Thread(thread.clone()),
+            KObject::Vmar(v) if Arc::ptr_eq(&v.aspace, &parent.aspace) => {
+                let n = match vmars.iter().find(|(old, _)| Arc::ptr_eq(old, v)) {
+                    Some((_, n)) => n.clone(),
+                    None => {
+                        let n = Arc::new(Vmar { signals: crate::kobj::SignalState::new(0), aspace: child.aspace.clone(), base: v.base, size: v.size });
+                        vmars.push((v.clone(), n.clone()));
+                        n
+                    }
+                };
+                KObject::Vmar(n)
+            }
+            KObject::Vmo(v) => match copies.iter().find(|(old, _)| Arc::ptr_eq(old, v)) {
+                Some((_, c)) => KObject::Vmo(c.clone()),
+                None => o.clone(),
+            },
+            _ => o.clone(),
+        });
+        let Some(table) = table else {
+            kill(&child);
+            return Err(RxStatus::ERR_NO_MEMORY);
+        };
+        *child.handles.lock() = table;
+        let hp = match install(KObject::Process(child.clone()), Rights::PROCESS) {
+            Ok(h) => h,
+            Err(e) => {
+                kill(&child);
+                return Err(e);
+            }
+        };
+        if let Err(e) = user::write_u32(out, hp) {
+            let _ = take(hp);
+            kill(&child);
+            return Err(e);
+        }
+        if let Err(e) = launch::start_forked(&thread, parent_top, FORK_CHILD as u64) {
+            let _ = take(hp);
+            kill(&child);
+            return Err(e);
+        }
+        Ok(0)
+    })())
+}
+
 /// thread_create(process, *name, name_len, options, *out)
 pub fn sys_thread_create(args: SyscallArgs) -> SyscallRet {
     let (ph, name, name_len, options, out) = (args.arg_u32(0), args.arg(1), args.arg(2), args.arg(3), args.arg(4));

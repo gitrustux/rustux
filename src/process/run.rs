@@ -301,9 +301,40 @@ core::arch::global_asm!(
     "iretq",
 );
 
+// rustux_fork_return: the first entry of a forked process (src/arch/amd64/fork.rs)
 extern "sysv64" {
     fn rustux_switch_stacks(save_rsp: *mut u64, new_rsp: u64, new_cr3: u64);
     fn rustux_enter_user();
+    fn rustux_fork_return();
+}
+
+/// Bytes of a thread's `int 0x80` frame at the top of its kernel stack:
+/// the IRETQ frame (5 qwords), the 15 registers `rustux_int80_entry`
+/// pushes, its 512-byte FXSAVE area (main.rs)
+pub const SYSCALL_FRAME: u64 = 5 * 8 + 15 * 8 + 512;
+/// The saved RAX in that frame, counted from the stack's top
+const FRAME_RAX: u64 = 5 * 8 + 8;
+
+/// Lay out a forked thread's kernel stack (`process_fork`): a copy of the
+/// parent's system call frame (from the top of the calling thread's
+/// kernel stack, `parent_top`) with RAX = `rax`, and below it a switch
+/// frame that enters `rustux_fork_return`. Returns the saved kernel RSP.
+///
+/// # Safety
+/// Both are tops of kernel stacks of KERNEL_STACK_PAGES; the parent is the
+/// thread making the system call (its frame is complete), the child's
+/// thread has not run.
+pub unsafe fn prepare_fork_stack(child_top: u64, parent_top: u64, rax: u64) -> u64 {
+    core::ptr::copy_nonoverlapping((parent_top - SYSCALL_FRAME) as *const u8, (child_top - SYSCALL_FRAME) as *mut u8, SYSCALL_FRAME as usize);
+    ((child_top - FRAME_RAX) as *mut u64).write(rax);
+    // r15 r14 r13 r12 rbx rbp | ret, as rustux_switch_stacks pops them
+    let rsp = child_top - SYSCALL_FRAME - 7 * 8;
+    let p = rsp as *mut u64;
+    for i in 0..6 {
+        p.add(i).write(0);
+    }
+    p.add(6).write(rustux_fork_return as usize as u64);
+    rsp
 }
 
 /// User code selector (GDT entry 3, RPL 3)

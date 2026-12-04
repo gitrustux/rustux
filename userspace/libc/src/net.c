@@ -942,6 +942,10 @@ ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
 }
 
 ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
+    // No ancillary data comes (no descriptors passed over sockets yet)
+    if (msg->msg_control && msg->msg_controllen) memset(msg->msg_control, 0, msg->msg_controllen);
+    msg->msg_controllen = 0;
+    msg->msg_flags = 0;
     size_t total = 0;
     for (int i = 0; i < msg->msg_iovlen; i++) total += msg->msg_iov[i].iov_len;
     char *b = malloc(total ? total : 1);
@@ -1591,4 +1595,32 @@ int rx_net_control(const char *req, char *out, size_t cap) {
     __unlock(&netctl_lock);
     if (ret < 0) errno = ENETDOWN;
     return ret;
+}
+
+// fork (fork.c), in the child: the network service's configuration
+// channel is connected again when needed (requests and replies on one
+// channel cannot be shared by two processes)
+void __net_fork_child(void) {
+    if (netctl_ch) rx_handle_close(netctl_ch);
+    netctl_ch = 0;
+}
+
+// fork (fork.c), in the child, for each socket fd: messages the parent
+// had read and kept (a connection waiting in a listening socket's queue)
+// stay the parent's: the child's copies of their handles are closed. A
+// socket's control channel stays shared: both processes accept from a
+// listening socket (each connection reaches one of them), and a connected
+// socket's bytes go through its data socket, which both can use, as
+// after fork on Unix. Other calls on one socket from both processes at
+// once can mix their replies.
+void __sock_fork_child(struct fd *f) {
+    struct sock *s = f->sock;
+    if (!s) return;
+    s->lock = 0;
+    for (struct qmsg *q = s->q, *n; q; q = n) {
+        n = q->next;
+        for (uint32_t k = 0; k < q->nh; k++) rx_handle_close(q->h[k]);
+        free(q);
+    }
+    s->q = 0;
 }

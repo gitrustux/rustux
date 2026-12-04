@@ -38,6 +38,13 @@ static struct free_block *free_list[NCLASS];
 static char *arena_next, *arena_end;
 static volatile int lock;
 
+// fork (fork.c): the heap's lock held across it, so the child's heap is
+// not copied in the middle of another thread's change
+void __malloc_fork(int phase) {
+    if (phase == 0) __lock(&lock);
+    else __unlock(&lock);
+}
+
 void __malloc_init(void) {}
 
 // System services ask for their heap to be committed when it is mapped, so

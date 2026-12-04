@@ -15,7 +15,7 @@
 # JIT: Rustux's mmap gives no executable memory). Not yet: fileinfo (its
 # magic database is 20 MB), openssl (no OpenSSL port: mbedTLS), dom, xml and
 # simplexml (no libxml2), intl, gd, mysqli and pdo_mysql (with MariaDB).
-# php-cgi serves one request at a time (PHP_FCGI_CHILDREN 0: no fork).
+# php-cgi keeps PHP_FCGI_CHILDREN children answering requests (fork).
 B="$OBJ/tree"
 rm -rf "$B"
 mkdir -p "$B"

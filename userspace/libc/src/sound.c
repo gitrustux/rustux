@@ -171,3 +171,10 @@ void rx_sound_close(rx_sound_t *s) {
     if (s->ch) rx_handle_close(s->ch);
     s->ch = 0;
 }
+
+// fork (fork.c): requests and replies on one channel cannot be shared by
+// two processes; the child connects again when it needs to
+void __sound_fork_child(void) {
+    if (ctl_ch) rx_handle_close(ctl_ch);
+    ctl_ch = 0;
+}

@@ -160,8 +160,16 @@ ngx_read_channel(ngx_socket_t s, ngx_channel_t *ch, size_t size, ngx_log_t *log)
     if (ch->command == NGX_CMD_OPEN_CHANNEL) {
 
         if (msg.msg_controllen < (socklen_t) CMSG_LEN(sizeof(int))) {
+#if defined(__rustux__)
+            /* Rustux: no descriptors pass over sockets yet; a worker
+             * cannot reach the others' channels (only an optional notice
+             * uses them). Not an alert at every start. */
+            ngx_log_debug0(NGX_LOG_DEBUG_CORE, log, 0,
+                           "recvmsg() returned no descriptor");
+#else
             ngx_log_error(NGX_LOG_ALERT, log, 0,
                           "recvmsg() returned too small ancillary data");
+#endif
             ch->fd = -1;
 
         } else if (cmsg.cm.cmsg_level != SOL_SOCKET

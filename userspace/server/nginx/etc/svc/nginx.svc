@@ -1,5 +1,5 @@
-# nginx, the web server (the nginx package, docs/SERVER.md). As root: it
-# listens on port 80, and in one process it does not change its user.
+# nginx, the web server (the nginx package, docs/SERVER.md). The master
+# runs as root (it listens on port 80); its workers as www-data.
 description=nginx web server
 exec=/opt/bin/nginx -c /etc/nginx/nginx.conf
 type=simple

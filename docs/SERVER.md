@@ -19,8 +19,8 @@ put in `/var/www/html` run.
 | Package | Version | Holds | Service |
 |---|---|---|---|
 | `sqlite3` | 3.54.1-1 | `/opt/bin/sqlite3` | |
-| `nginx` | 1.30.8-1 | `/opt/bin/nginx`, `/etc/nginx/`, the welcome page | `nginx` (root: port 80) |
-| `php` | 8.5.13-1 | `/opt/bin/php`, `/opt/bin/php-cgi`, `/etc/php/`, `/etc/nginx/default.d/php.conf` | `php-cgi` (as `www-data`, on 127.0.0.1:9000) |
+| `nginx` | 1.30.8-2 | `/opt/bin/nginx`, `/etc/nginx/`, the welcome page | `nginx` (a master as root, its workers as `www-data`) |
+| `php` | 8.5.13-2 | `/opt/bin/php`, `/opt/bin/php-cgi`, `/etc/php/`, `/etc/nginx/default.d/php.conf` | `php-cgi` (a parent and four children as `www-data`, on 127.0.0.1:9000) |
 
 `/opt/bin` is on everyone's `PATH` (`/bin:/opt/bin`: logins, services,
 `sudo`, the shell's own default), so `sqlite3`, `php` and `nginx` are
@@ -30,7 +30,8 @@ found by name.
 restart`, in its `postinst`); removing it stops it. `php` makes the
 `www-data` user (uid 33) the first time and its folders,
 `/var/lib/php/sessions` (`www-data`'s, mode 0700) and `/var/log/php`.
-`nginx` makes `/var/log/nginx`, `/var/lib/nginx`, and
+`nginx` makes `www-data` too if it is missing (its workers run as it),
+`/var/log/nginx`, `/var/lib/nginx` (its temporary files, `www-data`'s), and
 `/var/www/html/index.html` if the site has no index yet. Installed into
 another root (`rpg --root`, as the installer does) nothing is started.
 
@@ -44,10 +45,11 @@ packages do not open it themselves.
 `/etc/nginx/nginx.conf` (a configuration file: a changed one is kept on
 upgrades, the package's beside it as `.rpg-new`):
 
-- one process in the foreground (`master_process off; daemon off;`):
-  Rustux has no `fork` yet, so nginx cannot make worker processes, and the
-  service manager runs it (`svc start|stop|restart nginx`, its output in
-  `logs -t nginx`);
+- a master process in the foreground (`daemon off;`: the service manager
+  runs it, `svc start|stop|restart nginx`, its output in `logs -t nginx`)
+  and a worker per processor (`worker_processes auto;`, since `fork`,
+  SV2), which serve the requests as `www-data` (`user www-data;`); a worker
+  that ends is replaced by the master;
 - events by `poll`; `sendfile off`;
 - logs in `/var/log/nginx/access.log` and `error.log`;
 - gzip for text; the default site on port 80, IPv6 and IPv4 on one socket
@@ -60,8 +62,10 @@ upgrades, the package's beside it as `.rpg-new`):
   files to php-cgi); `location /files/ { autoindex on; }` in a file there
   lists a folder.
 
-`nginx -t` checks the configuration; `svc restart nginx` applies it (one
-process: there is no reload without a restart yet).
+`nginx -t` checks the configuration; `svc restart nginx` applies it.
+Rustux delivers no signals to programs yet (only `SIGCHLD` to a waiting
+parent), so `nginx -s reload` and `nginx -s stop` stop nginx instead of
+reloading it: use `svc restart nginx`.
 
 Built in: HTTP/1.1, static files, `gzip` and `gzip_static`, `autoindex`,
 `rewrite` and regular expressions (PCRE2), `fastcgi`, `proxy`,
@@ -70,17 +74,17 @@ Built in: HTTP/1.1, static files, `gzip` and `gzip_static`, `autoindex`,
 Rustux has mbedTLS), HTTP/2, `uwsgi`, `scgi`, `grpc`, `memcached`, mail
 and stream.
 
-nginx runs as root: it listens on port 80, and in one process it never
-changes its user (nginx does that in its workers). The PHP it passes
-requests to runs as `www-data`.
+The master runs as root (it listens on port 80); the workers, which read
+the requests and the site's files, run as `www-data`, as does PHP.
 
 ## PHP
 
 `php` is the command line (`php -r 'echo PHP_VERSION;'`, `php script.php`);
 `php-cgi -b 127.0.0.1:9000` is the FastCGI server nginx talks to,
-the `php-cgi` service, as `www-data`. It answers one request at a time
-(`PHP_FCGI_CHILDREN=0`: no fork to make more) and ends after 1000 of them
-(`PHP_FCGI_MAX_REQUESTS`), when the service starts it again at once.
+the `php-cgi` service, as `www-data`: a parent process keeps four children
+answering requests at once (`PHP_FCGI_CHILDREN=4` in
+`/etc/svc/php-cgi.svc`; more for a busier site), each ending after 1000
+requests (`PHP_FCGI_MAX_REQUESTS`) and replaced by the parent.
 
 `/etc/php/php.ini` is PHP's `php.ini-production` with: sessions in
 `/var/lib/php/sessions`, errors to `/var/log/php/error.log`, the time zone
@@ -141,12 +145,14 @@ string functions for the CPU), and a program that replaces `environ`
 with rpg in QEMU, sqlite3, then the site from the host through the
 firewall: pages, types, 404, gzip, a directory listing, a rewrite, PHP
 with a query string, a form, PDO and SQLite, JSON and PCRE, the access
-log. About 2 minutes.
+log; then the processes: nginx's master and workers, PHP's parent and
+children, a slow PHP request not holding up a quick one, a killed worker
+replaced. About 2 minutes.
 
 ## Not yet
 
-- **fork**: nginx workers, several PHP processes (next on the
-  checklist); until then one request at a time reaches PHP.
+- Signals for programs (`nginx -s reload`), memory copied on write (a
+  fork copies at once).
 - HTTPS in nginx (an OpenSSL port, or nginx on mbedTLS).
 - MariaDB (and PHP's mysqli and pdo_mysql).
 - OPcache (shared memory), the PCRE JIT (executable memory),

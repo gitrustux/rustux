@@ -1,10 +1,11 @@
 # PHP's FastCGI server (the php package, docs/SERVER.md): nginx sends it
-# .php files (/etc/nginx/default.d/php.conf). One request at a time; it
-# ends after PHP_FCGI_MAX_REQUESTS of them and is started again.
+# .php files (/etc/nginx/default.d/php.conf). A parent process keeps
+# PHP_FCGI_CHILDREN children answering requests, each one ending after
+# PHP_FCGI_MAX_REQUESTS of them and replaced by another.
 description=PHP FastCGI (php-cgi)
 exec=/opt/bin/php-cgi -b 127.0.0.1:9000
 user=www-data
-env=PHP_FCGI_CHILDREN=0
+env=PHP_FCGI_CHILDREN=4
 env=PHP_FCGI_MAX_REQUESTS=1000
 type=simple
 restart=always

@@ -210,6 +210,7 @@ if result < 0 {
 | `OBJECT_GET_CHILD` | 0x0C | A job's child job or process, or a process's thread, by koid | ✅ |
 | `OBJECT_GET_PROPERTY` | 0x0D | Read a property (`NAME`, a channel's `TTY_SIZE`) | ✅ |
 | `OBJECT_SET_PROPERTY` | 0x0E | Set a property (a thread's `REGISTER_FS`, a channel's `TTY_SIZE`) | ✅ |
+| `PROCESS_FORK` | 0x0F | A copy of the calling process (POSIX `fork`; 2026-12-03) | ✅ |
 
 **Model** (Zircon): a **job** holds processes and child jobs. A **process**
 owns a handle table and an address space and starts with no threads;
@@ -399,6 +400,35 @@ variant II, `%fs:0` holding the block's own address). It must be a user
 address (below `0x7fff_ffff_f000`), else `ERR_INVALID_ARGS`. The kernel
 keeps it with the thread and loads it (`IA32_FS_BASE`) whenever the thread
 is scheduled; for the calling thread, at once. Threads start with 0.
+
+#### PROCESS_FORK (0x0F) ✅
+
+`process_fork(uint32_t options, rx_handle_t *proc_out)` (2026-12-03, the
+server stack: nginx's workers, PHP's children; the C library's `fork`,
+`USERSPACE.md` "fork and exec") — a new process in the caller's job, a
+copy of the caller:
+
+- **memory**: every mapping at the same address with the same
+  permissions. A VMO the process maps writable (and not `FORK_SHARE`) is
+  copied once, every committed page now (copy-on-write later), and all its
+  mappings in the child show the copy; read-only mappings (program text,
+  the boot image's files), device memory (physical, contiguous, wired
+  VMOs) and mappings made with `FORK_SHARE` (option `1 << 20` of
+  `vmar_map`: mmap's `MAP_SHARED`) are shared;
+- **handles**: the same values to the same objects (a channel, a socket,
+  a VMO is then held by both), except that a handle to the caller's own
+  process, its root VMAR, the calling thread or a copied VMO names the
+  child's instead. Connections where requests wait for replies must not be
+  used by both at once: the C library gives the child its own (filesystem
+  connections, through `CLONE`);
+- **credentials and name**: copied;
+- **one thread**: a copy of the calling thread (its registers, FPU state
+  and FS base), which returns from this call with `FORK_CHILD` (1). The
+  caller's other threads are not copied.
+
+The parent gets 0 and a process handle (`PROCESS` rights) in `*proc_out`.
+`options` must be 0. Errors: `ERR_NO_MEMORY` (the copy did not fit),
+`ERR_INVALID_ARGS`; the child is then not made.
 
 #### SPAWN (0x03) / SPAWN_PROCESS (0x0B) — removed
 

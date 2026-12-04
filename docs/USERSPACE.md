@@ -132,8 +132,7 @@ actions `adddup2`, `addclose`, `addopen` and `addchdir_np` shape the
 child's fds 0-2 and its directory; other fds are not passed on, as if all
 were close-on-exec), `waitpid`/`wait` (`WNOHANG`; a killed child reads as
 `SIGKILL`, a crashed one as `SIGSEGV`) and `kill` (any signal but 0 ends
-the process). A pid is the process's koid. There is no `fork` or `exec`
-(they fail with `ENOSYS`).
+the process). A pid is the process's koid. `fork` and `exec` are below.
 
 A file that starts with `#!` is a script: `rx_spawn` (and so
 `posix_spawn`) starts the interpreter named on that line, with one
@@ -153,6 +152,47 @@ kernel's credentials; `crypt` (SHA-512, `$6$`), `getspnam` and the other
 the `openlog` ident or `program_invocation_short_name` (argv[0]'s last
 part, as glibc has it). A service's stdout and stderr are already in the
 log (docs/SERVICES.md).
+
+## fork and exec
+
+Since 2026-12-03 (the server stack: nginx's workers, PHP's children;
+`libc/src/fork.c`, the kernel's `process_fork`, `SYSCALL.md`):
+
+- **`fork`** (and `vfork`, the same) copies the process: its memory (a
+  child's writes are its own; `mmap(MAP_SHARED | MAP_ANONYMOUS)` memory is
+  shared, for a server's processes to share state), its open files
+  (shared as on Unix: one open file, one offset; each process gets its own
+  connection to the filesystem service), pipes, the console, network
+  sockets (a listening socket's connections are each accepted by one of the
+  processes accepting on it; a connection's bytes can be read and written
+  by both), the namespace, the directory and the environment. The child
+  has only the calling thread; the C library's locks are held across the
+  fork, and `pthread_atfork` handlers run. `getppid` gives the parent's id
+  in a forked child (0 in a program started with spawn). The parent can
+  `waitpid` and `kill` its forked children like spawned ones.
+- **`SIGCHLD`**: Rustux delivers no signals yet, except this one: a
+  process waiting in `sigsuspend` with a `SIGCHLD` handler gets it (the
+  handler runs, `sigsuspend` returns `EINTR`) when one of its children
+  ends. nginx's master waits so, and starts a new worker for one that ended.
+- **`execve`** (and `execv`, `execvp` searching `PATH`, `execl`, `execlp`,
+  `execle`): a process cannot load another program into itself yet, so
+  the program starts as a new process with this one's open files (those
+  without `FD_CLOEXEC`, 16 at most; network sockets and pseudo-terminals
+  are not passed), its directory and the environment given; this process
+  closes its files and waits, then ends with the program's exit status, so
+  whoever waits for it gets the program's. Unlike Unix the program has a
+  process id of its own and this process remains, doing nothing, until it
+  ends. A program that cannot be started makes `execve` return -1
+  (`ENOENT`, `ENOEXEC`, ...) as on Unix.
+- `fcntl(F_SETOWN)` and `ioctl(FIOASYNC)` are accepted (no `SIGIO` is
+  sent). Descriptors cannot be passed over sockets yet (`SCM_RIGHTS`:
+  `recvmsg` returns no ancillary data).
+
+Not yet: memory copied on write instead of at once (a fork copies all the
+memory a process has written: a few milliseconds for a server's worker,
+more for a large process), other signals, a real `exec` in place.
+
+`forktest` (`fork.sh` in `runtests`) checks it all.
 
 ## Threads
 
