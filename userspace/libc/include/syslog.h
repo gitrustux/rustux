@@ -12,6 +12,13 @@
 #ifndef _SYSLOG_H
 #define _SYSLOG_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdarg.h>
 
 #define LOG_EMERG   0
@@ -61,5 +68,9 @@ void syslog(int priority, const char *fmt, ...) __attribute__((format(printf, 2,
 void vsyslog(int priority, const char *fmt, va_list ap);
 void closelog(void);
 int setlogmask(int mask);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

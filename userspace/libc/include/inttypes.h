@@ -7,6 +7,13 @@
 #ifndef _INTTYPES_H
 #define _INTTYPES_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 // printf and scanf formats (all of C99's; 64 bits, pointers and the
@@ -171,5 +178,9 @@ intmax_t strtoimax(const char *restrict s, char **restrict end, int base);
 intmax_t imaxabs(intmax_t n);
 imaxdiv_t imaxdiv(intmax_t n, intmax_t d);
 uintmax_t strtoumax(const char *restrict s, char **restrict end, int base);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

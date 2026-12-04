@@ -24,6 +24,13 @@
 #ifndef RUSTUX_BLOCKDEV_H
 #define RUSTUX_BLOCKDEV_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <rustux/block.h>
 #include <stdint.h>
 
@@ -49,5 +56,9 @@ int rx_blockdev_publish(const rx_blockdev_ops_t *ops, void *ctx, rx_block_info_t
 
 // Serve until devmgr goes away (then 0)
 int rx_blockdev_run(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

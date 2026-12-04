@@ -1,0 +1,27 @@
+cxxtest: C++ (libc++ 180100)
+  ok   an exception of the program's own type, thrown three frames down and caught
+  ok   std::out_of_range from vector::at
+  ok   catch (...) and rethrow
+  ok   an exception carried from one thread to another (exception_ptr)
+  ok   virtual calls and dynamic_cast
+  ok   typeid
+  ok   map, unordered_map, vector, sort, accumulate
+  ok   std::string
+  ok   string streams both ways
+  ok   stoi, stod, to_string
+  ok   wide strings: to_wstring, stol
+  ok   std::format
+  ok   8 threads, a mutex, a condition variable, an atomic counter
+  ok   atomic wait and notify (C++20)
+  ok   shared_mutex: readers and writers
+  ok   thread_local: each thread its own
+  ok   std::async and a future
+  ok   create_directories, files, a recursive listing, file_size
+  ok   rename and remove_all
+  ok   space and current_path
+  ok   steady_clock and sleep_for
+  ok   regex_search and regex_replace
+  ok   random_device and a distribution
+  ok   a global object built before main
+cxxtest: all passed
+cxxtest: the global object's destructor ran

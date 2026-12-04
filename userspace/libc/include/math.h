@@ -10,6 +10,13 @@
 #ifndef _MATH_H
 #define _MATH_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #define HUGE_VAL __builtin_huge_val()
 #define INFINITY __builtin_inff()
 #define NAN __builtin_nanf("")
@@ -172,5 +179,9 @@ double scalbln(double x, long n);
 float scalblnf(float x, long n);
 double scalb(double x, double n);
 float scalbf(float x, float n);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

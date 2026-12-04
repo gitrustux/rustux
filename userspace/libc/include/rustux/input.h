@@ -29,6 +29,13 @@
 #ifndef RUSTUX_INPUT_H
 #define RUSTUX_INPUT_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 typedef struct {
@@ -85,5 +92,9 @@ typedef struct {
     uint8_t usage, mods, flags, len;
     char text[12];      // the bytes for the terminal; Enter is "\r"
 } rx_input_console_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

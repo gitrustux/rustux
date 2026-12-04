@@ -9,6 +9,13 @@
 #ifndef _NETINET_IN_H
 #define _NETINET_IN_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 #include <sys/socket.h>
 
@@ -75,5 +82,9 @@ uint16_t htons(uint16_t v);
 uint16_t ntohs(uint16_t v);
 uint32_t htonl(uint32_t v);
 uint32_t ntohl(uint32_t v);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

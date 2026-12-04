@@ -14,18 +14,57 @@
 #include <string.h>
 #include <unistd.h>
 
-#define MAX_ATEXIT 32
-static void (*atexit_fns[MAX_ATEXIT])(void);
-static int atexit_count;
+// Functions to run at exit: atexit's, and C++'s destructors of objects
+// with static storage (__cxa_atexit, 2026-12-03, W3), run newest first,
+// then the .fini_array. Grows as needed (a C++ program registers one per
+// global object).
+struct exit_fn { void (*fn)(void *); void *arg; int plain; };
+static struct exit_fn *exit_fns;
+static int exit_count, exit_cap;
+static volatile int exit_lock;
 
-int atexit(void (*fn)(void)) {
-    if (atexit_count >= MAX_ATEXIT) return -1;
-    atexit_fns[atexit_count++] = fn;
+static int add_exit(void (*fn)(void *), void *arg, int plain) {
+    __lock(&exit_lock);
+    if (exit_count == exit_cap) {
+        int cap = exit_cap ? exit_cap * 2 : 32;
+        struct exit_fn *n = realloc(exit_fns, sizeof *n * (size_t)cap);
+        if (!n) {
+            __unlock(&exit_lock);
+            return -1;
+        }
+        exit_fns = n;
+        exit_cap = cap;
+    }
+    exit_fns[exit_count++] = (struct exit_fn){ fn, arg, plain };
+    __unlock(&exit_lock);
     return 0;
 }
 
+int atexit(void (*fn)(void)) { return add_exit((void (*)(void *))fn, 0, 1); }
+
+// The object a C++ program's destructors belong to (one: the program)
+void *__dso_handle = &__dso_handle;
+int __cxa_atexit(void (*fn)(void *), void *arg, void *dso) {
+    (void)dso;
+    return add_exit(fn, arg, 0);
+}
+
+extern void (*__fini_array_start[])(void) __attribute__((weak));
+extern void (*__fini_array_end[])(void) __attribute__((weak));
+
 void exit(int status) {
-    while (atexit_count > 0) atexit_fns[--atexit_count]();
+    for (;;) {
+        __lock(&exit_lock);
+        if (!exit_count) {
+            __unlock(&exit_lock);
+            break;
+        }
+        struct exit_fn e = exit_fns[--exit_count];
+        __unlock(&exit_lock);
+        if (e.plain) ((void (*)(void))e.fn)();
+        else e.fn(e.arg);
+    }
+    for (size_t i = (size_t)(__fini_array_end - __fini_array_start); i-- > 0;) __fini_array_start[i]();
     __stdio_flush_all();
     rx_exit(status);
 }
@@ -221,6 +260,9 @@ double atof(const char *s) { return strtod(s, 0); }
 intmax_t strtoimax(const char *restrict s, char **restrict end, int base) { return strtoll(s, end, base); }
 intmax_t imaxabs(intmax_t n) { return n < 0 ? -n : n; }
 imaxdiv_t imaxdiv(intmax_t n, intmax_t d) { return (imaxdiv_t){ n / d, n % d }; }
+div_t div(int n, int d) { return (div_t){ n / d, n % d }; }
+ldiv_t ldiv(long n, long d) { return (ldiv_t){ n / d, n % d }; }
+lldiv_t lldiv(long long n, long long d) { return (lldiv_t){ n / d, n % d }; }
 uintmax_t strtoumax(const char *restrict s, char **restrict end, int base) { return strtoull(s, end, base); }
 
 // The float and long double forms (long double holds what strtod reads)

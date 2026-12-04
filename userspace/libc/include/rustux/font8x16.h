@@ -12,6 +12,13 @@
 #ifndef FONT8X16_H
 #define FONT8X16_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 static const uint8_t font8x16[95][16] = {
@@ -117,5 +124,9 @@ static inline const uint8_t *font8x16_glyph(unsigned char c) {
     static const uint8_t box[16] = { 0, 0, 0x7E, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x7E, 0, 0, 0, 0 };
     return c >= 0x20 && c <= 0x7E ? font8x16[c - 0x20] : box;
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

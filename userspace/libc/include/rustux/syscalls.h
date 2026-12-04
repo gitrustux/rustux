@@ -11,6 +11,13 @@
 #ifndef RUSTUX_SYSCALLS_H
 #define RUSTUX_SYSCALLS_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 typedef uint32_t rx_handle_t;
@@ -557,5 +564,8 @@ __attribute__((noreturn)) static inline void rx_exit(int64_t code) {
     __builtin_unreachable();
 }
 
+#ifdef __cplusplus
+}
 #endif
 
+#endif

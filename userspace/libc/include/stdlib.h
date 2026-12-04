@@ -7,6 +7,13 @@
 #ifndef _STDLIB_H
 #define _STDLIB_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stddef.h>
 
 #define EXIT_SUCCESS 0
@@ -32,6 +39,10 @@ int ptsname_r(int fd, char *buf, size_t size);
 double strtod(const char *restrict s, char **restrict end);
 float strtof(const char *restrict s, char **restrict end);
 long double strtold(const char *restrict s, char **restrict end);
+struct __locale_struct;
+float strtof_l(const char *restrict s, char **restrict end, struct __locale_struct *l);
+double strtod_l(const char *restrict s, char **restrict end, struct __locale_struct *l);
+long double strtold_l(const char *restrict s, char **restrict end, struct __locale_struct *l);
 double atof(const char *s);
 
 void exit(int status) __attribute__((noreturn));
@@ -54,6 +65,12 @@ long long atoll(const char *s);
 
 int abs(int v);
 long labs(long v);
+typedef struct { int quot, rem; } div_t;
+typedef struct { long quot, rem; } ldiv_t;
+typedef struct { long long quot, rem; } lldiv_t;
+div_t div(int n, int d);
+ldiv_t ldiv(long n, long d);
+lldiv_t lldiv(long long n, long long d);
 long long llabs(long long v);
 
 void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
@@ -80,5 +97,9 @@ int mbtowc(wchar_t *restrict wc, const char *restrict s, size_t n);
 int wctomb(char *s, wchar_t wc);
 size_t mbstowcs(wchar_t *restrict ws, const char *restrict s, size_t wn);
 size_t wcstombs(char *restrict s, const wchar_t *restrict ws, size_t n);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

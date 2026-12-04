@@ -9,8 +9,19 @@
 #ifndef _SYS_VFS_H
 #define _SYS_VFS_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 // The same as <sys/statfs.h> (2026-12-03: both defined struct statfs,
 // so a program including both failed)
 #include <sys/statfs.h>
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

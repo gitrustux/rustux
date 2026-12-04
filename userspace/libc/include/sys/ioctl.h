@@ -7,6 +7,13 @@
 #ifndef _SYS_IOCTL_H
 #define _SYS_IOCTL_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
 
 #define TCGETS     0x5401
@@ -22,5 +29,9 @@ struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
 #define FIOCLEX    0x5451
 
 int ioctl(int fd, unsigned long req, ...);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -7,6 +7,13 @@
 #ifndef _DIRENT_H
 #define _DIRENT_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 #define DT_UNKNOWN 0
@@ -40,5 +47,9 @@ DIR *fdopendir(int fd);
 int scandir(const char *path, struct dirent ***list, int (*filter)(const struct dirent *),
             int (*compar)(const struct dirent **, const struct dirent **));
 int alphasort(const struct dirent **a, const struct dirent **b);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

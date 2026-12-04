@@ -25,6 +25,13 @@
 #ifndef RUSTUX_SOUND_H
 #define RUSTUX_SOUND_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <rustux/syscalls.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -79,5 +86,9 @@ ssize_t rx_sound_write(rx_sound_t *s, const int16_t *samples, size_t frames);
 // Wait until everything written has played
 int rx_sound_drain(rx_sound_t *s);
 void rx_sound_close(rx_sound_t *s);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

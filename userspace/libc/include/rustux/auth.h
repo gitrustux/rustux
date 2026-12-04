@@ -40,6 +40,13 @@
 #ifndef RUSTUX_AUTH_H
 #define RUSTUX_AUTH_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 #define RX_SYSTEM_OP_POWEROFF      1u
@@ -84,5 +91,9 @@ typedef struct {
     uint32_t argc, envc;
     uint32_t kinds[3];   // fd kinds of the handles (RX_FD_*), 0 for none
 } rx_auth_run_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

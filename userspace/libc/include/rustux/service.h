@@ -18,6 +18,13 @@
 #ifndef RUSTUX_SERVICE_H
 #define RUSTUX_SERVICE_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <rustux/fs.h>
 #include <rustux/syscalls.h>
 
@@ -28,5 +35,9 @@ int rx_service_connect(const char *path, rx_handle_t *out);
 // Publish (or replace) a service; `server` is the channel end connection
 // requests arrive on (consumed). 0 or a negative errno.
 int rx_service_publish(const char *path, rx_handle_t server);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

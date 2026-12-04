@@ -10,6 +10,13 @@
 #ifndef _SYS_PARAM_H
 #define _SYS_PARAM_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <endian.h>
 #include <limits.h>
 
@@ -29,5 +36,9 @@
 #define howmany(x, y) (((x) + ((y) - 1)) / (y))
 #define roundup(x, y) ((((x) + ((y) - 1)) / (y)) * (y))
 #define powerof2(x) ((((x) - 1) & (x)) == 0)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

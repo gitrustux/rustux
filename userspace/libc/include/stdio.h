@@ -7,6 +7,13 @@
 #ifndef _STDIO_H
 #define _STDIO_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdarg.h>
 #include <stddef.h>
 #include <sys/types.h>
@@ -36,6 +43,9 @@ int vfprintf(FILE *restrict f, const char *restrict fmt, va_list ap);
 int vdprintf(int fd, const char *restrict fmt, va_list ap);
 int vsprintf(char *restrict buf, const char *restrict fmt, va_list ap);
 int vsnprintf(char *restrict buf, size_t n, const char *restrict fmt, va_list ap);
+// Into a buffer malloc'd for it
+int asprintf(char **out, const char *restrict fmt, ...);
+int vasprintf(char **out, const char *restrict fmt, va_list ap);
 
 int fputc(int c, FILE *f);
 int putc(int c, FILE *f);
@@ -68,7 +78,7 @@ int fseeko(FILE *f, off_t offset, int whence);
 off_t ftello(FILE *f);
 void rewind(FILE *f);
 int remove(const char *path);
-int rename(const char *old, const char *new);
+int rename(const char *from, const char *to);
 
 #ifndef SEEK_SET
 #define SEEK_SET 0
@@ -88,5 +98,9 @@ void perror(const char *s);
 FILE *popen(const char *cmd, const char *mode);
 FILE *tmpfile(void);
 int pclose(FILE *f);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

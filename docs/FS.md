@@ -15,7 +15,7 @@ library (`open`, `read`, `opendir`, ...; `docs/USERSPACE.md`).
 | `/boot` | bootfs | the boot image, read-only |
 | `/bin` | bootfs | `/boot/bin` mounted again: the programs |
 | `/usr` | bootfs | `/boot/usr` mounted again (`/usr/share/zoneinfo/zones`, `/usr/share/keymaps/`, `/usr/share/man/`, `/usr/share/tests/`) |
-| `/dev` | devices | `null` (reads nothing, takes every write) and `zero` (reads zeros); no new files here |
+| `/dev` | devices | `null` (reads nothing, takes every write), `zero` (reads zeros), `urandom` and `random` (random bytes, the same: getrandom; since W3); no new files here |
 | `/svc` | tmpfs | services: `devmgr`, `edu`, ... (step 12; see below) |
 | `/mnt` | tmpfs | an empty directory to mount disks on (step 14) |
 | `/run` | tmpfs | runtime state: `mtab` (what is mounted), `cmdline` (the kernel command line) |

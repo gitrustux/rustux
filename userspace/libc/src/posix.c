@@ -458,6 +458,7 @@ void *dlsym(void *restrict handle, const char *restrict name) { (void)handle; (v
 void *dlopen(const char *path, int flags) { (void)path; (void)flags; return 0; }
 int dlclose(void *handle) { (void)handle; return 0; }
 char *dlerror(void) { return "dynamic loading is not supported"; }
+int dladdr(const void *addr, Dl_info *info) { (void)addr; (void)info; return 0; }
 
 // ---- random bytes ----
 
@@ -928,3 +929,17 @@ int setpriority(int which, id_t who, int prio) {
     (void)prio;
     return 0;
 }
+
+// pathconf (2026-12-03, W3): the same limits everywhere
+static long path_limit(int name) {
+    switch (name) {
+    case _PC_LINK_MAX: return 65000;
+    case _PC_MAX_CANON: case _PC_MAX_INPUT: return 4096;
+    case _PC_NAME_MAX: return 255;
+    case _PC_PATH_MAX: return 4096;
+    case _PC_PIPE_BUF: return 4096;
+    default: errno = EINVAL; return -1;
+    }
+}
+long pathconf(const char *path, int name) { (void)path; return path_limit(name); }
+long fpathconf(int fd, int name) { (void)fd; return path_limit(name); }

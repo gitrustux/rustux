@@ -11,6 +11,13 @@
 #ifndef _SYS_MOUNT_H
 #define _SYS_MOUNT_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <rustux/fs.h>
 #include <rustux/syscalls.h>
 
@@ -39,5 +46,9 @@ int rx_fd_clone_handle(int fd, rx_handle_t *out);
 // A file connection received from elsewhere as a file descriptor (flags:
 // O_RDONLY, O_WRONLY or O_RDWR, as it was opened); the fd, or -errno
 int rx_fd_from_handle(rx_handle_t h, int flags);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

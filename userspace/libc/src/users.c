@@ -520,3 +520,32 @@ int sem_getvalue(sem_t *restrict s, int *restrict value) {
     *value = s->__val[0];
     return 0;
 }
+
+// statvfs (2026-12-03, W3): statfs's figures
+#include <sys/statvfs.h>
+static void to_vfs(const struct statfs *f, struct statvfs *v) {
+    memset(v, 0, sizeof *v);
+    v->f_bsize = f->f_bsize;
+    v->f_frsize = f->f_frsize ? f->f_frsize : f->f_bsize;
+    v->f_blocks = f->f_blocks;
+    v->f_bfree = f->f_bfree;
+    v->f_bavail = f->f_bavail;
+    v->f_files = f->f_files;
+    v->f_ffree = f->f_ffree;
+    v->f_favail = f->f_ffree;
+    v->f_fsid = (unsigned long)(unsigned)f->f_fsid.__val[0];
+    v->f_flag = f->f_flags & 1 ? ST_RDONLY : 0;
+    v->f_namemax = f->f_namelen;
+}
+int statvfs(const char *restrict path, struct statvfs *restrict v) {
+    struct statfs f;
+    if (statfs(path, &f) < 0) return -1;
+    to_vfs(&f, v);
+    return 0;
+}
+int fstatvfs(int fd, struct statvfs *v) {
+    struct statfs f;
+    if (fstatfs(fd, &f) < 0) return -1;
+    to_vfs(&f, v);
+    return 0;
+}

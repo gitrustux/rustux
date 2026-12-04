@@ -11,6 +11,13 @@
 #ifndef _TERMIOS_H
 #define _TERMIOS_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 typedef unsigned char cc_t;
 typedef unsigned int speed_t;
 typedef unsigned int tcflag_t;
@@ -78,5 +85,9 @@ speed_t cfgetispeed(const struct termios *t);
 int cfsetospeed(struct termios *t, speed_t s);
 int cfsetispeed(struct termios *t, speed_t s);
 int tcflush(int fd, int queue);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

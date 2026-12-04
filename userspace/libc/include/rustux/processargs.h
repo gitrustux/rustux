@@ -14,6 +14,13 @@
 #ifndef RUSTUX_PROCESSARGS_H
 #define RUSTUX_PROCESSARGS_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 #define RX_PROCARGS_PROTOCOL 0x4150585du
@@ -30,5 +37,9 @@ typedef struct {
     uint32_t names_off;   // unused (namespace names come in step 8)
     uint32_t names_num;
 } rx_proc_args_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

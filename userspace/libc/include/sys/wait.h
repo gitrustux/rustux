@@ -7,6 +7,13 @@
 #ifndef _SYS_WAIT_H
 #define _SYS_WAIT_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 #define WNOHANG 1
@@ -25,5 +32,9 @@
 // crashed one (-1025) as SIGSEGV.
 pid_t waitpid(pid_t pid, int *status, int options);
 pid_t wait(int *status);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -7,6 +7,13 @@
 #ifndef _SYS_TIME_H
 #define _SYS_TIME_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 struct timeval { time_t tv_sec; long tv_usec; };
@@ -32,6 +39,10 @@ int getitimer(int which, struct itimerval *cur);
 int gettimeofday(struct timeval *restrict tv, void *restrict tz);
 int utimes(const char *path, const struct timeval t[2]);
 int lutimes(const char *path, const struct timeval t[2]);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
 

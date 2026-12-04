@@ -7,11 +7,22 @@
 #ifndef _UNISTD_H
 #define _UNISTD_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 // The POSIX edition the library follows (much of it: docs/USERSPACE.md);
 // ported libraries test for it (2026-11-26, phase W)
 #define _POSIX_VERSION 200809L
+// clock_gettime with CLOCK_MONOTONIC (libc++'s steady_clock looks)
+#define _POSIX_TIMERS 200809L
+#define _POSIX_MONOTONIC_CLOCK 200809L
+#define _POSIX_THREADS 200809L
 
 #define STDIN_FILENO  0
 #define STDOUT_FILENO 1
@@ -79,12 +90,21 @@ ssize_t readlink(const char *restrict path, char *restrict buf, size_t size);
 int fdatasync(int fd);
 void sync(void);
 long sysconf(int name);
+// Limits of a file or its filesystem (the same everywhere on Rustux)
+long pathconf(const char *path, int name);
+long fpathconf(int fd, int name);
+#define _PC_LINK_MAX 0
+#define _PC_MAX_CANON 1
+#define _PC_MAX_INPUT 2
+#define _PC_NAME_MAX 3
+#define _PC_PATH_MAX 4
+#define _PC_PIPE_BUF 5
 int getpagesize(void);
 int chroot(const char *path);
 int pause(void);
 int sched_yield(void);
 int symlink(const char *target, const char *link);
-int link(const char *old, const char *new);
+int link(const char *from, const char *to);
 int fchdir(int fd);
 int faccessat(int dirfd, const char *path, int mode, int flags);
 unsigned int alarm(unsigned int seconds);
@@ -112,5 +132,9 @@ int getopt(int argc, char *const argv[], const char *optstring);
 #define R_OK 4
 unsigned int sleep(unsigned int seconds);
 int usleep(unsigned long usec);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

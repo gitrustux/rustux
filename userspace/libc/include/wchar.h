@@ -18,9 +18,11 @@
 #define __WINT_TYPE__ unsigned int
 #endif
 typedef __WINT_TYPE__ wint_t;
-typedef struct {
-    unsigned __opaque1, __opaque2;
-} mbstate_t;
+#include <bits/types/mbstate_t.h>
+
+// As C has <wchar.h> declare them (the wide stdio functions take FILE)
+typedef struct _FILE FILE;
+struct tm;
 
 #define WEOF 0xffffffffU
 #ifndef WCHAR_MIN
@@ -68,6 +70,32 @@ wchar_t *wmemcpy(wchar_t *restrict d, const wchar_t *restrict s, size_t n);
 wchar_t *wmemmove(wchar_t *d, const wchar_t *s, size_t n);
 wchar_t *wmemset(wchar_t *d, wchar_t c, size_t n);
 int wcwidth(wchar_t wc);
+
+// Numbers, times, collation and formatting in wide text (2026-12-03, W3:
+// libc++; libc/src/wide/wnarrow.c: done in UTF-8 by the narrow functions)
+long wcstol(const wchar_t *restrict s, wchar_t **restrict end, int base);
+unsigned long wcstoul(const wchar_t *restrict s, wchar_t **restrict end, int base);
+long long wcstoll(const wchar_t *restrict s, wchar_t **restrict end, int base);
+unsigned long long wcstoull(const wchar_t *restrict s, wchar_t **restrict end, int base);
+float wcstof(const wchar_t *restrict s, wchar_t **restrict end);
+double wcstod(const wchar_t *restrict s, wchar_t **restrict end);
+long double wcstold(const wchar_t *restrict s, wchar_t **restrict end);
+size_t wcsftime(wchar_t *restrict s, size_t n, const wchar_t *restrict fmt, const struct tm *restrict tm);
+int wcscoll(const wchar_t *a, const wchar_t *b);
+size_t wcsxfrm(wchar_t *restrict d, const wchar_t *restrict s, size_t n);
+int swprintf(wchar_t *restrict s, size_t n, const wchar_t *restrict fmt, ...);
+int vswprintf(wchar_t *restrict s, size_t n, const wchar_t *restrict fmt, __builtin_va_list ap);
+// Wide characters on streams (UTF-8 in the file)
+wint_t fgetwc(FILE *f);
+wint_t getwc(FILE *f);
+wint_t getwchar(void);
+wint_t ungetwc(wint_t c, FILE *f);
+wint_t fputwc(wchar_t c, FILE *f);
+wint_t putwc(wchar_t c, FILE *f);
+wint_t putwchar(wchar_t c);
+wchar_t *fgetws(wchar_t *restrict s, int n, FILE *restrict f);
+int fputws(const wchar_t *restrict s, FILE *restrict f);
+int fwide(FILE *f, int mode);
 int wcswidth(const wchar_t *wcs, size_t n);
 
 #ifdef __cplusplus

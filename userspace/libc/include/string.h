@@ -7,6 +7,13 @@
 #ifndef _STRING_H
 #define _STRING_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stddef.h>
 
 void *memcpy(void *restrict dst, const void *restrict src, size_t n);
@@ -27,6 +34,9 @@ int strncasecmp(const char *a, const char *b, size_t n);
 char *strchr(const char *s, int c);
 char *strchrnul(const char *s, int c);
 int strcoll(const char *a, const char *b);
+struct __locale_struct;
+int strcoll_l(const char *a, const char *b, struct __locale_struct *l);
+size_t strxfrm_l(char *restrict d, const char *restrict s, size_t n, struct __locale_struct *l);
 size_t strxfrm(char *restrict d, const char *restrict s, size_t n);
 char *strrchr(const char *s, int c);
 char *strstr(const char *hay, const char *needle);
@@ -44,5 +54,9 @@ void *memrchr(const void *s, int c, size_t n);
 char *strsignal(int sig);
 char *stpcpy(char *restrict dst, const char *restrict src);
 size_t strlcpy(char *dst, const char *src, size_t size);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

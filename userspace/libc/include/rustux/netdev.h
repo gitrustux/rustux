@@ -21,6 +21,13 @@
 #ifndef RUSTUX_NETDEV_H
 #define RUSTUX_NETDEV_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 typedef struct {
@@ -39,5 +46,9 @@ typedef struct {
 #define RX_NETDEV_LINK  3u
 
 #define RX_NETDEV_MAX_FRAME 1518  // 1500 bytes of payload, the header, a VLAN tag
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

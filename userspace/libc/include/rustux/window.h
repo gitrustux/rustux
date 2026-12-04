@@ -32,6 +32,13 @@
 #ifndef RUSTUX_WINDOW_H
 #define RUSTUX_WINDOW_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <rustux/syscalls.h>
 
@@ -193,5 +200,9 @@ int rx_window_notify(rx_window_t *win, const char *text);
 // From any thread: make the window's rx_window_next_event return
 // RX_WINDOW_EV_WAKE (ch is the window's ch; step F7)
 int rx_window_wake(rx_handle_t ch);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -10,6 +10,13 @@
 // starting with "!") cannot log in; an empty one needs no password.
 #ifndef _SHADOW_H
 #define _SHADOW_H
+
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
 #include <stdio.h>
 struct spwd {
     char *sp_namp;
@@ -22,4 +29,8 @@ struct spwd *getspent(void);
 void setspent(void);
 void endspent(void);
 int putspent(const struct spwd *sp, FILE *f);
+#ifdef __cplusplus
+}
+#endif
+
 #endif

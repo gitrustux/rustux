@@ -1,0 +1,43 @@
+#!/bin/bash
+# rx-c++ (and rx-clang, a link to it): clang for Rustux programs in C++
+# (2026-12-03, W3) or C: compiles with libc++ (the libcxx port, in the
+# sysroot's include/c++/v1), the Rustux C library's headers and the ports'
+# sysroot, for the musl interface the C library has; links static Rustux
+# executables with libc++, libc++abi, libunwind, the C library and the
+# compiler's runtime, the unwind tables found through --eh-frame-hdr.
+# -lm, -lpthread, -ldl, -lrt, -lc and -liconv are in the C library.
+set -e
+T=$(cd "$(dirname "$0")" && pwd)
+U=$(cd "$T/../.." && pwd)
+SYSROOT=$U/build/sysroot
+case "$(basename "$0")" in
+rx-clang) CC=${RX_HOST_CLANG:-clang}; CXX=0 ;;
+*) CC=${RX_HOST_CLANGXX:-clang++}; CXX=1 ;;
+esac
+RES=$($CC -print-resource-dir)
+TGT="--target=x86_64-unknown-linux-musl"
+INC="-nostdinc -isystem $RES/include -isystem $U/libc/include -isystem $SYSROOT/include -D__rustux__
+     -fno-pic -fno-pie -fno-stack-protector"
+[ $CXX = 1 ] && INC="-nostdinc++ -isystem $SYSROOT/include/c++/v1 $INC"
+link=1
+args=()
+for a in "$@"; do
+    case "$a" in
+    -c|-S|-E|-M|-MM|-fsyntax-only) link=0 ;;
+    esac
+    case "$a" in
+    -lm|-lpthread|-ldl|-lrt|-lc|-liconv|-pthread|-rdynamic|-fPIC|-fpic|-shared|-lstdc++|-lc++|-lc++abi|-lunwind|-lgcc_s) continue ;;
+    esac
+    args+=("$a")
+done
+if [ $link = 0 ]; then
+    # shellcheck disable=SC2086
+    exec $CC $TGT $INC "${args[@]}"
+fi
+LIBGCC=$(gcc -print-libgcc-file-name)
+LIBS="$U/build/libc.a"
+[ $CXX = 1 ] && LIBS="$SYSROOT/lib/libc++.a $SYSROOT/lib/libc++abi.a $SYSROOT/lib/libunwind.a $LIBS"
+# shellcheck disable=SC2086
+exec $CC $TGT $INC -static -nostdlib -Wl,-no-pie -fuse-ld=bfd -Wl,--build-id=none -Wl,-z,noseparate-code \
+    -Wl,--eh-frame-hdr -T "$U/libc/rustux.ld" "$U/build/libc/crt0.o" "${args[@]}" \
+    -Wl,--start-group $LIBS "$LIBGCC" -Wl,--end-group

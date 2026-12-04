@@ -10,6 +10,13 @@
 #ifndef _NETDB_H
 #define _NETDB_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <netinet/in.h>
 #include <sys/socket.h>
 
@@ -66,5 +73,9 @@ const char *gai_strerror(int e);
 int getnameinfo(const struct sockaddr *sa, socklen_t salen, char *host, socklen_t hostlen, char *serv, socklen_t servlen, int flags);
 struct hostent *gethostbyname(const char *name);
 struct servent *getservbyname(const char *name, const char *proto);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

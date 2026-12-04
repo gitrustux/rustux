@@ -38,6 +38,7 @@ unless the recipe says otherwise.
 | libwapcaplet, libparserutils, libhubbub, libcss, libdom, libnsutils, libnsbmp, libnsgif, libnspsl, libutf8proc | NetSurf's, November 2026 | MIT | source lists from their own builds; generated files included |
 | libnsfb | NetSurf's | MIT | plus `rustica.c`, a surface that is a window of the compositor |
 | netsurf | 3.12 (dev) | GPL 2 | its own Makefile with `tools/rx-cc` (a fresh tree each build); our changes in `netsurf/rustica.patch`; the program and its resources go to the app `org.rustica.browser` (`userspace/apps/`) |
+| libcxx | LLVM 18.1.8 | Apache-2.0 with LLVM exceptions | libc++, libc++abi and libunwind by their own CMake with the host's clang, for the C library's musl interface; then `userspace/cxx/*.cpp` with `tools/rx-c++` into `userspace/bin` (`docs/CXX.md`) |
 | sqlite | 3.54.1 | public domain | the amalgamation; `libsqlite3` and the `sqlite3` shell; locks by lock folder (`unix-dotfile`), no WAL (`docs/SERVER.md`) |
 | pcre2 | 10.49 | BSD | the 8-bit library with Unicode, no JIT (`libpcre2-8`) |
 | nginx | 1.30.8 | BSD-2-Clause | its configure's output for Rustux kept in `objs/` (below); a master and workers, poll, PCRE2; one change, marked `__rustux__` |

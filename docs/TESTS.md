@@ -887,3 +887,16 @@ status, a pipe, an open file shared with its offset, files the child
 opens, a child that forks, 100 forks in a row, a fork beside another
 thread, three children accepting from one listening socket, and fork then
 exec (a pipe as the program's output, its exit status, a missing file).
+
+## C++ (2026-12-03, W3)
+
+`cxx.sh` in `runtests` runs `cxxtest` (`userspace/cxx/cxxtest.cpp`,
+`docs/CXX.md`): exceptions (three frames down, `std::out_of_range`,
+rethrow, carried between threads), virtual calls, `dynamic_cast` and
+`typeid`, containers and strings, string streams, `stoi`/`stod`/
+`to_string`, wide strings, `std::format`, eight threads with a mutex, a
+condition variable and an atomic, atomic wait and notify, `shared_mutex`,
+`thread_local`, `std::async`, `std::filesystem` (directories, files, a
+recursive listing, sizes, rename, `remove_all`, `space`), `steady_clock`,
+regex, `random_device`, and a global object built before `main` and
+destroyed at exit.

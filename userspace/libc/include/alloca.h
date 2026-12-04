@@ -6,5 +6,16 @@
 
 #ifndef _ALLOCA_H
 #define _ALLOCA_H
+
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
 #define alloca __builtin_alloca
+#ifdef __cplusplus
+}
+#endif
+
 #endif

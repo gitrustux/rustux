@@ -15,7 +15,8 @@
 //   /boot      bootfs: the boot image, read-only
 //   /bin       bootfs's bin directory (mounted again)
 //   /usr       bootfs's usr directory (mounted again)
-//   /dev       devices: null (reads nothing, takes every write) and zero
+//   /dev       devices: null (reads nothing, takes every write), zero, and
+//              urandom and random (random bytes from getrandom: the same)
 //              (reads zeros)
 //   /svc       services (tmpfs): opening one hands the connection to the
 //              program serving it (RX_FS_OP_SERVE; devmgr, drivers)
@@ -59,6 +60,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
 #include <unistd.h>
 
 #include "perm.h"
@@ -866,6 +868,7 @@ static int do_open(struct ofd *dir, const char *path, size_t plen, uint32_t flag
 
 #define DEV_NULL 1
 #define DEV_ZERO 2
+#define DEV_RANDOM 3 // urandom and random (2026-12-03, W3: libc++'s random_device)
 
 static int do_read(struct ofd *o, uint32_t count, char *out, size_t *len) {
     struct node *n = o->node;
@@ -873,6 +876,11 @@ static int do_read(struct ofd *o, uint32_t count, char *out, size_t *len) {
     if ((o->flags & O_ACCMODE) == O_WRONLY) return -EBADF;
     if (count > RX_FS_MAX_IO) count = RX_FS_MAX_IO;
     if (n->type == RX_FS_TYPE_CHR) {
+        if (n->dev == DEV_RANDOM) {
+            ssize_t g = getrandom(out, count, 0);
+            *len = g > 0 ? (size_t)g : 0;
+            return g < 0 ? -EIO : 0;
+        }
         *len = n->dev == DEV_ZERO ? count : 0;
         memset(out, 0, *len);
         return 0;
@@ -2091,6 +2099,11 @@ int main(void) {
     // Writable themselves (the directory stays read-only)
     if (null) { null->dev = DEV_NULL; null->read_only = 0; }
     if (zero) { zero->dev = DEV_ZERO; zero->read_only = 0; }
+    // Writes are taken and dropped, as Linux takes them into its pool
+    struct node *urandom = new_node(RX_FS_TYPE_CHR, "urandom", dev, 0666);
+    struct node *random = new_node(RX_FS_TYPE_CHR, "random", dev, 0666);
+    if (urandom) { urandom->dev = DEV_RANDOM; urandom->read_only = 0; }
+    if (random) { random->dev = DEV_RANDOM; random->read_only = 0; }
     add_conn(first, new_ofd(root, O_RDONLY | O_DIRECTORY));
 
     static rx_wait_item_t items[MAX_CONNS];

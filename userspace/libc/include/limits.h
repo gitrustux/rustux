@@ -7,6 +7,13 @@
 #ifndef _LIMITS_H
 #define _LIMITS_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #define CHAR_BIT   8
 #define SCHAR_MIN  (-128)
 #define SCHAR_MAX  127
@@ -29,5 +36,9 @@
 #define PATH_MAX   4096
 #define NAME_MAX   255
 #define MB_LEN_MAX 4
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

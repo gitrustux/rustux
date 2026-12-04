@@ -7,6 +7,13 @@
 #ifndef _SYS_SELECT_H
 #define _SYS_SELECT_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <sys/time.h>
 
 #define FD_SETSIZE 1024
@@ -17,5 +24,9 @@ typedef struct { unsigned long fds_bits[FD_SETSIZE / 64]; } fd_set;
 #define FD_ISSET(d, s) (((s)->fds_bits[(d) / 64] & (1UL << ((d) % 64))) != 0)
 
 int select(int n, fd_set *r, fd_set *w, fd_set *e, struct timeval *tv);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

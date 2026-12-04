@@ -7,6 +7,13 @@
 #ifndef _ARPA_NAMESER_H
 #define _ARPA_NAMESER_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #define NS_PACKETSZ 512
 #define NS_MAXDNAME 1025
 #define NS_HFIXEDSZ 12
@@ -62,5 +69,9 @@ typedef struct {
     unsigned rcode : 4, cd : 1, ad : 1, unused : 1, ra : 1;
     unsigned qdcount : 16, ancount : 16, nscount : 16, arcount : 16;
 } HEADER;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

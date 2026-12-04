@@ -11,6 +11,13 @@
 #ifndef _RESOLV_H
 #define _RESOLV_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <arpa/nameser.h>
 #include <netinet/in.h>
 
@@ -30,5 +37,9 @@ int dn_skipname(const unsigned char *src, const unsigned char *eom);
 void rx_res_server(const char *addr);
 // Rustux: the server the last query went to ("10.0.2.3")
 const char *rx_res_last_server(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

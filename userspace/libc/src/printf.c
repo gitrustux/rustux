@@ -10,6 +10,7 @@
 // arithmetic: exact to about 18 significant digits, zeros after that.
 
 #include <stdarg.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -374,4 +375,27 @@ int dprintf(int fd, const char *restrict fmt, ...) {
     int r = vdprintf(fd, fmt, ap);
     va_end(ap);
     return r;
+}
+
+// asprintf, vasprintf (2026-12-03, W3): into a buffer malloc'd for it
+int vasprintf(char **out, const char *restrict fmt, va_list ap) {
+    va_list c;
+    va_copy(c, ap);
+    int n = vsnprintf(0, 0, fmt, c);
+    va_end(c);
+    *out = 0;
+    if (n < 0) return -1;
+    char *b = malloc((size_t)n + 1);
+    if (!b) return -1;
+    vsnprintf(b, (size_t)n + 1, fmt, ap);
+    *out = b;
+    return n;
+}
+
+int asprintf(char **out, const char *restrict fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vasprintf(out, fmt, ap);
+    va_end(ap);
+    return n;
 }

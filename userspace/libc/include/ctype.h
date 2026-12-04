@@ -7,6 +7,13 @@
 #ifndef _CTYPE_H
 #define _CTYPE_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 int isalnum(int c);
 int isalpha(int c);
 int isblank(int c);
@@ -23,5 +30,26 @@ int isascii(int c);
 int toascii(int c);
 int tolower(int c);
 int toupper(int c);
+
+// With a locale (Rustux's one: the same as without)
+#include <locale.h>
+int isalnum_l(int c, locale_t l);
+int isalpha_l(int c, locale_t l);
+int isblank_l(int c, locale_t l);
+int iscntrl_l(int c, locale_t l);
+int isdigit_l(int c, locale_t l);
+int isgraph_l(int c, locale_t l);
+int islower_l(int c, locale_t l);
+int isprint_l(int c, locale_t l);
+int ispunct_l(int c, locale_t l);
+int isspace_l(int c, locale_t l);
+int isupper_l(int c, locale_t l);
+int isxdigit_l(int c, locale_t l);
+int tolower_l(int c, locale_t l);
+int toupper_l(int c, locale_t l);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

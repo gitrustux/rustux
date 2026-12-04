@@ -17,6 +17,15 @@ SECTIONS {
         *(.rodata .rodata.*)
         *(.gcc_except_table .gcc_except_table.*)
     }
+    /* Unwind tables (C++ exceptions, 2026-12-03, W3): libunwind finds them
+       through the program headers (PT_GNU_EH_FRAME, made with
+       --eh-frame-hdr) */
+    .eh_frame_hdr : {
+        *(.eh_frame_hdr)
+    }
+    .eh_frame : {
+        KEEP(*(.eh_frame))
+    }
     /* IFUNC relocations (R_X86_64_IRELATIVE: a function chosen for the
        CPU, PHP's string functions for one), applied by the library before
        the constructors (2026-12-03) */

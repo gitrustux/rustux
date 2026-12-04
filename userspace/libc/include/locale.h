@@ -9,6 +9,13 @@
 #ifndef _LOCALE_H
 #define _LOCALE_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #define LC_CTYPE 0
 #define LC_NUMERIC 1
 #define LC_TIME 2
@@ -28,5 +35,26 @@ struct lconv {
 
 char *setlocale(int category, const char *name);
 struct lconv *localeconv(void);
+
+// POSIX 2008 locale objects (2026-12-03, W3: libc++). Rustux has one
+// locale, C with UTF-8 text; "C", "POSIX", "C.UTF-8", "" and names ending
+// in .UTF-8 or .utf8 all give it (libc/src/locale.c).
+#define LC_CTYPE_MASK (1 << LC_CTYPE)
+#define LC_NUMERIC_MASK (1 << LC_NUMERIC)
+#define LC_TIME_MASK (1 << LC_TIME)
+#define LC_COLLATE_MASK (1 << LC_COLLATE)
+#define LC_MONETARY_MASK (1 << LC_MONETARY)
+#define LC_MESSAGES_MASK (1 << LC_MESSAGES)
+#define LC_ALL_MASK 0x3f
+typedef struct __locale_struct *locale_t;
+#define LC_GLOBAL_LOCALE ((locale_t)-1)
+locale_t newlocale(int mask, const char *name, locale_t base);
+locale_t duplocale(locale_t l);
+void freelocale(locale_t l);
+locale_t uselocale(locale_t l);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

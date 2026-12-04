@@ -12,6 +12,13 @@
 #ifndef RUSTUX_FSPROBE_H
 #define RUSTUX_FSPROBE_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <rustux/gpt.h>
 
 typedef struct {
@@ -25,5 +32,9 @@ int rx_fs_probe(rx_disk_read_fn rd, void *ctx, uint32_t block_size, uint64_t blo
 
 // The same for a block device by name (opens it through devmgr)
 int rx_block_probe(const char *name, rx_fsprobe_t *out);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

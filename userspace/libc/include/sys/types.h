@@ -7,6 +7,13 @@
 #ifndef _SYS_TYPES_H
 #define _SYS_TYPES_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -42,5 +49,9 @@ typedef union { int __i[12]; void *__p[6]; } pthread_cond_t;
 typedef struct { unsigned __attr; } pthread_condattr_t;
 typedef union { int __i[14]; void *__p[7]; } pthread_rwlock_t;
 typedef struct { unsigned __attr[2]; } pthread_rwlockattr_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -664,3 +664,56 @@ void __thread_fork(int phase) {
     __unlock(&list_lock);
     __unlock(&keys_lock);
 }
+
+// ---- reader-writer locks (2026-12-03, W3) ----
+// __i[0]: readers holding it (> 0), -1 a writer, 0 free; __i[1]: a
+// sequence bumped at each unlock, which waiters wait on. Writers do not
+// take precedence over readers.
+#define RW_STATE(l) ((volatile int *)&(l)->__i[0])
+#define RW_SEQ(l) ((volatile int *)&(l)->__i[1])
+
+int pthread_rwlock_init(pthread_rwlock_t *restrict l, const pthread_rwlockattr_t *restrict attr) {
+    (void)attr;
+    memset(l, 0, sizeof *l);
+    return 0;
+}
+int pthread_rwlock_destroy(pthread_rwlock_t *l) { (void)l; return 0; }
+
+static int rw_tryrd(pthread_rwlock_t *l) {
+    int s = *RW_STATE(l);
+    return s >= 0 && __atomic_compare_exchange_n(RW_STATE(l), &s, s + 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+static int rw_trywr(pthread_rwlock_t *l) {
+    int s = 0;
+    return __atomic_compare_exchange_n(RW_STATE(l), &s, -1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+static int rw_wait(pthread_rwlock_t *l, int (*try)(pthread_rwlock_t *), uint64_t deadline) {
+    for (;;) {
+        if (try(l)) return 0;
+        int seq = __atomic_load_n(RW_SEQ(l), __ATOMIC_ACQUIRE);
+        if (try(l)) return 0;
+        if (__futex_wait(RW_SEQ(l), seq, deadline) == -ETIMEDOUT) return ETIMEDOUT;
+    }
+}
+int pthread_rwlock_rdlock(pthread_rwlock_t *l) { return rw_wait(l, rw_tryrd, RX_TIME_INFINITE); }
+int pthread_rwlock_wrlock(pthread_rwlock_t *l) { return rw_wait(l, rw_trywr, RX_TIME_INFINITE); }
+int pthread_rwlock_tryrdlock(pthread_rwlock_t *l) { return rw_tryrd(l) ? 0 : EBUSY; }
+int pthread_rwlock_trywrlock(pthread_rwlock_t *l) { return rw_trywr(l) ? 0 : EBUSY; }
+int pthread_rwlock_timedrdlock(pthread_rwlock_t *restrict l, const struct timespec *restrict at) {
+    return rw_wait(l, rw_tryrd, __deadline_abs(CLOCK_REALTIME, at));
+}
+int pthread_rwlock_timedwrlock(pthread_rwlock_t *restrict l, const struct timespec *restrict at) {
+    return rw_wait(l, rw_trywr, __deadline_abs(CLOCK_REALTIME, at));
+}
+int pthread_rwlock_unlock(pthread_rwlock_t *l) {
+    int s = __atomic_load_n(RW_STATE(l), __ATOMIC_RELAXED);
+    if (s == -1) __atomic_store_n(RW_STATE(l), 0, __ATOMIC_RELEASE);
+    else __atomic_fetch_sub(RW_STATE(l), 1, __ATOMIC_RELEASE);
+    __atomic_fetch_add(RW_SEQ(l), 1, __ATOMIC_RELEASE);
+    __futex_wake(RW_SEQ(l), 0x7fffffff);
+    return 0;
+}
+int pthread_rwlockattr_init(pthread_rwlockattr_t *a) { memset(a, 0, sizeof *a); return 0; }
+int pthread_rwlockattr_destroy(pthread_rwlockattr_t *a) { (void)a; return 0; }
+int pthread_rwlockattr_getpshared(const pthread_rwlockattr_t *restrict a, int *restrict s) { (void)a; *s = 0; return 0; }
+int pthread_rwlockattr_setpshared(pthread_rwlockattr_t *a, int s) { (void)a; return s == 0 ? 0 : EINVAL; }

@@ -35,6 +35,13 @@
 #ifndef RUSTUX_NETSOCK_H
 #define RUSTUX_NETSOCK_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 typedef struct {
@@ -79,5 +86,9 @@ typedef struct {
 // ENETDOWN) if netd cannot be reached.
 #include <stddef.h>
 int rx_net_control(const char *req, char *out, size_t cap);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

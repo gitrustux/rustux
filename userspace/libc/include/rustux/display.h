@@ -30,6 +30,13 @@
 #ifndef RUSTUX_DISPLAY_H
 #define RUSTUX_DISPLAY_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <rustux/syscalls.h>
 
 typedef struct {
@@ -124,5 +131,9 @@ int rx_display_primary(rx_display_t *d, uint32_t *w, uint32_t *h);
 // A copy of the screen as it is (any client; root): 0 and *pixels
 // (malloc'd, width x height 0x00RRGGBB), or a negative errno
 int rx_display_snapshot(uint32_t **pixels, uint32_t *width, uint32_t *height);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

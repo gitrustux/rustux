@@ -7,6 +7,13 @@
 #ifndef _FCNTL_H
 #define _FCNTL_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 #define O_RDONLY    0x0
@@ -59,7 +66,11 @@ int open(const char *path, int flags, ...);
 int openat(int dirfd, const char *path, int flags, ...);
 int fcntl(int fd, int cmd, ...);
 int unlinkat(int dirfd, const char *path, int flags);
-int renameat(int olddirfd, const char *old, int newdirfd, const char *new);
+int renameat(int olddirfd, const char *from, int newdirfd, const char *to);
 int creat(const char *path, mode_t mode);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

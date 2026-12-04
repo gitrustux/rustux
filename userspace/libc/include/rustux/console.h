@@ -26,6 +26,13 @@
 #ifndef RUSTUX_CONSOLE_H
 #define RUSTUX_CONSOLE_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <rustux/syscalls.h>
 
 #define RX_CONSOLE_OP_WRITE 1u
@@ -36,5 +43,9 @@
 #define RX_CONSOLE_MAX_DATA 4096u
 
 #define RX_CONSOLE_SIGNAL_INTERRUPT RX_USER_SIGNAL_0
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

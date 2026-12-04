@@ -10,6 +10,13 @@
 #ifndef _SIGNAL_H
 #define _SIGNAL_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 typedef struct { unsigned long __bits[128 / sizeof(long)]; } sigset_t;
@@ -109,5 +116,9 @@ int pthread_sigmask(int how, const sigset_t *restrict set, sigset_t *restrict ol
 int kill(pid_t pid, int sig);
 int raise(int sig);
 int sigsuspend(const sigset_t *mask);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

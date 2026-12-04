@@ -9,6 +9,13 @@
 #ifndef _PWD_H
 #define _PWD_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 struct passwd {
@@ -25,5 +32,9 @@ int getpwnam_r(const char *name, struct passwd *pw, char *buf, size_t len, struc
 void setpwent(void);
 void endpwent(void);
 struct passwd *getpwent(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

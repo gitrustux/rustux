@@ -15,6 +15,13 @@
 #ifndef RUSTUX_FS_H
 #define RUSTUX_FS_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 typedef struct { uint32_t txid; uint32_t op; } rx_fs_hdr_t;
@@ -208,5 +215,9 @@ typedef struct {
     int64_t ctime_ns;   // last change of the inode
     uint64_t blocks;    // space used, in 512-byte units
 } rx_fs_attr_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

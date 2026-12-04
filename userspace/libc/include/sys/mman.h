@@ -7,6 +7,13 @@
 #ifndef _SYS_MMAN_H
 #define _SYS_MMAN_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 #define PROT_NONE  0
@@ -26,5 +33,9 @@
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off);
 int munmap(void *addr, size_t len);
 int mprotect(void *addr, size_t len, int prot);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

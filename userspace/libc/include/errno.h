@@ -7,6 +7,13 @@
 #ifndef _ERRNO_H
 #define _ERRNO_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 // Per thread
 int *__errno_location(void);
 #define errno (*__errno_location())
@@ -89,5 +96,9 @@ int *__errno_location(void);
 
 // The name the program was started by (argv[0]), and its last part (GNU)
 extern char *program_invocation_name, *program_invocation_short_name;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -7,6 +7,13 @@
 #ifndef _TIME_H
 #define _TIME_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <sys/types.h>
 
@@ -42,6 +49,8 @@ struct tm *localtime(const time_t *t);
 time_t mktime(struct tm *tm);
 time_t timegm(struct tm *tm);
 size_t strftime(char *restrict s, size_t max, const char *restrict fmt, const struct tm *restrict tm);
+struct __locale_struct;
+size_t strftime_l(char *restrict s, size_t max, const char *restrict fmt, const struct tm *restrict tm, struct __locale_struct *l);
 char *strptime(const char *restrict s, const char *restrict fmt, struct tm *restrict tm);
 char *asctime_r(const struct tm *restrict tm, char *restrict buf);
 char *ctime_r(const time_t *t, char *buf);
@@ -52,5 +61,9 @@ void tzset(void);
 extern char *tzname[2];
 extern long timezone;
 extern int daylight;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

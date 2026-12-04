@@ -11,6 +11,13 @@
 #ifndef RUSTUX_DRIVER_H
 #define RUSTUX_DRIVER_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <rustux/device.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -53,5 +60,9 @@ int rx_dma_alloc(rx_handle_t bti, size_t size, int low, rx_dma_buf_t *out);
 
 // Memory barrier between filling DMA memory and telling the device
 static inline void rx_dma_barrier(void) { rx_arch_barrier(); }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

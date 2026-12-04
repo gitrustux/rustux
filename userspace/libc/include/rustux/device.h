@@ -24,6 +24,13 @@
 #ifndef RUSTUX_DEVICE_H
 #define RUSTUX_DEVICE_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <rustux/block.h>
 #include <stdint.h>
 
@@ -151,5 +158,9 @@ int rx_block_info(rx_handle_t ch, rx_block_info_t *info);
 int rx_block_read(rx_handle_t ch, uint32_t block_size, uint64_t block, uint32_t count, void *buf);
 int rx_block_write(rx_handle_t ch, uint32_t block_size, uint64_t block, uint32_t count, const void *buf);
 int rx_block_simple(rx_handle_t ch, uint32_t op);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

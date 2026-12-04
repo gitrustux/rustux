@@ -9,6 +9,13 @@
 #ifndef RUSTUX_PROCESS_H
 #define RUSTUX_PROCESS_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <rustux/syscalls.h>
 #include <stddef.h>
 
@@ -84,5 +91,9 @@ int64_t rx_wait_process(rx_handle_t proc);
 // System services: malloc's memory committed when mapped (ENOMEM from
 // malloc instead of being ended by a page fault when memory runs out)
 void rx_malloc_commit(int on);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

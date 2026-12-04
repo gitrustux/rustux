@@ -9,6 +9,13 @@
 #ifndef _ENDIAN_H
 #define _ENDIAN_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 #define __LITTLE_ENDIAN 1234
@@ -45,5 +52,9 @@
 #define le16toh(x) htole16(x)
 #define le32toh(x) htole32(x)
 #define le64toh(x) htole64(x)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

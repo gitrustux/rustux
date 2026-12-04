@@ -9,6 +9,13 @@
 #ifndef _GRP_H
 #define _GRP_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 struct group {
@@ -28,5 +35,9 @@ int initgroups(const char *user, gid_t group);
 void setgrent(void);
 void endgrent(void);
 struct group *getgrent(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

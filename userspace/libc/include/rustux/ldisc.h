@@ -23,6 +23,13 @@
 #ifndef RUSTUX_LDISC_H
 #define RUSTUX_LDISC_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <rustux/console.h>
 
@@ -51,5 +58,9 @@ int rx_ldisc_message(rx_ldisc_t *ld, const char *msg, uint32_t n, const char **d
 int rx_tty_set_size(rx_handle_t ch, unsigned cols, unsigned rows);
 // The size of the terminal behind a console channel: 0, or -1 if unknown
 int rx_tty_get_size(rx_handle_t ch, unsigned *cols, unsigned *rows);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

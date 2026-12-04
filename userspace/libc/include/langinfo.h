@@ -7,6 +7,13 @@
 #ifndef _LANGINFO_H
 #define _LANGINFO_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 typedef int nl_item;
 #define CODESET 14
 #define RADIXCHAR 0x10000
@@ -16,5 +23,9 @@ typedef int nl_item;
 #define T_FMT 0x2002A
 
 char *nl_langinfo(nl_item item);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

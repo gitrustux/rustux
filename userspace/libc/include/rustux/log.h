@@ -24,6 +24,13 @@
 #ifndef RUSTUX_LOG_H
 #define RUSTUX_LOG_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 #define RX_LOG_OP_WRITE  1
@@ -44,5 +51,9 @@ typedef struct {
 #define RX_LOG_FILE "/var/log/system.log"
 #define RX_LOG_BOOT "/var/log/boot.count"
 #define RX_LOG_KEEP 4
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

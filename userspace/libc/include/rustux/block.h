@@ -21,6 +21,13 @@
 #ifndef RUSTUX_BLOCK_H
 #define RUSTUX_BLOCK_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 #define RX_BLOCK_FLAG_READONLY  1u
@@ -86,5 +93,9 @@ typedef struct {
 
 // Most data in one READ or WRITE through the channel
 #define RX_BLOCK_MAX_IO 32768u
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

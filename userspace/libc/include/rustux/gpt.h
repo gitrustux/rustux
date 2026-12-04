@@ -16,6 +16,13 @@
 #ifndef RUSTUX_GPT_H
 #define RUSTUX_GPT_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -77,5 +84,9 @@ const char *rx_gpt_type_name(const uint8_t g[16]);
 // GUID from a short name or a GUID string; 0 or -EINVAL
 int rx_gpt_type_parse(const char *s, uint8_t g[16]);
 const char *rx_mbr_type_name(uint8_t type);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

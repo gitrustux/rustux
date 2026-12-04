@@ -10,6 +10,13 @@
 #ifndef _SPAWN_H
 #define _SPAWN_H
 
+#ifdef __cplusplus
+#ifndef restrict
+#define restrict __restrict
+#endif
+extern "C" {
+#endif
+
 #include <signal.h>
 #include <sys/types.h>
 
@@ -46,5 +53,9 @@ int posix_spawnattr_getflags(const posix_spawnattr_t *restrict a, short *restric
 int posix_spawnattr_setsigmask(posix_spawnattr_t *restrict a, const sigset_t *restrict mask);
 int posix_spawnattr_setsigdefault(posix_spawnattr_t *restrict a, const sigset_t *restrict def);
 int posix_spawnattr_setpgroup(posix_spawnattr_t *a, pid_t pgrp);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
