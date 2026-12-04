@@ -120,9 +120,57 @@ portal (`<rustux/portal.h>`: `rx_portal_launch`, `rx_portal_reveal`;
 does it for files in the folders the app was given, with `files --open
 FILE` or `files DIR --select NAME`.
 
-Settings (`browser.conf` in the app's config folder): `home=` (`start` or
-an address), `search=` (an engine's name), `bookmarks_bar=` (1 or 0). The
-browser prints `browser: ...` lines (pages loaded, searches, tabs,
+Added in step WF3 (2026-12-04):
+
+- **Settings** (the menu's Settings, over the page as the library is; Esc
+  or × closes them), in three tabs:
+  - **General**: what a start opens (the home page, or the tabs from last
+    time), the home page (Rustica's start page, a blank page, or an
+    address: typed, or "Use the current page"), the search engine (the
+    menu's list moved here), the Downloads folder (opened in Files), and
+    "Open Settings > Default apps" (the system's Settings, where the
+    default browser is chosen: appctl's portal opens it for the app,
+    `rx_portal_settings`, that one section only);
+  - **Privacy**: **clear browsing data** (Ctrl+Shift+Delete, also in the
+    menu and the site's menu) for the last hour, day, week, 4 weeks or all
+    time: the pages visited, cookies (by when they were last used), the
+    pages and pictures kept in memory, the downloads list; cookies kept or
+    deleted when the browser closes, with how many there are; JavaScript
+    and pictures on or off; Do Not Track; the referrer; the sites with a
+    zoom of their own, each forgotten with a click;
+  - **Appearance**: the default zoom (50% to 200%), the size of text pages
+    do not size themselves (NetSurf's `font_size`), the bookmarks bar.
+- **Zoom kept per site** (`zoom.tsv` in the data folder: the host without
+  `www.`, the percent): zooming a page keeps it for its site, every page
+  of the site opens at it, Ctrl+0 goes back to the default (and forgets
+  the site's). The badge in the toolbar shows a zoom other than the
+  default.
+- **The site's icon** left of the address: a padlock for HTTPS, a circled
+  i otherwise (dimmed for HTTP or a certificate let through). Its menu
+  says how the page came (secure, partly insecure, not secure, a file, the
+  browser's own), the site, its cookies (deleted with a click), its zoom
+  (forgotten), and leads to clearing data and the settings.
+- **A private window** (Ctrl+Shift+N, the menu): another start of the app
+  (`netsurf --private`, through appctl's portal, `rx_portal_again`, so in
+  a sandbox of its own as any start; run outside appctl, the browser
+  starts itself), which reads and keeps no cookies, history, session or
+  site zoom; its toolbar is tinted and says Private, its title "NetSurf
+  (private)". Downloads are kept, as in other browsers.
+- **The session**: the open tabs are written as they change
+  (`session.tsv`: "running" or "ended", the current tab, an address a
+  line; the start page as `start`, a page's source as its page). A start
+  after a crash (the file still says "running") opens them again with a
+  note; with "Open the tabs from last time" every start does.
+
+Not in WF3: the certificate's details (NetSurf's `about:certificate`
+decodes certificates with OpenSSL; Rustica's curl uses mbedTLS, so the
+chain is not collected), and pausing and resuming downloads.
+
+Settings (`browser.conf` in the app's config folder): `home=` (`start`,
+`blank` or an address), `search=` (an engine's name), `bookmarks_bar=`,
+and since WF3 `startup=` (`home` or `last`), `javascript=`, `images=`,
+`cookies=` (`keep` or `session`), `do_not_track=`, `referer=` (1 or 0),
+`zoom=` (percent), `font_size=` (tenths of a point). The browser prints `browser: ...` lines (pages loaded, searches, tabs,
 bookmarks) for the tests.
 
 ## How it is built
@@ -251,8 +299,8 @@ monospace (cursive and fantasy use Noto Serif Italic and Noto Sans Bold).
 A link to something NetSurf does not show (or a download a site asks for)
 is saved in `~/Downloads`: written as `NAME.part`, renamed `NAME` when it
 is complete (`NAME (2).EXT` and so on if the name is taken). The status
-says it started; a notification says when it is done or failed. (A
-downloads window comes next, WF2.)
+says it started; a notification says when it is done or failed; the
+library's Downloads (Ctrl+J) lists them (WF2).
 
 ## HTTPS
 
@@ -264,9 +312,9 @@ mixed with the clocks).
 ## Not yet
 
 - **Modern JavaScript**: Duktape is ES5.1 (above).
-- **The rest of the window** (`CHECKLIST.md`, W2 step WF3): a settings
-  window, private windows, the session restored, the site's information
-  (its certificate), clearing the data; pausing and resuming downloads.
+- The certificate's details in the site's menu (needs the chain from
+  curl's mbedTLS), pausing and resuming downloads, blocking third-party
+  cookies, asking where to save each download.
 - SVG and WebP images, video.
 - A modern engine (Servo or Ladybird) remains the goal for later
   (`CHECKLIST.md` phase W).
@@ -286,5 +334,8 @@ Rustica's window: the start page, zoom, find in page, a bookmark kept,
 tabs, the address bar's suggestions from an earlier run's history and its
 searches, full screen; the right-click menu and its "Copy link address", a
 middle click opening a tab behind (a download: the tab closes), the
-library's downloads and history, Ctrl+Shift+T, the page's source. The network test also checks libcurl (`curltest`): HTTPS, HTTP/2, Brotli and
+library's downloads and history, Ctrl+Shift+T, the page's source; zoom
+kept per site, the site's menu, clearing browsing data in the settings, a
+private window that keeps nothing, the tabs back after the browser was
+killed. The network test also checks libcurl (`curltest`): HTTPS, HTTP/2, Brotli and
 Zstandard.

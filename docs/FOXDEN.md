@@ -337,6 +337,22 @@ showing it in its folder when no app opens it) or `files DIR --select
 NAME`, as the user outside the sandbox, and answers `ok`; otherwise
 `-EACCES` (and logs the refusal) or the error.
 
+Two more requests (2026-12-04, WF3, for the browser's settings and private
+window):
+
+```c
+rx_portal_settings("default apps"); // Settings opened at Default apps
+rx_portal_again("--private");       // another start of this app, with one argument
+```
+
+`settings` opens the system's Settings at a section the user decides in
+for apps; only "default apps" is allowed (an app's "make me the default"
+button leads there, the user chooses), others get `-EACCES`. `again`
+starts the same app once more through `appctl run ID ARG` (`--dir` in
+developer mode), so in a sandbox of its own exactly as any start: its own
+program with an argument it chose (at most 200 bytes), nothing it could
+not reach itself.
+
 `scripts/run-appupdates-test.sh` (`TESTS.md`): a Calculator update
 installs by itself, a System Monitor update asking for `network` waits
 until the user says yes, the panel notifies both; an app without `files:`

@@ -405,6 +405,70 @@ static void portal_launch(rx_handle_t ch, int reveal, const char *path) {
     fflush(stdout);
 }
 
+// "settings SECTION" (2026-12-04, WF3): Settings opened at a section an
+// app may send the user to (only "default apps": the browser's "make me the
+// default" button); the user decides there
+static void portal_settings(rx_handle_t ch, const char *section) {
+    if (strcmp(section, "default apps")) {
+        char msg[80];
+        snprintf(msg, sizeof msg, "error %d not a section apps may open", EACCES);
+        rx_channel_write(ch, 0, msg, (uint32_t)strlen(msg), 0, 0);
+        return;
+    }
+    char *argv[] = {"/bin/settings", "default apps", 0};
+    char *envp[64];
+    int ne = 0;
+    for (char **e = environ; *e && ne < 63; e++)
+        if (strncmp(*e, "RUSTICA_WINDOW_AT=", 18)) envp[ne++] = *e;
+    envp[ne] = 0;
+    rx_handle_t proc = 0;
+    if (rx_spawn("/bin/settings", argv, envp, RX_SPAWN_CLONE_ALL, 0, 0, &proc) != RX_OK) {
+        char msg[80];
+        snprintf(msg, sizeof msg, "error %d Settings did not start", ENOENT);
+        rx_channel_write(ch, 0, msg, (uint32_t)strlen(msg), 0, 0);
+        return;
+    }
+    rx_handle_close(proc);
+    rx_channel_write(ch, 0, "ok", 2, 0, 0);
+    printf("appctl: %s: opens Settings > Default apps\n", ID);
+    fflush(stdout);
+}
+
+// "again ARG" (2026-12-04, WF3): another window of the same app, in a
+// sandbox of its own as any start (the browser's private window: ARG
+// "--private"; ARG empty: none). The app's own program with an argument it
+// chose, so nothing it could not do itself
+static void portal_again(rx_handle_t ch, const char *arg) {
+    char *argv[8];
+    int a = 0;
+    argv[a++] = "/bin/appctl";
+    argv[a++] = "run";
+    if (devmode) {
+        argv[a++] = "--dir";
+        argv[a++] = APPDIR;
+    } else {
+        argv[a++] = (char *)ID;
+    }
+    if (arg[0]) argv[a++] = (char *)arg;
+    argv[a] = 0;
+    char *envp[64];
+    int ne = 0;
+    for (char **e = environ; *e && ne < 63; e++)
+        if (strncmp(*e, "RUSTICA_WINDOW_AT=", 18)) envp[ne++] = *e;
+    envp[ne] = 0;
+    rx_handle_t proc = 0;
+    if (strlen(arg) > 200 || rx_spawn("/bin/appctl", argv, envp, RX_SPAWN_CLONE_ALL, 0, 0, &proc) != RX_OK) {
+        char msg[80];
+        snprintf(msg, sizeof msg, "error %d the app did not start again", ENOENT);
+        rx_channel_write(ch, 0, msg, (uint32_t)strlen(msg), 0, 0);
+        return;
+    }
+    rx_handle_close(proc);
+    rx_channel_write(ch, 0, "ok", 2, 0, 0);
+    printf("appctl: %s: another window (%s)\n", ID, arg[0] ? arg : "no argument");
+    fflush(stdout);
+}
+
 // A request of the app's on its chooser channel: "open\nTITLE\nPATTERNS"
 // or "save\nTITLE\nNAME". Answered "ok NAME" with the file's
 // connection, "cancel", or "error ERRNO MESSAGE".
@@ -422,6 +486,14 @@ static void portal_request(rx_handle_t ch, const char *home, const char *app_nam
         if (extra) *extra++ = 0;
     }
     int save = !strcmp(verb, "save");
+    if (title && extra && !strcmp(verb, "again")) {
+        portal_again(ch, extra);
+        return;
+    }
+    if (title && extra && !strcmp(verb, "settings")) {
+        portal_settings(ch, extra);
+        return;
+    }
     if (title && extra && (!strcmp(verb, "launch") || !strcmp(verb, "reveal"))) {
         portal_launch(ch, !strcmp(verb, "reveal"), extra);
         return;

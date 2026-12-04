@@ -40,6 +40,12 @@ int rx_portal_save(const char *title, const char *suggested, char *name, size_t 
 // browser's downloads.
 int rx_portal_launch(const char *path);
 int rx_portal_reveal(const char *path);
+// Settings opened at one of its sections the user decides in for apps
+// ("default apps"): 0, or a negative errno (-EACCES for another section)
+int rx_portal_settings(const char *section);
+// Another window of this app, started as any start (its own sandbox) with
+// one argument (NULL or "": none): 0, or a negative errno
+int rx_portal_again(const char *arg);
 
 #ifdef __cplusplus
 }

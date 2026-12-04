@@ -9,7 +9,9 @@
 // "save\nTITLE\nNAME"; the answer "ok NAME" with the file's connection,
 // "cancel", or "error ERRNO MESSAGE". Since 2026-12-04 also "launch\n\nPATH"
 // (open a file of the app's folders with its own app) and
-// "reveal\n\nPATH" (show it in Files): "ok" or "error ERRNO MESSAGE".
+// "reveal\n\nPATH" (show it in Files): "ok" or "error ERRNO MESSAGE";
+// "settings\n\nSECTION" (WF3: Settings opened at a section), "again\n\nARG"
+// (WF3: another window of the app, with ARG).
 
 #include "libc.h"
 #include <errno.h>
@@ -101,4 +103,12 @@ int rx_portal_launch(const char *path) {
 
 int rx_portal_reveal(const char *path) {
     return ask("reveal", "", path, -1, 0, 0);
+}
+
+int rx_portal_again(const char *arg) {
+    return ask("again", "", arg ? arg : "", -1, 0, 0);
+}
+
+int rx_portal_settings(const char *section) {
+    return ask("settings", "", section, -1, 0, 0);
 }

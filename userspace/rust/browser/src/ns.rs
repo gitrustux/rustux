@@ -82,11 +82,18 @@ extern "C" {
     fn rxns_history_free(v: *mut RawVisit, n: c_int);
     fn rxns_history_forget(url: *const c_char);
     fn rxns_history_clear();
+    fn rxns_private(on: c_int, clear_cookies: c_int);
+    fn rxns_option(name: *const c_char, value: c_int) -> c_int;
+    fn rxns_page_state(t: *mut RxTab) -> c_int;
+    fn rxns_cookies(host: *const c_char, since: i64, remove: c_int) -> c_int;
+    fn rxns_cache_clear();
     // The C library's portal (appctl: the file chooser, opening files)
     fn rx_portal_open(title: *const c_char, patterns: *const c_char, name: *mut c_char, cap: usize) -> c_int;
     fn rx_portal_save(title: *const c_char, suggested: *const c_char, name: *mut c_char, cap: usize) -> c_int;
     fn rx_portal_launch(path: *const c_char) -> c_int;
     fn rx_portal_reveal(path: *const c_char) -> c_int;
+    fn rx_portal_settings(section: *const c_char) -> c_int;
+    fn rx_portal_again(arg: *const c_char) -> c_int;
 }
 
 #[repr(C)]
@@ -152,6 +159,51 @@ pub fn history_forget(url: &str) {
 
 pub fn history_clear() {
     unsafe { rxns_history_clear() }
+}
+
+// ---- WF3 ----
+
+/// Before init: a private window (nothing read or kept), cookies cleared
+/// at the end
+pub fn set_private(on: bool, clear_cookies: bool) {
+    unsafe { rxns_private(on as c_int, clear_cookies as c_int) }
+}
+
+/// One of NetSurf's choices (rxns_option): "javascript", "images",
+/// "do_not_track", "referer", "font_size", "clear_cookies_on_exit"
+pub fn option(name: &str, value: i32) {
+    let c = cstr(name);
+    unsafe { rxns_option(c.as_ptr(), value) };
+}
+
+pub const PAGE_INTERNAL: i32 = 1;
+pub const PAGE_LOCAL: i32 = 2;
+pub const PAGE_INSECURE: i32 = 3;
+pub const PAGE_OVERRIDE: i32 = 4;
+pub const PAGE_MIXED: i32 = 5;
+pub const PAGE_SECURE: i32 = 6;
+
+/// The cookies of host and below (None: all), used since (0: any): how
+/// many, removed if remove
+pub fn cookies(host: Option<&str>, since: i64, remove: bool) -> usize {
+    let c = host.map(cstr);
+    unsafe { rxns_cookies(c.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()), since, remove as c_int) }.max(0) as usize
+}
+
+pub fn cache_clear() {
+    unsafe { rxns_cache_clear() }
+}
+
+/// Settings opened at a section (appctl allows "default apps")
+pub fn portal_settings(section: &str) -> i32 {
+    let c = cstr(section);
+    -unsafe { rx_portal_settings(c.as_ptr()) }.min(0)
+}
+
+/// Another window of the app (its own start, with arg): 0 or an errno
+pub fn portal_again(arg: &str) -> i32 {
+    let c = cstr(arg);
+    -unsafe { rx_portal_again(c.as_ptr()) }.min(0)
 }
 
 pub fn download_cancel(i: usize) -> bool {
@@ -464,6 +516,10 @@ impl Tab {
     pub fn source(self, path: &str) -> bool {
         let c = cstr(path);
         unsafe { rxns_source(self.0, c.as_ptr()) == 0 }
+    }
+    /// How the page came: PAGE_*
+    pub fn page_state(self) -> i32 {
+        unsafe { rxns_page_state(self.0) }
     }
     /// Find text (empty: stop)
     pub fn find(self, t: &str, flags: i32) {

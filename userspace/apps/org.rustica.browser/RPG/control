@@ -1,5 +1,5 @@
 Package: org.rustica.browser
-Version: 3.12.0-4
+Version: 3.12.0-5
 Architecture: x86_64
 Kind: app
 Maintainer: The Rustux Authors <gitrustux@rustux>
@@ -10,7 +10,9 @@ Description: NetSurf web browser
  CSS engine, on Rustica, in a window of Rustica's own: tabs, an address bar
  that searches too (with suggestions), bookmarks and a start page, find in
  page, zoom and full screen, in the desktop's theme; a right-click menu,
- history, downloads and bookmarks (with folders, import and export).
+ history, downloads and bookmarks (with folders, import and export);
+ settings, private windows, zoom kept per site, the tabs back after a
+ crash, and clearing browsing data.
  Pages over HTTP/1.1 and HTTP/2, HTTPS, Brotli and Zstandard; JavaScript
  (Duktape, ES5.1) with XMLHttpRequest; the clipboard shared with other
  apps; file uploads through the file chooser; downloads go to your

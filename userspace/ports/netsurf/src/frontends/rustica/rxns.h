@@ -159,4 +159,31 @@ void rxns_history_free(struct rxns_visit *v, int n);
 void rxns_history_forget(const char *url);
 void rxns_history_clear(void);
 
+/* ---- WF3 (2026-12-04) ---- */
+
+/** Before rxns_init: a private window (on: no cookies or history read or
+ * kept), and the cookies cleared when the browser ends */
+void rxns_private(int on, int clear_cookies);
+/** Set one of the browser's choices: "javascript", "images",
+ * "do_not_track", "referer" (0 or 1), "font_size", "font_min_size" (tenths
+ * of a point), "clear_cookies_on_exit": 0, or -1 if unknown. Pages loaded
+ * from then on follow it */
+int rxns_option(const char *name, int value);
+
+/** How the page came: RXNS_PAGE_* */
+#define RXNS_PAGE_UNKNOWN 0
+#define RXNS_PAGE_INTERNAL 1  /* the browser's own (about:...) */
+#define RXNS_PAGE_LOCAL 2     /* a file */
+#define RXNS_PAGE_INSECURE 3  /* http */
+#define RXNS_PAGE_OVERRIDE 4  /* https, a bad certificate let through */
+#define RXNS_PAGE_MIXED 5     /* https, some of it not */
+#define RXNS_PAGE_SECURE 6
+int rxns_page_state(rxns_tab *t);
+
+/** The cookies of host and the sites under it (NULL: all), used since
+ * since (seconds since 1970; 0: any): how many; removed if remove */
+int rxns_cookies(const char *host, long long since, int remove);
+/** Pages and pictures kept in memory dropped (fetched again) */
+void rxns_cache_clear(void);
+
 #endif

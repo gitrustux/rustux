@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -53,6 +54,7 @@
 #include "desktop/search.h"
 #include "content/fetch.h"
 #include "content/hlcache.h"
+#include "content/llcache.h"
 #include "content/handlers/html/html.h"
 #include "netsurf/content.h"
 
@@ -480,14 +482,22 @@ static struct gui_window_table window_table = {
 
 /* ---- the rest of the tables ---- */
 
+/* WF3: a private window keeps nothing; cookies can go when it ends */
+static int private_mode;
+static int clear_cookies_on_exit;
+
 static void gui_quit(void)
 {
 #ifdef __rustux__
 	uploads_clear();
 #endif
-	urldb_save_cookies(nsoption_charp(cookie_jar));
-	if (urls_path[0] != '\0')
-		urldb_save(urls_path);
+	if (!private_mode) {
+		if (clear_cookies_on_exit)
+			rxns_cookies(NULL, 0, 1);
+		urldb_save_cookies(nsoption_charp(cookie_jar));
+		if (urls_path[0] != '\0')
+			urldb_save(urls_path);
+	}
 	framebuffer_finalise();
 }
 
@@ -843,9 +853,11 @@ int rxns_init(int width, int height, float scale)
 		fprintf(stderr, "browser: no fonts\n");
 		return -1;
 	}
-	if (urls_path[0] != '\0')
-		urldb_load(urls_path);
-	urldb_load_cookies(nsoption_charp(cookie_file));
+	if (!private_mode) {
+		if (urls_path[0] != '\0')
+			urldb_load(urls_path);
+		urldb_load_cookies(nsoption_charp(cookie_file));
+	}
 	return 0;
 }
 
@@ -1350,4 +1362,122 @@ static bool forget_one(struct nsurl *url, const struct url_data *data)
 void rxns_history_clear(void)
 {
 	urldb_iterate_entries(forget_one);
+}
+
+/* ---- WF3 (2026-12-04) ---- */
+
+void rxns_private(int on, int clear_cookies)
+{
+	private_mode = on;
+	clear_cookies_on_exit = clear_cookies;
+}
+
+int rxns_option(const char *name, int value)
+{
+	if (strcmp(name, "javascript") == 0)
+		nsoption_set_bool(enable_javascript, value != 0);
+	else if (strcmp(name, "images") == 0) {
+		nsoption_set_bool(foreground_images, value != 0);
+		nsoption_set_bool(background_images, value != 0);
+	} else if (strcmp(name, "do_not_track") == 0)
+		nsoption_set_bool(do_not_track, value != 0);
+	else if (strcmp(name, "referer") == 0)
+		nsoption_set_bool(send_referer, value != 0);
+	else if (strcmp(name, "font_size") == 0)
+		nsoption_set_int(font_size, value);
+	else if (strcmp(name, "font_min_size") == 0)
+		nsoption_set_int(font_min_size, value);
+	else if (strcmp(name, "clear_cookies_on_exit") == 0)
+		clear_cookies_on_exit = value != 0;
+	else
+		return -1;
+	return 0;
+}
+
+int rxns_page_state(rxns_tab *t)
+{
+	switch (browser_window_get_page_info_state(t->bw)) {
+	case PAGE_STATE_INTERNAL:
+		return RXNS_PAGE_INTERNAL;
+	case PAGE_STATE_LOCAL:
+		return RXNS_PAGE_LOCAL;
+	case PAGE_STATE_INSECURE:
+		return RXNS_PAGE_INSECURE;
+	case PAGE_STATE_SECURE_OVERRIDE:
+		return RXNS_PAGE_OVERRIDE;
+	case PAGE_STATE_SECURE_ISSUES:
+		return RXNS_PAGE_MIXED;
+	case PAGE_STATE_SECURE:
+		return RXNS_PAGE_SECURE;
+	default:
+		return RXNS_PAGE_UNKNOWN;
+	}
+}
+
+/* The cookies matched: their domain, path and name copied out, so they can
+ * be deleted after the walk (the list changes when one is) */
+struct cookie_ref {
+	char *domain, *path, *name;
+};
+static struct cookie_ref *crefs;
+static int crefs_n, crefs_cap;
+static const char *c_host;
+static long long c_since;
+
+/* host ends with domain (".example.com" or "example.com") at a dot */
+static bool domain_matches(const char *host, const char *domain)
+{
+	if (*domain == '.')
+		domain++;
+	size_t h = strlen(host), d = strlen(domain);
+	if (d > h)
+		return false;
+	if (strcasecmp(host + h - d, domain) != 0)
+		return false;
+	return h == d || host[h - d - 1] == '.';
+}
+
+static bool cookie_one(const struct cookie_data *c)
+{
+	if (c_host != NULL && !domain_matches(c_host, c->domain))
+		return true;
+	if (c_since > 0 && (long long)c->last_used < c_since)
+		return true;
+	if (crefs_n == crefs_cap) {
+		int cap = crefs_cap ? crefs_cap * 2 : 64;
+		struct cookie_ref *n = realloc(crefs, cap * sizeof *n);
+		if (n == NULL)
+			return false;
+		crefs = n;
+		crefs_cap = cap;
+	}
+	crefs[crefs_n].domain = strdup(c->domain);
+	crefs[crefs_n].path = strdup(c->path);
+	crefs[crefs_n].name = strdup(c->name);
+	crefs_n++;
+	return true;
+}
+
+int rxns_cookies(const char *host, long long since, int remove)
+{
+	crefs_n = 0;
+	c_host = host != NULL && *host != '\0' ? host : NULL;
+	c_since = since;
+	urldb_iterate_cookies(cookie_one);
+	int n = crefs_n;
+	for (int i = 0; i < crefs_n; i++) {
+		if (remove)
+			urldb_delete_cookie(crefs[i].domain, crefs[i].path, crefs[i].name);
+		free(crefs[i].domain);
+		free(crefs[i].path);
+		free(crefs[i].name);
+	}
+	crefs_n = 0;
+	c_host = NULL;
+	return n;
+}
+
+void rxns_cache_clear(void)
+{
+	llcache_clean(true);
 }

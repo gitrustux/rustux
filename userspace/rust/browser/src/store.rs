@@ -39,24 +39,61 @@ pub const ENGINES: [(&str, &str); 5] = [
 ];
 
 pub struct Settings {
-    /// "start" (the start page) or an address
+    /// "start" (the start page), "blank" or an address
     pub home: String,
     /// One of ENGINES
     pub engine: String,
     pub bookmarks_bar: bool,
+    // WF3
+    /// What a start opens: "home" or "last" (the tabs from last time)
+    pub startup: String,
+    pub javascript: bool,
+    pub images: bool,
+    /// "keep", or "session" (cleared when the browser closes)
+    pub cookies: String,
+    pub do_not_track: bool,
+    pub referer: bool,
+    /// Pages' zoom unless a site has its own (percent)
+    pub zoom: i32,
+    /// The text's size: NetSurf's font_size (tenths of a point)
+    pub font_size: i32,
 }
+
+pub const ZOOMS: [i32; 13] = [30, 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
+pub const FONT_SIZES: [(&str, i32); 5] = [("Small", 100), ("Medium", 128), ("Large", 150), ("Larger", 180), ("Largest", 220)];
 
 impl Settings {
     pub fn load() -> Settings {
-        let mut s = Settings { home: "start".into(), engine: ENGINES[0].0.into(), bookmarks_bar: true };
+        let mut s = Settings {
+            home: "start".into(),
+            engine: ENGINES[0].0.into(),
+            bookmarks_bar: true,
+            startup: "home".into(),
+            javascript: true,
+            images: true,
+            cookies: "keep".into(),
+            do_not_track: false,
+            referer: true,
+            zoom: 100,
+            font_size: 128,
+        };
         if let Ok(text) = std::fs::read_to_string(config_dir().join("browser.conf")) {
             for l in text.lines() {
                 let Some((k, v)) = l.split_once('=') else { continue };
                 let v = v.trim();
+                let on = v == "1" || v == "true";
                 match k.trim() {
                     "home" if !v.is_empty() => s.home = v.into(),
                     "search" if ENGINES.iter().any(|e| e.0 == v) => s.engine = v.into(),
-                    "bookmarks_bar" => s.bookmarks_bar = v == "1" || v == "true",
+                    "bookmarks_bar" => s.bookmarks_bar = on,
+                    "startup" if v == "home" || v == "last" => s.startup = v.into(),
+                    "javascript" => s.javascript = on,
+                    "images" => s.images = on,
+                    "cookies" if v == "keep" || v == "session" => s.cookies = v.into(),
+                    "do_not_track" => s.do_not_track = on,
+                    "referer" => s.referer = on,
+                    "zoom" => s.zoom = v.parse().ok().filter(|z| ZOOMS.contains(z)).unwrap_or(100),
+                    "font_size" => s.font_size = v.parse().ok().filter(|z| (60..=400).contains(z)).unwrap_or(128),
                     _ => {}
                 }
             }
@@ -66,8 +103,18 @@ impl Settings {
 
     pub fn save(&self) {
         let text = format!(
-            "# The web browser's settings\nhome={}\nsearch={}\nbookmarks_bar={}\n",
-            self.home, self.engine, self.bookmarks_bar as u8
+            "# The web browser's settings\nhome={}\nsearch={}\nbookmarks_bar={}\nstartup={}\njavascript={}\nimages={}\ncookies={}\ndo_not_track={}\nreferer={}\nzoom={}\nfont_size={}\n",
+            self.home,
+            self.engine,
+            self.bookmarks_bar as u8,
+            self.startup,
+            self.javascript as u8,
+            self.images as u8,
+            self.cookies,
+            self.do_not_track as u8,
+            self.referer as u8,
+            self.zoom,
+            self.font_size
         );
         let _ = std::fs::write(config_dir().join("browser.conf"), text);
     }
@@ -75,6 +122,73 @@ impl Settings {
     pub fn search_url(&self, words: &str) -> String {
         let base = ENGINES.iter().find(|e| e.0 == self.engine).unwrap_or(&ENGINES[0]).1;
         format!("{base}{}", encode(words))
+    }
+}
+
+/// Seconds since 1970
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// A page's site, for its zoom and cookies: the host without "www."
+/// (None for pages that have none: files, about:)
+pub fn site(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    let host = host.split(':').next()?.to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    Some(host.strip_prefix("www.").unwrap_or(&host).to_string())
+}
+
+/// Zoom kept per site (zoom.tsv: site TAB percent)
+pub fn load_site_zoom() -> Vec<(String, i32)> {
+    let text = std::fs::read_to_string(data_dir().join("zoom.tsv")).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| {
+            let (h, z) = l.split_once('\t')?;
+            Some((h.to_string(), z.trim().parse().ok().filter(|z| ZOOMS.contains(z))?))
+        })
+        .collect()
+}
+
+pub fn save_site_zoom(z: &[(String, i32)]) {
+    let text: String = z.iter().map(|(h, p)| format!("{h}\t{p}\n")).collect();
+    let _ = std::fs::write(data_dir().join("zoom.tsv"), text);
+}
+
+/// The open tabs, kept while the browser runs (session.tsv): the first
+/// line "running" until it ends ("ended"), so a start after a crash knows;
+/// then the current tab's number, then an address a line
+pub struct Session {
+    pub crashed: bool,
+    pub cur: usize,
+    pub urls: Vec<String>,
+}
+
+pub fn load_session() -> Option<Session> {
+    let text = std::fs::read_to_string(data_dir().join("session.tsv")).ok()?;
+    let mut l = text.lines();
+    let crashed = l.next()? == "running";
+    let cur = l.next()?.trim().parse().unwrap_or(0);
+    let urls: Vec<String> = l.filter(|u| !u.trim().is_empty()).map(String::from).collect();
+    if urls.is_empty() {
+        return None;
+    }
+    Some(Session { crashed, cur, urls })
+}
+
+pub fn save_session(running: bool, cur: usize, urls: &[String]) {
+    let mut text = format!("{}\n{cur}\n", if running { "running" } else { "ended" });
+    for u in urls {
+        text.push_str(u);
+        text.push('\n');
+    }
+    let p = data_dir().join("session.tsv");
+    let tmp = data_dir().join("session.tsv.new");
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(tmp, p);
     }
 }
 
@@ -335,6 +449,14 @@ p.hint {{ color: {dim}; font-size: 0.85em; margin-top: 2.5em; }}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sites() {
+        assert_eq!(site("https://www.Example.com:8080/a?b"), Some("example.com".into()));
+        assert_eq!(site("http://user@host.org/"), Some("host.org".into()));
+        assert_eq!(site("file:///home/a.html"), None);
+        assert_eq!(site("about:blank"), None);
+    }
+
     #[test]
     fn addresses() {
         assert_eq!(as_address("rustux.com"), Some("https://rustux.com".into()));

@@ -856,8 +856,17 @@ menu for links, whose "Copy link address" reaches `wintest`'s paste; a
 middle click opens the link in a tab behind (a download: done, and the
 empty tab closes); Ctrl+J and Ctrl+H open the library, Esc closes it;
 Ctrl+Shift+T reopens a closed tab with its page; Ctrl+U shows the page's
-source as text. The address bar is reached with Ctrl+L and Back is
-Alt+Left. About 25 minutes. The network test
+source as text. WF3 (section 15): Ctrl+= keeps 110% for the site, a new
+window opens another of its pages at it, Ctrl+0 goes back to the default
+and `zoom.tsv` no longer has the site; the site's icon (found from the
+page's top left) opens its menu, which says an HTTP page is not secure;
+Ctrl+Shift+Delete opens the settings at Privacy, where All time and Clear
+now clear the history, cookies and cache; Ctrl+Shift+N starts a private
+window through appctl (`another window (--private)`), which loads a page
+that then is in neither `URLs` nor `session.tsv`; with two tabs open the
+browser is killed and started again: the two tabs are back, the current
+one shown. The address bar is reached with Ctrl+L and Back is Alt+Left.
+About 30 minutes. The network test
 also checks libcurl with `curltest` (an unknown CA refused, HTTPS with
 `--cacert`, HTTP by name through its resolver thread) and, against a
 Hypercorn server on the host (`pip install hypercorn h2 brotli

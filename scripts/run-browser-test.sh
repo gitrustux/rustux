@@ -31,7 +31,11 @@
 #      zoom (Ctrl+=, Ctrl+0), find in page (Ctrl+F), a bookmark (Ctrl+D)
 #      kept in the bookmarks file, tabs (Ctrl+T, Ctrl+W), the address bar's
 #      suggestions from the addresses visited (kept from an earlier run),
-#      words typed there searched for, full screen (F11).
+#      words typed there searched for, full screen (F11);
+#  14. WF2: the right-click menu (Copy link address), a middle click to a
+#      tab behind, the library (Ctrl+J, Ctrl+H), Ctrl+Shift+T, Ctrl+U;
+#  15. WF3: zoom kept per site, the site's menu, the settings clearing
+#      browsing data, a private window, the tabs back after a crash.
 # Exit status 0 if all is well.
 #
 #   scripts/run-browser-test.sh [KERNEL.efi]
@@ -338,7 +342,7 @@ def wait(pat, t, start=0):
 NAMES = {' ': 'spc', '\n': 'ret', '-': 'minus', '/': 'slash', '.': 'dot', ';': 'semicolon', ':': 'shift-semicolon',
          '&': 'shift-7', '>': 'shift-dot', '<': 'shift-comma', '|': 'shift-backslash', '_': 'shift-minus', '=': 'equal',
          '"': 'shift-apostrophe', "'": 'apostrophe', '#': 'shift-3', '$': 'shift-4', '(': 'shift-9', ')': 'shift-0',
-         ',': 'comma', '*': 'shift-8', '+': 'shift-equal'}
+         ',': 'comma', '*': 'shift-8', '+': 'shift-equal', '?': 'shift-slash'}
 
 def type_(text):
     for ch in text:
@@ -631,6 +635,92 @@ if link:
     snap('source')
     g = count(0x12AB34)
     check(g < 500 and count(0x000000) > 500, 'as text, not as the page (%d pixels of the box)' % g)
+mon('sendkey alt-f4')
+time.sleep(3)
+
+# 15. WF3 (2026-12-04): zoom kept per site, the site's menu, clearing
+# browsing data in the settings, a private window, the tabs back after a
+# crash
+BD = '/root/.local/share/apps/org.rustica.browser'
+n0 = len(log())
+console('browser http://10.0.2.2:%s/ &' % HP)
+desktop()
+wait_colour(0x12AB34, 9000, 90)
+mon('sendkey ctrl-equal')
+check(wait(r'browser: site zoom 10\.0\.2\.2 110%', 10, n0) is not None, 'Ctrl+=: the zoom kept for the site')
+mon('sendkey alt-f4')
+time.sleep(3)
+n1 = len(log())
+console('browser http://10.0.2.2:%s/scroll.html &' % HP)
+desktop()
+check(wait(r'browser: zoom for 10\.0\.2\.2 110%', 30, n1) is not None, 'another page of the site, in a new window: its zoom again')
+wait_colour(0xAB12CD, 50000, 30)
+mon('sendkey ctrl-0')
+check(wait(r'browser: zoom 100%', 10, n1) is not None, 'Ctrl+0: the default zoom')
+n = console('cat %s/zoom.tsv; echo ZT-$((40+5))' % BD)
+wait(r'ZT-45', 10, n)
+check('10.0.2.2' not in log()[n:].split('ZT-45')[0].split('\n', 1)[-1], 'and the site has no zoom of its own any more')
+desktop()
+time.sleep(1)
+# The site's icon, left of the address: 177 pixels right of the page's
+# left edge and 53 above its top (the purple page fills the content area)
+pg = find(0xAB12CD, (0, 0, SW, SH), run=400)
+check(pg is not None, 'the page (%s)' % (pg,))
+if pg:
+    n2 = len(log())
+    click(pg[0] + 177, pg[1] - 53)
+    check(wait(r'browser: site info: Not secure: what you send can be read on the way', 10, n2) is not None, 'the site\'s icon: its menu says an http page is not secure')
+    snap('siteinfo')
+    mon('sendkey esc')
+    time.sleep(1)
+# The settings' Privacy tab: All time, Clear now
+n2 = len(log())
+mon('sendkey ctrl-shift-delete')
+check(wait(r'browser: settings privacy', 10, n2) is not None, 'Ctrl+Shift+Delete: the settings at Privacy')
+time.sleep(2)
+cn = find(0xBD93F9, (0, pg[1] if pg else 0, SW, SH), run=100)
+check(cn is not None, 'its Clear now button (%s)' % (cn,))
+if cn:
+    click(cn[0] + 494, cn[1] - 134)
+    time.sleep(1)
+    click(cn[0] + 50, cn[1] + 14)
+    m = wait(r'browser: cleared since 0: Cleared (\d+) pages?, (\d+) cookies?, the cache', 10, n2)
+    check(m is not None and int(m.group(1)) >= 2, 'All time, Clear now: the history (%s pages), cookies and cache cleared' % (m.group(1) if m else '?'))
+    snap('settings')
+mon('sendkey esc')
+time.sleep(1)
+# A private window: another start of the app, that keeps nothing
+n2 = len(log())
+mon('sendkey ctrl-shift-n')
+check(wait(r'appctl: org\.rustica\.browser: another window \(--private\)', 20, n2) is not None and wait(r'browser: start \S+ \(private\)', 30, n2) is not None,
+      'Ctrl+Shift+N: a private window (the app started again, --private)')
+time.sleep(5)
+mon('sendkey ctrl-l')
+time.sleep(1)
+type_('10.0.2.2:%s/scroll.html?private-visit\n' % HP)
+check(wait(r'browser: loaded http://10\.0\.2\.2:\d+/scroll\.html\?private-visit', 30, n2) is not None, 'it loads a page')
+snap('private')
+mon('sendkey alt-f4')
+time.sleep(3)
+# The tabs back after a crash: two tabs, the browser killed, started again
+n2 = len(log())
+mon('sendkey ctrl-t'); time.sleep(2)
+type_('10.0.2.2:%s/\n' % HP)
+wait(r'browser: loaded http://10\.0\.2\.2:\d+/ ', 30, n2)
+time.sleep(2)
+console('for p in $(ps | grep netsurf | cut -c1-7); do kill $p; done; sleep 2')
+n3 = console('grep -c private-visit %s/URLs %s/session.tsv; cat %s/session.tsv; echo SS-$((40+6))' % (BD, BD, BD))
+wait(r'SS-46', 10, n3)
+out = log()[n3:]
+check(re.search(r'session\.tsv:0', out) is not None and re.search(r'URLs:0|No such file', out) is not None and 'running' in out,
+      'the private window kept nothing; the session file says the browser was running')
+n3 = len(log())
+console('browser &')
+desktop()
+check(wait(r'browser: restored 2 tabs after a crash', 30, n3) is not None, 'started again: the two tabs are back')
+green = wait_colour(0x12AB34, 9000, 30)
+check(green >= 9000, 'the current one shown (%d pixels of the box)' % green)
+snap('restored')
 mon('sendkey alt-f4')
 time.sleep(3)
 

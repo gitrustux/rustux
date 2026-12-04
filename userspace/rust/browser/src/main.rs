@@ -11,12 +11,13 @@
 //! addresses visited), the bookmarks bar, a start page, find in page,
 //! zoom and full screen.
 //!
-//!   netsurf [ADDRESS | FILE]
+//!   netsurf [--private] [ADDRESS | FILE]
 //!
 //! Prints "browser: ..." lines for the tests.
 
 mod library;
 mod ns;
+mod prefs;
 mod store;
 
 use rustica_ui::gfx::Rect;
@@ -60,6 +61,7 @@ const K_F11: u32 = 0x44;
 const K_KP_MINUS: u32 = 0x56;
 const K_KP_PLUS: u32 = 0x57;
 const K_KP_0: u32 = 0x62;
+const K_N: u32 = 0x11;
 
 /// What the menus, shortcuts and buttons do
 #[derive(Clone, Debug)]
@@ -108,6 +110,13 @@ enum Act {
     OpenAll(String),
     ImportBookmarks,
     ExportBookmarks,
+    // WF3
+    /// The settings, at one of their tabs (prefs::GENERAL...)
+    Prefs(usize),
+    PrivateWindow,
+    DefaultBrowser,
+    ClearSiteCookies(String),
+    ForgetSiteZoom(String),
 }
 
 struct TabUi {
@@ -116,6 +125,8 @@ struct TabUi {
     address: String,
     editing: bool,
     was_loading: bool,
+    /// The site whose zoom was last set on the tab (None: not yet)
+    zsite: Option<Option<String>>,
 }
 
 struct Find {
@@ -170,6 +181,15 @@ struct Browser {
     sources: u32,
     /// The source files shown, and whose source each is
     source_of: Vec<(String, String)>,
+    // WF3
+    prefs: Option<prefs::Prefs>,
+    /// A private window: nothing kept (history, cookies, the session)
+    private: bool,
+    /// Sites' own zoom (percent)
+    site_zoom: Vec<(String, i32)>,
+    /// The session as last written (the current tab, the addresses)
+    session: (usize, Vec<String>),
+    scale: f32,
 }
 
 /// A small picture in a toolbar button
@@ -187,6 +207,9 @@ enum Glyph {
     Close,
     Plus,
     Download,
+    /// The site's icon: a padlock (secure), else a circled i
+    Lock,
+    Info,
 }
 
 fn glyph(ui: &mut Ui, g: Glyph, r: Rect, c: u32) {
@@ -258,6 +281,31 @@ fn glyph(ui: &mut Ui, g: Glyph, r: Rect, c: u32) {
             line(&mut pb, &[(0.5, 0.05), (0.5, 0.68)]);
             line(&mut pb, &[(0.22, 0.42), (0.5, 0.7), (0.78, 0.42)]);
             line(&mut pb, &[(0.1, 0.92), (0.9, 0.92)]);
+        }
+        Glyph::Lock => {
+            line(&mut pb, &[(0.18, 0.45), (0.82, 0.45), (0.82, 0.95), (0.18, 0.95)]);
+            pb.close();
+            let pts: Vec<(f32, f32)> = (0..=12)
+                .map(|i| {
+                    let a = (180.0 + i as f32 * 15.0f32).to_radians();
+                    (0.5 + 0.22 * a.cos(), 0.36 + 0.26 * a.sin())
+                })
+                .collect();
+            let mut arc = vec![(0.28, 0.45)];
+            arc.extend(pts);
+            arc.push((0.72, 0.45));
+            line(&mut pb, &arc);
+        }
+        Glyph::Info => {
+            let pts: Vec<(f32, f32)> = (0..=32)
+                .map(|i| {
+                    let a = (i as f32 * 360.0 / 32.0).to_radians();
+                    (0.5 + 0.45 * a.cos(), 0.5 + 0.45 * a.sin())
+                })
+                .collect();
+            line(&mut pb, &pts);
+            line(&mut pb, &[(0.5, 0.44), (0.5, 0.75)]);
+            line(&mut pb, &[(0.5, 0.26), (0.5, 0.3)]);
         }
         Glyph::Plus => {
             line(&mut pb, &[(0.5, 0.12), (0.5, 0.88)]);
@@ -356,8 +404,10 @@ impl Browser {
     }
 
     fn home_url(&self) -> String {
-        if self.settings.home == "start" {
+        if self.settings.home == "start" || self.settings.home.is_empty() {
             self.start_url.clone()
+        } else if self.settings.home == "blank" {
+            "about:blank".into()
         } else {
             self.settings.home.clone()
         }
@@ -404,7 +454,7 @@ impl Browser {
         let address = self.shown_address(&url);
         // after the tabs this one opened before it, as other browsers
         let at = self.cur + 1;
-        self.tabs.insert(at, TabUi { tab: t, address, editing: false, was_loading: true });
+        self.tabs.insert(at, TabUi { tab: t, address, editing: false, was_loading: true, zsite: None });
         if bg {
             self.note = Some(("Opened in a new tab".into(), Instant::now()));
             say(&format!("tab behind {} of {}", at + 1, self.tabs.len()));
@@ -418,7 +468,7 @@ impl Browser {
         let url = url.unwrap_or_else(|| self.home_url());
         let Some(t) = ns::Tab::new(Some(&url), Some(self.tab())) else { return };
         let address = self.shown_address(&url);
-        self.tabs.insert(self.cur + 1, TabUi { tab: t, address, editing: false, was_loading: false });
+        self.tabs.insert(self.cur + 1, TabUi { tab: t, address, editing: false, was_loading: false, zsite: None });
         self.switch(self.cur + 1, ui);
         if url == self.start_url {
             self.focus_address(ui);
@@ -563,11 +613,24 @@ impl Browser {
                 let to = match a {
                     Act::ZoomIn => *steps.iter().find(|&&p| p > now).unwrap_or(&300),
                     Act::ZoomOut => *steps.iter().rev().find(|&&p| p < now).unwrap_or(&30),
-                    _ => 100,
+                    _ => self.settings.zoom,
                 };
                 t.zoom(to as f32 / 100.0 * s, true);
                 self.note = Some((format!("Zoom {to}%"), Instant::now()));
                 say(&format!("zoom {to}%"));
+                // kept for the page's site (WF3)
+                if let Some(site) = store::site(&t.url()) {
+                    self.site_zoom.retain(|(h, _)| *h != site);
+                    if to != self.settings.zoom {
+                        self.site_zoom.push((site.clone(), to));
+                        say(&format!("site zoom {site} {to}%"));
+                    }
+                    if !self.private {
+                        store::save_site_zoom(&self.site_zoom);
+                    }
+                    let zs = Some(Some(site));
+                    self.tabs[self.cur].zsite = zs;
+                }
             }
             // the window's state comes back as an event (frame)
             Act::Fullscreen => ctl.requests.push(Request::Fullscreen(!self.fullscreen)),
@@ -638,6 +701,21 @@ impl Browser {
             }
             Act::ImportBookmarks => self.import_bookmarks(ui),
             Act::ExportBookmarks => self.export_bookmarks(),
+            Act::Prefs(tab) => self.open_prefs(tab, ui),
+            Act::PrivateWindow => self.private_window(),
+            Act::DefaultBrowser => {
+                let e = ns::portal_settings("default apps");
+                if e != 0 {
+                    self.note = Some(("Settings > Default apps chooses the default browser".into(), Instant::now()));
+                }
+                say(&format!("default browser: settings ({e})"));
+            }
+            Act::ClearSiteCookies(site) => {
+                let n = ns::cookies(Some(&site), 0, true);
+                self.note = Some((format!("Deleted {n} cookie{} of {site}", if n == 1 { "" } else { "s" }), Instant::now()));
+                say(&format!("site cookies deleted {site} {n}"));
+            }
+            Act::ForgetSiteZoom(site) => self.forget_site_zoom(&site),
         }
     }
 
@@ -654,10 +732,75 @@ impl Browser {
         }
     }
 
+    /// Another window, private: another start of the app through appctl
+    /// (its own sandbox), or of this program when it runs outside one
+    fn private_window(&mut self) {
+        let e = ns::portal_again("--private");
+        if e == 0 {
+            say("private window");
+            return;
+        }
+        let me = std::env::args().next().unwrap_or_else(|| "netsurf".into());
+        match std::process::Command::new(&me).arg("--private").spawn() {
+            Ok(_) => say("private window (started here)"),
+            Err(x) => self.note = Some((format!("No private window: {x}"), Instant::now())),
+        }
+    }
+
+    /// The open tabs written down (not in a private window), when they
+    /// changed
+    fn keep_session(&mut self, running: bool) {
+        if self.private {
+            return;
+        }
+        let urls: Vec<String> = self
+            .tabs
+            .iter()
+            .map(|tu| {
+                let u = tu.tab.url();
+                if u == self.start_url || u.is_empty() {
+                    "start".to_string()
+                } else if let Some((_, of)) = self.source_of.iter().find(|(p, _)| *p == u) {
+                    of.clone()
+                } else {
+                    u
+                }
+            })
+            .collect();
+        let now = (self.cur, urls);
+        if running && now == self.session {
+            return;
+        }
+        store::save_session(running, now.0, &now.1);
+        self.session = now;
+    }
+
+    /// The zoom of each tab's site (or the default) when its site changed
+    fn site_zooms(&mut self) {
+        let scale = self.scale;
+        for tu in &mut self.tabs {
+            let url = tu.tab.url();
+            if url.is_empty() {
+                continue;
+            }
+            let site = store::site(&url);
+            if tu.zsite.as_ref() == Some(&site) {
+                continue;
+            }
+            let z = site.as_ref().and_then(|s| self.site_zoom.iter().find(|(h, _)| h == s)).map(|(_, z)| *z).unwrap_or(self.settings.zoom);
+            let have = (tu.tab.state().zoom / scale * 100.0).round() as i32;
+            if have != z {
+                tu.tab.zoom(z as f32 / 100.0 * scale, true);
+                say(&format!("zoom for {} {z}%", site.as_deref().unwrap_or("this page")));
+            }
+            tu.zsite = Some(site);
+        }
+    }
+
     /// New tabs NetSurf opened, its messages, the page's copies
     fn pump(&mut self, ui: Option<&mut Ui>) {
         while let Some(t) = ns::Tab::opened() {
-            self.tabs.insert(self.cur + 1, TabUi { tab: t, address: String::new(), editing: false, was_loading: true });
+            self.tabs.insert(self.cur + 1, TabUi { tab: t, address: String::new(), editing: false, was_loading: true, zsite: None });
             self.cur += 1;
             t.activate();
             say(&format!("tab opened {} of {}", self.cur + 1, self.tabs.len()));
@@ -690,6 +833,8 @@ impl Browser {
             }
             tu.was_loading = loading;
         }
+        self.site_zooms();
+        self.keep_session(true);
     }
 
     fn now_shown(&self) -> Shown {
@@ -733,6 +878,12 @@ impl Browser {
 
     fn frame(&mut self, ui: &mut Ui, ctl: &mut Control) {
         ui.padding = 0.0;
+        if self.scale != ui.scale {
+            self.scale = ui.scale;
+            for tu in &mut self.tabs {
+                tu.zsite = None;
+            }
+        }
         self.last_frame = Instant::now();
         for e in ctl.events.clone() {
             match e {
@@ -787,6 +938,9 @@ impl Browser {
         if self.library.is_some() {
             self.content = content;
             self.library(ui, ctl, content);
+        } else if self.prefs.is_some() {
+            self.content = content;
+            self.prefs(ui, ctl, content);
         } else {
             self.page(ui, content);
         }
@@ -794,7 +948,7 @@ impl Browser {
             self.find_bar(ui, ctl, Rect::new(0.0, h - find_h, w, find_h));
         }
         self.suggestions(ui);
-        if self.library.is_none() {
+        if self.library.is_none() && self.prefs.is_none() {
             self.page_input(ui, content);
         }
         // The mouse's back and forward buttons (buttons 4 and 5)
@@ -815,9 +969,9 @@ impl Browser {
         let t = self.tab();
         let title = t.title();
         let title = self.title_of(t, title);
-        ctl.requests.push(Request::Title(format!("{title} \u{2014} NetSurf")));
+        ctl.requests.push(Request::Title(format!("{title} \u{2014} NetSurf{}", if self.private { " (private)" } else { "" })));
         let (mx, my) = ui.input.mouse;
-        let over_page = self.library.is_none() && content.contains(mx, my) && ui.input_free() && self.scroll_drag.is_none() && mx < content.right() - ui.u(12.0);
+        let over_page = self.library.is_none() && self.prefs.is_none() && content.contains(mx, my) && ui.input_free() && self.scroll_drag.is_none() && mx < content.right() - ui.u(12.0);
         ctl.requests.push(Request::Cursor(if over_page { cursor_of(t.state().pointer) } else { Cursor::Arrow }));
         let found = t.state().found;
         if found != self.shown.state.found && found >= 0 {
@@ -851,6 +1005,13 @@ impl Browser {
                 K_J if c => Act::Library(library::DOWNLOADS),
                 K_O if c && sh => Act::Library(library::BOOKMARKS),
                 K_U if c => Act::ViewSource,
+                K_N if c && sh => Act::PrivateWindow,
+                keys::DELETE if c && sh => Act::Prefs(prefs::PRIVACY),
+                keys::ESC if self.prefs.is_some() && !ui.has_focus("home-url") => {
+                    ui.consume_key(i);
+                    self.close_prefs(ui);
+                    continue;
+                }
                 keys::ESC if self.library.is_some() && !ui.has_focus("bm-title") && !ui.has_focus("bm-url") && !ui.has_focus("bm-folder") => {
                     ui.consume_key(i);
                     self.close_library(ui);
@@ -1008,7 +1169,8 @@ impl Browser {
 
     fn toolbar(&mut self, ui: &mut Ui, ctl: &mut Control, r: Rect) {
         let th = ui.theme;
-        ui.canvas.fill_rect(r, th.surface);
+        // a private window's toolbar tinted with the accent (WF3)
+        ui.canvas.fill_rect(r, if self.private { mix(th.surface, th.accent, 0.18) } else { th.surface });
         ui.canvas.fill_rect(Rect::new(r.x, r.bottom() - 1.0, r.w, 1.0), th.border);
         let b = ui.row_h();
         let gap = ui.u(8.0);
@@ -1019,19 +1181,23 @@ impl Browser {
         let url = t.url();
         let starred = self.bookmarked(&url).is_some();
         let zoom = self.zoom_pct(ui);
+        let zdef = self.settings.zoom;
         let badge = format!("{zoom}%");
-        let badge_w = if zoom != 100 { ui.small_text_width(&badge) + ui.u(16.0) } else { 0.0 };
+        let badge_w = if zoom != zdef { ui.small_text_width(&badge) + ui.u(16.0) } else { 0.0 };
         let dls = ns::downloads();
         let has_dl = !dls.is_empty();
         let mut acts = Vec::new();
-        let field_x = r.x + pad + 4.0 * (b + gap);
-        let field_w = (r.w - field_x - pad - 2.0 * (b + gap) - if zoom != 100 { badge_w + gap } else { 0.0 } - if has_dl { b + gap } else { 0.0 }).max(ui.u(80.0));
+        let priv_w = if self.private { ui.small_text_width("Private") + ui.u(16.0) + gap } else { 0.0 };
+        let field_x = r.x + pad + 5.0 * (b + gap) + priv_w;
+        let field_w = (r.w - field_x - pad - 2.0 * (b + gap) - if zoom != zdef { badge_w + gap } else { 0.0 } - if has_dl { b + gap } else { 0.0 }).max(ui.u(80.0));
         let field_w = ui.u(field_w / ui.scale);
         self.field = Rect::new(field_x, y, field_w, b);
         let focused_before = ui.has_focus("url");
         let mut submitted = None;
         let mut changed = false;
         let mut menu_at = None;
+        let mut site_at = None;
+        let page_state = if url == self.start_url { ns::PAGE_INTERNAL } else { t.page_state() };
         ui.place(Rect::new(r.x + pad, y, r.w - 2.0 * pad, b), |ui| {
             let fg = |on: bool| if on { th.text } else { mix(th.dim, th.surface, 0.4) };
             let bk = ui.tool_button("back", b, b, st.can_back != 0);
@@ -1054,6 +1220,22 @@ impl Browser {
             if hm.clicked {
                 acts.push(Act::Home);
             }
+            if self.private {
+                let pw = ui.small_text_width("Private") + ui.u(16.0);
+                let pr = ui.alloc(pw, b);
+                let pill = Rect::new(pr.x, pr.y + ui.u(5.0), pr.w, pr.h - ui.u(10.0));
+                ui.canvas.fill_rounded(pill, pill.h / 2.0, th.accent);
+                ui.small_text_at(pill.x + ui.u(8.0), pill.y + (pill.h - ui.line_h() * 0.85) / 2.0, "Private", th.background);
+            }
+            // The site's icon, joined to the address field: what it is,
+            // its cookies and zoom (WF3)
+            let sb = ui.tool_button("site", b, b, true);
+            let secure = page_state == ns::PAGE_SECURE || page_state == ns::PAGE_MIXED;
+            let warn = page_state == ns::PAGE_INSECURE || page_state == ns::PAGE_OVERRIDE;
+            glyph(ui, if secure { Glyph::Lock } else { Glyph::Info }, sb.rect, if warn { th.dim } else { th.text });
+            if sb.clicked {
+                site_at = Some(sb.rect);
+            }
             let tu = &mut self.tabs[self.cur];
             let (c, s) = ui.text_field("url", &mut tu.address, field_w / ui.scale);
             changed = c;
@@ -1065,7 +1247,7 @@ impl Browser {
             if sr.clicked {
                 acts.push(Act::Bookmark);
             }
-            if zoom != 100 {
+            if zoom != zdef {
                 let zb = ui.tool_button("zoom", badge_w, b, true);
                 let tw = ui.small_text_width(&badge);
                 ui.small_text_at(zb.rect.x + (zb.rect.w - tw) / 2.0, zb.rect.y + ui.u(7.0), &badge, th.text);
@@ -1095,6 +1277,9 @@ impl Browser {
         });
         if let Some(r) = menu_at {
             self.open_menu(ui, r);
+        }
+        if let Some(r) = site_at {
+            self.site_menu(ui, r);
         }
         // The address bar: editing while it has the focus, else the page's
         let focused = ui.has_focus("url");
@@ -1147,6 +1332,7 @@ impl Browser {
         let url = t.url();
         let mut items: Vec<(String, Option<Act>)> = vec![
             ("New tab        Ctrl+T".into(), Some(Act::NewTab)),
+            ("New private window        Ctrl+Shift+N".into(), Some(Act::PrivateWindow)),
             ("Reopen closed tab        Ctrl+Shift+T".into(), if self.closed.is_empty() { None } else { Some(Act::ReopenTab) }),
             ("-".into(), None),
             ("History        Ctrl+H".into(), Some(Act::Library(library::HISTORY))),
@@ -1169,11 +1355,9 @@ impl Browser {
             ("-".into(), None),
             ("Use this page as the home page".into(), Some(Act::SetHome)),
         ];
-        for (name, _) in store::ENGINES {
-            let on = self.settings.engine == name;
-            items.push((format!("{} Search with {name}", if on { "\u{2713}" } else { "   " }), Some(Act::Engine(name.to_string()))));
-        }
         items.push(("-".into(), None));
+        items.push(("Clear browsing data\u{2026}        Ctrl+Shift+Del".into(), Some(Act::Prefs(prefs::PRIVACY))));
+        items.push(("Settings".into(), Some(Act::Prefs(prefs::GENERAL))));
         items.push(("About NetSurf".into(), Some(Act::About)));
         items.push(("Quit        Ctrl+Q".into(), Some(Act::Quit)));
         let labels = menu_labels(&items);
@@ -1724,14 +1908,20 @@ thread_local! {
 }
 
 fn main() {
-    let arg = std::env::args().nth(1);
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let private = args.first().is_some_and(|a| a == "--private");
+    if private {
+        args.remove(0);
+    }
+    let arg = args.into_iter().next();
     let scale = rustica_ui::app::scale_from_env();
     START.with(|_| ());
+    let settings = Settings::load();
+    ns::set_private(private, settings.cookies == "session");
     if ns::init(1100, 600, scale).is_err() {
         eprintln!("browser: NetSurf did not start");
         std::process::exit(1);
     }
-    let settings = Settings::load();
     let bookmarks = store::load_bookmarks();
     let start = store::write_start_page(&bookmarks, &rustica_ui::current_theme(), &settings.engine);
     let start_url = format!("file://{}", start.display());
@@ -1765,23 +1955,53 @@ fn main() {
         tab_drag: None,
         sources: 0,
         source_of: Vec::new(),
+        prefs: None,
+        private,
+        site_zoom: if private { Vec::new() } else { store::load_site_zoom() },
+        session: (usize::MAX, Vec::new()),
+        scale,
     };
-    let first = match &arg {
-        Some(a) if a.starts_with('/') => a.clone(),
-        Some(a) => store::as_address(a).unwrap_or_else(|| b.settings.search_url(a)),
-        None => b.home_url(),
-    };
-    let Some(tab) = ns::Tab::new(Some(&first), None) else {
-        eprintln!("browser: no window for {first}");
+    b.apply_options();
+    // The tabs from last time: after a crash, or when the settings say so
+    // (WF3); never in a private window
+    let restore = if private { None } else { store::load_session() }.filter(|s| s.crashed || b.settings.startup == "last");
+    let mut firsts: Vec<String> = Vec::new();
+    let mut cur = 0;
+    if let Some(s) = &restore {
+        firsts = s.urls.iter().map(|u| if u == "start" { b.start_url.clone() } else { u.clone() }).collect();
+        cur = s.cur.min(firsts.len() - 1);
+        if s.crashed {
+            b.note = Some(("The browser did not close properly: its tabs are back".into(), Instant::now()));
+        }
+        say(&format!("restored {} tabs{}", firsts.len(), if s.crashed { " after a crash" } else { "" }));
+    }
+    match &arg {
+        Some(a) => {
+            firsts.push(if a.starts_with('/') { a.clone() } else { store::as_address(a).unwrap_or_else(|| b.settings.search_url(a)) });
+            cur = firsts.len() - 1;
+        }
+        None if firsts.is_empty() => firsts.push(b.home_url()),
+        None => {}
+    }
+    for u in &firsts {
+        let Some(tab) = ns::Tab::new(Some(u), None) else {
+            eprintln!("browser: no window for {u}");
+            continue;
+        };
+        let address = b.shown_address(u);
+        b.tabs.push(TabUi { tab, address, editing: false, was_loading: true, zsite: None });
+    }
+    if b.tabs.is_empty() {
         std::process::exit(1);
-    };
-    tab.activate();
-    let address = b.shown_address(&first);
+    }
+    b.cur = cur.min(b.tabs.len() - 1);
+    b.tab().activate();
+    let first = firsts.get(b.cur).cloned().unwrap_or_default();
     let on_start = first == b.start_url;
-    b.tabs.push(TabUi { tab, address, editing: false, was_loading: true });
-    say(&format!("start {first}"));
+    say(&format!("start {first}{}", if private { " (private)" } else { "" }));
     let b = Rc::new(RefCell::new(b));
     let ticker = b.clone();
+    let fin = b.clone();
     let mut first_frame = true;
     let r = rustica_ui::run("NetSurf", 1100, 640, None, move |ui, ctl| {
         if ctl.tick.is_none() {
@@ -1799,6 +2019,7 @@ fn main() {
         br.frame(ui, ctl);
     });
     say("window closed");
+    fin.borrow_mut().keep_session(false);
     ns::finish();
     if let Err(e) = r {
         eprintln!("browser: {e}");
