@@ -60,6 +60,7 @@ animation to what the screen takes.
 | `ACTIVATE` | (the panel) a window's id: focus and raise it, bring it back if minimised, minimise it if it has the focus |
 | `NOTIFY` | text: a notification, top right, 5 s; also as a connection's first message, without a window (`notify`) |
 | `LOCK` | lock the screen (`SESSION.md`) |
+| `POPUP_SHOW`, `POPUP_COMMIT`, `POPUP_HIDE` | (2026-12-04) the window's pop-up: a surface of its own (a VMO, as `CREATE`'s buffer) shown above every window at x, y relative to the window's content, moved only to stay on the screen, so a menu can reach past the window's edges. `COMMIT` copies in its pixels again; one per window. Its pointer events come on the window's channel as the window's, in the window's coordinates as if the pop-up were where it asked to be; a press anywhere but the pop-up or the window's content, the window losing the focus, minimised, tiled, maximised or made full screen hides it and sends `EV_POPUP_DISMISS` (113). `rx_window_popup_show`, `_commit`, `_hide`; `Window::popup_show` and `Event::PopupDismiss` in Rust; rustica-ui uses it for menus that do not fit the window (`GUI.md`) |
 
 Clients: `rx_window_*` in libc (`src/window.c`) for C, the
 `rustica-window` crate (`userspace/rust/rustica-window`, a safe wrapper of

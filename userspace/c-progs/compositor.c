@@ -140,6 +140,16 @@ typedef struct {
     int panel;                  // the panel: no frame, docked at an edge, on top, never focused
     int tiled;                  // SNAP_*: filling a half or a quarter of the work area
     int desktop;                // the desktop's icons (step F12): the work area, no frame, below every window, blended over the wallpaper
+    // Its pop-up (RX_WINDOW_POPUP_SHOW, 2026-12-04): above every window,
+    // anywhere on the screen; asked at (pop_rx, pop_ry) from the content's
+    // top left, shown at (pop_x, pop_y) (moved onto the screen)
+    int pop_on;
+    int pop_rx, pop_ry, pop_x, pop_y;
+    uint32_t pop_w, pop_h;
+    uint32_t *pop_pix;
+    rx_handle_t pop_vmo;
+    const uint32_t *pop_client;
+    uint64_t pop_size;
 } window_t;
 
 static window_t wins[MAX_WINDOWS];
@@ -175,6 +185,8 @@ static void work_area(int *x, int *y, int *w, int *h) {
 
 static void relayout(void);
 static void toggle_maximize(int k);
+static void popup_dismiss(int k);
+static void draw_popups(const rx_display_rect_t *r);
 
 // Tiling (step F13): the part of the work area a window snaps to
 enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNAP_MAX };
@@ -252,6 +264,7 @@ static void damage_window(const window_t *w) {
     int x, y, fw, fh;
     frame_rect(w, &x, &y, &fw, &fh);
     add_damage(x, y, fw, fh);
+    if (w->pop_on) add_damage(w->pop_x, w->pop_y, (int)w->pop_w, (int)w->pop_h);
 }
 
 // ---- the cursor ----
@@ -966,6 +979,7 @@ static void compose(void) {
                 if (w->minimized || !w->pix || (w->panel && !panel_shown)) continue;
                 draw_window(w, order[k] == focus, r);
             }
+            draw_popups(r);
             draw_snap(r);
             draw_toasts(r);
             draw_dnd(r);
@@ -1196,6 +1210,7 @@ static void set_focus(int k) {
     if (k >= 0 && wins[k].panel) return; // the panel never takes the focus
     if (k == focus) return;
     if (focus >= 0 && wins[focus].used) {
+        popup_dismiss(focus);
         send_simple(&wins[focus], RX_WINDOW_EV_FOCUS, 0);
         damage_window(&wins[focus]);
     }
@@ -1274,10 +1289,105 @@ static int take_buffer(window_t *w, rx_handle_t vmo, uint32_t bw, uint32_t bh) {
     return 0;
 }
 
+// ---- pop-ups (2026-12-04) ----
+
+// Where the pop-up goes: as asked from the window's content, moved onto
+// the screen if it would leave it
+static void popup_place(window_t *w) {
+    int x = w->x + w->pop_rx, y = w->y + w->pop_ry;
+    if (x + (int)w->pop_w > (int)W) x = (int)W - (int)w->pop_w;
+    if (y + (int)w->pop_h > (int)H) y = (int)H - (int)w->pop_h;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    w->pop_x = x;
+    w->pop_y = y;
+}
+
+static void popup_free(window_t *w) {
+    if (w->pop_on) add_damage(w->pop_x, w->pop_y, (int)w->pop_w, (int)w->pop_h);
+    if (w->pop_client) rx_vmar_unmap(rx_vmar_root, (uint64_t)w->pop_client, w->pop_size);
+    if (w->pop_vmo) rx_handle_close(w->pop_vmo);
+    free(w->pop_pix);
+    w->pop_on = 0;
+    w->pop_client = 0;
+    w->pop_vmo = 0;
+    w->pop_pix = 0;
+}
+
+// Hidden by the compositor: the client is told (it closes its menu)
+static void popup_dismiss(int k) {
+    window_t *w = &wins[k];
+    if (!w->pop_on) return;
+    popup_free(w);
+    rx_window_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.op = RX_WINDOW_EV_POPUP_DISMISS;
+    ev.time = rx_clock_get_monotonic();
+    rx_channel_write(w->ch, 0, &ev, sizeof ev, 0, 0);
+    vlog("pop-up of \"%s\" dismissed\n", w->title);
+}
+
+static int popup_show(window_t *w, const rx_window_req_t *r, rx_handle_t vmo) {
+    uint64_t size = ((uint64_t)r->w * r->h * 4 + 4095) & ~4095ull, vsize = 0, addr = 0;
+    if (!r->w || !r->h || r->w > 8192 || r->h > 8192 || rx_vmo_get_size(vmo, &vsize) != RX_OK || vsize < size ||
+        rx_vmar_map(rx_vmar_root, RX_VM_PERM_READ, 0, vmo, 0, size, &addr) != RX_OK) {
+        rx_handle_close(vmo);
+        return -EINVAL;
+    }
+    uint32_t *pix = calloc((size_t)r->w * r->h, 4);
+    if (!pix) {
+        rx_vmar_unmap(rx_vmar_root, addr, size);
+        rx_handle_close(vmo);
+        return -ENOMEM;
+    }
+    popup_free(w);
+    w->pop_vmo = vmo;
+    w->pop_client = (const uint32_t *)addr;
+    w->pop_size = size;
+    w->pop_pix = pix;
+    w->pop_w = r->w;
+    w->pop_h = r->h;
+    w->pop_rx = r->x;
+    w->pop_ry = r->y;
+    w->pop_on = 1;
+    popup_place(w);
+    memcpy(w->pop_pix, w->pop_client, (size_t)w->pop_w * w->pop_h * 4);
+    add_damage(w->pop_x, w->pop_y, (int)w->pop_w, (int)w->pop_h);
+    vlog("pop-up of \"%s\" %ux%u at %d,%d\n", w->title, w->pop_w, w->pop_h, w->pop_x, w->pop_y);
+    return 0;
+}
+
+static void draw_popups(const rx_display_rect_t *r) {
+    for (int k = 0; k < norder; k++) {
+        const window_t *w = &wins[order[k]];
+        if (!w->pop_on || w->minimized) continue;
+        int x0 = w->pop_x > (int)r->x ? w->pop_x : (int)r->x;
+        int y0 = w->pop_y > (int)r->y ? w->pop_y : (int)r->y;
+        int x1 = w->pop_x + (int)w->pop_w, y1 = w->pop_y + (int)w->pop_h;
+        if (x1 > (int)(r->x + r->w)) x1 = (int)(r->x + r->w);
+        if (y1 > (int)(r->y + r->h)) y1 = (int)(r->y + r->h);
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++)
+                fbp[(uint64_t)y * W + x] = w->pop_pix[(uint64_t)(y - w->pop_y) * w->pop_w + (x - w->pop_x)];
+    }
+}
+
+// The window whose pop-up is under x, y, or -1
+static int popup_at(int x, int y) {
+    for (int i = norder - 1; i >= 0; i--) {
+        const window_t *w = &wins[order[i]];
+        if (w->pop_on && !w->minimized && x >= w->pop_x && x < w->pop_x + (int)w->pop_w && y >= w->pop_y &&
+            y < w->pop_y + (int)w->pop_h)
+            return order[i];
+    }
+    return -1;
+}
+
 static void remove_window(int k, const char *why) {
     window_t *w = &wins[k];
     vlog("window \"%s\" removed (%s)\n", w->title, why);
     damage_window(w);
+    popup_free(w);
     unmap_client(w);
     free(w->pix);
     rx_handle_close(w->ch);
@@ -1347,6 +1457,7 @@ static void place_in(window_t *w, int z) {
 
 // Tile a window (SNAP_LEFT ... SNAP_BR), or untile it (SNAP_NONE)
 static void tile(int k, int z) {
+    popup_dismiss(k);
     window_t *w = &wins[k];
     if (w->fullscreen || w->panel || w->desktop) return;
     if (z == SNAP_MAX) {
@@ -1417,6 +1528,7 @@ static void relayout(void) {
 }
 
 static void toggle_maximize(int k) {
+    popup_dismiss(k);
     window_t *w = &wins[k];
     if (w->fullscreen || w->desktop || w->panel) return;
     if (w->maximized) {
@@ -1433,6 +1545,7 @@ static void toggle_maximize(int k) {
 }
 
 static void set_fullscreen(int k, int on) {
+    popup_dismiss(k);
     window_t *w = &wins[k];
     if (on == w->fullscreen) return;
     if (on) {
@@ -1459,6 +1572,7 @@ static void set_fullscreen(int k, int on) {
 
 static void minimize(int k) {
     window_t *w = &wins[k];
+    popup_dismiss(k);
     w->minimized = 1;
     damage_window(w);
     vlog("window \"%s\" minimized\n", w->title);
@@ -1731,6 +1845,21 @@ static int client_messages(int k) {
             rx_channel_write(w->ch, 0, out, (uint32_t)(sizeof ev + clipboard_len), 0, 0);
             break;
         }
+        case RX_WINDOW_POPUP_SHOW:
+            if (nh) {
+                nh = 0;
+                popup_show(w, &r, h);
+            }
+            break;
+        case RX_WINDOW_POPUP_COMMIT:
+            if (w->pop_on) {
+                memcpy(w->pop_pix, w->pop_client, (size_t)w->pop_w * w->pop_h * 4);
+                add_damage(w->pop_x, w->pop_y, (int)w->pop_w, (int)w->pop_h);
+            }
+            break;
+        case RX_WINDOW_POPUP_HIDE:
+            popup_free(w);
+            break;
         case RX_WINDOW_SET_CURSOR:
             w->cursor = r.flags < RX_WINDOW_CURSOR_COUNT ? r.flags : RX_WINDOW_CURSOR_ARROW;
             break;
@@ -2058,6 +2187,49 @@ static void pointer_event(const rx_input_event_t *e) {
     uint32_t old = buttons;
     buttons = e->code;
     uint32_t pressed = buttons & ~old, released = old & ~buttons;
+
+    // Pop-ups (2026-12-04): over every window; a press anywhere else
+    // dismisses them; while a button pressed in one is held, it has the
+    // pointer. Their events go to their window, in its coordinates as if the
+    // pop-up were where it asked to be
+    if (drag == DRAG_NONE) {
+        static int pop_grab = -1;
+        int pk = popup_at(cx, cy);
+        if (pressed) {
+            // A press in the content of the pop-up's own window is the
+            // client's to handle (its menu closes, or a title toggles it)
+            int hw = -1, he = 0;
+            if (hit(cx, cy, &hw, &he) != HIT_CONTENT) hw = -1;
+            for (int k = 0; k < MAX_WINDOWS; k++)
+                if (wins[k].used && wins[k].pop_on && k != pk && k != hw) popup_dismiss(k);
+        }
+        int target = pk;
+        if (target < 0 && pop_grab >= 0 && wins[pop_grab].used && wins[pop_grab].pop_on && (released || buttons)) target = pop_grab;
+        if (target >= 0) {
+            window_t *w = &wins[target];
+            if (pointer_in >= 0 && pointer_in != target && wins[pointer_in].used) pointer_to(pointer_in, RX_WINDOW_PTR_LEAVE, 0);
+            pointer_in = target;
+            rx_window_event_t ev;
+            memset(&ev, 0, sizeof ev);
+            ev.op = RX_WINDOW_EV_POINTER;
+            ev.x = cx - w->pop_x + w->pop_rx;
+            ev.y = cy - w->pop_y + w->pop_ry;
+            ev.buttons = buttons;
+            ev.wheel = e->wheel;
+            ev.flags = (moved ? RX_WINDOW_PTR_MOTION : 0) | (pressed || released ? RX_WINDOW_PTR_BUTTON : 0) | (e->wheel ? RX_WINDOW_PTR_WHEEL : 0);
+            if (ev.flags) send_event(w, &ev);
+            if (pressed) pop_grab = target;
+            if (!buttons) pop_grab = -1;
+            if (cur_shape != RX_WINDOW_CURSOR_ARROW) {
+                damage_cursor();
+                cur_shape = RX_WINDOW_CURSOR_ARROW;
+                damage_cursor();
+                if (hwcursor) upload_hwcursor();
+            }
+            return;
+        }
+        if (!buttons) pop_grab = -1;
+    }
 
     // A drag in progress
     if (drag != DRAG_NONE) {

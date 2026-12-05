@@ -74,6 +74,19 @@ typedef struct {
 #define RX_WINDOW_SET_CURSOR     14u // flags = RX_WINDOW_CURSOR_*: the pointer's shape over the window's content
 #define RX_WINDOW_SET_APP        15u // + text: the app the window belongs to (an app's ID, or a .app file's
                                      // name for the system's programs): the panel shows its icon (2026-11-27)
+// A pop-up surface of the window (2026-12-04: menus no longer cut off by a
+// small window): drawn above every window, anywhere on the screen, with no
+// frame. x, y: where its top left goes, relative to the window's content
+// (may be outside it; the compositor moves it onto the screen if it would
+// leave it); w, h; the VMO attached. Pointer events over it come on the
+// window's own channel, in the window's coordinates as if the pop-up were
+// where it was asked to be (so they can fall outside the window); keys go
+// to the window as before. A click anywhere else, the window losing the
+// focus, moving or being minimised sends EV_POPUP_DISMISS (and hides it).
+// One pop-up a window; SHOW again replaces it
+#define RX_WINDOW_POPUP_SHOW     16u
+#define RX_WINDOW_POPUP_COMMIT   17u // its buffer shown again (whole)
+#define RX_WINDOW_POPUP_HIDE     18u
 #define RX_WINDOW_AT_END         (-2) // CREATE's x or y: against the work area's right or bottom edge
 #define RX_WINDOW_ROLE_PANEL     1u
 #define RX_WINDOW_ROLE_DESKTOP   2u  // the desktop's icons: the work area, below every window; the buffer's top byte is premultiplied alpha
@@ -125,6 +138,10 @@ typedef struct {
 // flags 1 if it came from this same window; n bytes of text follow (the
 // paths, a line each): rx_window_drop_text gives them
 #define RX_WINDOW_EV_DROP          112u
+// The pop-up was dismissed by the compositor (a click outside it, focus
+// lost, the window moved or minimised): it is hidden; the client closes
+// its menu (2026-12-04)
+#define RX_WINDOW_EV_POPUP_DISMISS 113u
 #define RX_WINDOW_DESKTOP_LAUNCHER 100u // EV_DESKTOP flags: the Super key alone (open or close the launcher)
 
 // Pointer event flags
@@ -197,6 +214,19 @@ int rx_window_set_panel(rx_window_t *win, uint32_t edge, int size, int autohide)
 int rx_window_lock(rx_window_t *win);
 // A notification, with or without a window (win 0: a connection of its own)
 int rx_window_notify(rx_window_t *win, const char *text);
+// A pop-up surface (RX_WINDOW_POPUP_SHOW): its own buffer
+typedef struct {
+    rx_handle_t vmo;
+    uint32_t *pixels;       // w x h, a row is `width` pixels
+    uint32_t width, height;
+    int shown;
+} rx_window_popup_t;
+// Show a pop-up of w x h at x, y relative to win's content (p's buffer made
+// or remade at that size; draw into p->pixels, then commit): 0 or -errno
+int rx_window_popup_show(rx_window_t *win, rx_window_popup_t *p, int x, int y, uint32_t w, uint32_t h);
+int rx_window_popup_commit(rx_window_t *win, rx_window_popup_t *p);
+// Hidden and its buffer freed
+void rx_window_popup_hide(rx_window_t *win, rx_window_popup_t *p);
 // From any thread: make the window's rx_window_next_event return
 // RX_WINDOW_EV_WAKE (ch is the window's ch; step F7)
 int rx_window_wake(rx_handle_t ch);

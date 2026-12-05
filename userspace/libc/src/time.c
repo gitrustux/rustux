@@ -82,6 +82,29 @@ int nanosleep(const struct timespec *req, struct timespec *rem) {
     return 0;
 }
 
+// (2026-12-04: Rust's std::thread::sleep calls it.) Returns an error
+// number, not -1 with errno. CLOCK_REALTIME absolute times are taken as
+// the same distance from now on the monotonic clock
+int clock_nanosleep(clockid_t clock, int flags, const struct timespec *req, struct timespec *rem) {
+    if (clock != CLOCK_REALTIME && clock != CLOCK_MONOTONIC) return EINVAL;
+    if (req->tv_sec < 0 || req->tv_nsec < 0 || req->tv_nsec >= 1000000000) return EINVAL;
+    uint64_t want = (uint64_t)req->tv_sec * 1000000000ull + (uint64_t)req->tv_nsec;
+    uint64_t now = rx_clock_get_monotonic(), at;
+    if (flags & TIMER_ABSTIME) {
+        int64_t base = clock == CLOCK_REALTIME ? rx_clock_get_utc() : (int64_t)now;
+        at = (int64_t)want > base ? now + (uint64_t)((int64_t)want - base) : now;
+    } else {
+        at = now + want;
+    }
+    rx_handle_t t;
+    if (rx_timer_create(0, 0, &t) != RX_OK) return ENOMEM;
+    rx_timer_set(t, at, 0);
+    rx_object_wait_one(t, RX_TIMER_SIGNALED, RX_TIME_INFINITE, 0);
+    rx_handle_close(t);
+    if (rem && !(flags & TIMER_ABSTIME)) rem->tv_sec = rem->tv_nsec = 0;
+    return 0;
+}
+
 clock_t clock(void) {
     rx_info_task_runtime_t rt;
     if (rx_object_get_info(rx_proc_self, RX_INFO_TASK_RUNTIME, &rt, sizeof rt, 0, 0) != RX_OK) return -1;

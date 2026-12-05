@@ -678,6 +678,13 @@ pub struct Ui {
     selected_node: HashMap<Id, Id>,
     menu: Option<OpenMenu>,
     menu_was_open: bool,
+    /// The window can show pop-ups (rustica_window::Popup): a menu that
+    /// does not fit the window is drawn into popup_out instead, and may
+    /// reach past the window's edges (2026-12-04)
+    pub popups: bool,
+    /// After end(): the open menu that left the window, where (in window
+    /// coordinates) and its picture, for the host to show as a pop-up
+    pub popup_out: Option<(Rect, Canvas)>,
     /// The pop-up menu open (open_popup), if the menu is one
     popup_id: Option<Id>,
     popup_pressed: bool,
@@ -735,6 +742,8 @@ impl Ui {
             selected_node: HashMap::new(),
             menu: None,
             menu_was_open: false,
+            popups: false,
+            popup_out: None,
             popup_id: None,
             popup_pressed: false,
             popup_mouse: (-1.0, -1.0),
@@ -821,15 +830,32 @@ impl Ui {
 
     /// Finish the frame: the menu's drop-down on top, then the focus moves
     pub fn end(&mut self) {
+        self.popup_out = None;
         if let Some(m) = &self.menu {
-            let rect = m.rect;
+            let mut rect = m.rect;
             let items = m.items.clone();
             let sel = m.item;
             let s = self.scale;
             let th = self.theme;
-            self.canvas.fill_rounded(Rect::new(rect.x + 3.0 * s, rect.y + 3.0 * s, rect.w, rect.h), 6.0 * s, 0x16171F);
-            self.canvas.fill_rounded(rect, 6.0 * s, th.surface);
-            self.canvas.stroke_rounded(rect, 6.0 * s, 1.0, th.border);
+            // A menu that leaves the window is a pop-up when the window
+            // can have one: drawn into its own picture, square cornered
+            let (cw, ch) = (self.canvas.width(), self.canvas.height());
+            let out = self.popups && (rect.x < 0.0 || rect.y < 0.0 || rect.right() > cw + 0.5 || rect.bottom() > ch + 0.5);
+            let mut main = None;
+            if out {
+                let r = Rect::new(rect.x.floor(), rect.y.floor(), rect.w.ceil(), rect.h.ceil());
+                main = Some((r, std::mem::replace(&mut self.canvas, Canvas::new(r.w as u32, r.h as u32))));
+                rect = Rect::new(0.0, 0.0, r.w, r.h);
+                self.canvas.clear(th.surface);
+                self.canvas.fill_rect(Rect::new(0.0, 0.0, r.w, 1.0), th.border);
+                self.canvas.fill_rect(Rect::new(0.0, r.h - 1.0, r.w, 1.0), th.border);
+                self.canvas.fill_rect(Rect::new(0.0, 0.0, 1.0, r.h), th.border);
+                self.canvas.fill_rect(Rect::new(r.w - 1.0, 0.0, 1.0, r.h), th.border);
+            } else {
+                self.canvas.fill_rounded(Rect::new(rect.x + 3.0 * s, rect.y + 3.0 * s, rect.w, rect.h), 6.0 * s, 0x16171F);
+                self.canvas.fill_rounded(rect, 6.0 * s, th.surface);
+                self.canvas.stroke_rounded(rect, 6.0 * s, 1.0, th.border);
+            }
             let rows = self.menu_rows(&items);
             for (i, it) in items.iter().enumerate() {
                 let (ry, rh) = rows[i];
@@ -854,6 +880,10 @@ impl Ui {
                     let kc = if i == sel && !off { th.accent_text } else { th.dim };
                     self.draw_text(false, r.right() - 10.0 * s - kw, r.y + self.u(7.0), keys_, px * 0.9, kc);
                 }
+            }
+            if let Some((r, canvas)) = main {
+                let pic = std::mem::replace(&mut self.canvas, canvas);
+                self.popup_out = Some((r, pic));
             }
         }
         if self.focus_move != 0 && !self.focus_order.is_empty() {
@@ -2465,8 +2495,23 @@ impl Ui {
         }
         let rows = self.menu_rows(items);
         let h = rows.last().map(|r| r.0 + r.1).unwrap_or(0.0) + 8.0 * self.scale;
-        let x = x.min(self.canvas.width() - w).max(0.0);
-        let y = if y + h > self.canvas.height() { (y - h).max(0.0) } else { y };
+        let (cw, ch) = (self.canvas.width(), self.canvas.height());
+        let (x, y) = if self.popups {
+            // It may leave the window: kept inside only when it fits
+            let x = if x + w > cw && w <= cw { cw - w } else { x };
+            let y = if y + h <= ch {
+                y
+            } else if y - h >= 0.0 {
+                y - h
+            } else if h <= ch {
+                ch - h
+            } else {
+                y
+            };
+            (x, y)
+        } else {
+            (x.min(cw - w).max(0.0), if y + h > ch { (y - h).max(0.0) } else { y })
+        };
         let first = items.iter().position(|i| i != "-" && !i.starts_with('\u{2}')).unwrap_or(0);
         self.menu = Some(OpenMenu { menu: usize::MAX, item: first, rect: Rect::new(x, y, w, h), items: items.to_vec() });
         self.popup_id = Some(self.id(name));
@@ -2489,6 +2534,14 @@ impl Ui {
                 r
             })
             .collect()
+    }
+
+    /// Close whatever menu is open (the compositor dismissed its pop-up)
+    pub fn close_menu(&mut self) {
+        if self.menu.take().is_some() {
+            self.popup_id = None;
+            self.redraw = true;
+        }
     }
 
     /// Whether the pop-up menu name is open

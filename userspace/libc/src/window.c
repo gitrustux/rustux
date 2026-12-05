@@ -288,3 +288,47 @@ int rx_window_notify(rx_window_t *win, const char *text) {
     rx_handle_close(tmp.ch);
     return r;
 }
+
+// ---- pop-ups (2026-12-04) ----
+
+int rx_window_popup_show(rx_window_t *win, rx_window_popup_t *p, int x, int y, uint32_t w, uint32_t h) {
+    if (!w || !h || w > 8192 || h > 8192) return -EINVAL;
+    uint64_t size = ((uint64_t)w * h * 4 + 4095) & ~4095ull;
+    if (!p->pixels || p->width != w || p->height != h) {
+        uint64_t addr = 0;
+        rx_handle_t vmo;
+        if (rx_vmo_create(size, 0, &vmo) != RX_OK) return -ENOMEM;
+        if (rx_vmar_map(rx_vmar_root, RX_VM_PERM_READ | RX_VM_PERM_WRITE, 0, vmo, 0, size, &addr) != RX_OK) {
+            rx_handle_close(vmo);
+            return -ENOMEM;
+        }
+        if (p->pixels) rx_vmar_unmap(rx_vmar_root, (uint64_t)p->pixels, ((uint64_t)p->width * p->height * 4 + 4095) & ~4095ull);
+        if (p->vmo) rx_handle_close(p->vmo);
+        p->vmo = vmo;
+        p->pixels = (uint32_t *)addr;
+        p->width = w;
+        p->height = h;
+    }
+    rx_handle_t dup;
+    if (rx_handle_duplicate(p->vmo, RX_RIGHT_READ | RX_RIGHT_MAP | RX_RIGHT_TRANSFER | RX_RIGHT_DUPLICATE, &dup) != RX_OK) return -ENOMEM;
+    rx_window_req_t req = { RX_WINDOW_POPUP_SHOW, 0, x, y, w, h, 0 };
+    int r = send_req(win, &req, 0, 0, dup);
+    if (r == 0) p->shown = 1;
+    return r;
+}
+
+int rx_window_popup_commit(rx_window_t *win, rx_window_popup_t *p) {
+    if (!p->shown) return -EINVAL;
+    rx_window_req_t req = { RX_WINDOW_POPUP_COMMIT, 0, 0, 0, 0, 0, 0 };
+    return send_req(win, &req, 0, 0, 0);
+}
+
+void rx_window_popup_hide(rx_window_t *win, rx_window_popup_t *p) {
+    if (p->shown) {
+        rx_window_req_t req = { RX_WINDOW_POPUP_HIDE, 0, 0, 0, 0, 0, 0 };
+        send_req(win, &req, 0, 0, 0);
+    }
+    if (p->pixels) rx_vmar_unmap(rx_vmar_root, (uint64_t)p->pixels, ((uint64_t)p->width * p->height * 4 + 4095) & ~4095ull);
+    if (p->vmo) rx_handle_close(p->vmo);
+    memset(p, 0, sizeof *p);
+}

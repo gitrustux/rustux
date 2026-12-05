@@ -163,6 +163,13 @@ Added in step WF3 (2026-12-04):
   after a crash (the file still says "running") opens them again with a
   note; with "Open the tabs from last time" every start does.
 
+Added in W4 (2026-12-04): the menus (the toolbar's, the site's, a
+right-click on the page) are no longer cut off by a small window: one
+that does not fit is shown as the window's pop-up, over other windows
+(`WINDOWS.md`, `GUI.md`); and the caret in a page's text field is drawn
+white on a dark field, black on a light one (by the brightness of the
+pixels around it).
+
 Not in WF3: the certificate's details (NetSurf's `about:certificate`
 decodes certificates with OpenSSL; Rustica's curl uses mbedTLS, so the
 chain is not collected), and pausing and resuming downloads.

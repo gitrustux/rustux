@@ -31,6 +31,54 @@ impl Platform for Clipboard {
     }
 }
 
+/// Shows the menu a frame drew outside the window (Ui::popup_out) as the
+/// window's pop-up, and hides it when the menu closes (2026-12-04). A loop
+/// calls show after each frame it commits; on Event::PopupDismiss it calls
+/// dismissed and closes the menu (Ui::close_menu).
+#[derive(Default)]
+pub struct PopupHost {
+    shown: Option<(rustica_window::Popup, (i32, i32, u32, u32))>,
+}
+
+impl PopupHost {
+    pub fn show(&mut self, ui: &mut Ui, win: &mut Window) {
+        match ui.popup_out.take() {
+            Some((r, pic)) => {
+                let place = (r.x as i32, r.y as i32, pic.pixmap.width(), pic.pixmap.height());
+                let (old, at) = match self.shown.take() {
+                    Some((p, at)) => (Some(p), Some(at)),
+                    None => (None, None),
+                };
+                // Shown again only when it moved or changed size; else the
+                // new picture is committed
+                let p = if at == Some(place) {
+                    old.ok_or(())
+                } else {
+                    win.popup_show(old, place.0, place.1, place.2, place.3).map_err(|_| ())
+                };
+                if let Ok(mut p) = p {
+                    pic.copy_to(p.pixels());
+                    win.popup_commit(&mut p);
+                    self.shown = Some((p, place));
+                }
+            }
+            None => self.hide(win),
+        }
+    }
+
+    pub fn hide(&mut self, win: &mut Window) {
+        if let Some((p, _)) = self.shown.take() {
+            win.popup_hide(p);
+        }
+    }
+
+    /// The compositor hid it (a press elsewhere, the window minimised)
+    pub fn dismissed(&mut self, ui: &mut Ui, win: &mut Window) {
+        self.hide(win);
+        ui.close_menu();
+    }
+}
+
 /// Something for the window system, asked for by the frame function
 pub enum Request {
     /// Become the panel (rustica_window::ROLE_PANEL)
@@ -101,6 +149,8 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
     let win = Window::new(title, (w as f32 * scale) as u32, (h as f32 * scale) as u32, at).map_err(|e| format!("no window: {e}"))?;
     let win = Rc::new(RefCell::new(win));
     let mut ui = Ui::new(face, bold, scale, Box::new(Clipboard(win.clone())));
+    ui.popups = true;
+    let mut popup = PopupHost::default();
     let mut ctl = Control::default();
     let mut shown_title = title.to_string();
     let mut shown_cursor = rustica_window::Cursor::Arrow;
@@ -153,6 +203,7 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
                 ui.canvas.copy_to(w.pixels());
             }
             w.commit(&[]);
+            popup.show(ui, &mut w);
         }
     };
     draw(&mut ui, &mut ctl, true);
@@ -246,6 +297,10 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
                 }
                 Event::Desktop(_) => {
                     ctl.events.push(e);
+                    dirty = true;
+                }
+                Event::PopupDismiss => {
+                    ui.close_menu();
                     dirty = true;
                 }
                 Event::CloseRequest => return Ok(()),

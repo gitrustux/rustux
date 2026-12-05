@@ -1637,7 +1637,22 @@ impl Browser {
         }
         if self.content_focus && !ui.has_focus("url") && !ui.has_focus("find") {
             if let Some((x, y, h)) = ns::caret() {
-                ui.canvas.fill_rect(Rect::new(r.x + x as f32, r.y + y as f32, ui.u(1.0).max(1.0), h as f32), 0x000000);
+                // Black on a light field, white on a dark one (2026-12-04:
+                // black was lost on dark pages, Rustica's start page
+                // among them): the page's pixels around it decide
+                let mut lum = 0u32;
+                let mut n = 0u32;
+                for (dx, dy) in [(3, 1), (3, h - 2), (-4, 1), (-4, h - 2), (6, h / 2), (-7, h / 2)] {
+                    let (sx, sy) = (x + dx, y + dy);
+                    if sx >= 0 && sy >= 0 && (sx as usize) < pw && (sy as usize) < ph {
+                        let p = px[sy as usize * stride + sx as usize];
+                        lum += ((p >> 16) & 0xff) * 3 + ((p >> 8) & 0xff) * 6 + (p & 0xff);
+                        n += 1;
+                    }
+                }
+                let dark = n > 0 && lum / n < 1280;
+                let col = if dark { 0xFFFFFF } else { 0x000000 };
+                ui.canvas.fill_rect(Rect::new(r.x + x as f32, r.y + y as f32, ui.u(1.0).max(1.0), h as f32), col);
             }
         }
         // The scroll bar, over the page's right edge

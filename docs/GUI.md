@@ -97,6 +97,15 @@ iced is the fallback to build next (MIT, tiny-skia renderer).
   `gfx::scale_square` (a picture scaled smoothly to a square); every
   window says which app it belongs to (`APP_ID`, else the program's
   name: `SET_APP`, `WINDOWS.md`), for the panel's icons.
+- **2026-12-04** (W4) menus that do not fit the window leave it: a
+  pop-up menu or a menu bar's drop-down that would be cut off by the
+  window's edges is drawn into a picture of its own (`Ui::popup_out`,
+  square cornered) and shown as the window's pop-up (`WINDOWS.md`) by
+  `PopupHost`, which `run` uses (`Ui::popups` on); `open_popup` keeps the
+  menu inside the window only when it fits. The compositor dismissing it
+  closes the menu (`Ui::close_menu`). A program with its own loop sets
+  `ui.popups`, calls `PopupHost::show` after each commit and
+  `close_menu` on `Event::PopupDismiss`.
 - **2026-12-04** added, for the browser (`BROWSER.md`): pop-up menus
   anywhere (`open_popup`, `popup`, `popup_is_open`; `-` is a separator,
   also in menu bars' drop-downs), flat toolbar buttons the program draws

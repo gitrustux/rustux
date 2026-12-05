@@ -87,6 +87,9 @@ extern "C" {
     fn rx_window_lock(w: *mut RawWindow) -> i32;
     fn rx_window_notify(w: *mut RawWindow, text: *const u8) -> i32;
     fn rx_window_wake(ch: u32) -> i32;
+    fn rx_window_popup_show(w: *mut RawWindow, p: *mut RawPopup, x: i32, y: i32, width: u32, height: u32) -> i32;
+    fn rx_window_popup_commit(w: *mut RawWindow, p: *mut RawPopup) -> i32;
+    fn rx_window_popup_hide(w: *mut RawWindow, p: *mut RawPopup);
     fn clock_gettime(clock: i32, ts: *mut [i64; 2]) -> i32;
 }
 
@@ -125,6 +128,9 @@ pub enum Event {
     /// A drag ended over this window (step F12): where, whether it came
     /// from this window, its text (file paths, a line each)
     Drop { x: i32, y: i32, same: bool, text: String },
+    /// The window's pop-up was dismissed by the compositor (a click
+    /// elsewhere, the focus lost; 2026-12-04): it is hidden
+    PopupDismiss,
 }
 
 /// Wakes a window's event loop from another thread: its next_event
@@ -168,6 +174,39 @@ pub fn notify(text: &str) -> std::io::Result<()> {
     let t = CString::new(text).unwrap_or_default();
     let r = unsafe { rx_window_notify(std::ptr::null_mut(), t.as_ptr() as *const u8) };
     if r < 0 { Err(errno(r)) } else { Ok(()) }
+}
+
+#[repr(C)]
+struct RawPopup {
+    vmo: u32,
+    pixels: *mut u32,
+    width: u32,
+    height: u32,
+    shown: i32,
+}
+
+/// A window's pop-up surface (menus that may leave the window; 2026-12-04):
+/// shown above every window, anywhere on the screen, at a place relative to
+/// the window's content; its pointer events come as the window's, in the
+/// window's coordinates
+pub struct Popup {
+    raw: Box<RawPopup>,
+}
+
+impl Popup {
+    pub fn width(&self) -> u32 {
+        self.raw.width
+    }
+    pub fn height(&self) -> u32 {
+        self.raw.height
+    }
+    pub fn pixels(&mut self) -> &mut [u32] {
+        let n = self.raw.width as usize * self.raw.height as usize;
+        if self.raw.pixels.is_null() {
+            return &mut [];
+        }
+        unsafe { std::slice::from_raw_parts_mut(self.raw.pixels, n) }
+    }
 }
 
 /// A window: one channel to the compositor and a buffer of pixels
@@ -274,6 +313,7 @@ impl Window {
         const APPEARANCE: u32 = 110;
         const DESKTOP: u32 = 111;
         const DROP: u32 = 112;
+        const POPUP_DISMISS: u32 = 113;
         Some(match ev.op {
             CONFIGURE => Event::Configure { width: ev.w, height: ev.h },
             KEY => {
@@ -308,6 +348,7 @@ impl Window {
                 }
             }
             DESKTOP => Event::Desktop(ev.flags),
+            POPUP_DISMISS => Event::PopupDismiss,
             DROP => {
                 let mut buf = vec![0u8; 4097];
                 let n = unsafe { rx_window_drop_text(buf.as_mut_ptr(), buf.len()) }.max(0) as usize;
@@ -332,6 +373,23 @@ impl Window {
             }
             _ => return self.next_event(timeout),
         })
+    }
+
+    /// A pop-up of width x height at x, y from the content's top left (a
+    /// new one, or `p` shown again at that size and place); draw into its
+    /// pixels, then popup_commit
+    pub fn popup_show(&mut self, p: Option<Popup>, x: i32, y: i32, width: u32, height: u32) -> std::io::Result<Popup> {
+        let mut p = p.unwrap_or_else(|| Popup { raw: Box::new(RawPopup { vmo: 0, pixels: std::ptr::null_mut(), width: 0, height: 0, shown: 0 }) });
+        let r = unsafe { rx_window_popup_show(&mut *self.raw, &mut *p.raw, x, y, width, height) };
+        if r < 0 { Err(errno(r)) } else { Ok(p) }
+    }
+
+    pub fn popup_commit(&mut self, p: &mut Popup) {
+        unsafe { rx_window_popup_commit(&mut *self.raw, &mut *p.raw) };
+    }
+
+    pub fn popup_hide(&mut self, mut p: Popup) {
+        unsafe { rx_window_popup_hide(&mut *self.raw, &mut *p.raw) };
     }
 
     /// A new buffer of width x height (after Configure)

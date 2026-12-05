@@ -39,6 +39,8 @@ typedef long clock_t;
 time_t time(time_t *t);
 int clock_gettime(clockid_t clock, struct timespec *ts);
 int nanosleep(const struct timespec *req, struct timespec *rem);
+#define TIMER_ABSTIME 1
+int clock_nanosleep(clockid_t clock, int flags, const struct timespec *req, struct timespec *rem);
 clock_t clock(void);
 double difftime(time_t a, time_t b);
 
