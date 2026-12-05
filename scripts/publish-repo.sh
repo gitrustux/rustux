@@ -3,7 +3,14 @@
 # docs/RELEASES.md): what https://rustux.com/download/rustica serves.
 #
 #   scripts/publish-repo.sh --key KEYFILE [--pub PUBFILE] [--keep N]
-#                           [--version V] REPODIR
+#                           [--suite S] [--promote] [--version V] REPODIR
+#
+# Suites (2026-12-05, docs/RELEASES.md "Channels"): one pool, an index per
+# suite: redfox (stable, the default: what installed systems follow) and
+# testing (every build). --suite S publishes V into S only; each suite
+# keeps its own newest N versions, and a version's files leave the pool
+# when no suite lists it. --promote: V is already in the pool (published
+# to testing): nothing is built, S's index gains it (the stable channel).
 #
 # 1. The key: an Ed25519 private key (OpenSSL's PEM) whose public half must
 #    be the archive key the image trusts (files/etc/rpg/keys/
@@ -30,13 +37,15 @@
 # rboot built (as make-system-packages.sh says).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-KEY="" PUB=files/etc/rpg/keys/rustux-archive-2026.pub KEEP=3 V="" REPO=""
+KEY="" PUB=files/etc/rpg/keys/rustux-archive-2026.pub KEEP=3 V="" REPO="" SUITE=redfox PROMOTE=0
 while [ $# -gt 0 ]; do
     case $1 in
         --key) KEY=$2; shift 2 ;;
         --pub) PUB=$2; shift 2 ;;
         --keep) KEEP=$2; shift 2 ;;
         --version) V=$2; shift 2 ;;
+        --suite) SUITE=$2; shift 2 ;;
+        --promote) PROMOTE=1; shift ;;
         -*) echo "publish-repo: $1?"; exit 2 ;;
         *) REPO=$1; shift ;;
     esac
@@ -44,7 +53,7 @@ done
 [ -n "$KEY" ] && [ -n "$REPO" ] || { echo "usage: scripts/publish-repo.sh --key KEYFILE [--pub PUBFILE] [--keep N] [--version V] REPODIR"; exit 2; }
 [ "$KEEP" -ge 2 ] 2>/dev/null || { echo "publish-repo: --keep needs 2 or more (clients may still want the one before)"; exit 2; }
 V=${V:-0.1.$(git rev-list --count HEAD)}
-SUITE=redfox
+case $SUITE in redfox|testing) ;; *) echo "publish-repo: --suite redfox or testing"; exit 2 ;; esac
 die() { echo "publish-repo: $*"; exit 1; }
 command -v openssl >/dev/null || die "openssl is needed"
 
@@ -78,32 +87,41 @@ export RPG
 T=$(mktemp -d)
 STAGE="$REPO/.staging"
 trap 'rm -rf "$T" "$STAGE"' EXIT
-# What the signed index lists: published, never to change
-indexed() { find "$REPO/dists/$SUITE" -name Packages.gz -exec zcat {} + 2>/dev/null | sed -n 's/^Filename: //p'; }
+# What a suite's signed index lists (default this one): published, never
+# to change; and the system versions it lists
+indexed() { find "$REPO/dists/${1:-$SUITE}" -name Packages.gz -exec zcat {} + 2>/dev/null | sed -n 's/^Filename: //p'; }
+indexed_all() { find "$REPO/dists" -name Packages.gz -exec zcat {} + 2>/dev/null | sed -n 's/^Filename: //p'; }
+sys_versions() { indexed "$1" | sed -n 's|.*/rustica-system-[^/_]*_\([^_]*\)_.*|\1|p' | sort -u -V; }
 if indexed | grep -q "/rustica-system-${V}_${V}_"; then
-    echo "publish-repo: $V is published already (published packages never change): nothing to do"
+    echo "publish-repo: $V is published in $SUITE already (published packages never change): nothing to do"
     exit 0
 fi
 rm -rf "$STAGE"
 mkdir -p "$STAGE/pool"
-scripts/make-system-packages.sh "$T/new" "$V" > /dev/null
-# The server packages (nginx, php, sqlite3: docs/SERVER.md) go with every
-# publish; each keeps its own version, so an unchanged one is the same file
-scripts/make-server-packages.sh "$T/new" > /dev/null
 NEW=()
-for f in "$T"/new/*.rpg; do
-    rel=$("$RPG" pool-path "$f")
-    if indexed | grep -qxF "$rel" && ! cmp -s "$f" "$REPO/$rel"; then
-        die "$rel is published with other contents: a version is never published twice"
-    fi
-    mkdir -p "$STAGE/$(dirname "$rel")"
-    install -m 644 "$f" "$STAGE/$rel"
-    NEW+=("$rel")
-done
+if [ $PROMOTE -eq 1 ]; then
+    [ -n "$(find "$REPO/pool" -name "rustica-system-${V}_${V}_*.rpg" 2>/dev/null)" ] ||
+        die "$V is not in the pool (publish it to testing first): nothing changed"
+else
+    scripts/make-system-packages.sh "$T/new" "$V" > /dev/null
+    # The server packages (nginx, php, sqlite3: docs/SERVER.md) go with every
+    # publish; each keeps its own version, so an unchanged one is the same file
+    scripts/make-server-packages.sh "$T/new" > /dev/null
+    for f in "$T"/new/*.rpg; do
+        rel=$("$RPG" pool-path "$f")
+        if indexed_all | grep -qxF "$rel" && ! cmp -s "$f" "$REPO/$rel"; then
+            die "$rel is published with other contents: a version is never published twice"
+        fi
+        mkdir -p "$STAGE/$(dirname "$rel")"
+        install -m 644 "$f" "$STAGE/$rel"
+        NEW+=("$rel")
+    done
+fi
 
 # --- 3. the newest KEEP versions, indexed and signed in the staging folder
 # (NAME_VERSION_ARCH.rpg: names have no "_", architectures may: x86_64)
-versions=$( { find "$REPO/pool" -name 'rustica-system-*_*_*.rpg' -printf '%f\n' 2>/dev/null; echo "x_${V}_x"; } | cut -d_ -f2 | sort -u -V | tail -n "$KEEP")
+# (this suite's: the versions its index lists, and V)
+versions=$( { sys_versions "$SUITE"; echo "$V"; } | sort -u -V | tail -n "$KEEP")
 # The system's packages (rustica-*, rboot) are kept for the newest KEEP
 # versions; other packages (the server's) are all kept
 system_pkg() { case $(basename "$1") in rustica-*|rboot_*) return 0 ;; esac; return 1; }
@@ -133,19 +151,23 @@ for rel in "${NEW[@]}"; do
     mkdir -p "$REPO/$(dirname "$rel")"
     install -m 644 "$STAGE/$rel" "$REPO/$rel"
 done
-rm -rf "$REPO/dists.old"
-[ -d "$REPO/dists" ] && mv "$REPO/dists" "$REPO/dists.old"
-mv "$STAGE/dists" "$REPO/dists"
-rm -rf "$REPO/dists.old"
+# (only this suite's index replaced: the others stay as they are)
+mkdir -p "$REPO/dists"
+rm -rf "$REPO/dists/$SUITE.old"
+[ -d "$REPO/dists/$SUITE" ] && mv "$REPO/dists/$SUITE" "$REPO/dists/$SUITE.old"
+mv "$STAGE/dists/$SUITE" "$REPO/dists/$SUITE"
+rm -rf "$REPO/dists/$SUITE.old"
+# A system version's files go when no suite lists it any more
+listed=$(for d in "$REPO"/dists/*/; do sys_versions "$(basename "$d")"; done | sort -u)
 gone=0
 while IFS= read -r f; do
     ver=$(basename "$f" | cut -d_ -f2)
     system_pkg "$f" || continue
-    grep -qxF "$ver" <<< "$versions" && continue
+    grep -qxF "$ver" <<< "$listed" && continue
     rm -f "$f"
     gone=$((gone + 1))
 done < <(find "$REPO/pool" -name '*.rpg')
 find "$REPO/pool" -mindepth 1 -type d -empty -delete
-msg="publish-repo: $V published in $REPO: $n packages, versions $(echo $versions | tr ' ' ',')"
+msg="publish-repo: $V published in $REPO ($SUITE): $n packages, versions $(echo $versions | tr ' ' ',')"
 [ "$gone" -gt 0 ] && msg="$msg; $gone package files of older versions removed"
 echo "$msg"

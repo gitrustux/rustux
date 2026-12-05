@@ -74,6 +74,42 @@ Nothing is published if any step fails; the previous index stays. Then
 `https://rustux.com/download/rustica` with the image's public key, as a
 Rustica would.
 
+## Channels: stable and testing (2026-12-05)
+
+Every build goes to **testing** first; a build the owner has tried on the
+hardware is **promoted** to **stable**. One pool, one archive key, an
+index per suite:
+
+| Channel | Suite (`dists/`) | Download folder | Kept | Who gets it |
+|---|---|---|---|---|
+| stable | `redfox` | `html/rustica/stable/` | newest 3 (older images to `html/rustica/archive/`) | every installed Rustica (the default `sources.list`) |
+| testing | `testing` | `html/rustica/testing/` | newest 5 | systems with Settings > Updates > *Get test builds* on (`sudo updates set channel testing`) |
+
+The stable suite keeps the name `redfox` so systems installed before the
+channels keep updating with nothing changed on them. Both channels share
+one number sequence, `0.2.N` until the first public release (0.3.0):
+`scripts/release.sh` gives each build the next number and publishes it to
+testing (`publish-repo.sh --suite testing`); `scripts/release.sh --promote
+[V]` (the newest testing build by default) adds that same build to stable
+(`publish-repo.sh --suite redfox --promote`: nothing rebuilt, the same
+package files and image), so a stable system is never offered a build that
+was not tried. A version's files leave the pool when no suite lists it.
+
+`html/rustica/index.html` is written by `release.sh` from both channels'
+`BUILDS.txt` (`scripts/release.sh --page` writes only the page): the stable
+build first, the newest test build below with a warning, how to write the
+image to a stick, and how to switch channels.
+
+Switching on a Rustica: the installer service (`config channel
+stable|testing`, an administrator's) sets the suite of the Rustica lines
+in `/etc/rpg/sources.list` (`redfox` or `testing`; the apps' lines are not
+touched), notes `channel` in `/etc/rpg/updates.conf`, and checks at once.
+A system that goes back to stable keeps what it has and is offered the
+next stable build higher than it (no downgrade). Images, whichever folder
+they come from, install systems that follow stable.
+
+The apps repository has one channel for now.
+
 ## The archive key
 
 `rustux-archive-2026` (Ed25519; key ID `65527118d2c1e504`). The public key

@@ -14,6 +14,8 @@
 //                          one line on stdin, as sudo -S)
 //   updates set check auto|never    check by itself (once the network is
 //                          up after a start, then daily) or only when asked
+//   updates set channel stable|testing  (2026-12-05) stable: builds the
+//                                   project has tried; testing: every new build
 //   updates set install ask|auto    install what a check finds by itself, or
 //                          ask (the default); both an administrator's, as
 //                          install (2026-12-03)
@@ -127,7 +129,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--raw")) raw = 1;
         else if (!strcmp(argv[i], "-S")) from_stdin = 1;
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
-            printf("usage: updates [status [--raw] | check | install [-S] | set check auto|never | set install ask|auto [-S]]\n"
+            printf("usage: updates [status [--raw] | check | install [-S] | set check auto|never | set install ask|auto | set channel stable|testing [-S]]\n"
                    "The system's updates, through the installer service (man updates).\n");
             return 0;
         } else if (!strcmp(argv[i], "set") && i + 2 < argc) {
@@ -139,7 +141,7 @@ int main(int argc, char **argv) {
         } else cmd = argv[i];
     }
     if (!strcmp(cmd, "set")) {
-        fprintf(stderr, "updates: set check auto|never, or set install ask|auto\n");
+        fprintf(stderr, "updates: set check auto|never, set install ask|auto, or set channel stable|testing\n");
         return 2;
     }
     static char buf[65536];

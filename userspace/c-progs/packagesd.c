@@ -844,15 +844,58 @@ static int set_updates_conf(const char *key, const char *value) {
     return rename("/etc/rpg/updates.conf.new", "/etc/rpg/updates.conf");
 }
 
+// The update channel (2026-12-05, docs/RELEASES.md "Channels"): the suite
+// of each Rustica source in /etc/rpg/sources.list (not the apps' lines)
+// set to redfox (stable: builds the project has tried) or testing (every
+// new build); 0 when written, 1 when there was no such source
+static int set_channel(const char *channel) {
+    const char *suite = !strcmp(channel, "testing") ? "testing" : "redfox";
+    struct text t = { 0, 0, 0 };
+    FILE *f = fopen("/etc/rpg/sources.list", "r");
+    if (!f) return 1;
+    int changed = 0;
+    char line[1024];
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\n")] = 0;
+        char url[600], st[64];
+        int n = 0;
+        if (line[0] != '#' && sscanf(line, "%599s %63s %n", url, st, &n) == 2 && strcmp(url, "apps") &&
+            (!strcmp(st, "redfox") || !strcmp(st, "testing"))) {
+            char out[1024];
+            snprintf(out, sizeof out, "%s  %s  %s", url, suite, line + n);
+            text_add(&t, out);
+            changed++;
+            continue;
+        }
+        text_add(&t, line);
+    }
+    fclose(f);
+    if (!changed) {
+        free(t.s);
+        return 1;
+    }
+    FILE *o = fopen("/etc/rpg/sources.list.new", "w");
+    if (!o) {
+        free(t.s);
+        return -1;
+    }
+    fputs(t.s ? t.s : "", o);
+    fclose(o);
+    free(t.s);
+    chmod("/etc/rpg/sources.list.new", 0644);
+    if (rename("/etc/rpg/sources.list.new", "/etc/rpg/sources.list")) return -1;
+    return set_updates_conf("channel", channel);
+}
+
 // config outside admin|anyone: an administrator's (rpg config); config
 // check auto|never and config install ask|auto (2026-12-03, Settings >
 // Updates): an administrator's too, written to /etc/rpg/updates.conf
 static void config(rx_handle_t ch, const rx_sender_t *who, char *args, char *auth) {
     char who_ok[300];
     int updates = !strcmp(args, "check auto") || !strcmp(args, "check never") || !strcmp(args, "install ask") ||
-                  !strcmp(args, "install auto");
+                  !strcmp(args, "install auto") || !strcmp(args, "channel stable") || !strcmp(args, "channel testing");
     if (!updates && strcmp(args, "outside admin") && strcmp(args, "outside anyone")) {
-        deny(ch, "config", "config outside admin|anyone, check auto|never or install ask|auto");
+        deny(ch, "config", "config outside admin|anyone, check auto|never, install ask|auto or channel stable|testing");
         return;
     }
     int admin = admin_ok(who, auth, who_ok, sizeof who_ok);
@@ -871,9 +914,17 @@ static void config(rx_handle_t ch, const rx_sender_t *who, char *args, char *aut
     if (updates) {
         char key[16];
         snprintf(key, sizeof key, "%.*s", (int)(v - 1 - args), args);
-        int r = set_updates_conf(key, v);
+        int r = !strcmp(key, "channel") ? set_channel(v) : set_updates_conf(key, v);
         syslog(LOG_INFO, "updates: %s %s, by %s", key, v, who->euid == 0 ? "root" : who_ok);
-        if (r == 0) send_text(ch, "out /etc/rpg/updates.conf changed");
+        if (r == 0 && !strcmp(key, "channel")) {
+            send_text(ch, !strcmp(v, "testing") ? "out test builds on: updates now come from the testing channel"
+                                                 : "out test builds off: updates come from the stable channel");
+            check();   // what the channel offers
+        } else if (r == 0) {
+            send_text(ch, "out /etc/rpg/updates.conf changed");
+        } else if (r == 1) {
+            send_text(ch, "out no Rustica source in /etc/rpg/sources.list to change");
+        }
         send_done(ch, r == 0 ? 0 : 1);
         return;
     }

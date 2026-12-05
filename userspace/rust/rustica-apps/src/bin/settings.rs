@@ -1959,6 +1959,15 @@ impl Settings {
                 vec![(vec!["/bin/updates".into(), "set".into(), "install".into(), v.into()], String::new())],
             );
         }
+        // The channel (2026-12-05): stable, or every new build first
+        let mut testing = updates_conf("channel").map_or(false, |v| v == "testing");
+        if ui.checkbox(&mut testing, "Get test builds (every new build, before it is tried; may have bugs)") {
+            let v = if testing { "testing" } else { "stable" };
+            self.admin(
+                &format!("the update channel: {v}"),
+                vec![(vec!["/bin/updates".into(), "set".into(), "channel".into(), v.into()], String::new())],
+            );
+        }
         ui.dim_label(if auto_install {
             "A new system is used from the next restart."
         } else {

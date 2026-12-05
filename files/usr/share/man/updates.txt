@@ -6,6 +6,7 @@ USAGE
     updates install [-S]
     updates set check auto|never [-S]
     updates set install ask|auto [-S]
+    updates set channel stable|testing [-S]
 
     The installer service (packagesd, /svc/packages) checks for updates
     by itself as soon as the network is up after each start, then once a
@@ -54,3 +55,11 @@ EXAMPLES
 
 SEE ALSO
     rpg, svc, docs/PACKAGES.md
+
+CHANNELS
+    stable (the default) brings builds the project has tried on real
+    hardware; testing brings every new build first, which may have bugs.
+    `sudo updates set channel testing` switches (Settings > Updates > Get
+    test builds), `stable` goes back; the change is noted in
+    /etc/rpg/updates.conf and a check follows. Going back to stable keeps
+    what is installed until a newer stable build comes.

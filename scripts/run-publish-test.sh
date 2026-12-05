@@ -10,6 +10,8 @@
 #   - 0.1.2-0.1.4 published: three versions kept, 0.1.1's files gone; the
 #     client's rpg upgrade brings 0.1.4 (and keeps two images); the server
 #     packages (make-server-packages.sh) published with each and kept;
+#   - channels: 0.1.5 to testing only, promoted to stable (nothing built),
+#     files of versions no suite lists removed;
 #   - a package changed on the server is refused by the client;
 #   - the apps repository (FoxDen step FD3, scripts/publish-apps.sh): its
 #     own key (the archive key refused), a client installs and upgrades an
@@ -48,7 +50,7 @@ echo "file://$R  redfox  main" > "$C/etc/rpg/sources.list"
 echo "options root=UUID=test quiet" > "$C/etc/rustica/boot.conf"
 rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: 8 packages" "$W/out"' "the client reads the signed index (the system's 5 and the server's 3)"
 rpg --root "$C" install -y rustica-server > "$W/out" 2>&1; check 'rpg --root "$C" list --installed 2>/dev/null | grep -q "rustica-system-0.1.1 "' "the client installs the system from it"
-pub "$W/test.key" 0.1.1; check 'grep -q "published already" "$W/out"' "publishing 0.1.1 again does nothing"
+pub "$W/test.key" 0.1.1; check 'grep -q "published in redfox already" "$W/out"' "publishing 0.1.1 again does nothing"
 stray="$R/pool/main/r/rboot/rboot_0.1.2_x86_64.rpg"; echo "left by a run that failed" > "$stray"
 pub "$W/test.key" 0.1.2; check 'grep -q "0.1.2 published" "$W/out" && ! grep -q "left by a run" "$stray"' "a file a failed run left in the pool does not block publishing"; grep -v "0.1.2 published" "$W/out" | head -3
 for v in 0.1.3 0.1.4; do pub "$W/test.key" $v || cat "$W/out"; done
@@ -57,8 +59,21 @@ check '[ -z "$(find "$R/pool" -name "*_0.1.1_*")" ] && [ ! -e "$R/.staging" ] &&
 rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: 18 packages" "$W/out"' "the client sees the three versions and the server packages"
 rpg --root "$C" upgrade -y > "$W/out" 2>&1; check 'grep -q "rustica-system: 0.1.1 -> 0.1.4" "$W/out" && rpg --root "$C" list --installed 2>/dev/null | grep -q "rustica-system-0.1.4 "' "rpg upgrade brings 0.1.4"
 check 'grep -q "two system images are kept" "$W/out" || [ "$(rpg --root "$C" list --installed | grep -c "^rustica-system-")" -le 2 ]' "the client keeps two images"
+# Channels (2026-12-05): a testing build stays out of the stable suite
+# until promoted; a promotion builds nothing; files go when no suite lists them
+pubs() { scripts/publish-repo.sh --key "$W/test.key" --pub "$W/archive-key" "$@" "$R" > "$W/out" 2>&1; }
+pubs --suite testing --keep 5 --version 0.1.5; check 'grep -q "0.1.5 published in .* (testing): 8 packages, versions 0.1.5$" "$W/out"' "channels: 0.1.5 published to testing only"; tail -1 "$W/out"
+rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: 18 packages" "$W/out" && [ -n "$(find "$R/pool" -name "*_0.1.2_*")" ]' "channels: the stable suite unchanged (0.1.2-0.1.4 still listed)"
+CT=$W/client-testing
+mkdir -p "$CT/etc/rpg/keys"; cp "$W/test.pub" "$CT/etc/rpg/keys/"
+echo "file://$R  testing  main" > "$CT/etc/rpg/sources.list"
+rpg --root "$CT" update > "$W/out" 2>&1; check 'grep -q "testing: 8 packages" "$W/out" && rpg --root "$CT" search rustica-system 2>/dev/null | grep -q "0.1.5"' "channels: a testing client sees 0.1.5"
+pubs --suite redfox --promote --version 0.1.9; check 'grep -q "not in the pool" "$W/out"' "channels: promoting a version never published to testing is refused"
+pubs --suite redfox --promote --version 0.1.5; check 'grep -q "0.1.5 published in .* (redfox): 18 packages, versions 0.1.3,0.1.4,0.1.5; 5 package files" "$W/out" && [ -z "$(find "$R/pool" -name "*_0.1.2_*")" ]' "channels: 0.1.5 promoted to stable, 0.1.2's files gone (no suite lists it)"; tail -1 "$W/out"
+rpg --root "$C" update > /dev/null 2>&1; rpg --root "$C" upgrade -y > "$W/out" 2>&1; check 'grep -q "rustica-system: 0.1.4 -> 0.1.5" "$W/out"' "channels: the stable client's rpg upgrade brings the promoted 0.1.5"
+rpg --root "$CT" update > "$W/out" 2>&1; check 'grep -q "testing: 8 packages" "$W/out"' "channels: the testing suite unchanged by the promotion"
 # A package changed on the server after signing
-f=$(find "$R/pool" -name 'rboot_0.1.4_*.rpg'); printf 'x' >> "$f"
+f=$(find "$R/pool" -name 'rboot_0.1.5_*.rpg'); printf 'x' >> "$f"
 rm -rf "$C/var/cache/rpg"
 rpg --root "$C" download rboot > "$W/out" 2>&1; check 'grep -qi "differs\|refused\|SHA-256" "$W/out"' "a package changed on the server is refused"
 

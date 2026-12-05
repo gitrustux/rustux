@@ -2,17 +2,30 @@
 
 How a new build of Rustica is made and published on the server, written
 for whoever does it: the owner, or Claude Code working on the server.
-Since 2026-12-03 every build is numbered in sequence, and that number is
+Since 2026-12-03 every build is numbered in sequence (0.2.N until the
+first public release, 0.3.0), and that number is
 what installed systems compare when they check for updates.
 
 ## The short version
 
-After a handoff has been applied (`prod/_stepXX/apply.sh --yes`):
+After a handoff has been applied (`step/_stepXX/apply.sh --yes`; before
+2026-12-05 the step folders were in `prod/`):
 
 ```sh
 cd /var/www/rustux.com/prod
 scripts/release.sh --dry-run    # shows the number this build will get
-scripts/release.sh              # builds and publishes it
+scripts/release.sh              # builds it and publishes it to testing
+```
+
+Every build goes to the **testing** channel first (2026-12-05,
+`docs/RELEASES.md` "Channels"). Once you have tried it (an installed
+Rustica with Settings > Updates > *Get test builds* on, or the image from
+`html/rustica/testing/`), make it the stable build that every installed
+Rustica gets:
+
+```sh
+scripts/release.sh --promote --dry-run   # which build (the newest testing one)
+scripts/release.sh --promote             # the same build to stable: nothing rebuilt
 ```
 
 That is all. Do not run `build-live-image.sh` by itself for a release, and
@@ -30,13 +43,15 @@ both, with the same number.
    what is committed), the archive key is readable
    (`/root/keys/rustux-archive-2026.key`, or `--key PATH`), OpenSSL 3.
 3. **Builds** rboot and the kernel.
-4. **Publishes the system packages** as that version
-   (`scripts/publish-repo.sh`: signed, checked as a client would, the
-   newest three versions kept).
-5. **Builds the live image** `html/rustica/rustica-live-amd64-0.2.N.img`
+4. **Publishes the system packages** as that version in the testing
+   suite (`scripts/publish-repo.sh --suite testing`: signed, checked as a
+   client would, the newest five versions kept).
+5. **Builds the live image** `html/rustica/testing/rustica-live-amd64-0.2.N.img`
    (its system packages have the same version) and its `.sha256`.
-6. **Notes the build** in `html/rustica/BUILDS.txt`: number, date, the
-   rustux and rustica commits, the image and its SHA-256.
+6. **Notes the build** in `html/rustica/testing/BUILDS.txt`: number, date,
+   the rustux and rustica commits, the image and its SHA-256; writes the
+   download page `html/rustica/index.html` from both channels and keeps the
+   newest five test images (three stable ones).
 
 If the image fails after the packages were published, fix the cause and
 run `scripts/release.sh --version 0.2.N` with the same number: the

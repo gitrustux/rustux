@@ -5,21 +5,35 @@
 # finds each build and the image says which one it is.
 #
 #   scripts/release.sh [--key KEYFILE] [--version V] [--dry-run]
+#   scripts/release.sh --promote [V] [--key KEYFILE] [--dry-run]
+#   scripts/release.sh --page
+#
+# Two channels (2026-12-05, docs/RELEASES.md "Channels"):
+#   testing  every build goes here first: the repository's suite
+#            `testing`, the image in html/rustica/testing/
+#   stable   a build the owner has tried, promoted from testing with
+#            --promote (the newest testing build, or V): the same build and
+#            number, nothing rebuilt; the suite `redfox` that installed
+#            systems follow, the image in html/rustica/stable/
+# Installed systems get stable builds only, unless Settings > Updates >
+# "Get test builds" (updates set channel testing) is on.
 #
 # The number: 0.2.N, N one more than the newest 0.2.x system published in
-# the repository (0.2.1 the first). 0.2 and not 0.1: systems published
-# before numbered builds were 0.1.<commits so far> (0.1.94 and up), and a
-# build must have a higher number than what is installed to be offered as
-# an update. --version V forces one (it must be higher than the newest).
+# the repository (0.2.1 the first); 0.2 until the first public release
+# (0.3.0). --version V forces one (it must be higher than the newest).
 #
+# A build:
 # 1. checks: on main, no uncommitted changes, the archive key readable
 # 2. builds rboot and the kernel, the build's number in its
 #    /etc/os-release (Settings > About, rpg, uname's users)
-# 3. publishes the system packages as version V (scripts/publish-repo.sh:
-#    the signed repository, newest three kept)
-# 4. builds the live image rustica-live-amd64-V.img (build-live-image.sh,
-#    its packages the same version), its SHA-256 beside it
-# 5. notes the build in $OUTPUT_DIR/BUILDS.txt (number, date, commits, image)
+# 3. publishes the system packages as version V into `testing`
+#    (scripts/publish-repo.sh: the signed repository, newest five kept)
+# 4. builds the live image testing/rustica-live-amd64-V.img
+#    (build-live-image.sh, its packages the same version), its SHA-256
+# 5. notes the build in testing/BUILDS.txt (number, date, commits, image)
+# 6. writes html/rustica/index.html from both channels (--page alone does
+#    only this), keeps the newest five testing images and three stable
+#    ones (older stable images move to html/rustica/archive/)
 #
 # Needs what publish-repo.sh and build-live-image.sh need (root for the
 # image's loop device, openssl 3, cargo).
@@ -30,19 +44,209 @@ SERIES=0.2
 REPO_DIR="${RX_REPO:-/var/www/rustux.com/html/download/rustica}"
 OUTPUT_DIR="${OUTPUT_DIR:-/var/www/rustux.com/html/rustica}"
 KEY="${RUSTUX_ARCHIVE_KEY:-/root/keys/rustux-archive-2026.key}"
+KEEP_TESTING=5
+KEEP_STABLE=3
 V=""
 DRY=0
+MODE=build
 while [ $# -gt 0 ]; do
     case $1 in
         --key) KEY=${2:-}; shift 2 ;;
         --version) V=${2:-}; shift 2 ;;
         --dry-run) DRY=1; shift ;;
-        -h|--help) sed -n 2,24p "$0"; exit 0 ;;
-        *) echo "release.sh: $1? (--key PATH, --version V, --dry-run)"; exit 2 ;;
+        --promote) MODE=promote; shift; case ${1:-} in [0-9]*) V=$1; shift ;; esac ;;
+        --page) MODE=page; shift ;;
+        -h|--help) sed -n 2,38p "$0"; exit 0 ;;
+        *) echo "release.sh: $1? (--key PATH, --version V, --promote [V], --page, --dry-run)"; exit 2 ;;
     esac
 done
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[1;31mrelease.sh: %s\033[0m\n' "$*"; exit 1; }
+TESTING="$OUTPUT_DIR/testing"
+STABLE="$OUTPUT_DIR/stable"
+
+# --- the download folders (2026-12-05): images and BUILDS.txt that were
+# in html/rustica itself are stable builds (everything went to everyone)
+layout() {
+    mkdir -p "$TESTING" "$STABLE"
+    local f
+    for f in "$OUTPUT_DIR"/rustica-live-amd64-*.img "$OUTPUT_DIR"/rustica-live-amd64-*.img.sha256; do
+        [ -e "$f" ] || continue
+        mv -f "$f" "$STABLE/"
+    done
+    if [ -f "$OUTPUT_DIR/BUILDS.txt" ]; then
+        cat "$OUTPUT_DIR/BUILDS.txt" >> "$STABLE/BUILDS.txt"
+        rm -f "$OUTPUT_DIR/BUILDS.txt"
+    fi
+    touch "$TESTING/BUILDS.txt" "$STABLE/BUILDS.txt"
+    chmod 644 "$TESTING/BUILDS.txt" "$STABLE/BUILDS.txt"
+    chmod 755 "$TESTING" "$STABLE"
+}
+
+# --- keep the newest N images of a folder (by number); older ones go to
+# the folder $3, or are deleted (-)
+prune() {
+    local dir=$1 keep=$2 to=$3 v
+    for v in $(ls "$dir" 2>/dev/null | sed -n 's/^rustica-live-amd64-\(.*\)\.img$/\1/p' | sort -V | head -n -"$keep"); do
+        if [ "$to" = - ]; then
+            rm -f "$dir/rustica-live-amd64-$v.img" "$dir/rustica-live-amd64-$v.img.sha256"
+        else
+            mkdir -p "$to"
+            mv -f "$dir/rustica-live-amd64-$v.img" "$dir/rustica-live-amd64-$v.img.sha256" "$to/" 2>/dev/null || true
+        fi
+    done
+}
+
+# --- index.html, from both channels' BUILDS.txt (the builds whose image
+# is still there)
+rows() {   # DIR: NUMBER DATE IMAGE SHA MB, newest first
+    local dir=$1 v d img sum
+    [ -f "$dir/BUILDS.txt" ] || return 0
+    awk '{ print $1, $2, $7, $9 }' "$dir/BUILDS.txt" | sort -u -k1,1Vr | while read -r v d img sum; do
+        [ -f "$dir/$img" ] || continue
+        echo "$v ${d%%T*} $img $sum $(du -m "$dir/$img" | cut -f1)"
+    done
+}
+card() {   # CLASS LABEL DIR ROW BUTTON-CLASS
+    local cls=$1 label=$2 dir=$3 v d img sum mb
+    read -r v d img sum mb <<< "$4"
+    echo "<div class=\"card $cls\">"
+    [ "$cls" = testing ] && echo "<p class=\"warn\">A test build: the newest work, not yet tried on real hardware. It may have bugs; use the stable build unless you want to help test.</p>"
+    echo "<div class=\"ver\">$label $v</div>"
+    echo "<div class=\"meta\">Built $d &middot; $mb MB &middot; UEFI, x86-64 (AMD64)</div>"
+    echo "<a class=\"btn${5:-}\" href=\"$dir/$img\">Download $img</a><a class=\"btn alt\" href=\"$dir/$img.sha256\">SHA-256</a>"
+    echo "<p class=\"meta sum\">SHA-256: $sum</p>"
+    echo "</div>"
+}
+older() {   # DIR ROWS: all but the first
+    local dir=$1 v d img sum mb n=0
+    [ "$(printf '%s\n' "$2" | sed '/^$/d' | wc -l)" -gt 1 ] || return 0
+    echo "<h3 class=\"meta\">Earlier builds</h3><table>"
+    while read -r v d img sum mb; do
+        n=$((n + 1)); [ $n -eq 1 ] && continue
+        echo "<tr><td>$v</td><td>$d</td><td><a href=\"$dir/$img\">$img</a> ($mb MB)</td><td><a href=\"$dir/$img.sha256\">SHA-256</a></td></tr>"
+    done <<< "$2"
+    echo "</table>"
+}
+page() {
+    local out="$OUTPUT_DIR/index.html.new" st te stv tev
+    st=$(rows "$STABLE")
+    te=$(rows "$TESTING")
+    stv=$(head -n 1 <<< "$st" | cut -d' ' -f1)
+    tev=$(head -n 1 <<< "$te" | cut -d' ' -f1)
+    # A testing build no newer than the stable one is not offered as one
+    if [ -n "$tev" ] && [ -n "$stv" ] && [ "$(printf '%s\n%s\n' "$stv" "$tev" | sort -V | tail -n 1)" = "$stv" ]; then
+        te=""
+    fi
+    {
+        cat <<'EOF'
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Rustica</title>
+<style>
+  :root { --bg:#0B0A10; --panel:#16141E; --raised:#201D2B; --border:#2E2A3D; --text:#F8F8F2; --dim:#A7A3B8; --violet:#BD93F9; --pink:#FF79C6; --yellow:#F1FA8C; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 2rem; margin: 0 0 4px; color: var(--violet); }
+  h2 { font-size: 1.25rem; margin: 40px 0 12px; }
+  h3 { font-size: 1rem; margin: 20px 0 6px; }
+  .lead { color: var(--dim); margin: 0 0 24px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 20px; }
+  .card.testing { border-color: #6B5A1E; }
+  .ver { font-size: 1.5rem; font-weight: 600; }
+  .meta { color: var(--dim); font-size: .9rem; }
+  .btn { display: inline-block; margin: 14px 12px 0 0; padding: 10px 18px; border-radius: 8px; background: var(--violet); color: #0B0A10; font-weight: 600; text-decoration: none; }
+  .btn.alt { background: var(--raised); color: var(--text); border: 1px solid var(--border); }
+  .warn { background: #2A2410; border: 1px solid #6B5A1E; color: var(--yellow); border-radius: 8px; padding: 10px 14px; margin: 0 0 14px; font-size: .95rem; }
+  code, pre { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .85rem; }
+  pre { background: var(--raised); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow-x: auto; }
+  .sum { word-break: break-all; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  td { padding: 8px 6px; border-top: 1px solid var(--border); vertical-align: top; word-break: break-all; }
+  a { color: var(--pink); }
+  ol { padding-left: 20px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Rustica</h1>
+<p class="lead">An operating system on the Rustux microkernel, written in Rust. The live image runs from a USB stick without touching your disks, and installs Rustica from its boot menu.</p>
+EOF
+        echo "<h2>Stable</h2>"
+        if [ -n "$st" ]; then
+            card stable "Rustica" stable "$(head -n 1 <<< "$st")"
+            older stable "$st"
+        else
+            echo "<p class=\"meta\">No stable build yet.</p>"
+        fi
+        echo "<h2>Testing</h2>"
+        if [ -n "$te" ]; then
+            card testing "Test build" testing "$(head -n 1 <<< "$te")" " alt"
+            older testing "$te"
+        else
+            echo "<p class=\"meta\">No test build newer than the stable one right now.</p>"
+        fi
+        cat <<'EOF'
+<h2>Writing it to a USB stick</h2>
+<ol>
+<li>Check the download: <code>sha256sum FILE.img</code> (Linux) or <code>certutil -hashfile FILE.img SHA256</code> (Windows) must give the SHA-256 shown above.</li>
+<li>Write the image to a stick of 512 MB or more (everything on it is erased): on Windows with <a href="https://rufus.ie/">Rufus</a> (choose the file; DD image mode if it asks) or balenaEtcher; on Linux:
+<pre>sudo dd if=FILE.img of=/dev/sdX bs=4M status=progress conv=fsync</pre></li>
+<li>Start the computer from the stick (its boot menu key, often F12, F11 or Esc) in UEFI mode, with Secure Boot off. Choose <em>Try Rustica Desktop</em>, or <em>Install Rustica</em>.</li>
+</ol>
+<h2>Updates on an installed Rustica</h2>
+<p>Installed systems update from the stable channel (Settings &gt; Updates). To get test builds too, turn on <em>Get test builds</em> there, or run <code>sudo updates set channel testing</code>; <code>sudo updates set channel stable</code> goes back.</p>
+<p class="meta">Every build: <a href="stable/BUILDS.txt">stable/BUILDS.txt</a>, <a href="testing/BUILDS.txt">testing/BUILDS.txt</a> (number, date, the rustux and rustica commits, SHA-256).</p>
+</main>
+</body>
+</html>
+EOF
+    } > "$out"
+    chmod 644 "$out"
+    mv -f "$out" "$OUTPUT_DIR/index.html"
+}
+
+if [ "$MODE" = page ]; then
+    layout
+    page
+    echo "Wrote $OUTPUT_DIR/index.html"
+    exit 0
+fi
+
+# --- promote: the newest testing build (or V) to stable
+if [ "$MODE" = promote ]; then
+    layout
+    [ -n "$V" ] || V=$(awk '{ print $1 }' "$TESTING/BUILDS.txt" | sort -V | tail -n 1)
+    [ -n "$V" ] || die "no testing build to promote"
+    line=$(awk -v v="$V" '$1 == v' "$TESTING/BUILDS.txt" | tail -n 1)
+    [ -n "$line" ] || die "$V is not a testing build (testing/BUILDS.txt)"
+    IMG="rustica-live-amd64-$V.img"
+    [ -f "$TESTING/$IMG" ] || die "$TESTING/$IMG is gone (only the newest $KEEP_TESTING testing images are kept)"
+    newest=$(awk '{ print $1 }' "$STABLE/BUILDS.txt" | sort -V | tail -n 1)
+    if [ -n "$newest" ]; then
+        if [ "$newest" = "$V" ] || [ "$(printf '%s\n%s\n' "$newest" "$V" | sort -V | tail -n 1)" != "$V" ]; then
+            die "$V is not newer than the stable $newest"
+        fi
+    fi
+    echo "Promote $V to stable (the stable now: ${newest:-none})"
+    echo "  $line"
+    [ $DRY -eq 1 ] && { echo "(--dry-run: nothing changed)"; exit 0; }
+    [ -r "$KEY" ] || die "no archive key at $KEY (--key PATH)"
+    say "Publishing $V in the stable channel"
+    scripts/publish-repo.sh --key "$KEY" --suite redfox --keep "$KEEP_STABLE" --promote --version "$V" "$REPO_DIR" || die "publishing failed; the stable index is as it was"
+    ln -f "$TESTING/$IMG" "$STABLE/$IMG" 2>/dev/null || cp -f "$TESTING/$IMG" "$STABLE/$IMG"
+    cp -f "$TESTING/$IMG.sha256" "$STABLE/$IMG.sha256"
+    echo "$line" >> "$STABLE/BUILDS.txt"
+    prune "$STABLE" "$KEEP_STABLE" "$OUTPUT_DIR/archive"
+    page
+    say "$V is the stable build"
+    echo "  installed systems on the stable channel are offered it at their next check"
+    exit 0
+fi
 
 # --- the number
 newest=$(find "$REPO_DIR/pool" -name "rustica-system-${SERIES}.*_*_*.rpg" -printf '%f\n' 2>/dev/null | cut -d_ -f2 | sort -V | tail -n 1)
@@ -51,12 +255,17 @@ if [ -z "$V" ]; then
     if [ -n "$newest" ]; then V="${SERIES}.$(( ${newest##*.} + 1 ))"; else V="${SERIES}.1"; fi
 fi
 if [ -n "$any" ] && [ "$(printf '%s\n%s\n' "$any" "$V" | sort -V | tail -n 1)" != "$V" ] || [ "$any" = "$V" ]; then
-    die "version $V is not higher than the newest published ($any): installed systems would not take it"
+    # (the same number again is allowed only to build a missing image of
+    # a published build, as the image step's message says)
+    if ! { [ "$any" = "$V" ] && [ ! -f "$TESTING/rustica-live-amd64-$V.img" ]; }; then
+        die "version $V is not higher than the newest published ($any): installed systems would not take it"
+    fi
 fi
-echo "This build: $V (the newest published: ${any:-none})"
+echo "This build: $V, for the testing channel (the newest published: ${any:-none})"
 echo "  rustux  $(git -C "$PROD" log --oneline -1)"
 echo "  rustica $(git -C "$PROD/rustica" log --oneline -1 2>/dev/null || echo '(none)')"
-echo "  image   $OUTPUT_DIR/rustica-live-amd64-$V.img"
+echo "  image   $TESTING/rustica-live-amd64-$V.img"
+echo "  (once tried: scripts/release.sh --promote $V makes it the stable build)"
 [ $DRY -eq 1 ] && { echo "(--dry-run: nothing built or published)"; exit 0; }
 
 # --- 1. checks
@@ -65,6 +274,7 @@ say "Checks"
 git -C "$PROD" diff --quiet HEAD -- || die "rustux has uncommitted changes (a build is of what is committed)"
 [ -r "$KEY" ] || die "no archive key at $KEY (--key PATH)"
 command -v openssl >/dev/null && openssl version | grep -q '^OpenSSL 3' || die "OpenSSL 3 is needed to sign"
+layout
 
 # --- 2. rboot and the kernel
 say "Building rboot and the kernel"
@@ -72,14 +282,14 @@ say "Building rboot and the kernel"
 # RUSTICA_VERSION: the build's number in /etc/os-release (build.rs)
 RUSTICA_VERSION="$V" cargo build --release --bin rustux --features uefi_kernel --target x86_64-unknown-uefi || die "the kernel did not build"
 
-# --- 3. the system packages, published as V
-say "Publishing the system as $V"
-scripts/publish-repo.sh --key "$KEY" --version "$V" "$REPO_DIR" || die "publishing failed; the previous index is still in place"
+# --- 3. the system packages, published as V in the testing channel
+say "Publishing the system as $V (testing)"
+scripts/publish-repo.sh --key "$KEY" --suite testing --keep "$KEEP_TESTING" --version "$V" "$REPO_DIR" || die "publishing failed; the previous index is still in place"
 
 # --- 4. the live image
 say "Building the live image $V"
-RUSTUX_VERSION="$V" PKG_VERSION="$V" OUTPUT_DIR="$OUTPUT_DIR" ./build-live-image.sh || die "the live image did not build (the packages are published: run this again with --version $V)"
-IMG="$OUTPUT_DIR/rustica-live-amd64-$V.img"
+RUSTUX_VERSION="$V" PKG_VERSION="$V" OUTPUT_DIR="$TESTING" ./build-live-image.sh || die "the live image did not build (the packages are published: run this again with --version $V)"
+IMG="$TESTING/rustica-live-amd64-$V.img"
 [ -f "$IMG" ] || die "no $IMG"
 SUM=$(sha256sum "$IMG" | cut -d' ' -f1)
 echo "$SUM  rustica-live-amd64-$V.img" > "$IMG.sha256"
@@ -87,11 +297,16 @@ echo "$SUM  rustica-live-amd64-$V.img" > "$IMG.sha256"
 # --- 5. the note
 printf '%s  %s  rustux %s  rustica %s  %s  sha256 %s\n' "$V" "$(date -u +%Y-%m-%dT%H:%MZ)" \
     "$(git -C "$PROD" rev-parse --short HEAD)" "$(git -C "$PROD/rustica" rev-parse --short HEAD 2>/dev/null || echo -)" \
-    "rustica-live-amd64-$V.img" "$SUM" >> "$OUTPUT_DIR/BUILDS.txt"
+    "rustica-live-amd64-$V.img" "$SUM" >> "$TESTING/BUILDS.txt"
 
-say "Build $V done"
+# --- 6. the page, and the old images
+prune "$TESTING" "$KEEP_TESTING" -
+page
+
+say "Build $V done (testing)"
 echo "  image:  $IMG ($(du -h "$IMG" | cut -f1))"
 echo "  sha256: $SUM"
-echo "  published: rustica-system-$V in $REPO_DIR"
-echo "  To test the update: on an installed Rustica, Settings > Updates > Check now (or wait: it checks"
-echo "  once the network is up after a start); it should offer rustica-system-$V."
+echo "  published: rustica-system-$V in $REPO_DIR, suite testing"
+echo "  To try the update: on an installed Rustica, Settings > Updates > Get test builds on"
+echo "  (sudo updates set channel testing), then Check now: it should offer rustica-system-$V."
+echo "  When it works: scripts/release.sh --promote $V (the stable channel and stable/ download)."
