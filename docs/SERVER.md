@@ -21,6 +21,7 @@ put in `/var/www/html` run.
 | `sqlite3` | 3.54.1-1 | `/opt/bin/sqlite3` | |
 | `nginx` | 1.30.8-2 | `/opt/bin/nginx`, `/etc/nginx/`, the welcome page | `nginx` (a master as root, its workers as `www-data`) |
 | `php` | 8.5.13-2 | `/opt/bin/php`, `/opt/bin/php-cgi`, `/etc/php/`, `/etc/nginx/default.d/php.conf` | `php-cgi` (a parent and four children as `www-data`, on 127.0.0.1:9000) |
+| `jstest` | 153.8.0-1 | `/opt/bin/jstest`: SpiderMonkey's checks (2026-12-07, W4d; `BROWSER.md`) | |
 
 `/opt/bin` is on everyone's `PATH` (`/bin:/opt/bin`: logins, services,
 `sudo`, the shell's own default), so `sqlite3`, `php` and `nginx` are

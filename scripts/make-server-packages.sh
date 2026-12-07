@@ -8,6 +8,7 @@
 #   nginx     /opt/bin/nginx, /etc/nginx, the nginx service
 #   php       /opt/bin/php, /opt/bin/php-cgi, /etc/php, the php-cgi service,
 #             /etc/nginx/default.d/php.conf
+#   jstest    /opt/bin/jstest: SpiderMonkey's checks (W4, 2026-12-07)
 #
 # Each is userspace/server/NAME (RPG/control, its scripts, its files) plus
 # its programs from userspace/server/bin (built by
@@ -57,3 +58,4 @@ echo "Server packages in $OUT:"
 make sqlite3 sqlite3
 make nginx nginx
 make php php php-cgi
+make jstest jstest

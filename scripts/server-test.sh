@@ -28,6 +28,16 @@ if [ "$1" = killworker ]; then
     exit 0
 fi
 
+# SpiderMonkey's checks (2026-12-07, W4d): the jstest package installed
+# and run
+if [ "$1" = js ]; then
+    rpg install -y /mnt/pkgs/jstest_*.rpg > /dev/null 2>&1
+    echo "JSPKG status=$?"
+    jstest
+    echo "JS-END status=$?"
+    exit 0
+fi
+
 # 1. The packages (rpg install: their files, users, services)
 rpg install -y /mnt/pkgs/sqlite3_*.rpg /mnt/pkgs/nginx_*.rpg /mnt/pkgs/php_*.rpg
 echo "INSTALLED status=$?"

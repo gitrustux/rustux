@@ -246,6 +246,16 @@ if m:
         # (the worker killed above is an alert of its own: "exited on signal")
         bad = [l for l in seg.splitlines() if ('[alert]' in l or '[emerg]' in l or '[crit]' in l) and 'exited on signal' not in l]
         check(not bad, 'nginx\'s error log has no alerts (%d: %s)' % (len(bad), bad[:2]))
+# 6. SpiderMonkey (W4d): the jstest package, then its checks
+m0 = len(log())
+type_('sh /mnt/t.sh js\n')
+m = wait(r'JS-END status=\d+', 240, m0)
+seg = log()[m0:]
+check('JSPKG status=0' in seg, 'rpg installs the jstest package')
+check(m is not None and m.group(0) == 'JS-END status=0' and 'jstest: all checks passed' in seg,
+      'jstest: SpiderMonkey runs its %d checks' % seg.count('  ok   '))
+if not (m and m.group(0) == 'JS-END status=0'):
+    print(seg[-3000:])
 type_('poweroff\n')
 time.sleep(3)
 if fails or os.environ.get("VERBOSE"):

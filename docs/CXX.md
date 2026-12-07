@@ -80,3 +80,16 @@ a newer host clang), then the programs in `userspace/cxx/` into
   `<linux/futex.h>` (the operations the C library's `syscall(SYS_futex)`
   emulates), `<bits/alltypes.h>` and `<bits/types/mbstate_t.h>` (where
   libc++ looks for `mbstate_t`).
+
+**For SpiderMonkey** (2026-12-07, W4d): the long double functions of
+`<math.h>` (`atan2l`, `fabsl`, `frexpl` and the rest; computed in double
+precision, which libc++'s `<cmath>` and `<complex>` and SpiderMonkey need
+to compile), `fma` and `fmaf`; `<sys/auxv.h>`, `<sys/prctl.h>`
+(`PR_SET_NAME` names the thread), `<malloc.h>`, `<linux/random.h>`,
+`madvise` and `posix_madvise` (accepted; memory not handed back yet),
+`msync`, `mlock`; the stack protector (`-fstack-protector`, which
+SpiderMonkey's build turns on): a random value per thread at `%fs:0x28`
+and `__stack_chk_fail`; `abort` is weak, so a program may bring its own
+(SpiderMonkey's mozalloc does). Rust programs that link C++ (`-lc++`, as
+mozjs_sys asks) get libc++, libc++abi and libunwind from `rxld.sh`.
+

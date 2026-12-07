@@ -1,0 +1,14 @@
+# SpiderMonkey (mozjs_sys) is C++ built by its own configure: Rustux's
+# compilers for the target, clang 19 for the host and bindgen
+# (SpiderMonkey 153 needs clang 19 or newer)
+U=${U:-$(cd ../.. && pwd)}
+[ -d "$U/build/mozjs_sys" ] || { echo "jstest: run ports/build-ports.sh mozjs first" >&2; RUSTUX_SKIP="no mozjs_sys"; }
+export RX_HOST_CLANG=clang-19 RX_HOST_CLANGXX=clang++-19
+export TARGET_CC="$U/ports/tools/rx-clang" TARGET_CXX="$U/ports/tools/rx-c++" TARGET_AR=ar
+export HOST_CC=clang-19 HOST_CXX=clang++-19
+export LIBCLANG_PATH=/usr/lib/llvm-19/lib
+export MOZJS_FROM_SOURCE=1
+# (build-rust.sh's C settings are for small C crates with gcc: mozjs takes
+# the target's compilers from these names first)
+export CC_x86_64_unknown_linux_musl="$TARGET_CC" CXX_x86_64_unknown_linux_musl="$TARGET_CXX"
+unset CFLAGS_x86_64_unknown_linux_musl

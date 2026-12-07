@@ -169,7 +169,20 @@ parts, in order: the system's groundwork (W4c, 2026-12-07: `epoll`,
 `eventfd`, file `mmap`, threads closing fds under `poll`, tokio checked
 by `iotest`, `USERSPACE.md`), SpiderMonkey on W3's C++, software GL for
 WebRender, then Servo with this window (tabs, the address bar and the
-rest kept) and NetSurf kept as a fallback. Servo runs as **one process**
+rest kept) and NetSurf kept as a fallback.
+
+**SpiderMonkey runs on Rustica** (W4d, 2026-12-07): SpiderMonkey 153
+through the mozjs crate (Servo's own bindings), built by cargo with its
+configure and Rustux's compilers (`ports/mozjs`: the crate fetched from
+crates.io and patched into `build/mozjs_sys`; clang 19 on the build
+machine), without its JIT (the portable baseline interpreter) and without
+ICU. `jstest` (`rust/jstest`, the `jstest` package in `/opt/bin`, 8 MB,
+kept out of the boot image) runs 25 checks of the language from ES5 to
+ES2023, then fib(25) in about half a second and a million objects through
+the garbage collector in about two (QEMU); the server test installs and
+runs it. Next: software GL for WebRender, then Servo itself.
+
+Servo runs as **one process**
 at first (ipc-channel's in-process backend): descriptors over Unix
 sockets and shared memory between processes wait for its multi-process
 mode.

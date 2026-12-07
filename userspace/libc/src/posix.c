@@ -128,6 +128,25 @@ int munmap(void *addr, size_t len) {
     return r == RX_OK ? 0 : fail(EINVAL);
 }
 
+int madvise(void *addr, size_t len, int advice) {
+    (void)len;
+    if ((uint64_t)addr & 4095) return fail(EINVAL);
+    if (advice < 0 || advice > 20) return fail(EINVAL);
+    return 0;
+}
+
+int posix_madvise(void *addr, size_t len, int advice) {
+    return madvise(addr, len, advice) == 0 ? 0 : errno;
+}
+
+int msync(void *addr, size_t len, int flags) {
+    (void)addr; (void)len; (void)flags;
+    return 0;   // nothing is written back: file mappings are copies
+}
+
+int mlock(const void *addr, size_t len) { (void)addr; (void)len; return 0; }
+int munlock(const void *addr, size_t len) { (void)addr; (void)len; return 0; }
+
 int mprotect(void *addr, size_t len, int prot) {
     uint32_t p = 0;
     if (prot & PROT_READ) p |= RX_VM_PERM_READ;

@@ -69,7 +69,9 @@ void exit(int status) {
     rx_exit(status);
 }
 
-void abort(void) {
+// weak (2026-12-07): a program may bring its own (SpiderMonkey's mozalloc
+// does, to report the crash first)
+__attribute__((weak)) void abort(void) {
     __stdio_flush_all();
     rx_exit(-6); // SIGABRT's number, negated
 }

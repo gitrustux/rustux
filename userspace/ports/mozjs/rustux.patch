@@ -1,0 +1,15 @@
+diff --git a/build/moz.configure/flags.configure b/build/moz.configure/flags.configure
+index 4822831..a9bfe92 100644
+--- a/build/moz.configure/flags.configure
++++ b/build/moz.configure/flags.configure
+@@ -66,6 +66,10 @@ def link_libstdcxx_statically(
+         ):
+             objdump_command = [llvm_objdump, "--private-headers", bin_path]
+             result, stdout, stderr = get_cmd_output(*objdump_command)
++            # Rustux (2026-12-07): every program is static, with LLVM's
++            # libc++ (not libstdc++), so a static C++ library is expected
++            if "__rustux__" in " ".join(cxx_compiler.flags) or "rx-c++" in cxx_compiler.compiler:
++                return False
+             # This is very conservative :-).
+             return (
+                 result == 0

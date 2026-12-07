@@ -51,6 +51,9 @@ for dir in "${dirs[@]}"; do
     bins=$name out=bin
     [ -f "$dir/rustux-bins" ] && bins=$(cat "$dir/rustux-bins")
     [ -f "$dir/rustux-apps" ] && bins=$(cat "$dir/rustux-apps") out=apps/bin && mkdir -p apps/bin
+    # (rustux-server: a program for a package of its own in /opt, kept out
+    # of the boot image: scripts/make-server-packages.sh; 2026-12-07)
+    [ -f "$dir/rustux-server" ] && out=server/bin
     for b in $bins; do
         [ -f "build/rust/$TARGET/release/$b" ] && strip -o "$out/$b" "build/rust/$TARGET/release/$b"
     done

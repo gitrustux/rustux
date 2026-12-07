@@ -21,6 +21,10 @@ extern "C" {
 #define SYS_gettid 186
 #define SYS_futex 202
 #define SYS_getrandom 318
+// (the same under the kernel headers' names, 2026-12-07: SpiderMonkey)
+#define __NR_gettid SYS_gettid
+#define __NR_futex SYS_futex
+#define __NR_getrandom SYS_getrandom
 
 long syscall(long number, ...);
 

@@ -68,6 +68,8 @@ const phdr_t *__program_headers(size_t *n) {
 
 static size_t align_up(size_t v, size_t a) { return (v + a - 1) & ~(a - 1); }
 
+ssize_t getrandom(void *buf, size_t len, unsigned flags);
+
 // Set up a TLS block and control block at `tcb` (aligned to tcb_align)
 static struct __pthread *init_block(char *tcb) {
     char *block = tcb - tls_offset;
@@ -76,8 +78,20 @@ static struct __pthread *init_block(char *tcb) {
     struct __pthread *t = (struct __pthread *)tcb;
     memset(t, 0, sizeof *t);
     t->self = t;
+    // A value for code built with -fstack-protector (SpiderMonkey); its
+    // low byte 0, as glibc's, so a string overrun cannot copy it
+    getrandom(&t->canary, sizeof t->canary, 0);
+    t->canary &= ~(uintptr_t)0xff;
     return t;
 }
+
+// The stack protector found its value overwritten (2026-12-07)
+void __stack_chk_fail(void) {
+    static const char m[] = "*** stack smashing detected ***: terminated\n";
+    write(2, m, sizeof m - 1);
+    abort();
+}
+__attribute__((weak, alias("__stack_chk_fail"))) void __stack_chk_fail_local(void);
 
 static int set_thread_pointer(rx_handle_t thread, struct __pthread *t) {
     uint64_t v = (uint64_t)t;
@@ -717,3 +731,26 @@ int pthread_rwlockattr_init(pthread_rwlockattr_t *a) { memset(a, 0, sizeof *a); 
 int pthread_rwlockattr_destroy(pthread_rwlockattr_t *a) { (void)a; return 0; }
 int pthread_rwlockattr_getpshared(const pthread_rwlockattr_t *restrict a, int *restrict s) { (void)a; *s = 0; return 0; }
 int pthread_rwlockattr_setpshared(pthread_rwlockattr_t *a, int s) { (void)a; return s == 0 ? 0 : EINVAL; }
+
+// prctl (2026-12-07, <sys/prctl.h>): the thread's name; the rest EINVAL
+int prctl(int option, ...) {
+    va_list ap;
+    va_start(ap, option);
+    unsigned long a = va_arg(ap, unsigned long);
+    va_end(ap);
+    struct __pthread *self = __self();
+    switch (option) {
+    case 15: // PR_SET_NAME
+        return pthread_setname_np((pthread_t)self, (const char *)a) ? -1 : 0;
+    case 16: // PR_GET_NAME
+        memcpy((char *)a, self->name, 16);
+        ((char *)a)[15] = 0;
+        return 0;
+    case 4: case 38: case 0x59616d61: // dumpable, no new privileges, ptracer: nothing to change
+        return 0;
+    case 3: return 1;
+    default:
+        errno = EINVAL;
+        return -1;
+    }
+}

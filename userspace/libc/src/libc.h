@@ -84,6 +84,7 @@ struct __pthread {
     rx_handle_t wake;           // event for futex waits (created when first needed)
     uint64_t tid;               // the thread's koid
     void *(*fn)(void *);
+    uintptr_t canary;           // %fs:0x28: the stack protector's value (2026-12-07)
     void *arg, *result;
     void *map;                  // stack + TLS + this block (0: main thread)
     size_t map_size;
@@ -93,6 +94,8 @@ struct __pthread {
     struct __pthread *next;     // on the list of ended detached threads
     char name[32];
 };
+
+_Static_assert(__builtin_offsetof(struct __pthread, canary) == 0x28, "the stack protector reads %fs:0x28");
 
 static inline struct __pthread *__self(void) { return (struct __pthread *)rx_arch_thread_pointer(); }
 

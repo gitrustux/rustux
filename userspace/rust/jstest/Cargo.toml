@@ -1,0 +1,18 @@
+[package]
+name = "jstest"
+version = "0.1.0"
+edition = "2021"
+description = "SpiderMonkey (Servo's JavaScript engine) on Rustux through the mozjs crate (W4d)"
+license = "MIT"
+
+[dependencies]
+mozjs = { version = "0.29", default-features = false, features = ["libz-rs"] }
+
+[patch.crates-io]
+# SpiderMonkey's source with Rustux's changes (ports/mozjs: recipe.sh
+# fetches the crate and applies patches/)
+mozjs_sys = { path = "../../build/mozjs_sys" }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
