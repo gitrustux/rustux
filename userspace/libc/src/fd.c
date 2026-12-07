@@ -24,6 +24,8 @@ struct fd *__fd_get(int fd) {
         errno = EBADF;
         return 0;
     }
+    __atomic_add_fetch(&__fds[fd].epoch, 1, __ATOMIC_RELAXED);
+    if (__fds[fd].ep_latched && __atomic_exchange_n(&__fds[fd].ep_latched, 0, __ATOMIC_ACQ_REL)) __epoll_poke();
     return &__fds[fd];
 }
 
@@ -63,6 +65,7 @@ rx_handle_t __fd_export(int fd) {
 static void release(struct fd *f) {
     if (f->kind == RX_FD_PTY) __pty_release(f);
     if (f->kind == RX_FD_SOCKET) __sock_release(f);
+    if (f->kind == RX_FD_EVENT || f->kind == RX_FD_EPOLL) __ext_release(f);
     if (f->handle) rx_handle_close(f->handle);
     free(f->rbuf);
     free(f->path);
@@ -227,6 +230,8 @@ ssize_t read(int fd, void *buf, size_t n) {
     case RX_FD_PIPE: return pipe_read(f, buf, n);
     case RX_FD_PTY: return __pty_read(f, buf, n);
     case RX_FD_SOCKET: return __sock_read(f, buf, n);
+    case RX_FD_EVENT: return __eventfd_read(f, buf, n);
+    case RX_FD_EPOLL: errno = EINVAL; return -1;
     default: errno = EBADF; return -1;
     }
 }
@@ -283,6 +288,8 @@ ssize_t write(int fd, const void *buf, size_t n) {
         return __pty_write(f, buf, n);
     case RX_FD_SOCKET:
         return __sock_write(f, buf, n);
+    case RX_FD_EVENT:
+        return __eventfd_write(f, buf, n);
     case RX_FD_LOG: {
         size_t done = 0;
         while (done < n) {
@@ -302,6 +309,7 @@ ssize_t write(int fd, const void *buf, size_t n) {
 int close(int fd) {
     struct fd *f = __fd_get(fd);
     if (!f) return -1;
+    __epoll_forget(fd);
     release(f);
     return 0;
 }
@@ -326,8 +334,11 @@ int dup2(int fd, int fd2) {
     if (pty) __pty_ref(f);
     struct sock *sock = f->sock;
     if (sock) __sock_ref(f);
+    void *ext = f->ext;
+    if (ext) __ext_ref(f);
     // The new contents first, then the old released (the slot never
     // looks free in between)
+    if (__fds[fd2].kind != RX_FD_NONE && __fds[fd2].kind != RX_FD_RESERVED) __epoll_forget(fd2);
     struct fd old = __fds[fd2];
     struct fd n = { 0 };
     n.kind = kind;
@@ -336,6 +347,7 @@ int dup2(int fd, int fd2) {
     n.path = path;
     n.pty = pty;
     n.sock = sock;
+    n.ext = ext;
     __fds[fd2] = n;
     if (old.kind != RX_FD_NONE && old.kind != RX_FD_RESERVED) release(&old);
     return fd2;

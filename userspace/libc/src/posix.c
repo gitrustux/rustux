@@ -39,11 +39,52 @@ static int fail(int e) {
 
 // ---- memory mappings (anonymous only) ----
 
-void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
-    (void)off;
-    if (!(flags & MAP_ANONYMOUS) || fd != -1) {
-        errno = ENODEV; // no files mapped yet
+// A file mapped (2026-12-07, W4c: Rust's memmap2, fonts, databases read
+// in place): its bytes copied into fresh memory at mapping time. Right for
+// MAP_PRIVATE, and for MAP_SHARED mappings that are only read; a shared
+// writable mapping of a file (changes going back to the file) is refused
+static void *map_file(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+    if (off < 0 || (off & 4095)) {
+        errno = EINVAL;
         return MAP_FAILED;
+    }
+    if ((flags & MAP_SHARED) && (prot & PROT_WRITE)) {
+        errno = ENODEV;
+        return MAP_FAILED;
+    }
+    struct stat st;
+    if (fstat(fd, &st) < 0) return MAP_FAILED;
+    if (!S_ISREG(st.st_mode)) {
+        errno = ENODEV;
+        return MAP_FAILED;
+    }
+    void *p = mmap(addr, len, PROT_READ | PROT_WRITE, (flags & MAP_FIXED) | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) return p;
+    // (past the end of the file the pages stay zero, as Linux's)
+    size_t want = (off_t)len < st.st_size - off ? len : (st.st_size > off ? (size_t)(st.st_size - off) : 0);
+    size_t done = 0;
+    while (done < want) {
+        ssize_t k = pread(fd, (char *)p + done, want - done, off + (off_t)done);
+        if (k < 0) {
+            int e = errno;
+            munmap(p, len);
+            errno = e;
+            return MAP_FAILED;
+        }
+        if (k == 0) break;
+        done += (size_t)k;
+    }
+    if (prot != (PROT_READ | PROT_WRITE)) mprotect(p, len, prot);
+    return p;
+}
+
+void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+    if (!(flags & MAP_ANONYMOUS)) {
+        if (fd < 0 || !len) {
+            errno = fd < 0 ? EBADF : EINVAL;
+            return MAP_FAILED;
+        }
+        return map_file(addr, len, prot, flags, fd, off);
     }
     if (!len) {
         errno = EINVAL;
@@ -103,11 +144,30 @@ int mprotect(void *addr, size_t len, int prot) {
 
 // One pass of poll until deadline (0: none, RX_TIME_INFINITE): how many
 // are ready, or -1 with errno
-static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t deadline_in) {
-    rx_wait_item_t items[64];
-    int map[64];
-    int ready = 0, m = 0;
-    if (n > 64) return fail(EINVAL);
+// (2026-12-07: any number of fds, and an extra handle for epoll's wake-up)
+static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t deadline_in,
+                     rx_handle_t extra, uint32_t extra_sig, int *extra_fired) {
+    // Each wait item's fd, its kind and what it pointed at when looked at:
+    // another thread may close or replace the fd meanwhile (tokio does),
+    // which then reads as POLLNVAL rather than touching what is gone
+    struct seen { int i, kind; void *who; };
+    rx_wait_item_t items_s[64];
+    struct seen map_s[64];
+    rx_wait_item_t *items = items_s;
+    struct seen *map = map_s;
+    int ready = 0, m = 0, nested = 0;
+    if (extra_fired) *extra_fired = 0;
+    if (n + 1 > 64) {
+        if (n > 16000) return fail(EINVAL);
+        items = malloc((n + 1) * sizeof *items);
+        map = malloc((n + 1) * sizeof *map);
+        if (!items || !map) {
+            free(items);
+            free(map);
+            return fail(ENOMEM);
+        }
+    }
+#define SEEN(f, w) (map[m].i = (int)i, map[m].kind = (f)->kind, map[m].who = (w), m++)
     for (nfds_t i = 0; i < n; i++) {
         fds[i].revents = 0;
         if (fds[i].fd < 0) continue;
@@ -124,7 +184,7 @@ static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t dead
             if (!fds[i].revents && (fds[i].events & POLLIN)) {
                 items[m].handle = f->handle;
                 items[m].waitfor = RX_CHANNEL_READABLE | RX_PEER_CLOSED;
-                map[m++] = (int)i;
+                SEEN(f, (void *)(uintptr_t)f->handle);
             }
             break;
         case RX_FD_PTY:
@@ -132,7 +192,7 @@ static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t dead
             if (fds[i].events & POLLIN) {
                 items[m].handle = f->handle;
                 items[m].waitfor = __pty_poll_signals();
-                map[m++] = (int)i;
+                SEEN(f, (void *)f->pty);
             }
             break;
         case RX_FD_SOCKET: {
@@ -142,15 +202,31 @@ static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t dead
             if (!fds[i].revents && h) {
                 items[m].handle = h;
                 items[m].waitfor = sig;
-                map[m++] = (int)i;
+                SEEN(f, __sock_hold(f));
             }
             break;
         }
+        case RX_FD_EVENT:
+            if ((fds[i].events & POLLIN) && __eventfd_ready(f)) fds[i].revents |= POLLIN;
+            if (fds[i].events & POLLOUT) fds[i].revents |= POLLOUT;
+            if (!fds[i].revents && (fds[i].events & POLLIN)) {
+                items[m].handle = f->handle;
+                items[m].waitfor = RX_USER_SIGNAL_0;
+                SEEN(f, f->ext);
+            }
+            break;
+        case RX_FD_EPOLL:
+            // An epoll set inside poll (or another epoll): readable when
+            // one of its fds is ready; looked at again every 10 ms while
+            // not (its fds are not waited on from here)
+            if ((fds[i].events & POLLIN) && __epoll_peek(f)) fds[i].revents |= POLLIN;
+            else nested = 1;
+            break;
         case RX_FD_PIPE:
             items[m].handle = f->handle;
             items[m].waitfor = RX_PEER_CLOSED | ((fds[i].events & POLLIN) ? RX_CHANNEL_READABLE : 0) |
                                ((fds[i].events & POLLOUT) ? RX_CHANNEL_WRITABLE : 0);
-            map[m++] = (int)i;
+            SEEN(f, (void *)(uintptr_t)f->handle);
             break;
         default: // files and the log are always ready
             fds[i].revents = fds[i].events & (POLLIN | POLLOUT);
@@ -158,28 +234,80 @@ static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t dead
         }
         if (fds[i].revents) ready++;
     }
-    if (m == 0) return ready;
+    int nfd = m;
+    if (extra) {
+        items[m].handle = extra;
+        items[m].waitfor = extra_sig;
+        m++;
+    }
     uint64_t deadline = ready || timeout_ms == 0 ? 0 : deadline_in;
+    if (nested) {
+        uint64_t soon = rx_clock_get_monotonic() + 10000000ull;
+        if (deadline > soon) deadline = soon;
+        if (m == 0 && deadline) {
+            struct timespec t = { 0, 10000000 };
+            nanosleep(&t, 0);
+        }
+    }
+#undef SEEN
+    if (m == 0) {
+        if (items != items_s) {
+            free(items);
+            free(map);
+        }
+        return ready;
+    }
     for (int k = 0; k < m; k++) items[k].pending = 0;
     rx_status_t r = rx_object_wait_many(items, (uint64_t)m, deadline);
-    // On a timeout the kernel still reports what is pending
-    if (r != RX_OK && r != RX_ERR_TIMED_OUT) return fail(EINVAL);
+    // On a timeout the kernel still reports what is pending. Another error
+    // (a handle closed by another thread): nothing pending; the fds that
+    // changed read as POLLNVAL below, or the caller looks again
+    if (r != RX_OK && r != RX_ERR_TIMED_OUT)
+        for (int k = 0; k < m; k++) items[k].pending = 0;
+    if (extra && (items[nfd].pending & extra_sig) && extra_fired) *extra_fired = 1;
+    m = nfd;
     for (int k = 0; k < m; k++) {
-        struct pollfd *p = &fds[map[k]];
+        struct pollfd *p = &fds[map[k].i];
         short before = p->revents;
         uint32_t s = items[k].pending;
         struct fd *pf = &__fds[p->fd];
+        void *now = pf->kind == RX_FD_SOCKET ? (void *)pf->sock
+                    : pf->kind == RX_FD_EVENT ? pf->ext
+                    : pf->kind == RX_FD_PTY ? (void *)pf->pty
+                    : (void *)(uintptr_t)pf->handle;
+        if (pf->kind != map[k].kind || now != map[k].who) {
+            // closed or replaced while we waited
+            if (map[k].kind == RX_FD_SOCKET) __sock_drop(map[k].who);
+            p->revents = POLLNVAL;
+            if (!before) ready++;
+            continue;
+        }
         if (pf->kind == RX_FD_SOCKET) {
             p->revents = __sock_poll_result(pf, p->events, s);
+            __sock_drop(map[k].who);
             if (!before && p->revents) ready++;
             continue;
         }
         if ((s & (RX_CHANNEL_READABLE | (__pty_poll_signals() & ~(RX_CHANNEL_READABLE | RX_PEER_CLOSED)))) && (p->events & POLLIN)) p->revents |= POLLIN;
         if ((s & RX_CHANNEL_WRITABLE) && (p->events & POLLOUT)) p->revents |= POLLOUT;
+        if (pf->kind == RX_FD_EVENT) {
+            if ((s & RX_USER_SIGNAL_0) && (p->events & POLLIN) && __eventfd_ready(pf)) p->revents |= POLLIN;
+            if (!before && p->revents) ready++;
+            continue;
+        }
         if (s & RX_PEER_CLOSED) p->revents |= (p->events & POLLOUT) ? POLLERR | POLLHUP : POLLHUP;
         if (!before && p->revents) ready++;
     }
+    if (items != items_s) {
+        free(items);
+        free(map);
+    }
     return ready;
+}
+
+int __poll_core(struct pollfd *fds, unsigned long n, int timeout_ms, uint64_t deadline,
+                rx_handle_t extra, uint32_t extra_sig, int *extra_fired) {
+    return poll_once(fds, (nfds_t)n, timeout_ms, deadline, extra, extra_sig, extra_fired);
 }
 
 int poll(struct pollfd *fds, nfds_t n, int timeout_ms) {
@@ -192,7 +320,7 @@ int poll(struct pollfd *fds, nfds_t n, int timeout_ms) {
                         : timeout_ms == 0 ? 0
                         : rx_clock_get_monotonic() + (uint64_t)timeout_ms * 1000000ull;
     for (int spurious = 0;; spurious++) {
-        int r = poll_once(fds, n, timeout_ms, deadline);
+        int r = poll_once(fds, n, timeout_ms, deadline, 0, 0, 0);
         if (r != 0 || timeout_ms == 0) return r;
         if (deadline != RX_TIME_INFINITE && rx_clock_get_monotonic() >= deadline) return 0;
         // a signal that stays up with nothing for us behind it: not a spin
@@ -864,10 +992,6 @@ char *strsignal(int sig) {
 int inotify_init1(int flags) { (void)flags; return fail(ENOSYS); }
 int inotify_add_watch(int fd, const char *path, uint32_t mask) { (void)fd; (void)path; (void)mask; return fail(ENOSYS); }
 int inotify_rm_watch(int fd, int wd) { (void)fd; (void)wd; return fail(ENOSYS); }
-int epoll_create1(int flags) { (void)flags; return fail(ENOSYS); }
-int epoll_ctl(int ep, int op, int fd, void *ev) { (void)ep; (void)op; (void)fd; (void)ev; return fail(ENOSYS); }
-int epoll_wait(int ep, void *ev, int n, int timeout) { (void)ep; (void)ev; (void)n; (void)timeout; return fail(ENOSYS); }
-int eventfd(unsigned value, int flags) { (void)value; (void)flags; return fail(ENOSYS); }
 ssize_t sendfile(int out, int in, off_t *off, size_t n) { (void)out; (void)in; (void)off; (void)n; return fail(ENOSYS); }
 ssize_t splice(int in, off_t *ioff, int out, off_t *ooff, size_t n, unsigned flags) {
     (void)in; (void)ioff; (void)out; (void)ooff; (void)n; (void)flags;

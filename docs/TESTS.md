@@ -924,6 +924,16 @@ opens, a child that forks, 100 forks in a row, a fork beside another
 thread, three children accepting from one listening socket, and fork then
 exec (a pipe as the program's output, its exit status, a missing file).
 
+`epoll.sh` in `runtests` (2026-12-07, W4c) runs `epolltest` (34
+checks: eventfd's counter, semaphore mode and blocking read; epoll level-
+and edge-triggered, one-shot, MOD and DEL, hang-up, a closed fd leaving
+the set, an fd added by another thread waking the waiter, 300 fds, TCP
+through netd with accept, an epoll set inside poll) and `iotest`
+(`userspace/rust/iotest`: tokio on a current-thread and a 4-thread
+runtime: timers, a time-out, 64 TCP clients echoed at once, a task woken
+from a plain thread, an mpsc channel, a refused connection). `libctest`
+checks `mmap` of a file.
+
 ## C++ (2026-12-03, W3)
 
 `cxx.sh` in `runtests` runs `cxxtest` (`userspace/cxx/cxxtest.cpp`,

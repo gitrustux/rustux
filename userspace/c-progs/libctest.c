@@ -17,6 +17,8 @@
 #include <limits.h>
 #include <rustux/process.h>
 #include <setjmp.h>
+#include <sys/mman.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <sys/ioctl.h>
 #include <stdlib.h>
@@ -255,6 +257,30 @@ static void ioctls(void) {
     close(p[1]);
 }
 
+// mmap of a file (2026-12-07, W4b): its bytes copied in; private writes
+// stay in memory; shared writable mappings refused
+static void map_files(void) {
+    int fd = open("/tmp/libctest-map", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    char text[6000];
+    for (int i = 0; i < (int)sizeof text; i++) text[i] = (char)('a' + i % 26);
+    write(fd, text, sizeof text);
+    char *p = mmap(0, sizeof text, PROT_READ, MAP_PRIVATE, fd, 0);
+    check("mmap of a file: its bytes", p != MAP_FAILED && !memcmp(p, text, sizeof text));
+    if (p != MAP_FAILED) munmap(p, sizeof text);
+    p = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 4096);
+    check("mmap at an offset, zero past the end", p != MAP_FAILED && !memcmp(p, text + 4096, sizeof text - 4096) && p[8191] == 0);
+    if (p != MAP_FAILED) {
+        p[0] = '!';
+        char b;
+        pread(fd, &b, 1, 4096);
+        check("a private mapping's writes do not reach the file", b == text[4096]);
+        munmap(p, 8192);
+    }
+    check("a shared writable mapping of a file is refused", mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) == MAP_FAILED);
+    close(fd);
+    unlink("/tmp/libctest-map");
+}
+
 int main(int argc, char **argv) {
     printf("libctest: the C library\n");
     formatting();
@@ -263,6 +289,7 @@ int main(int argc, char **argv) {
     environment(argc, argv);
     for_ports();
     ioctls();
+    map_files();
     printf("libctest: %d passed, %d failed\n", passed, failed);
     return failed;
 }

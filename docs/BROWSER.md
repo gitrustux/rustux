@@ -163,6 +163,17 @@ Added in step WF3 (2026-12-04):
   after a crash (the file still says "running") opens them again with a
   note; with "Open the tabs from last time" every start does.
 
+**W4, a modern engine: Servo** (decided 2026-12-04). Servo is Rust
+(the `servo` crate, embedded with its software rendering context); its
+parts, in order: the system's groundwork (W4c, 2026-12-07: `epoll`,
+`eventfd`, file `mmap`, threads closing fds under `poll`, tokio checked
+by `iotest`, `USERSPACE.md`), SpiderMonkey on W3's C++, software GL for
+WebRender, then Servo with this window (tabs, the address bar and the
+rest kept) and NetSurf kept as a fallback. Servo runs as **one process**
+at first (ipc-channel's in-process backend): descriptors over Unix
+sockets and shared memory between processes wait for its multi-process
+mode.
+
 Added in W4 (2026-12-04): the menus (the toolbar's, the site's, a
 right-click on the page) are no longer cut off by a small window: one
 that does not fit is shown as the window's pop-up, over other windows

@@ -1,0 +1,13 @@
+[package]
+name = "iotest"
+version = "0.1.0"
+edition = "2021"
+description = "tokio and mio on Rustux: epoll, eventfd, sockets, timers, threads (W4c)"
+license = "MIT"
+
+[dependencies]
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "net", "time", "io-util", "sync", "macros"] }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"

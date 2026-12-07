@@ -497,6 +497,26 @@ void __sock_ref(struct fd *f) {
     __unlock(&f->sock->lock);
 }
 
+// poll's hold on a socket while it waits (posix.c): kept alive if another
+// thread closes the fd meanwhile
+void *__sock_hold(struct fd *f) {
+    struct sock *s = f->sock;
+    if (!s) return 0;
+    __lock(&s->lock);
+    s->refs++;
+    __unlock(&s->lock);
+    return s;
+}
+
+void __sock_drop(void *p) {
+    struct sock *s = p;
+    if (!s) return;
+    __lock(&s->lock);
+    int last = --s->refs == 0;
+    __unlock(&s->lock);
+    if (last) sock_free(s);
+}
+
 void __sock_release(struct fd *f) {
     struct sock *s = f->sock;
     f->sock = 0;

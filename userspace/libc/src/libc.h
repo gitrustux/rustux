@@ -26,7 +26,27 @@ struct fd {
     uint32_t rlen, rpos;
     struct pty *pty;      // a pseudo-terminal's master (pty.c)
     struct sock *sock;    // a network socket (net.c); handle: its data socket once connected
+    void *ext;            // an eventfd's or epoll's state (epoll.c), shared by dups
+    uint32_t epoch;       // bumped by every call that names the fd (epoll's edge mode)
+    int ep_latched;       // an edge-triggered epoll entry waits for the fd to be used
 };
+
+// eventfd and epoll (epoll.c, 2026-12-07): kinds of fd of the library's own
+#define RX_FD_EVENT 7     // handle: an event, RX_USER_SIGNAL_0 while the count is not 0
+#define RX_FD_EPOLL 8     // handle: an event, RX_USER_SIGNAL_0 when the interest list changes
+void __ext_ref(struct fd *f);
+void __ext_release(struct fd *f);
+long __eventfd_read(struct fd *f, char *buf, size_t n);
+long __eventfd_write(struct fd *f, const char *buf, size_t n);
+int __eventfd_ready(struct fd *f);   // the count is not 0
+int __epoll_peek(struct fd *f);      // one of an epoll set's fds is ready now
+void __epoll_forget(int fd);         // fd is closed: out of every epoll set
+void __epoll_poke(void);             // wake epoll waiters: a latched fd was used
+// poll's core: as poll, and also waits for `extra`'s signals `extra_sig`
+// (when extra is not 0), setting *extra_fired; -1 and errno on failure
+struct pollfd;
+int __poll_core(struct pollfd *fds, unsigned long n, int timeout_ms, uint64_t deadline,
+                rx_handle_t extra, uint32_t extra_sig, int *extra_fired);
 
 // Network sockets (net.c)
 struct sock;
@@ -39,6 +59,8 @@ int __sock_nread(struct fd *f);
 short __sock_poll_prepare(struct fd *f, short events, rx_handle_t *h, uint32_t *signals);
 short __sock_poll_result(struct fd *f, short events, uint32_t pending);
 void __sock_fork_child(struct fd *f);
+void *__sock_hold(struct fd *f);   // a reference while poll waits
+void __sock_drop(void *s);
 
 // Pseudo-terminal masters (pty.c)
 struct pty;

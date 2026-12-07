@@ -212,9 +212,47 @@ and `WAKE` calls Rust's std makes (`syscall` also does `SYS_getrandom` and
 `SYS_gettid`; anything else is `ENOSYS`). `malloc` and the filesystem calls
 are thread-safe; stdio's `FILE`s are not locked yet.
 
+## epoll and eventfd (2026-12-07, W4c)
+
+`<sys/epoll.h>` and `<sys/eventfd.h>`, Linux's interface and numbers
+(`libc/src/epoll.c`), so mio, tokio and the Rust crates on them (hyper,
+and through them Servo's networking) run unchanged on Rustux:
+
+- **`eventfd`**: a counter in the library and an event object signalled
+  (`RX_USER_SIGNAL_0`) while it is not zero; reads take all of it, or 1
+  with `EFD_SEMAPHORE`; `EFD_NONBLOCK`; poll and epoll see it readable.
+- **`epoll_create1`, `epoll_ctl`, `epoll_wait`, `epoll_pwait`**: the set
+  is a list in the library; `epoll_wait` polls its fds with poll's own
+  code (any number of them, 16000 at most) and also waits on the set's
+  event, which `epoll_ctl` signals, so a set changed by another thread
+  (tokio registers sockets while its driver waits) is looked at again at
+  once. Level-triggered by default; `EPOLLONESHOT` turns an entry off
+  once reported until `EPOLL_CTL_MOD`; `EPOLLET` reports each direction
+  (in, out, hang-up) once and then leaves that direction out until the
+  program uses the fd again (every call naming an fd bumps its epoch:
+  the read or write that ends in `EAGAIN`, as the edge-triggered contract
+  asks), which can give an extra report after a partial read but never
+  misses one for a program that reads until `EAGAIN`. Closing an fd
+  takes it out of every set.
+- `poll` (and so `epoll`) no longer fails or crashes when another thread
+  closes an fd it is waiting on: that fd reads as `POLLNVAL` (sockets are
+  kept alive meanwhile).
+
+Not yet: the state is per process (an eventfd or epoll set copied by
+`fork` is a copy, not shared); `EPOLLEXCLUSIVE` is accepted and ignored;
+an epoll set inside `poll` is looked at every 10 ms. `epolltest` and
+`iotest` (tokio: timers, 64 TCP clients on 4 worker threads, a task woken
+from another thread, channels) in `runtests` (`epoll.sh`).
+
+**Files mapped** (`mmap` of a file descriptor, same step): the file's
+bytes are copied into fresh memory when it is mapped, which is exact for
+`MAP_PRIVATE` and for shared mappings that are only read (Rust's
+`memmap2`, fonts, read-only databases); a shared writable mapping of a
+file (writes going back to it) is refused with `ENODEV`.
+
 ## Other POSIX calls
 
-`mmap` (anonymous memory only), `munmap`, `mprotect`; `sysconf`,
+`mmap` (anonymous memory; files copied in, 2026-12-07), `munmap`, `mprotect`; `sysconf`,
 `getauxval` (page size), `getrandom`/`getentropy` (RDRAND mixed with the
 clocks), `getopt`/`getopt_long`, `strtod`, `posix_memalign`, `strerror_r`.
 Signals are recorded but never delivered (`sigaction`, `signal`, signal
@@ -340,7 +378,7 @@ Other system calls in the library: `uname` (kernel version, host name from
 - No symbolic links (`ln -s` fails) or hard links (`ln` fails), no file
   locking, no `fork`/`exec` (programs are
   started with `rx_spawn` or `posix_spawn`), no Unix signals, IPv4 sockets only,
-  no file mappings (`mmap` of anonymous memory only), no guard pages below
+  files mapped as copies only (no shared writable file mappings), no guard pages below
   thread stacks.
 - `stdout` to a file or pipe is fully buffered (flushed at exit or when the
   buffer fills), as on Unix.
