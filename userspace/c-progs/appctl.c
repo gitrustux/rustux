@@ -213,6 +213,9 @@ static void build_view(const char *home) {
     static const char *etc[] = { "passwd", "group", "timezone", "localtime", "os-release", "hostname", 0 };
     add(RX_FS_VIEW_RO, "%s", APPDIR);
     add(RX_FS_VIEW_RO, "/usr", "");
+    // Fonts from packages (fonts-cjk, 2026-12-07): read-only, when there
+    struct stat fst;
+    if (stat("/opt/share/fonts", &fst) == 0 && S_ISDIR(fst.st_mode)) add(RX_FS_VIEW_RO, "/opt/share/fonts", "");
     for (int k = 0; etc[k]; k++) add(RX_FS_VIEW_RO, "/etc/%s", etc[k]);
     add(RX_FS_VIEW_OPEN, "/dev/null", "");
     add(RX_FS_VIEW_OPEN, "/dev/zero", "");

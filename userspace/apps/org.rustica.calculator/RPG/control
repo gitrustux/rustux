@@ -1,5 +1,5 @@
 Package: org.rustica.calculator
-Version: 1.0.7
+Version: 1.0.8
 Architecture: x86_64
 Kind: app
 Maintainer: The Rustux Authors <gitrustux@rustux>

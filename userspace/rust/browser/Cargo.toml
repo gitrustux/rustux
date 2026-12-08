@@ -22,6 +22,8 @@ surfman = "0.14"
 dpi = "0.1"
 euclid = "0.22"
 url = "2"
+# (to turn on CSS masks in Stylo: ports/servo draws them as backgrounds)
+stylo_static_prefs = "0.23"
 # (Servo in one process: its IPC channels as in-process ones; Rustux has
 # no SCM_RIGHTS or shared memory for ipc-channel's own)
 ipc-channel = { version = "=0.23.2", features = ["force-inprocess"] }
@@ -32,7 +34,23 @@ ipc-channel = { version = "=0.23.2", features = ["force-inprocess"] }
 mozjs_sys = { path = "../../build/mozjs_sys" }
 servo-fonts = { path = "../../build/servo-crates/servo-fonts-0.8.0" }
 servo-paint = { path = "../../build/servo-crates/servo-paint-0.8.0" }
+stylo = { path = "../../build/servo-crates/stylo-0.23.0" }
+swgl = { path = "../../build/servo-crates/swgl-0.70.0" }
 
 [profile.release]
-panic = "abort"
+panic = "unwind"
+opt-level = 2
+
+# Size (2026-12-07): with unwinding the program passed GitHub's 100 MB a
+# file; the crates built for size, but the drawing's (WebRender, SWGL's
+# Rust side, Servo's painting and layout) and the browser's own for speed
+[profile.release.package."*"]
+opt-level = "s"
+[profile.release.package.webrender]
+opt-level = 2
+[profile.release.package.swgl]
+opt-level = 2
+[profile.release.package.servo-paint]
+opt-level = 2
+[profile.release.package.servo-layout]
 opt-level = 2

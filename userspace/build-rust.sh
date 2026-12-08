@@ -46,7 +46,9 @@ for dir in "${dirs[@]}"; do
         [ -f "$f" ] || continue
         for b in $(cat "$f"); do rm -f "build/rust/$TARGET/release/$b" "build/rust/$TARGET/release/deps/${b//-/_}"-*; done
     done
-    (cd "$dir" && cargo build --release --target $TARGET -Zbuild-std=std,panic_abort \
+    # (BUILD_STD: rustux-build may unwind panics: Servo, whose threads
+    # catch their own panics, 2026-12-07)
+    (cd "$dir" && cargo build --release --target $TARGET -Zbuild-std=${BUILD_STD:-std,panic_abort} \
         --target-dir "$U/build/rust" "${CARGO_ARGS[@]}") || exit 1
     # The package's programs: its own name, or those listed in rustux-bins
     # (a library package with its demos, e.g. rustica-ui). Apps
@@ -60,6 +62,11 @@ for dir in "${dirs[@]}"; do
     [ -f "$dir/rustux-server" ] && out=server/bin
     for b in $bins; do
         [ -f "build/rust/$TARGET/release/$b" ] && strip -o "$out/$b" "build/rust/$TARGET/release/$b"
+        # (the programs are committed: GitHub takes no file over 100 MiB)
+        if [ -f "$out/$b" ] && [ "$(stat -c %s "$out/$b")" -gt 104857600 ]; then
+            echo "build-rust: $out/$b is over 100 MiB, which GitHub refuses" >&2
+            exit 1
+        fi
     done
     exit 0
     ) || exit 1

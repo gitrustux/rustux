@@ -263,6 +263,16 @@ image 512 MB. `rust/servotest` checks Servo without a window
 (`servotest`: a page loaded, laid out, scripted and drawn, pixel by
 pixel; `servotest URL OUT.png` saves a page's picture).
 
+CSS masks (`mask-image`) are not drawn by Servo 0.8: an icon drawn as a
+colour under a mask (Wikipedia's toolbar and menus) was a black square.
+`ports/servo` changes Stylo to draw the mask's picture as the element's
+background instead (the icon in its own colours, usually black) and
+leaves the colour out; masks are parsed (`layout.css.masking.enabled`).
+Panics unwind in the browser (and servotest): Servo catches a panic in a
+page's threads and reports that page as crashed, which the window shows
+("A page stopped working"); with aborting panics one page's bug ended the
+browser.
+
 Not yet with Servo: the pointer's shape over a page (the hand over
 links) follows only once the page has had a click (Servo takes no
 notice of the pointer's moves before; not understood yet), `prompt()`
@@ -393,6 +403,15 @@ folder for the upload (removed when the browser quits).
 Noto Sans, Noto Serif and Noto Sans Mono, with bold and italic, in
 `/usr/share/fonts/noto` (OFL, `OFL.txt` there), for sans-serif, serif and
 monospace (cursive and fantasy use Noto Serif Italic and Noto Sans Bold).
+
+Other scripts (2026-12-07): Noto Sans Arabic, Armenian, Bengali,
+Devanagari, Ethiopic, Georgian, Gujarati, Gurmukhi, Hebrew, Kannada,
+Khmer, Lao, Malayalam, Myanmar, Sinhala, Tamil, Telugu and Thai, Noto
+Sans Math, Symbols and Symbols 2 (regular weight, about 4 MB) come with
+the system; Servo picks them by script. Chinese, Japanese and Korean are
+the package `fonts-cjk` (Noto Sans CJK, 19 MB, in `/opt/share/fonts`,
+which apps see read-only): `sudo rpg install fonts-cjk`. Without it those
+characters are empty boxes.
 
 ## Downloads
 

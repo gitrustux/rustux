@@ -290,6 +290,8 @@ pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
         let _ = std::fs::create_dir_all(&d);
         opts.config_dir = Some(d);
     }
+    // CSS masks parsed, drawn as backgrounds (ports/servo: stylo)
+    stylo_static_prefs::set_pref!("layout.css.masking.enabled", true);
     let servo = ServoBuilder::default().opts(opts).preferences(prefs).event_loop_waker(Box::new(Waker)).build();
     SERVO.with(|s| *s.borrow_mut() = Some(servo));
     let delegate = Rc::new(Delegate {

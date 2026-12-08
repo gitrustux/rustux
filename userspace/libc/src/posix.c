@@ -217,11 +217,19 @@ static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t dead
         case RX_FD_SOCKET: {
             rx_handle_t h = 0;
             uint32_t sig = 0;
-            fds[i].revents = __sock_poll_prepare(f, fds[i].events, &h, &sig);
+            // (held first: another thread may close it meanwhile)
+            void *held = __sock_hold(f);
+            if (!held) {
+                fds[i].revents = POLLNVAL;
+                break;
+            }
+            fds[i].revents = __sock_poll_prepare(f, held, fds[i].events, &h, &sig);
             if (!fds[i].revents && h) {
                 items[m].handle = h;
                 items[m].waitfor = sig;
-                SEEN(f, __sock_hold(f));
+                SEEN(f, held);
+            } else {
+                __sock_drop(held);
             }
             break;
         }

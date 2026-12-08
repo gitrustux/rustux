@@ -6,6 +6,8 @@
 CRATES="
 servo-fonts 0.8.0
 servo-paint 0.8.0
+stylo 0.23.0
+swgl 0.70.0
 "
 D="$U/build/servo-crates"
 mkdir -p "$U/build/downloads" "$D.new"

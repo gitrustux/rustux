@@ -1,0 +1,12 @@
+Package: fonts-cjk
+Version: 2.004-1
+Architecture: x86_64
+Section: fonts
+Maintainer: The Rustux Authors
+Homepage: https://notofonts.github.io/noto-cjk
+Description: Chinese, Japanese and Korean fonts (Noto Sans CJK)
+ Noto Sans CJK Regular (SIL Open Font License), in /opt/share/fonts:
+ Chinese (simplified and traditional), Japanese and Korean text in the
+ web browser instead of empty boxes. About 19 MB, so not in the system
+ image: sudo rpg install fonts-cjk. The other scripts' Noto fonts
+ (Arabic, Hebrew, Devanagari, Thai and more) come with the system.

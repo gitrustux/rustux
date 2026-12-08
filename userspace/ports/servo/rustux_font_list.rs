@@ -65,6 +65,8 @@ fn family_of(font: &FontRef) -> Option<String> {
 fn scan() -> Vec<Face> {
     let mut files = Vec::new();
     font_files(Path::new("/usr/share/fonts"), &mut files, 0);
+    // (fonts from packages: fonts-cjk)
+    font_files(Path::new("/opt/share/fonts"), &mut files, 0);
     if let Ok(home) = std::env::var("HOME") {
         font_files(&Path::new(&home).join(".local/share/fonts"), &mut files, 0);
     }

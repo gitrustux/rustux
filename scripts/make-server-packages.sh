@@ -9,6 +9,8 @@
 #   php       /opt/bin/php, /opt/bin/php-cgi, /etc/php, the php-cgi service,
 #             /etc/nginx/default.d/php.conf
 #   jstest    /opt/bin/jstest: SpiderMonkey's checks (W4, 2026-12-07)
+#   fonts-cjk /opt/share/fonts/noto-cjk: Chinese, Japanese and Korean fonts
+#             for the browser (2026-12-07; no programs)
 #
 # Each is userspace/server/NAME (RPG/control, its scripts, its files) plus
 # its programs from userspace/server/bin (built by
@@ -59,3 +61,4 @@ make sqlite3 sqlite3
 make nginx nginx
 make php php php-cgi
 make jstest jstest
+make fonts-cjk

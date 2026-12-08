@@ -56,7 +56,7 @@ long __sock_read(struct fd *f, char *buf, size_t n);
 long __sock_write(struct fd *f, const char *buf, size_t n);
 // poll: the events ready now; or the handle and signals to wait for
 int __sock_nread(struct fd *f);
-short __sock_poll_prepare(struct fd *f, short events, rx_handle_t *h, uint32_t *signals);
+short __sock_poll_prepare(struct fd *f, void *held, short events, rx_handle_t *h, uint32_t *signals);
 short __sock_poll_result(struct fd *f, short events, uint32_t pending);
 void __sock_fork_child(struct fd *f);
 void *__sock_hold(struct fd *f);   // a reference while poll waits

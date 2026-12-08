@@ -129,12 +129,16 @@ const PAGE: &str = r#"<!DOCTYPE html>
   #grad { position: absolute; left: 300px; top: 20px; width: 200px; height: 40px; background: linear-gradient(to right, #000, #fff); }
   #text { position: absolute; left: 20px; top: 200px; color: #000; }
   #js { position: absolute; left: 300px; top: 120px; width: 60px; height: 60px; background: rgb(0, 0, 0); }
+  #icon { position: absolute; left: 500px; top: 120px; width: 60px; height: 60px; background-color: rgb(0, 0, 0);
+          mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Crect x='8' y='8' width='4' height='4'/%3E%3C/svg%3E");
+          mask-size: 60px 60px; mask-repeat: no-repeat; }
 </style></head><body>
   <div id="red"></div>
   <div class="row"><div class="a"></div><div class="b"></div><div class="c"></div></div>
   <div id="grad"></div>
   <p id="text">Rustica runs Servo</p>
   <div id="js"></div>
+  <div id="icon"></div>
   <script>
     document.getElementById('js').style.background = 'rgb(128, 0, 128)';
     document.title = document.title + ' ok';
@@ -160,6 +164,8 @@ fn main() {
     let mut prefs = servo::Preferences::default();
     prefs.network_http_proxy_uri = String::new();
     prefs.network_https_proxy_uri = String::new();
+    // CSS masks parsed (drawn as backgrounds: ports/servo), as the browser
+    stylo_static_prefs::set_pref!("layout.css.masking.enabled", true);
     let servo = ServoBuilder::default()
         .preferences(prefs)
         .event_loop_waker(Box::new(Waker(Arc::new(AtomicBool::new(false)))))
@@ -212,11 +218,22 @@ fn main() {
         let (r, _, _) = pixel(&img, 490, 40);
         check(l < 40 && r > 215, &format!("a linear gradient, dark to light ({l} to {r})"));
         check(near(pixel(&img, 330, 150), (128, 0, 128)), "a box the script coloured is purple");
+        // (a mask: the icon's picture drawn, not a black square)
+        check(near(pixel(&img, 505, 125), (255, 255, 255)) && pixel(&img, 530, 150).0 < 100,
+              &format!("a masked icon is its picture, not a black box ({:?} {:?})", pixel(&img, 505, 125), pixel(&img, 530, 150)));
         let dark = (200..235).flat_map(|y| (20..220).map(move |x| (x, y))).filter(|&(x, y)| pixel(&img, x, y).0 < 100).count();
         check(dark > 200, &format!("text is drawn ({dark} dark pixels where it is)"));
         let _ = img.save("/tmp/servotest.png");
         println!("  (the picture: /tmp/servotest.png)");
     }
+
+    // Panics unwind (Servo catches a page's thread's panic and reports the
+    // page crashed): a thread's panic caught, the program going on
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let caught = std::thread::spawn(|| std::panic::catch_unwind(|| panic!("a test panic")).is_err()).join();
+    std::panic::set_hook(hook);
+    check(matches!(caught, Ok(true)), "a panic unwinds and is caught (Servo's threads catch theirs)");
 
     let failed = unsafe { FAILED };
     println!("servotest: {}", if failed == 0 { "all checks passed" } else { "some checks FAILED" });

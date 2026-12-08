@@ -16,6 +16,7 @@ surfman = "0.14"
 dpi = "0.1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 url = "2"
+stylo_static_prefs = "0.23"
 # (Servo in one process: its IPC channels as in-process ones; Rustux has
 # no SCM_RIGHTS or shared memory for ipc-channel's own)
 ipc-channel = { version = "=0.23.2", features = ["force-inprocess"] }
@@ -26,7 +27,9 @@ mozjs_sys = { path = "../../build/mozjs_sys" }
 # Servo's crates with Rustux's changes (ports/servo)
 servo-fonts = { path = "../../build/servo-crates/servo-fonts-0.8.0" }
 servo-paint = { path = "../../build/servo-crates/servo-paint-0.8.0" }
+stylo = { path = "../../build/servo-crates/stylo-0.23.0" }
+swgl = { path = "../../build/servo-crates/swgl-0.70.0" }
 
 [profile.release]
-panic = "abort"
+panic = "unwind"
 opt-level = 2

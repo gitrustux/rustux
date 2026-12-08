@@ -471,6 +471,7 @@ dependencies = [
  "ipc-channel",
  "rustica-ui",
  "servo",
+ "stylo_static_prefs",
  "surfman",
  "swgl",
  "url",
@@ -6587,8 +6588,6 @@ dependencies = [
 [[package]]
 name = "stylo"
 version = "0.23.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84fe6be1e185e318b93be8f1e025667c196584a9bc9d5b7aca34bba4a07fb488"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -6788,8 +6787,6 @@ checksum = "e454d048db5527d000bfddb77bd072bbf3a1e2ae785f16d9bd116e07c2ab45eb"
 [[package]]
 name = "swgl"
 version = "0.70.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "572f955ee15b7e474bca393377eef1332f80e7605f13f3d12296bcbfbe1a9004"
 dependencies = [
  "cc",
  "gleam",

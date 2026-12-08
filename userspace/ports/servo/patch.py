@@ -63,4 +63,54 @@ edit(C, 'painter.rs',
                     .starts_with("Software WebRender"),
                 ..Default::default()""")
 
+# stylo: Servo draws no CSS masks, so an icon drawn as its background
+# colour under a mask (Wikipedia's: background-color: currentColor;
+# mask-image: url(icon.svg)) was a solid black box. The mask's picture is
+# drawn as the background instead (the icon in its own colours) and the
+# colour left out. With layout.css.masking.enabled set (sv.rs), which also
+# makes @supports (mask-image: ...) true. (2026-12-07)
+C = 'stylo-0.23.0'
+edit(C, 'style_adjuster.rs',
+     """        self.adjust_for_visited(element);""",
+     """        self.adjust_for_visited(element);
+        #[cfg(feature = "servo")]
+        self.adjust_for_mask_image();""")
+edit(C, 'style_adjuster.rs',
+     """    fn adjust_for_visited<E>(&mut self, element: Option<E>)""",
+     """    /// Rustux: a mask drawn as the background picture (Servo draws no masks)
+    #[cfg(feature = "servo")]
+    fn adjust_for_mask_image(&mut self) {
+        use crate::properties::longhands as l;
+        use crate::values::computed::Image;
+        let svg = self.style.get_svg();
+        if svg.mask_image.0.iter().all(|i| matches!(i, Image::None)) {
+            return;
+        }
+        let (image, size, repeat, x, y) = (
+            svg.mask_image.0.clone(),
+            svg.mask_size.0.clone(),
+            svg.mask_repeat.0.clone(),
+            svg.mask_position_x.0.clone(),
+            svg.mask_position_y.0.clone(),
+        );
+        self.style.set_background_image(l::background_image::computed_value::List(image));
+        self.style.set_background_size(l::background_size::computed_value::List(size));
+        self.style.set_background_repeat(l::background_repeat::computed_value::List(repeat));
+        self.style.set_background_position_x(l::background_position_x::computed_value::List(x));
+        self.style.set_background_position_y(l::background_position_y::computed_value::List(y));
+        self.style.set_background_color(crate::values::computed::Color::TRANSPARENT_BLACK);
+    }
+
+    fn adjust_for_visited<E>(&mut self, element: Option<E>)""")
+
+# swgl: built as Firefox's release builds build it, with NDEBUG: its
+# asserts mark what it does not do (a depth function, a blend mode) and
+# go on without it; with them on, one such page ended the browser
+# (abort, 2026-12-07)
+C = 'swgl-0.70.0'
+edit(C, 'build.rs',
+     """        .define("_GLIBCXX_USE_CXX11_ABI", Some("0"))""",
+     """        .define("_GLIBCXX_USE_CXX11_ABI", Some("0"))
+        .define("NDEBUG", None)""")
+
 print("servo patch: done")

@@ -416,14 +416,15 @@ pub fn write_start_page(b: &[Bookmark], th: &rustica_ui::Theme, engine: &str) ->
 <html><head><meta charset="utf-8"><title>New tab</title>
 <style>
 html, body {{ background: {bg}; color: {text}; margin: 0; font-family: sans-serif; }}
-.wrap {{ width: 40em; margin: 0 auto; padding-top: 5em; text-align: center; }}
+/* (2026-12-07: sized for both engines; four tiles a row) */
+.wrap {{ width: 46em; margin: 0 auto; padding-top: 5em; text-align: center; }}
 h1 {{ font-weight: normal; font-size: 2em; margin: 0 0 1em 0; color: {text}; }}
 h1 span {{ color: {accent}; }}
 form {{ margin: 0 0 2.5em 0; }}
-input.q {{ width: 26em; padding: 0.5em; font-size: 1.1em; border: 1px solid {border}; background: {surface}; color: {text}; }}
-input.go {{ padding: 0.5em 1em; font-size: 1.1em; border: 1px solid {accent}; background: {accent}; color: {accent_text}; }}
+input.q {{ width: 26em; height: 2.4em; box-sizing: border-box; padding: 0 0.5em; margin: 0; font-size: 1.1em; border: 1px solid {border}; background: {surface}; color: {text}; vertical-align: middle; }}
+input.go {{ height: 2.4em; box-sizing: border-box; padding: 0 1em; margin: 0 0 0 0.3em; font-size: 1.1em; border: 1px solid {accent}; background: {accent}; color: {accent_text}; vertical-align: middle; }}
 .tiles {{ text-align: center; }}
-a.tile {{ display: inline-block; width: 8.5em; margin: 0.4em; padding: 0.8em 0.4em; background: {surface}; border: 1px solid {border}; text-decoration: none; color: {text}; vertical-align: top; }}
+a.tile {{ display: inline-block; box-sizing: border-box; width: 10em; margin: 0.4em; padding: 0.8em 0.4em; background: {surface}; border: 1px solid {border}; text-decoration: none; color: {text}; vertical-align: top; }}
 a.tile:hover {{ border-color: {accent}; }}
 .letter {{ display: block; width: 1.8em; height: 1.8em; line-height: 1.8em; margin: 0 auto 0.4em auto; background: {accent}; color: {accent_text}; font-size: 1.3em; font-weight: bold; }}
 .name {{ display: block; font-weight: bold; overflow: hidden; white-space: nowrap; }}

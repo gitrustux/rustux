@@ -1204,8 +1204,10 @@ int __sock_nread(struct fd *f) {
     return n > 0x7fffffff ? 0x7fffffff : (int)n;
 }
 
-short __sock_poll_prepare(struct fd *f, short events, rx_handle_t *h, uint32_t *signals) {
-    struct sock *s = f->sock;
+// s: the socket, held by the caller (2026-12-07: read from f here, it could
+// be another thread's close's NULL: the browser's crash in poll)
+short __sock_poll_prepare(struct fd *f, void *held, short events, rx_handle_t *h, uint32_t *signals) {
+    struct sock *s = held;
     *h = 0;
     *signals = 0;
     short ready = 0;
