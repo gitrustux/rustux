@@ -1703,6 +1703,20 @@ impl Settings {
             self.set_appearance(k, &v);
         }
         ui.space(4.0);
+        // The time from the network (timesyncd, 2026-12-08)
+        let conf = std::fs::read_to_string("/etc/timesync.conf").unwrap_or_default();
+        let mut auto = !conf.lines().any(|l| matches!(l.trim(), "enabled=no" | "enabled=0" | "enabled=off"));
+        if ui.checkbox(&mut auto, "Set the time automatically (from the internet)") {
+            self.admin(
+                &format!("ntp {}", if auto { "on" } else { "off" }),
+                vec![(vec!["/bin/timedatectl".into(), "set-ntp".into(), if auto { "yes" } else { "no" }.into()], String::new())],
+            );
+        }
+        if let Ok(run) = std::fs::read_to_string("/run/timesync") {
+            if let Some(server) = run.lines().find_map(|l| l.strip_prefix("server=")) {
+                ui.dim_label(&format!("Last set from {server}"));
+            }
+        }
         let (set, enter) = ui.row(|ui| {
             ui.label("Set to");
             let (_, e) = ui.text_field("date", &mut self.date_text, 220.0);

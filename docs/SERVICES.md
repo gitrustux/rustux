@@ -71,6 +71,7 @@ The image's units:
 | `sshd` | the SSH server, after netd (`NETWORK.md`) | multi-user |
 | `emergency` | built in, never in a file: a root shell when nothing else can hold the console | none |
 | `packagesd` | the installer service, `/svc/packages`: updates for the desktop and the daily check (package step E6, `man updates`); from `/usr/lib/svc`, `enabled=yes` | multi-user |
+| `timesync` | `timesyncd`, the clock set from the internet (SNTP), after netd; from `/usr/lib/svc`, `enabled=yes` (below) | multi-user |
 | `boot-complete` | built in, never in a file (package step E4): `bootctl bless` once a multi-user or graphical boot has started everything (nothing waiting or starting): rboot's boot counter goes, the image is good | started by init |
 
 Without `/etc/svc` init uses the same units built in (`svc list` says
@@ -78,6 +79,25 @@ Without `/etc/svc` init uses the same units built in (`svc list` says
 image at its first boot: fsd copies a directory of the image's `/etc` that
 the disk has none of (files of `/etc` itself only on a fresh disk, as in
 step 17).
+
+### The clock from the internet (2026-12-08)
+
+`timesyncd` asks time servers (`pool.ntp.org`, `time.google.com`,
+`time.cloudflare.com`; SNTP over UDP port 123) for the time, every 30
+seconds until one answers, then every 6 hours, and sets the clock when it
+is off by more than half a second. `/etc/timesync.conf` changes that:
+`enabled=no`, `servers=` (names or addresses, separated by spaces),
+`port=`. `/run/timesync` says what it did (`server=`, `offset=` in
+seconds, `time=`); `timedatectl` shows it ("NTP service", "Last synced"),
+`timedatectl set-ntp yes|no` turns it on or off, and so does Settings >
+Date & Time ("Set the time automatically").
+
+The first time it sets the clock it also looks at what the clock chip
+said: off by the time zone's offset (within 90 seconds) means the chip
+keeps local time, as Windows keeps it on a computer that also runs
+Windows. It then writes `LOCAL` into `/etc/adjtime` (as `timedatectl
+set-local-rtc 1`), so the time is right from the next boot on even
+before the network is up.
 
 ## How they run
 

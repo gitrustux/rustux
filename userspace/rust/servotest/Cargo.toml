@@ -20,6 +20,16 @@ stylo_static_prefs = "0.23"
 # (Servo in one process: its IPC channels as in-process ones; Rustux has
 # no SCM_RIGHTS or shared memory for ipc-channel's own)
 ipc-channel = { version = "=0.23.2", features = ["force-inprocess"] }
+# The browser's media backend (src/media.rs there; W5)
+servo-media = "=0.8.0"
+servo-media-dummy = "=0.8.0"
+servo-base = "=0.8.0"
+rav1d = { version = "1.1", default-features = false, features = ["bitdepth_8"] }
+openh264 = "0.9"
+matroska-demuxer = "0.8"
+mp4 = "0.14"
+symphonia = { version = "0.5", default-features = false, features = ["aac", "mp3", "flac", "vorbis", "pcm", "isomp4", "mkv", "ogg", "wav"] }
+opus-decoder = "0.1"
 
 [patch.crates-io]
 # SpiderMonkey's source with Rustux's changes (ports/mozjs)
@@ -27,6 +37,7 @@ mozjs_sys = { path = "../../build/mozjs_sys" }
 # Servo's crates with Rustux's changes (ports/servo)
 servo-fonts = { path = "../../build/servo-crates/servo-fonts-0.8.0" }
 servo-paint = { path = "../../build/servo-crates/servo-paint-0.8.0" }
+servo-layout = { path = "../../build/servo-crates/servo-layout-0.8.0" }
 stylo = { path = "../../build/servo-crates/stylo-0.23.0" }
 swgl = { path = "../../build/servo-crates/swgl-0.70.0" }
 

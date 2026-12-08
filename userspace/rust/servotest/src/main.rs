@@ -15,6 +15,13 @@
 // (the browser's: one copy)
 #[path = "../../browser/src/swgl_context.rs"]
 mod swgl_context;
+#[path = "../../browser/src/media.rs"]
+mod media;
+
+/// (the media backend's messages)
+fn say(s: &str) {
+    eprintln!("{s}");
+}
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -66,7 +73,14 @@ impl WebViewDelegate for Delegate {
             self.loaded.set(true);
         }
     }
-    fn show_console_message(&self, _webview: WebView, _level: servo::ConsoleLogLevel, message: String) {
+    fn show_console_message(&self, webview: WebView, _level: servo::ConsoleLogLevel, message: String) {
+        // (Media Source Extensions, as in the browser)
+        if let Some(reply) = media::mse_message(&message) {
+            if !reply.is_empty() {
+                webview.evaluate_javascript(reply, |_| {});
+            }
+            return;
+        }
         self.console.borrow_mut().push(message);
     }
 }
@@ -74,6 +88,8 @@ impl WebViewDelegate for Delegate {
 struct Test {
     servo: Servo,
     ctx: Rc<SwglRenderingContext>,
+    /// What goes into every page (the browser's MSE)
+    ucm: Rc<servo::UserContentManager>,
 }
 
 impl Test {
@@ -90,8 +106,15 @@ impl Test {
     }
 
     fn load(&self, url: &str) -> (WebView, Rc<Delegate>, bool) {
+        self.load_in(url, self.ctx.clone())
+    }
+
+    /// (in a rendering context of its own: what it draws is its own, as
+    /// the browser's tabs)
+    fn load_in(&self, url: &str, ctx: Rc<SwglRenderingContext>) -> (WebView, Rc<Delegate>, bool) {
         let delegate = Rc::new(Delegate::default());
-        let webview = WebViewBuilder::new(&self.servo, self.ctx.clone())
+        let webview = WebViewBuilder::new(&self.servo, ctx)
+            .user_content_manager(self.ucm.clone())
             .delegate(delegate.clone())
             .url(url::Url::parse(url).expect("a URL"))
             .build();
@@ -129,6 +152,9 @@ const PAGE: &str = r#"<!DOCTYPE html>
   #grad { position: absolute; left: 300px; top: 20px; width: 200px; height: 40px; background: linear-gradient(to right, #000, #fff); }
   #text { position: absolute; left: 20px; top: 200px; color: #000; }
   #js { position: absolute; left: 300px; top: 120px; width: 60px; height: 60px; background: rgb(0, 0, 0); }
+  #hlist { position: absolute; left: 380px; top: 200px; width: 240px; margin: 0; padding: 0; font: 14px sans-serif; }
+  #hlist li { display: inline; white-space: nowrap; }
+  #hlist li:after { content: " · "; }
   #icon { position: absolute; left: 500px; top: 120px; width: 60px; height: 60px; background-color: rgb(0, 0, 0);
           mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Crect x='8' y='8' width='4' height='4'/%3E%3C/svg%3E");
           mask-size: 60px 60px; mask-repeat: no-repeat; }
@@ -139,6 +165,7 @@ const PAGE: &str = r#"<!DOCTYPE html>
   <p id="text">Rustica runs Servo</p>
   <div id="js"></div>
   <div id="icon"></div>
+  <ul id="hlist"><li><a>Asturianu</a></li> <li><a>Bosanski</a></li> <li><a>Frysk</a></li> <li><a>Gaeilge</a></li> <li><a>Galego</a></li> <li><a>Hrvatski</a></li></ul>
   <script>
     document.getElementById('js').style.background = 'rgb(128, 0, 128)';
     document.title = document.title + ' ok';
@@ -166,11 +193,15 @@ fn main() {
     prefs.network_https_proxy_uri = String::new();
     // CSS masks parsed (drawn as backgrounds: ports/servo), as the browser
     stylo_static_prefs::set_pref!("layout.css.masking.enabled", true);
+    // Video and audio: the browser's media backend
+    media::install();
     let servo = ServoBuilder::default()
         .preferences(prefs)
         .event_loop_waker(Box::new(Waker(Arc::new(AtomicBool::new(false)))))
         .build();
-    let test = Test { servo, ctx };
+    let ucm = Rc::new(servo::UserContentManager::new(&servo));
+    ucm.add_script(Rc::new(servo::UserScript::new(media::MSE_SHIM.to_string(), None)));
+    let test = Test { servo, ctx, ucm };
     println!("  (Servo started in {} ms)", t0.elapsed().as_millis());
 
     // A URL given: load it and save its picture
@@ -202,6 +233,10 @@ fn main() {
     let sum = test.eval(&webview, "(async () => 21)().then(x => x * 2) && [...'abc'].length + 39");
     check(matches!(sum, Some(JSValue::Number(n)) if n == 42.0), "JavaScript through Servo's script thread");
     check(delegate.console.borrow().iter().any(|m| m.contains("script ran: 2,4,6")), "console.log reaches the embedder");
+    // (Wikipedia's lists of languages: items that do not wrap, the list
+    // between them does)
+    let h = test.eval(&webview, "document.getElementById('hlist').getBoundingClientRect().height");
+    check(matches!(h, Some(JSValue::Number(n)) if n > 30.0), &format!("layout: a list of nowrap items wraps between them (height {h:?})"));
 
     let t = Instant::now();
     let img = test.screenshot(&webview);
@@ -227,6 +262,17 @@ fn main() {
         println!("  (the picture: /tmp/servotest.png)");
     }
 
+    // Video (W5): each clip a second red, a second blue, with sound
+    for (name, mime, clip) in [
+        ("AV1 and Opus in WebM", "video/webm; codecs=\"av01.0.00M.08, opus\"", &include_bytes!("../media/av1-opus.webm")[..]),
+        ("H.264 and AAC in MP4", "video/mp4; codecs=\"avc1.64000c, mp4a.40.2\"", &include_bytes!("../media/h264-aac.mp4")[..]),
+    ] {
+        video_checks(&test, name, mime, clip);
+    }
+    mse_checks(&test);
+    let can = test.eval(&webview, "document.createElement('video').canPlayType('video/webm; codecs=\"vp8\"')");
+    check(matches!(&can, Some(JSValue::String(s)) if s.is_empty()), &format!("canPlayType: VP8 not ({can:?})"));
+
     // Panics unwind (Servo catches a page's thread's panic and reports the
     // page crashed): a thread's panic caught, the program going on
     let hook = std::panic::take_hook();
@@ -238,6 +284,121 @@ fn main() {
     let failed = unsafe { FAILED };
     println!("servotest: {}", if failed == 0 { "all checks passed" } else { "some checks FAILED" });
     std::process::exit(if failed == 0 { 0 } else { 1 });
+}
+
+/// A clip played in a <video>: its size and length known, its first
+/// picture red; played (muted), time goes on and the picture turns blue
+fn video_checks(test: &Test, name: &str, mime: &str, clip: &[u8]) {
+    let src = format!("data:{};base64,{}", mime.split(';').next().unwrap_or(mime), base64(clip));
+    let page = format!(
+        "<!DOCTYPE html><html><body style=\"margin:0;background:#fff\"><video id=\"v\" width=\"160\" height=\"120\" preload=\"auto\" src=\"{src}\"></video></body></html>"
+    );
+    let ctx = Rc::new(SwglRenderingContext::new(PhysicalSize::new(320, 200)));
+    let (webview, _d, ok) = test.load_in(&format!("data:text/html;charset=utf-8,{}", url_escape(&page)), ctx);
+    let can = test.eval(&webview, &format!("document.getElementById('v').canPlayType('{}')", mime.replace('\'', "")));
+    check(ok && matches!(&can, Some(JSValue::String(s)) if s == "probably"), &format!("{name}: canPlayType says probably ({can:?})"));
+    playback_checks(test, &webview, name);
+}
+
+/// Media Source Extensions (W5b): the clip in DASH's pieces (an init
+/// segment and 1 s segments, video and audio apart) appended by the page's
+/// script, as YouTube does
+fn mse_checks(test: &Test) {
+    let name = "MSE (fragmented MP4, H.264 and AAC)";
+    let seg = |b: &[u8]| format!("'{}'", base64(b));
+    let video = [
+        seg(include_bytes!("../media/dash/v-init.mp4")),
+        seg(include_bytes!("../media/dash/v-1.m4s")),
+        seg(include_bytes!("../media/dash/v-2.m4s")),
+    ];
+    let audio = [
+        seg(include_bytes!("../media/dash/a-init.mp4")),
+        seg(include_bytes!("../media/dash/a-1.m4s")),
+        seg(include_bytes!("../media/dash/a-2.m4s")),
+        seg(include_bytes!("../media/dash/a-3.m4s")),
+    ];
+    let page = format!(
+        r#"<!DOCTYPE html><html><head><title>mse</title></head><body style="margin:0;background:#fff">
+<video id="v" width="160" height="120"></video>
+<script>
+const V = [{}], A = [{}];
+const bytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+const append = (sb, list) => new Promise(done => {{
+  let i = 0;
+  const next = () => {{ if (i == list.length) {{ sb.removeEventListener('updateend', next); done(); return; }} sb.appendBuffer(bytes(list[i++])); }};
+  sb.addEventListener('updateend', next);
+  next();
+}});
+const v = document.getElementById('v');
+const ms = new MediaSource();
+v.src = URL.createObjectURL(ms);
+ms.addEventListener('sourceopen', async () => {{
+  ms.duration = 2;
+  const vb = ms.addSourceBuffer('video/mp4; codecs="avc1.64000c"');
+  const ab = ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+  await append(vb, V);
+  await append(ab, A);
+  ms.endOfStream();
+  document.title = 'appended ' + vb.buffered.length + ' ' + vb.buffered.start(0).toFixed(1) + '-' + vb.buffered.end(0).toFixed(1);
+}});
+</script></body></html>"#,
+        video.join(","),
+        audio.join(",")
+    );
+    let ctx = Rc::new(SwglRenderingContext::new(PhysicalSize::new(320, 200)));
+    let (webview, _d, _ok) = test.load_in(&format!("data:text/html;charset=utf-8,{}", url_escape(&page)), ctx);
+    let types = test.eval(&webview, "[typeof MediaSource, MediaSource.isTypeSupported('video/mp4; codecs=\"avc1.4d401f\"'), MediaSource.isTypeSupported('video/webm; codecs=\"vp9\"')].join(' ')");
+    check(matches!(&types, Some(JSValue::String(s)) if s == "function true false"), &format!("{name}: MediaSource is there, says yes to H.264 and no to VP9 ({types:?})"));
+    let mut title = None;
+    test.spin_until(Duration::from_secs(30), || {
+        title = test.eval(&webview, "document.title");
+        matches!(&title, Some(JSValue::String(s)) if s.starts_with("appended"))
+    });
+    check(matches!(&title, Some(JSValue::String(s)) if s == "appended 1 0.0-2.0"), &format!("{name}: the segments appended, the time held 0 to 2 s ({title:?})"));
+    playback_checks(test, &webview, name);
+}
+
+/// A <video> with the test clip: its size and length known, its first
+/// picture red; played (muted), time goes on and the picture turns blue
+fn playback_checks(test: &Test, webview: &WebView, name: &str) {
+    let webview = webview.clone();
+    let mut meta = None;
+    test.spin_until(Duration::from_secs(20), || {
+        meta = test.eval(&webview, "(v => v.readyState >= 1 ? v.videoWidth + 'x' + v.videoHeight + ' ' + v.duration.toFixed(1) : '')(document.getElementById('v'))");
+        matches!(&meta, Some(JSValue::String(s)) if !s.is_empty())
+    });
+    check(matches!(&meta, Some(JSValue::String(s)) if s == "160x120 2.0"), &format!("{name}: its size and length ({meta:?})"));
+    let first = test.screenshot(&webview).map(|i| pixel(&i, 80, 60));
+    check(first.is_some_and(|p| near(p, (0xE0, 0x30, 0x10))), &format!("{name}: its first picture drawn ({first:?})"));
+    test.eval(&webview, "(v => { v.muted = true; v.play(); 1 })(document.getElementById('v'))");
+    let mut at = None;
+    let played = test.spin_until(Duration::from_secs(20), || {
+        at = test.eval(&webview, "document.getElementById('v').currentTime");
+        matches!(at, Some(JSValue::Number(n)) if n > 1.4)
+    });
+    let later = test.screenshot(&webview).map(|i| pixel(&i, 80, 60));
+    check(played, &format!("{name}: it plays, the time goes on ({at:?})"));
+    check(later.is_some_and(|p| near(p, (0x10, 0x40, 0xE0))), &format!("{name}: later pictures drawn ({later:?})"));
+    let ended = test.spin_until(Duration::from_secs(10), || {
+        matches!(test.eval(&webview, "document.getElementById('v').ended"), Some(JSValue::Boolean(true)))
+    });
+    check(ended, &format!("{name}: it ends"));
+}
+
+fn base64(data: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::new();
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= c.len() {
+                o.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                o.push('=');
+            }
+        }
+    }
+    o
 }
 
 fn url_escape(s: &str) -> String {

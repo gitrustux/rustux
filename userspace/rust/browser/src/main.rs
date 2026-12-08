@@ -18,6 +18,7 @@
 
 mod engine;
 mod library;
+mod media;
 #[path = "ns.rs"]
 mod netsurf;
 mod prefs;

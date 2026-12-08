@@ -50,6 +50,23 @@ int pthread_attr_setdetachstate(pthread_attr_t *a, int state);
 int pthread_attr_getdetachstate(const pthread_attr_t *a, int *state);
 int pthread_attr_getguardsize(const pthread_attr_t *restrict a, size_t *restrict size);
 int pthread_attr_setguardsize(pthread_attr_t *a, size_t size);
+// Scheduling attributes (2026-12-08): accepted, the kernel schedules
+// threads itself (sched.h)
+#define PTHREAD_SCOPE_SYSTEM 0
+#define PTHREAD_SCOPE_PROCESS 1
+#define PTHREAD_INHERIT_SCHED 0
+#define PTHREAD_EXPLICIT_SCHED 1
+struct sched_param;
+int pthread_attr_setscope(pthread_attr_t *a, int scope);
+int pthread_attr_getscope(const pthread_attr_t *restrict a, int *restrict scope);
+int pthread_attr_setschedpolicy(pthread_attr_t *a, int policy);
+int pthread_attr_getschedpolicy(const pthread_attr_t *restrict a, int *restrict policy);
+int pthread_attr_setschedparam(pthread_attr_t *restrict a, const struct sched_param *restrict p);
+int pthread_attr_getschedparam(const pthread_attr_t *restrict a, struct sched_param *restrict p);
+int pthread_attr_setinheritsched(pthread_attr_t *a, int inherit);
+int pthread_attr_getinheritsched(const pthread_attr_t *restrict a, int *restrict inherit);
+int pthread_setschedparam(pthread_t t, int policy, const struct sched_param *p);
+int pthread_getschedparam(pthread_t t, int *restrict policy, struct sched_param *restrict p);
 
 int pthread_key_create(pthread_key_t *key, void (*dtor)(void *));
 int pthread_key_delete(pthread_key_t key);

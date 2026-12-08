@@ -6,6 +6,7 @@
 CRATES="
 servo-fonts 0.8.0
 servo-paint 0.8.0
+servo-layout 0.8.0
 stylo 0.23.0
 swgl 0.70.0
 "

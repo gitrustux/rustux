@@ -273,13 +273,70 @@ page's threads and reports that page as crashed, which the window shows
 ("A page stopped working"); with aborting panics one page's bug ended the
 browser.
 
+Lines that never broke (2026-12-08): Wikipedia's lists of languages
+(items `white-space: nowrap`, side by side in a list that wraps) ran off
+the page in one line. Servo puts bidi isolates around such inline boxes,
+and the break before the next item lay on those control characters, in
+no text run, and was lost; and an inline box whose content was all in
+its children (`li > a`) counted as empty, so the list's own wrapping was
+never taken up again after it. Both are changed in `ports/servo`
+(servo-layout); servotest checks such a list wraps.
+
+### Video and audio (W5, 2026-12-08)
+
+Servo plays `<video>` and `<audio>` through a media backend; on Linux
+that is GStreamer, far too large to port. The browser has its own
+(`src/media.rs`), set before Servo starts (Servo's then goes unused):
+
+- **Containers:** MP4 (the `mp4` crate) and WebM/Matroska
+  (`matroska-demuxer`); audio files (MP3, M4A, FLAC, Ogg, WAV) through
+  Symphonia.
+- **Video:** AV1 (rav1d, dav1d in Rust, built without its assembly) and
+  H.264 (OpenH264, Cisco's decoder, built from source). Pictures are
+  decoded on a thread of their own, in the order they are shown
+  (B-frames reordered), turned from YUV into BGRA and handed to Servo,
+  which draws them like an image.
+- **Audio:** AAC, MP3, Vorbis, FLAC, PCM (Symphonia) and Opus
+  (opus-decoder), played through the sound service (`SOUND.md`; the
+  app has the `audio` permission). The picture follows the clock;
+  volume and mute apply as the samples are written.
+- `canPlayType()` answers "probably" for these and "" for the rest
+  (VP8, VP9, Theora...), so sites that offer several sources pick one
+  that plays.
+
+A file given as a video's `src` is played once all of it has arrived (no
+streaming of plain files yet).
+
+**Media Source Extensions** (W5b), which YouTube and most video sites
+use: the page fetches the video in pieces itself and appends them to a
+`SourceBuffer`. Servo 0.8 has no MSE, and rather than change Servo's DOM
+the browser puts its own into every page (`src/mse.js`, a user script):
+`MediaSource`, `SourceBuffer` and `SourceBufferList` in JavaScript. What
+a page appends goes to the browser as a console message (the embedder
+reads it, `mse_message` in `media.rs`), which parses it and answers with
+the time ranges now held, through a script it runs in the page. A
+MediaSource's object URL is a blob holding its id: the `<video>` fetches
+it as usual and the player plays from that source, waiting where the data
+has not come yet. Fragmented MP4 with H.264 and AAC only, up to 1080p
+(720p at 60 frames a second): `isTypeSupported()` says no to WebM, VP9,
+AV1 and larger, so sites choose what plays.
+
+Not yet: VP9 (libvpx) and AV1 through MSE, WebM through MSE, plain files
+streamed while they download, encrypted media (EME: Netflix and the
+like).
+
+servotest plays a short AV1/Opus WebM and an H.264/AAC MP4
+(`rust/servotest/media`), and the latter cut as DASH segments appended
+through MSE as YouTube does: their size and length, the first picture,
+the time going on and a later picture, the end.
+
 Not yet with Servo: the pointer's shape over a page (the hand over
 links) follows only once the page has had a click (Servo takes no
 notice of the pointer's moves before; not understood yet), `prompt()`
 (answered "no"), pages following the
 desktop's dark theme (`prefers-color-scheme`: Servo 0.8 then draws a
-page's unstyled text pale on pages with white backgrounds), video and
-audio (no GStreamer), WebGL, pausing downloads, the site menu's
+page's unstyled text pale on pages with white backgrounds), encrypted
+video (EME), WebGL, pausing downloads, the site menu's
 certificate details. Pages draw in software, so big or animated pages
 are slower than on a GPU.
 
@@ -443,12 +500,12 @@ from the search engine), and the polyfills give `window.self`, `parent`,
 ## Not yet
 
 - **Modern JavaScript** in NetSurf: Duktape is ES5.1 (above); Servo
-  (above) is the engine for today's sites. Video (YouTube's included)
-  waits for a media backend in either engine.
+  (above) is the engine for today's sites. Video plays with Servo
+  (above), YouTube's through Media Source Extensions; none in NetSurf.
 - The certificate's details in the site's menu (needs the chain from
   curl's mbedTLS), pausing and resuming downloads, blocking third-party
   cookies, asking where to save each download.
-- SVG and WebP images, video.
+- SVG and WebP images in NetSurf.
 
 ## Test
 

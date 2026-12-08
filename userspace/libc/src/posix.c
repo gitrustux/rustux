@@ -16,6 +16,7 @@
 #include <fcntl.h>
 #include <getopt.h>
 #include <poll.h>
+#include <sched.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <rustux/console.h>
@@ -1033,7 +1034,7 @@ int __libc_current_sigrtmax(void) { return 64; }
 int sched_getscheduler(pid_t pid) { (void)pid; return 0; } // SCHED_OTHER
 
 // Every CPU
-int sched_getaffinity(pid_t pid, size_t size, void *set) {
+int sched_getaffinity(pid_t pid, size_t size, cpu_set_t *set) {
     (void)pid;
     memset(set, 0, size);
     long n = sysconf(_SC_NPROCESSORS_ONLN);
@@ -1043,7 +1044,15 @@ int sched_getaffinity(pid_t pid, size_t size, void *set) {
 
 // Pinning a thread (Servo pins its busy threads to the big cores): the
 // kernel's scheduler places threads itself, so this is accepted and ignored
-int sched_setaffinity(pid_t pid, size_t size, const void *set) { (void)pid; (void)size; (void)set; return 0; }
+int sched_setaffinity(pid_t pid, size_t size, const cpu_set_t *set) { (void)pid; (void)size; (void)set; return 0; }
+
+// Policies and priorities: accepted, not acted on (the kernel's scheduler
+// has its own); one priority, 0
+int sched_get_priority_max(int policy) { return policy == SCHED_FIFO || policy == SCHED_RR ? 99 : 0; }
+int sched_get_priority_min(int policy) { return policy == SCHED_FIFO || policy == SCHED_RR ? 1 : 0; }
+int sched_setscheduler(pid_t pid, int policy, const struct sched_param *p) { (void)pid; (void)policy; (void)p; return 0; }
+int sched_getparam(pid_t pid, struct sched_param *p) { (void)pid; p->sched_priority = 0; return 0; }
+int sched_setparam(pid_t pid, const struct sched_param *p) { (void)pid; (void)p; return 0; }
 
 // ---- more Linux interfaces ----
 

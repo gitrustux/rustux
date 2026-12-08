@@ -118,7 +118,14 @@ impl WebViewDelegate for Delegate {
     fn show_embedder_control(&self, webview: WebView, control: EmbedderControl) {
         self.push(Ev::Control(webview, control));
     }
-    fn show_console_message(&self, _webview: WebView, _level: servo::ConsoleLogLevel, message: String) {
+    fn show_console_message(&self, webview: WebView, _level: servo::ConsoleLogLevel, message: String) {
+        // (Media Source Extensions' messages: media.rs)
+        if let Some(reply) = crate::media::mse_message(&message) {
+            if !reply.is_empty() {
+                webview.evaluate_javascript(reply, |_| {});
+            }
+            return;
+        }
         if std::env::var_os("BROWSER_CONSOLE").is_some() {
             crate::say(&format!("console {message}"));
         }
@@ -292,6 +299,8 @@ pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
     }
     // CSS masks parsed, drawn as backgrounds (ports/servo: stylo)
     stylo_static_prefs::set_pref!("layout.css.masking.enabled", true);
+    // Video and audio: Rustux's media backend, Servo's own then unused
+    crate::media::install();
     let servo = ServoBuilder::default().opts(opts).preferences(prefs).event_loop_waker(Box::new(Waker)).build();
     SERVO.with(|s| *s.borrow_mut() = Some(servo));
     let delegate = Rc::new(Delegate {
@@ -337,8 +346,14 @@ pub fn finish() {
         spin();
         std::thread::sleep(Duration::from_millis(5));
     }
+    // (the user content manager holds Servo too: let it go first, or
+    // Servo is never dropped and its cookies never written)
+    UCM.with(|u| u.borrow_mut().take());
     let servo = SERVO.with(|s| s.borrow_mut().take());
+    let t = Instant::now();
+    crate::say("shutting Servo down");
     drop(servo);
+    crate::say(&format!("Servo shut down ({} ms)", t.elapsed().as_millis()));
 }
 
 /// Run what is due: milliseconds until more is
@@ -1049,6 +1064,7 @@ impl Tab {
         let ctx = Rc::new(SwglRenderingContext::new(PhysicalSize::new(size.0 as u32, size.1 as u32)));
         let servo = servo_handle()?;
         let wv = WebViewBuilder::new(&servo, ctx.clone())
+            .user_content_manager(user_content(&servo))
             .delegate(d.clone())
             .clipboard_delegate(d.clone())
             .hidpi_scale_factor(Scale::new(scale))
@@ -1396,4 +1412,19 @@ pub fn set_font_size(tenths: i32) {
     if let Some(s) = servo_handle() {
         s.set_preference("fonts_default_size", servo::PrefValue::Int(px.clamp(8, 48)));
     }
+}
+
+/// What goes into every page: Media Source Extensions (media.rs)
+thread_local!(static UCM: RefCell<Option<Rc<servo::UserContentManager>>> = const { RefCell::new(None) });
+
+fn user_content(servo: &Servo) -> Rc<servo::UserContentManager> {
+    UCM.with(|u| {
+        u.borrow_mut()
+            .get_or_insert_with(|| {
+                let m = Rc::new(servo::UserContentManager::new(servo));
+                m.add_script(Rc::new(servo::UserScript::new(crate::media::MSE_SHIM.to_string(), None)));
+                m
+            })
+            .clone()
+    })
 }

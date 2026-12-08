@@ -1,0 +1,10 @@
+# The clock set from the network (SNTP; timesyncd, 2026-12-08): asks a time
+# server once the network answers, then every 6 hours. /etc/timesync.conf
+# (enabled=, servers=); timedatectl set-ntp yes|no. With the image
+# (/usr/lib/svc), so installations made before it get it too.
+description=Time from the network
+exec=/bin/timesyncd
+after=netd
+restart=on-failure
+target=multi-user
+enabled=yes

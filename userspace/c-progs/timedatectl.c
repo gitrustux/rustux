@@ -12,6 +12,8 @@
 //   timedatectl set-time "YYYY-MM-DD HH:MM:SS" | "HH:MM:SS"   (local time)
 //   timedatectl set-local-rtc 0|1    the hardware clock keeps UTC (0) or
 //                                    local time, as Windows does (1): /etc/adjtime
+//   timedatectl set-ntp yes|no       the clock set from the network
+//                                    (timesyncd; /etc/timesync.conf)
 //
 // Changes are root's (sudo timedatectl ...).
 
@@ -79,6 +81,25 @@ static int status(void) {
     printf("           Universal time: %s\n", b);
     printf("                Time zone: %s (%s, %s)\n", zone, lt.tm_zone ? lt.tm_zone : "UTC", off);
     printf("          RTC in local TZ: %s\n", strstr(rtc, "LOCAL") ? "yes" : "no");
+    // The time from the network (timesyncd, 2026-12-08)
+    char conf[256] = "", run[256] = "";
+    FILE *cf = fopen("/etc/timesync.conf", "r");
+    if (cf) { conf[fread(conf, 1, sizeof conf - 1, cf)] = 0; fclose(cf); }
+    FILE *rf = fopen("/run/timesync", "r");
+    if (rf) { run[fread(run, 1, sizeof run - 1, rf)] = 0; fclose(rf); }
+    int ntp_off = strstr(conf, "enabled=no") || strstr(conf, "enabled=0") || strstr(conf, "enabled=off");
+    printf("    NTP service: %s\n", ntp_off ? "off" : "on");
+    char *sv = strstr(run, "server="), *tm_ = strstr(run, "time=");
+    if (sv && tm_) {
+        sv += 7;
+        sv[strcspn(sv, "\n")] = 0;
+        time_t when = (time_t)atoll(tm_ + 5);
+        char w[64];
+        strftime(w, sizeof w, "%Y-%m-%d %H:%M:%S", localtime(&when));
+        printf("    Last synced: %s (from %s)\n", w, sv);
+    } else {
+        printf("    Last synced: not yet\n");
+    }
     return 0;
 }
 
@@ -120,6 +141,17 @@ int main(int argc, char **argv) {
             return 2;
         }
         return write_file("/etc/adjtime", local ? "0.0 0 0\n0\nLOCAL\n" : "0.0 0 0\n0\nUTC\n");
+    }
+    if (!strcmp(cmd, "set-ntp")) {
+        int on = !strcmp(argv[2], "1") || !strcmp(argv[2], "yes") || !strcmp(argv[2], "true") || !strcmp(argv[2], "on");
+        if (!on && strcmp(argv[2], "0") && strcmp(argv[2], "no") && strcmp(argv[2], "false") && strcmp(argv[2], "off")) {
+            fprintf(stderr, "timedatectl: set-ntp takes yes or no\n");
+            return 2;
+        }
+        int r = write_file("/etc/timesync.conf", on ? "enabled=yes\n" : "enabled=no\n");
+        if (r) return r;
+        // (the service reads it when it starts)
+        return system(on ? "/bin/svc restart timesync >/dev/null 2>&1" : "/bin/svc restart timesync >/dev/null 2>&1") ? 0 : 0;
     }
     if (!strcmp(cmd, "set-time")) {
         time_t now = time(0);

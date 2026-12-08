@@ -1,5 +1,5 @@
 Package: org.rustica.browser
-Version: 4.0.0-2
+Version: 4.1.0-1
 Architecture: x86_64
 Kind: app
 Maintainer: The Rustux Authors <gitrustux@rustux>
@@ -14,7 +14,9 @@ Description: Web browser (Servo, and NetSurf)
  full screen, in the desktop's theme; a right-click menu, history,
  downloads and bookmarks (with folders, import and export); settings,
  private windows, zoom kept per site, the tabs back after a crash, and
- clearing browsing data. HTTPS, the clipboard shared with other apps,
+ clearing browsing data. Video and audio in pages (AV1 and H.264 video,
+ Opus, AAC, MP3, Vorbis and FLAC sound), YouTube's included (Media
+ Source Extensions). HTTPS, the clipboard shared with other apps,
  file uploads through the file chooser; downloads go to your Downloads
  folder. Pages are drawn in software (no GPU needed). The sources and
  Rustica's changes are in the rustux repository (userspace/ports/servo,

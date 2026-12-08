@@ -719,13 +719,18 @@ type_('10.0.2.2:%s/\n' % HP)
 wait(r'browser: loaded http://10\.0\.2\.2:\d+/ ', 30, n2)
 time.sleep(2)
 console('for p in $(ps | grep netsurf | cut -c1-7); do kill $p; done; sleep 2', 8)
-n3 = console('grep -c private-visit %s/URLs %s/session.tsv; cat %s/session.tsv; echo SS-$((40+6))' % (BD, BD, BD))
+# (short lines, after a pause: keys typed while Servo was being killed
+# were sometimes lost)
+time.sleep(3)
+console('cd %s' % BD, 2)
+n3 = console('grep -c private-visit URLs session.tsv; cat session.tsv; echo SS-$((40+6))')
 wait(r'SS-46', 10, n3)
 out = log()[n3:]
 check(re.search(r'session\.tsv:0', out) is not None and re.search(r'URLs:0|No such file', out) is not None and 'running' in out,
       'the private window kept nothing; the session file says the browser was running')
 if not (re.search(r'session\.tsv:0', out) and 'running' in out):
     print(out[-800:])
+console('cd /root', 2)
 n3 = len(log())
 console('browser &')
 desktop()
@@ -776,6 +781,10 @@ if blue < 50000 or back < 30000:
     n = console('tail -25 /tmp/ns4.log', 3)
     print(log()[n:][-3000:])
 mon('sendkey alt-f4')
+# (until the browser has ended: keys typed while Servo shuts down, busy on
+# both CPUs, were sometimes lost, and the command below with them)
+n = console('for i in $(seq 60); do grep -q ended /tmp/ns4.log && break; sleep 1; done; tail -3 /tmp/ns4.log', 3)
+wait(r'org\.rustica\.browser ended', 90, n)
 time.sleep(2)
 
 # 8. Hundreds of sockets open at once (a browser on a heavy site holds
@@ -783,7 +792,10 @@ time.sleep(2)
 # sockets its wait had more than the kernel's 1024 items and failed, so it
 # read no request: every name lookup failed, "Couldn't resolve hostname")
 t0 = time.time()
-n = console('sockhold 1000 10.0.2.2 %s 240 > /tmp/hold.log 2>&1 & until grep -q open /tmp/hold.log; do sleep 1; done; cat /tmp/hold.log' % HK, 3)
+# (two short lines: keys typed past the terminal's width were sometimes
+# lost while the line was redrawn)
+console('sockhold 1000 10.0.2.2 %s 240 > /tmp/hold.log 2>&1 &' % HK, 2)
+n = console('until grep -q open /tmp/hold.log; do sleep 1; done; cat /tmp/hold.log', 3)
 held = wait(r'sockhold: \d+ open', 200, n)
 print('  (opened in %d s)' % (time.time() - t0))
 check(held is not None and held.group(0) == 'sockhold: 1000 open', 'a program holds 1000 sockets open (%s)' % (held.group(0) if held else 'no answer'))
@@ -796,7 +808,10 @@ wait(r'CURL-44', 60, n)
 check('2468ac' in log()[n:].lower(), 'and a web page is fetched')
 n = console('ss | wc -l; ps | grep netd; dmesg | grep -i -E "fault|panic" | tail -5; logs -u netd | tail -8', 4)
 print(log()[n:][-2500:])
-console('cp /tmp/resolv.keep /etc/resolv.conf')
+time.sleep(3)
+n = console('cp /tmp/resolv.keep /etc/resolv.conf; echo RS-$((40+8))')
+wait(r'RS-48', 30, n)
+time.sleep(2)
 
 # 9. JavaScript (2026-11-30, W2a: NetSurf's Duktape, on by default; the box
 # tree rebuilt when a script changes the document after it was laid out)
@@ -874,7 +889,11 @@ desktop()
 got = wait_colour(0xB0B020, 30000, 60)
 check(got >= 30000, 'a page sets a cookie (%d pixels of #b0b020)' % got)
 mon('sendkey alt-f4')
-time.sleep(3)
+# (Servo writes its cookies as it shuts down: wait for it to end)
+t1 = time.time()
+n = console('for i in $(seq 60); do grep -q ended /tmp/ns8.log && break; sleep 1; done; tail -3 /tmp/ns8.log', 3)
+wait(r'org\.rustica\.browser ended', 90, n)
+print('  (the browser ended in %d s)' % (time.time() - t1))
 console('browser http://10.0.2.2:%s/cookie > /tmp/ns9.log 2>&1 &' % HP)
 desktop()
 back = wait_colour(0x20A0B0, 30000, 60)
@@ -882,7 +901,7 @@ check(back >= 30000, 'the browser closed and started again sends it back (%d pix
 mon('sendkey alt-f4')
 time.sleep(2)
 
-n = console('cat /tmp/ns.log /tmp/ns2.log /tmp/ns5.log /tmp/ns6.log /tmp/ns7.log | head -40; echo END-$((40+2))', 3)
+n = console('cat /tmp/ns.log /tmp/ns2.log /tmp/ns5.log /tmp/ns6.log /tmp/ns7.log | head -60; echo END-$((40+2))', 3)
 wait(r'END-42', 30, n)
 out = log()[n:]
 check('appctl: org.rustica.browser: the user chose /root/Documents/note.txt (open)' in log()[n0:] and
