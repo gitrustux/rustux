@@ -23,6 +23,7 @@ for a in "$@"; do
 done
 # (C++ unwinds through the frame table: libunwind finds it by its header)
 [ ${#cxx[@]} -gt 0 ] && args+=(--eh-frame-hdr)
+# (-lz and the like: the ports' libraries in the sysroot, 2026-12-07)
 exec ${LD:-ld} -static -nostdlib -z noseparate-code --build-id=none -T "$U/libc/rustux.ld" \
-    "$U/build/libc/crt0.o" "${args[@]}" \
+    "$U/build/libc/crt0.o" -L"$U/build/sysroot/lib" "${args[@]}" \
     --start-group "${cxx[@]}" "$U/build/libc.a" "$(${CC:-gcc} -print-file-name=libgcc_eh.a)" "$(${CC:-gcc} -print-libgcc-file-name)" --end-group

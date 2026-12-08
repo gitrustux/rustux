@@ -57,7 +57,7 @@ openssl pkeyutl -sign -inkey "$W/apps.key" -rawin -in "$D/good/platform/1/Releas
 truncate -s 32M "$W/repo.fat"; mkfs.fat -n FOXREPO "$W/repo.fat" >/dev/null
 mcopy -s -i "$W/repo.fat" "$D"/* ::
 
-dd if=/dev/zero of="$W/boot.img" bs=1M count=128 status=none
+dd if=/dev/zero of="$W/boot.img" bs=1M count=256 status=none
 mformat -i "$W/boot.img" -F ::
 mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT
 mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI

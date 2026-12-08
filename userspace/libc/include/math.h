@@ -72,6 +72,7 @@ float cbrtf(float x);
 double fmod(double x, double y);
 double exp(double x);
 double exp2(double x);
+float exp2f(float x);
 double log(double x);
 double log2(double x);
 double log10(double x);

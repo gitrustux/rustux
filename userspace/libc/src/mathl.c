@@ -53,6 +53,9 @@ long double fmaxl(long double x, long double y) { return fmax((double)x, (double
 long double fminl(long double x, long double y) { return fmin((double)x, (double)y); }
 long double nextafterl(long double x, long double y) { return nextafter((double)x, (double)y); }
 long double copysignl(long double x, long double y) { return __builtin_copysignl(x, y); }
+// exp2f (2026-12-07, SWGL): through the double version
+float exp2f(float x) { return (float)exp2((double)x); }
+
 // fma and fmaf: the product and sum in x87's 64-bit mantissa (exact for
 // floats; for doubles not always correctly rounded, but close)
 double fma(double x, double y, double z) { return (double)((long double)x * y + z); }

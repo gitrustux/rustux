@@ -1,5 +1,5 @@
 Id: org.rustica.browser
-Name: NetSurf
+Name: Web Browser
 Summary: browse the web
 Exec: bin/netsurf
 Icon: icon.png

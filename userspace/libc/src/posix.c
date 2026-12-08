@@ -544,6 +544,10 @@ int ioctl(int fd, unsigned long req, ...) {
     struct fd *f = __fd_get(fd);
     if (!f) return -1;
     switch (req) {
+    case 0x80045200: // RNDGETENTCNT (<linux/random.h>, 2026-12-07: aws-lc asks
+                     // /dev/urandom): the kernel's generator is always ready
+        *(int *)arg = 4096;
+        return 0;
     case FIOCLEX: f->cloexec = 1; return 0;
     case FIONCLEX: f->cloexec = 0; return 0;
     case FIONBIO:
@@ -1028,6 +1032,10 @@ int sched_getaffinity(pid_t pid, size_t size, void *set) {
     for (long i = 0; i < n && (size_t)i < size * 8; i++) ((unsigned char *)set)[i / 8] |= (unsigned char)(1 << (i % 8));
     return 0;
 }
+
+// Pinning a thread (Servo pins its busy threads to the big cores): the
+// kernel's scheduler places threads itself, so this is accepted and ignored
+int sched_setaffinity(pid_t pid, size_t size, const void *set) { (void)pid; (void)size; (void)set; return 0; }
 
 // ---- more Linux interfaces ----
 

@@ -2,7 +2,7 @@
 name = "browser"
 version = "0.1.0"
 edition = "2021"
-description = "Rustica's web browser (W2, 2026-12-04; docs/BROWSER.md): NetSurf's engine (the netsurf port's Rustica frontend, a C library) under a toolbar, tabs and menus of rustica-ui"
+description = "Rustica's web browser (W2, 2026-12-04; W4e, 2026-12-07; docs/BROWSER.md): Servo, or NetSurf's engine (the netsurf port's Rustica frontend, a C library), under a toolbar, tabs and menus of rustica-ui"
 license = "GPL-2.0-only"
 build = "build.rs"
 
@@ -12,7 +12,27 @@ path = "src/main.rs"
 
 [dependencies]
 rustica-ui = { path = "../rustica-ui" }
+# Servo (2026-12-07, W4e): in this process, WebRender on SWGL (software
+# OpenGL); FreeType the freetype port's (NetSurf's too: one copy)
+servo = { version = "=0.8.0", default-features = false, features = ["baked-in-resources"] }
+swgl = "=0.70.0"
+gleam = "0.15"
+glow = "0.17"
+surfman = "0.14"
+dpi = "0.1"
+euclid = "0.22"
+url = "2"
+# (Servo in one process: its IPC channels as in-process ones; Rustux has
+# no SCM_RIGHTS or shared memory for ipc-channel's own)
+ipc-channel = { version = "=0.23.2", features = ["force-inprocess"] }
+
+# Servo's crates with Rustux's changes (ports/build-ports.sh servo), and
+# SpiderMonkey's (ports/build-ports.sh mozjs)
+[patch.crates-io]
+mozjs_sys = { path = "../../build/mozjs_sys" }
+servo-fonts = { path = "../../build/servo-crates/servo-fonts-0.8.0" }
+servo-paint = { path = "../../build/servo-crates/servo-paint-0.8.0" }
 
 [profile.release]
 panic = "abort"
-opt-level = 3
+opt-level = 2

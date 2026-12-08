@@ -1,0 +1,1397 @@
+// Copyright 2026 The Rustux Authors
+//
+// Use of this source code is governed by the GNU General Public License,
+// version 2 (NetSurf's), found in userspace/ports/netsurf/src/COPYING.
+// Servo itself is under the Mozilla Public License 2.0.
+
+//! Servo as the browser's engine (2026-12-07, W4e; docs/BROWSER.md): the
+//! same interface as ns.rs (NetSurf), so the window around the pages does
+//! not care which engine draws them (engine.rs chooses). Servo runs in this
+//! process (its threads, no content processes); WebRender draws with SWGL,
+//! its software OpenGL, into memory, which the window copies
+//! (swgl_context.rs). What NetSurf's core keeps (the addresses visited,
+//! the downloads) is kept here; find in page, the right-click menu's
+//! questions and the scroll bar's numbers are asked of the page in
+//! JavaScript.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::ffi::{c_char, c_int, c_long, c_void, CString};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use dpi::PhysicalSize;
+use euclid::Scale;
+use servo::{
+    ClipboardAction, ClipboardDelegate, Code, CreateNewWebViewRequest, Cursor, DevicePoint, EmbedderControl,
+    EventLoopWaker, InputEvent, JSValue, Key, KeyState, KeyboardEvent, LoadStatus, Location, Modifiers,
+    MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NamedKey, NavigationRequest,
+    Scroll, SelectElement, SelectElementOptionOrOptgroup, Servo, ServoBuilder, SimpleDialog, StringRequest, Theme,
+    WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
+};
+
+use crate::netsurf::{key, Download, Features, State, Visit, PAGE_INSECURE, PAGE_INTERNAL, PAGE_LOCAL, PAGE_SECURE};
+use crate::store;
+use crate::swgl_context::SwglRenderingContext;
+
+// ---- what Servo tells us, kept until poll() takes it ----
+
+enum Ev {
+    Frame(WebView),
+    Load(WebView, LoadStatus),
+    Cursor(WebView, Cursor),
+    New(WebView, Rc<SwglRenderingContext>),
+    Closed(WebView),
+    Crashed(WebView, String),
+    Control(WebView, EmbedderControl),
+    Download(String),
+    Go(WebView, url::Url),
+    Metrics(u32, [i32; 4]),
+    Found(u32, i32),
+}
+
+struct Delegate {
+    /// The page area's size, for the context of a web view a page opens
+    size: Cell<(usize, usize)>,
+    events: RefCell<Vec<Ev>>,
+    clip_out: RefCell<Option<String>>,
+    clip_in: RefCell<String>,
+}
+
+impl Delegate {
+    fn push(&self, e: Ev) {
+        self.events.borrow_mut().push(e);
+    }
+}
+
+impl WebViewDelegate for Delegate {
+    fn notify_new_frame_ready(&self, webview: WebView) {
+        self.push(Ev::Frame(webview));
+    }
+    fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
+        self.push(Ev::Load(webview, status));
+    }
+    fn notify_cursor_changed(&self, webview: WebView, cursor: Cursor) {
+        self.push(Ev::Cursor(webview, cursor));
+    }
+    fn notify_closed(&self, webview: WebView) {
+        self.push(Ev::Closed(webview));
+    }
+    fn notify_crashed(&self, webview: WebView, reason: String, _backtrace: Option<String>) {
+        self.push(Ev::Crashed(webview, reason));
+    }
+    fn request_create_new(&self, parent: WebView, request: CreateNewWebViewRequest) {
+        let (w, h) = self.size.get();
+        let ctx = Rc::new(SwglRenderingContext::new(PhysicalSize::new(w as u32, h as u32)));
+        let wv = request
+            .builder(ctx.clone())
+            .delegate(parent.delegate())
+            .clipboard_delegate(parent.clipboard_delegate())
+            .hidpi_scale_factor(parent.hidpi_scale_factor())
+            .build();
+        self.push(Ev::New(wv, ctx));
+    }
+    fn request_navigation(&self, _webview: WebView, request: NavigationRequest) {
+        let url = request.url.clone();
+        match url.scheme() {
+            "http" | "https" | "file" | "data" | "about" | "blob" => {}
+            _ => {
+                request.deny();
+                return;
+            }
+        }
+        if is_download(url.path()) {
+            self.push(Ev::Download(url.to_string()));
+            request.deny();
+        } else if let Some(to) = ddg_result(&url) {
+            // A DuckDuckGo result through its redirect: straight to the
+            // result (as NetSurf's change, BROWSER.md; and the search
+            // engine does not learn the click)
+            request.deny();
+            self.push(Ev::Go(_webview, to));
+        } else {
+            request.allow();
+        }
+    }
+    fn show_embedder_control(&self, webview: WebView, control: EmbedderControl) {
+        self.push(Ev::Control(webview, control));
+    }
+    fn show_console_message(&self, _webview: WebView, _level: servo::ConsoleLogLevel, message: String) {
+        if std::env::var_os("BROWSER_CONSOLE").is_some() {
+            crate::say(&format!("console {message}"));
+        }
+    }
+}
+
+impl ClipboardDelegate for Delegate {
+    fn clear(&self, _webview: WebView) {
+        *self.clip_out.borrow_mut() = Some(String::new());
+    }
+    fn get_text(&self, _webview: WebView, request: StringRequest) {
+        request.success(self.clip_in.borrow().clone());
+    }
+    fn set_text(&self, _webview: WebView, text: String) {
+        *self.clip_out.borrow_mut() = Some(text);
+    }
+}
+
+/// The result a DuckDuckGo redirect link (duckduckgo.com/l/?uddg=URL)
+/// stands for
+fn ddg_result(u: &url::Url) -> Option<url::Url> {
+    let host = u.host_str()?;
+    if !(host == "duckduckgo.com" || host.ends_with(".duckduckgo.com")) || u.path() != "/l/" {
+        return None;
+    }
+    let (_, to) = u.query_pairs().find(|(k, _)| k == "uddg")?;
+    let to = url::Url::parse(&to).ok()?;
+    matches!(to.scheme(), "http" | "https").then_some(to)
+}
+
+/// An address, or a file's path (/...) as a file: URL
+fn parse(s: &str) -> Option<url::Url> {
+    if s.starts_with('/') {
+        return url::Url::from_file_path(s).ok();
+    }
+    url::Url::parse(s).ok()
+}
+
+/// Files that are downloaded rather than shown (Servo shows only pages
+/// and pictures)
+fn is_download(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    const EXT: [&str; 22] = [
+        ".zip", ".gz", ".tgz", ".xz", ".bz2", ".zst", ".tar", ".iso", ".img", ".exe", ".msi", ".deb", ".rpm", ".rpg",
+        ".dmg", ".7z", ".rar", ".apk", ".bin", ".efi", ".pdf", ".mp3",
+    ];
+    EXT.iter().any(|e| p.ends_with(e))
+}
+
+// ---- waking the window's loop from Servo's threads ----
+
+static WAKER: Mutex<Option<rustica_ui::rustica_window::Waker>> = Mutex::new(None);
+static WOKEN: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone)]
+struct Waker;
+impl EventLoopWaker for Waker {
+    fn clone_box(&self) -> Box<dyn EventLoopWaker> {
+        Box::new(Waker)
+    }
+    fn wake(&self) {
+        // (once until the loop has run: Servo wakes often)
+        if !WOKEN.swap(true, Ordering::AcqRel) {
+            if let Some(w) = *WAKER.lock().unwrap() {
+                w.wake();
+            }
+        }
+    }
+}
+
+pub fn set_waker(w: rustica_ui::rustica_window::Waker) {
+    *WAKER.lock().unwrap() = Some(w);
+}
+
+// ---- the engine's state ----
+
+struct TabData {
+    id: u32,
+    wv: WebView,
+    /// Its own rendering context: each tab is drawn apart (one context
+    /// for all showed a page under the next one's, 2026-12-07)
+    ctx: Rc<SwglRenderingContext>,
+    loading: bool,
+    pointer: i32,
+    /// scrollX, scrollY, the page's width and height (device pixels)
+    metrics: [i32; 4],
+    metrics_at: Option<Instant>,
+    /// The page may have moved or changed size since they were asked
+    metrics_due: bool,
+    found: i32,
+    /// Where the last visit was recorded (once per address)
+    recorded: String,
+    /// Its only page was a file downloaded
+    download_only: bool,
+}
+
+enum Pending {
+    Select(SelectElement, Vec<usize>),
+    Dialog(SimpleDialog),
+}
+
+struct Sv {
+    delegate: Rc<Delegate>,
+    scale: f32,
+    tabs: Vec<TabData>,
+    active: u32,
+    next: u32,
+    opened: VecDeque<u32>,
+    frame: Vec<u32>,
+    size: (usize, usize),
+    paint: bool,
+    /// Paint again until then: a tab just shown (Servo changes its scene
+    /// a moment later)
+    repaint_until: Option<Instant>,
+    changed: bool,
+    private: bool,
+    history: Vec<Visit>,
+    history_dirty: bool,
+    messages: VecDeque<String>,
+    pending: Option<Pending>,
+    menu: Option<(i32, i32, Vec<String>)>,
+}
+
+thread_local! {
+    static SERVO: RefCell<Option<Servo>> = const { RefCell::new(None) };
+    static SV: RefCell<Option<Sv>> = const { RefCell::new(None) };
+    static PRIVATE: Cell<bool> = const { Cell::new(false) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Sv) -> R) -> R {
+    SV.with(|s| f(s.borrow_mut().as_mut().expect("Servo is not started")))
+}
+
+fn spin() {
+    WOKEN.store(false, Ordering::Release);
+    if let Some(s) = servo_handle() {
+        s.spin_event_loop();
+    }
+}
+
+/// Servo (a handle: no borrow is held while it runs)
+fn servo_handle() -> Option<Servo> {
+    SERVO.with(|s| s.borrow().clone())
+}
+
+fn webview(id: u32) -> Option<WebView> {
+    with(|s| s.tabs.iter().find(|t| t.id == id).map(|t| t.wv.clone()))
+}
+
+fn history_file() -> std::path::PathBuf {
+    store::data_dir().join("servo-history")
+}
+
+pub fn set_private(on: bool) {
+    PRIVATE.with(|p| p.set(on));
+}
+
+pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
+    let private = PRIVATE.with(|p| p.get());
+    let mut prefs = servo::Preferences::default();
+    prefs.network_http_proxy_uri = String::new();
+    prefs.network_https_proxy_uri = String::new();
+    // (no GPU: WebGL would need far more of OpenGL than SWGL gives)
+    prefs.dom_webgl2_enabled = false;
+    let mut opts = servo::Opts::default();
+    opts.certificate_path = Some("/etc/ssl/certs/ca-certificates.crt".into());
+    if !private {
+        let d = store::data_dir().join("servo");
+        let _ = std::fs::create_dir_all(&d);
+        opts.config_dir = Some(d);
+    }
+    let servo = ServoBuilder::default().opts(opts).preferences(prefs).event_loop_waker(Box::new(Waker)).build();
+    SERVO.with(|s| *s.borrow_mut() = Some(servo));
+    let delegate = Rc::new(Delegate {
+        size: Cell::new((width.max(1) as usize, height.max(1) as usize)),
+        events: RefCell::new(Vec::new()),
+        clip_out: RefCell::new(None),
+        clip_in: RefCell::new(String::new()),
+    });
+    let history = if private { Vec::new() } else { load_history() };
+    SV.with(|s| {
+        *s.borrow_mut() = Some(Sv {
+            delegate,
+            scale,
+            tabs: Vec::new(),
+            active: 0,
+            next: 1,
+            opened: VecDeque::new(),
+            frame: vec![0xFFFFFF; (width.max(1) * height.max(1)) as usize],
+            size: (width.max(1) as usize, height.max(1) as usize),
+            paint: false,
+            repaint_until: None,
+            changed: true,
+            private,
+            history,
+            history_dirty: false,
+            messages: VecDeque::new(),
+            pending: None,
+            menu: None,
+        })
+    });
+    Ok(())
+}
+
+/// Servo shut down as it should be: the cookies and the sites' storage
+/// written to the profile (its Drop does it, once nothing else holds it)
+pub fn finish() {
+    save_history();
+    let tabs: Vec<TabData> = with(|s| s.tabs.drain(..).collect());
+    drop(tabs);
+    let events = with(|s| std::mem::take(&mut *s.delegate.events.borrow_mut()));
+    drop(events);
+    for _ in 0..10 {
+        spin();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let servo = SERVO.with(|s| s.borrow_mut().take());
+    drop(servo);
+}
+
+/// Run what is due: milliseconds until more is
+pub fn poll() -> Option<u64> {
+    spin();
+    let events: Vec<Ev> = with(|s| std::mem::take(&mut *s.delegate.events.borrow_mut()));
+    for e in events {
+        handle(e);
+    }
+    // The scroll bar's numbers: asked of the page now and then
+    let ask = with(|s| {
+        let a = s.active;
+        s.tabs
+            .iter_mut()
+            .find(|t| t.id == a)
+            .filter(|t| t.metrics_due && t.metrics_at.is_none_or(|at| at.elapsed() > Duration::from_millis(if t.loading { 400 } else { 150 })))
+            .map(|t| {
+                t.metrics_at = Some(Instant::now());
+                t.metrics_due = t.loading;
+                (t.id, t.wv.clone())
+            })
+    });
+    if let Some((id, wv)) = ask {
+        let d = with(|s| s.delegate.clone());
+        let dppx = wv.device_pixels_per_css_pixel().get() as f64;
+        wv.evaluate_javascript(
+            "(()=>{const e=document.scrollingElement||document.documentElement;if(!e)return[0,0,0,0];const w=e.scrollWidth,h=e.scrollHeight;return[scrollX,scrollY,w>innerWidth+1?w:0,h>innerHeight+1?h:0]})()",
+            move |r| {
+                if let Ok(JSValue::Array(v)) = r {
+                    let n = |i: usize| match v.get(i) {
+                        Some(JSValue::Number(x)) => (x * dppx).round() as i32,
+                        _ => 0,
+                    };
+                    d.push(Ev::Metrics(id, [n(0), n(1), n(2), n(3)]));
+                }
+            },
+        );
+    }
+    with(|s| {
+        if s.history_dirty && !s.private {
+            s.history_dirty = false;
+            save_history_of(&s.history);
+        }
+        if s.repaint_until.is_some_and(|t| Instant::now() < t) {
+            s.paint = true;
+        } else {
+            s.repaint_until = None;
+        }
+        let busy = s.repaint_until.is_some() || s.tabs.iter().any(|t| t.loading) || s.tabs.iter().any(|t| t.id == s.active && t.wv.animating());
+        Some(if busy { 30 } else { 250 })
+    })
+}
+
+fn tab_of(s: &Sv, wv: &WebView) -> Option<u32> {
+    s.tabs.iter().find(|t| t.wv.id() == wv.id()).map(|t| t.id)
+}
+
+fn handle(e: Ev) {
+    match e {
+        Ev::Frame(wv) => with(|s| {
+            if let Some(id) = tab_of(s, &wv) {
+                if id == s.active {
+                    s.paint = true;
+                }
+                if let Some(t) = s.tabs.iter_mut().find(|t| t.id == id) {
+                    t.metrics_due = true;
+                }
+            }
+        }),
+        Ev::Load(wv, st) => with(|s| {
+            let Some(id) = tab_of(s, &wv) else { return };
+            let done = matches!(st, LoadStatus::Complete);
+            // (the focus again once the page is there: given before, it went
+            // to no document, and the pointer's shape followed only a click)
+            if id == s.active && !matches!(st, LoadStatus::Started) {
+                wv.set_focused(true);
+            }
+            let t = s.tabs.iter_mut().find(|t| t.id == id).unwrap();
+            t.loading = !done;
+            t.metrics_due = true;
+            if matches!(st, LoadStatus::Started) {
+                t.found = -1;
+            }
+            if done && !s.private {
+                let url = wv.url().map(|u| u.to_string()).unwrap_or_default();
+                if url.starts_with("http") && t.recorded != url {
+                    t.recorded = url.clone();
+                    let title = wv.page_title().unwrap_or_default();
+                    record(&mut s.history, &url, &title);
+                    s.history_dirty = true;
+                }
+            }
+        }),
+        Ev::Cursor(wv, c) => with(|s| {
+            // (a frame, so the window takes the shape now)
+            s.changed = true;
+            let Some(id) = tab_of(s, &wv) else { return };
+            let p = match c {
+                Cursor::Pointer => 1,
+                Cursor::Text | Cursor::VerticalText => 2,
+                Cursor::Wait | Cursor::Progress => 3,
+                Cursor::Move | Cursor::AllScroll | Cursor::Grab | Cursor::Grabbing => 4,
+                Cursor::EResize | Cursor::WResize | Cursor::EwResize | Cursor::ColResize => 5,
+                Cursor::NResize | Cursor::SResize | Cursor::NsResize | Cursor::RowResize => 6,
+                Cursor::NwResize | Cursor::SeResize | Cursor::NwseResize => 7,
+                Cursor::NeResize | Cursor::SwResize | Cursor::NeswResize => 8,
+                _ => 0,
+            };
+            if let Some(t) = s.tabs.iter_mut().find(|t| t.id == id) {
+                t.pointer = p;
+            }
+        }),
+        Ev::New(wv, ctx) => with(|s| {
+            let id = s.next;
+            s.next += 1;
+            wv.resize(PhysicalSize::new(s.size.0 as u32, s.size.1 as u32));
+            wv.hide();
+            s.tabs.push(TabData { id, wv, ctx, loading: true, pointer: 0, metrics: [0; 4], metrics_at: None, metrics_due: true, found: -1, recorded: String::new(), download_only: false });
+            s.opened.push_back(id);
+        }),
+        Ev::Crashed(wv, why) => {
+            crate::say(&format!("servo: a page crashed: {}", why.lines().next().unwrap_or("")));
+            handle(Ev::Closed(wv));
+        }
+        Ev::Closed(wv) => {
+            let crashed = with(|s| {
+                let id = tab_of(s, &wv);
+                if let Some(t) = id.and_then(|id| s.tabs.iter_mut().find(|t| t.id == id)) {
+                    t.loading = false;
+                }
+                id
+            });
+            if let Some(id) = crashed {
+                with(|s| s.messages.push_back("A page stopped working: reload it to try again".into()));
+                crate::say(&format!("servo: tab {id} closed or crashed"));
+            }
+        }
+        Ev::Control(wv, c) => control(wv, c),
+        Ev::Go(wv, url) => wv.load(url),
+        Ev::Download(url) => {
+            let _ = start_download(&url);
+        }
+        Ev::Metrics(id, m) => with(|s| {
+            if let Some(t) = s.tabs.iter_mut().find(|t| t.id == id) {
+                t.metrics = m;
+            }
+        }),
+        Ev::Found(id, n) => with(|s| {
+            if let Some(t) = s.tabs.iter_mut().find(|t| t.id == id) {
+                t.found = if n > 0 { 1 } else { 0 };
+            }
+        }),
+    }
+}
+
+/// What a page asks of the browser: a <select>'s list and confirm() as a
+/// menu (menu() and choose()), the file chooser for a file field
+fn control(wv: WebView, c: EmbedderControl) {
+    match c {
+        EmbedderControl::SelectElement(sel) => {
+            let mut labels = Vec::new();
+            let mut ids = Vec::new();
+            let selected = sel.selected_options();
+            let push = |labels: &mut Vec<String>, ids: &mut Vec<usize>, o: &servo::SelectElementOption, indent: bool| {
+                let mark = if selected.contains(&o.id) { "\u{2713} " } else { "" };
+                labels.push(format!("{}{mark}{}", if indent { "    " } else { "" }, o.label));
+                ids.push(if o.is_disabled { usize::MAX } else { o.id });
+            };
+            for o in sel.options() {
+                match o {
+                    SelectElementOptionOrOptgroup::Option(o) => push(&mut labels, &mut ids, o, false),
+                    SelectElementOptionOrOptgroup::Optgroup { label, options } => {
+                        labels.push(label.clone());
+                        ids.push(usize::MAX);
+                        for o in options {
+                            push(&mut labels, &mut ids, o, true);
+                        }
+                    }
+                }
+            }
+            let r = sel.position();
+            let dppx = 1.0;
+            let (x, y) = ((r.min.x as f32 * dppx) as i32, (r.max.y as f32 * dppx) as i32);
+            with(|s| {
+                s.menu = Some((x, y, labels));
+                s.pending = Some(Pending::Select(sel, ids));
+            });
+        }
+        EmbedderControl::SimpleDialog(d) => match d {
+            SimpleDialog::Alert(_) => {
+                let m = d.message().to_string();
+                with(|s| s.messages.push_back(format!("The page says: {}", m.chars().take(200).collect::<String>())));
+                d.confirm();
+            }
+            SimpleDialog::Confirm(_) => {
+                let m: String = d.message().chars().take(80).collect();
+                let size = webview_size(&wv);
+                with(|s| {
+                    s.menu = Some((size.0 / 3, size.1 / 4, vec![format!("The page asks: {m}"), "OK".into(), "Cancel".into()]));
+                    s.pending = Some(Pending::Dialog(d));
+                });
+            }
+            SimpleDialog::Prompt(_) => {
+                with(|s| s.messages.push_back("The page asked a question this browser cannot show yet".into()));
+                d.dismiss();
+            }
+        },
+        EmbedderControl::FilePicker(mut fp) => {
+            let patterns: Vec<String> = fp.filter_patterns().iter().map(|p| format!("*{}", p.0.trim_start_matches('*'))).collect();
+            match crate::netsurf::portal_open("Choose a file to send", &patterns.join(";")) {
+                Ok((name, data)) => {
+                    let d = store::data_dir().join("uploads");
+                    let _ = std::fs::create_dir_all(&d);
+                    let base = name.rsplit('/').next().unwrap_or("file").to_string();
+                    let p = d.join(if base.is_empty() { "file".into() } else { base });
+                    if std::fs::write(&p, data).is_ok() {
+                        crate::say(&format!("upload: {}", p.file_name().unwrap_or_default().to_string_lossy()));
+                        fp.select(&[p]);
+                        fp.submit();
+                    } else {
+                        fp.dismiss();
+                    }
+                }
+                Err(_) => fp.dismiss(),
+            }
+        }
+        EmbedderControl::ContextMenu(m) => m.dismiss(),
+        _ => {}
+    }
+}
+
+fn webview_size(wv: &WebView) -> (i32, i32) {
+    let s = wv.size();
+    (s.width as i32, s.height as i32)
+}
+
+/// A list the page asked for (a <select>, confirm()): where (in the
+/// page), the lines; each once
+pub fn menu() -> Option<(i32, i32, Vec<String>)> {
+    with(|s| s.menu.take())
+}
+
+/// The line picked of menu()'s (None: none)
+pub fn choose(i: Option<usize>) {
+    let p = with(|s| s.pending.take());
+    match p {
+        Some(Pending::Select(mut sel, ids)) => {
+            if let Some(id) = i.and_then(|i| ids.get(i).copied()).filter(|&id| id != usize::MAX) {
+                sel.select(vec![id]);
+            }
+            sel.submit();
+        }
+        Some(Pending::Dialog(d)) => {
+            if i == Some(1) {
+                d.confirm()
+            } else {
+                d.dismiss()
+            }
+        }
+        None => {}
+    }
+}
+
+/// Whether a list asked for is waiting for its answer
+pub fn menu_waiting() -> bool {
+    with(|s| s.pending.is_some())
+}
+
+pub fn resize(width: i32, height: i32) {
+    let (w, h) = (width.max(1) as usize, height.max(1) as usize);
+    with(|s| {
+        if s.size == (w, h) {
+            return;
+        }
+        s.size = (w, h);
+        s.delegate.size.set((w, h));
+        s.frame = vec![0xFFFFFF; w * h];
+        // (Servo resizes the rendering context; it does nothing when the
+        // context is that size already, so it is not resized here first)
+        for t in &s.tabs {
+            t.wv.resize(PhysicalSize::new(w as u32, h as u32));
+        }
+        s.paint = true;
+    });
+}
+
+/// The content area's pixels (0x00RRGGBB), its width, height and stride,
+/// and whether they changed
+pub fn pixels<'a>() -> (&'a [u32], usize, usize, usize, bool) {
+    let wv = with(|s| if s.paint { s.tabs.iter().find(|t| t.id == s.active).map(|t| (t.wv.clone(), t.ctx.clone())) } else { None });
+    if let Some((wv, ctx)) = wv {
+        wv.paint();
+        with(|s| {
+            s.paint = false;
+            let w = s.size.0;
+            ctx.copy_frame(&mut s.frame, w);
+            s.changed = true;
+        });
+    }
+    with(|s| {
+        let changed = std::mem::replace(&mut s.changed, false);
+        let (w, h) = s.size;
+        let p = unsafe { std::slice::from_raw_parts(s.frame.as_ptr(), s.frame.len()) };
+        (p, w, h, w, changed)
+    })
+}
+
+pub fn clipboard_offer(t: &str) {
+    with(|s| *s.delegate.clip_in.borrow_mut() = t.to_string());
+}
+
+pub fn clipboard_take() -> Option<String> {
+    with(|s| s.delegate.clip_out.borrow_mut().take())
+}
+
+pub fn message() -> Option<String> {
+    with(|s| s.messages.pop_front())
+}
+
+// ---- the addresses visited ----
+
+fn load_history() -> Vec<Visit> {
+    let mut v = Vec::new();
+    if let Ok(text) = std::fs::read_to_string(history_file()) {
+        for l in text.lines() {
+            let mut f = l.splitn(4, '\t');
+            let (Some(t), Some(n), Some(u), title) = (f.next(), f.next(), f.next(), f.next()) else { continue };
+            v.push(Visit { url: u.into(), title: title.unwrap_or("").into(), time: t.parse().unwrap_or(0), visits: n.parse().unwrap_or(1) });
+        }
+    }
+    v
+}
+
+fn save_history_of(h: &[Visit]) {
+    let mut text = String::new();
+    for v in h.iter().take(5000) {
+        text.push_str(&format!("{}\t{}\t{}\t{}\n", v.time, v.visits, v.url.replace(['\t', '\n'], " "), v.title.replace(['\t', '\n'], " ")));
+    }
+    let _ = std::fs::create_dir_all(store::data_dir());
+    let _ = std::fs::write(history_file(), text);
+}
+
+fn save_history() {
+    SV.with(|s| {
+        if let Some(s) = s.borrow().as_ref() {
+            if !s.private {
+                save_history_of(&s.history);
+            }
+        }
+    });
+}
+
+fn record(h: &mut Vec<Visit>, url: &str, title: &str) {
+    let visits = match h.iter().position(|v| v.url == url) {
+        Some(i) => h.remove(i).visits + 1,
+        None => 1,
+    };
+    h.insert(0, Visit { url: url.into(), title: title.into(), time: store::now(), visits });
+}
+
+/// The pages visited, newest first
+pub fn history() -> Vec<Visit> {
+    with(|s| s.history.clone())
+}
+
+pub fn history_forget(url: &str) {
+    with(|s| {
+        s.history.retain(|v| v.url != url);
+        s.history_dirty = true;
+    });
+}
+
+pub fn history_clear() {
+    with(|s| {
+        s.history.clear();
+        s.history_dirty = true;
+    });
+    let _ = std::fs::remove_file(history_file());
+}
+
+/// Addresses visited that start with prefix (after the scheme and www.),
+/// most visited first
+pub fn complete(prefix: &str, max: usize) -> Vec<String> {
+    let p = prefix.to_ascii_lowercase();
+    // (as NetSurf's: the host without its port, then the path)
+    let bare = |u: &str| {
+        let u = u.split_once("://").map(|x| x.1).unwrap_or(u);
+        let u = u.strip_prefix("www.").unwrap_or(u).to_ascii_lowercase();
+        let (host, rest) = u.split_once('/').map(|(h, r)| (h.to_string(), format!("/{r}"))).unwrap_or((u.clone(), String::new()));
+        let host = host.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map(|(h, _)| h.to_string()).unwrap_or(host);
+        format!("{host}{rest}")
+    };
+    let mut v: Vec<(i32, String)> = with(|s| {
+        s.history.iter().filter(|v| bare(&v.url).starts_with(&bare(&p)) || v.url.to_ascii_lowercase().starts_with(&p)).map(|v| (v.visits, v.url.clone())).collect()
+    });
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.into_iter().map(|x| x.1).take(max).collect()
+}
+
+// ---- the site's data ----
+
+pub fn cookies(host: Option<&str>, _since: i64, remove: bool) -> usize {
+    {
+        let Some(servo) = servo_handle() else { return 0 };
+        let m = servo.site_data_manager();
+        let sites: Vec<String> = m.site_data(servo::StorageType::Cookies).iter().map(|d| d.name()).collect();
+        let mine: Vec<&String> = sites
+            .iter()
+            .filter(|n| host.is_none_or(|h| h == n.as_str() || h.ends_with(&format!(".{n}")) || n.ends_with(&format!(".{h}"))))
+            .collect();
+        let count = mine
+            .iter()
+            .map(|n| url::Url::parse(&format!("https://{n}/")).map(|u| m.cookies_for_url(u, servo::CookieSource::HTTP).len()).unwrap_or(0))
+            .sum::<usize>()
+            .max(mine.len());
+        if remove {
+            if host.is_none() {
+                m.clear_cookies(None);
+            } else {
+                let names: Vec<&str> = mine.iter().map(|s| s.as_str()).collect();
+                m.clear_site_data(&names, servo::StorageType::Cookies);
+            }
+        }
+        count
+    }
+}
+
+pub fn cache_clear() {
+    if let Some(s) = servo_handle() {
+        s.network_manager().clear_cache();
+    }
+}
+
+// ---- downloads (libcurl, which NetSurf's part brings, on a thread each) ----
+
+struct Dl {
+    name: String,
+    path: String,
+    done: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+    state: Arc<AtomicI32>,
+    cancel: Arc<AtomicBool>,
+    error: Arc<Mutex<String>>,
+}
+
+static DOWNLOADS: Mutex<Vec<Dl>> = Mutex::new(Vec::new());
+
+extern "C" {
+    fn curl_easy_init() -> *mut c_void;
+    fn curl_easy_setopt(h: *mut c_void, opt: c_int, ...) -> c_int;
+    fn curl_easy_perform(h: *mut c_void) -> c_int;
+    fn curl_easy_cleanup(h: *mut c_void);
+    fn curl_easy_strerror(code: c_int) -> *const c_char;
+}
+
+const CURLOPT_WRITEDATA: c_int = 10001;
+const CURLOPT_URL: c_int = 10002;
+const CURLOPT_USERAGENT: c_int = 10018;
+const CURLOPT_FAILONERROR: c_int = 45;
+const CURLOPT_NOPROGRESS: c_int = 43;
+const CURLOPT_FOLLOWLOCATION: c_int = 52;
+const CURLOPT_WRITEFUNCTION: c_int = 20011;
+const CURLOPT_XFERINFOFUNCTION: c_int = 20219;
+const CURLOPT_XFERINFODATA: c_int = 10057;
+
+struct Job {
+    file: std::fs::File,
+    done: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+    cancel: Arc<AtomicBool>,
+}
+
+extern "C" fn write_cb(p: *const u8, size: usize, n: usize, job: *mut Job) -> usize {
+    use std::io::Write;
+    let job = unsafe { &mut *job };
+    let data = unsafe { std::slice::from_raw_parts(p, size * n) };
+    if job.cancel.load(Ordering::Relaxed) || job.file.write_all(data).is_err() {
+        return 0;
+    }
+    job.done.fetch_add(data.len() as u64, Ordering::Relaxed);
+    size * n
+}
+
+extern "C" fn progress_cb(job: *mut Job, dltotal: i64, _dlnow: i64, _ultotal: i64, _ulnow: i64) -> c_int {
+    let job = unsafe { &*job };
+    if dltotal > 0 {
+        job.total.store(dltotal as u64, Ordering::Relaxed);
+    }
+    job.cancel.load(Ordering::Relaxed) as c_int
+}
+
+fn downloads_dir() -> std::path::PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+    std::path::PathBuf::from(home).join("Downloads")
+}
+
+/// Download url into ~/Downloads (a name of its own there)
+pub fn start_download(url: &str) -> bool {
+    let Ok(u) = url::Url::parse(url) else { return false };
+    let mut base = u.path_segments().and_then(|s| s.last()).filter(|s| !s.is_empty()).unwrap_or("index.html").to_string();
+    base = percent_decode(&base).replace('/', "_");
+    let dir = downloads_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let (stem, ext) = match base.rfind('.') {
+        Some(i) if i > 0 => (base[..i].to_string(), base[i..].to_string()),
+        _ => (base.clone(), String::new()),
+    };
+    let mut path = dir.join(&base);
+    let mut k = 1;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({k}){ext}"));
+        k += 1;
+    }
+    let Ok(file) = std::fs::File::create(&path) else { return false };
+    let d = Dl {
+        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+        path: path.to_string_lossy().into_owned(),
+        done: Arc::new(AtomicU64::new(0)),
+        total: Arc::new(AtomicU64::new(0)),
+        state: Arc::new(AtomicI32::new(0)),
+        cancel: Arc::new(AtomicBool::new(false)),
+        error: Arc::new(Mutex::new(String::new())),
+    };
+    crate::say(&format!("download {} to {}", url, d.path));
+    let mut job = Box::new(Job { file, done: d.done.clone(), total: d.total.clone(), cancel: d.cancel.clone() });
+    let (state, error, cancel, path_s) = (d.state.clone(), d.error.clone(), d.cancel.clone(), d.path.clone());
+    let url_c = CString::new(url).unwrap();
+    DOWNLOADS.lock().unwrap().push(d);
+    std::thread::spawn(move || {
+        let ua = CString::new("Mozilla/5.0 (X11; Linux x86_64) Rustica").unwrap();
+        let r = unsafe {
+            let h = curl_easy_init();
+            if h.is_null() {
+                -1
+            } else {
+                curl_easy_setopt(h, CURLOPT_URL, url_c.as_ptr());
+                curl_easy_setopt(h, CURLOPT_USERAGENT, ua.as_ptr());
+                curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1 as c_long);
+                curl_easy_setopt(h, CURLOPT_FAILONERROR, 1 as c_long);
+                curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, write_cb as *const c_void);
+                curl_easy_setopt(h, CURLOPT_WRITEDATA, &mut *job as *mut Job);
+                curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0 as c_long);
+                curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, progress_cb as *const c_void);
+                curl_easy_setopt(h, CURLOPT_XFERINFODATA, &mut *job as *mut Job);
+                let r = curl_easy_perform(h);
+                curl_easy_cleanup(h);
+                r
+            }
+        };
+        drop(job);
+        if cancel.load(Ordering::Relaxed) {
+            let _ = std::fs::remove_file(&path_s);
+            state.store(3, Ordering::Relaxed);
+        } else if r == 0 {
+            state.store(1, Ordering::Relaxed);
+        } else {
+            let msg = if r < 0 {
+                "could not start".to_string()
+            } else {
+                unsafe { std::ffi::CStr::from_ptr(curl_easy_strerror(r)) }.to_string_lossy().into_owned()
+            };
+            *error.lock().unwrap() = msg;
+            state.store(2, Ordering::Relaxed);
+        }
+        let name = path_s.rsplit('/').next().unwrap_or("").to_string();
+        let size = std::fs::metadata(&path_s).map(|m| m.len()).unwrap_or(0);
+        crate::say(&format!("downloaded {name} {size} {}", if state.load(Ordering::Relaxed) == 1 { "ok" } else { "failed" }));
+        if let Some(w) = *WAKER.lock().unwrap() {
+            w.wake();
+        }
+    });
+    true
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut o = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                o.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        o.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&o).into_owned()
+}
+
+pub fn downloads() -> Vec<Download> {
+    DOWNLOADS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|d| Download {
+            name: d.name.clone(),
+            path: d.path.clone(),
+            done: d.done.load(Ordering::Relaxed),
+            total: d.total.load(Ordering::Relaxed),
+            state: d.state.load(Ordering::Relaxed),
+            error: d.error.lock().unwrap().clone(),
+        })
+        .collect()
+}
+
+pub fn download_cancel(i: usize) -> bool {
+    match DOWNLOADS.lock().unwrap().get(i) {
+        Some(d) if d.state.load(Ordering::Relaxed) == 0 => {
+            d.cancel.store(true, Ordering::Relaxed);
+            true
+        }
+        _ => false,
+    }
+}
+
+// ---- JavaScript asked and waited for (a few frames at most) ----
+
+fn eval_wait(wv: &WebView, script: &str, limit: Duration) -> Option<JSValue> {
+    let out: Rc<RefCell<Option<Option<JSValue>>>> = Rc::new(RefCell::new(None));
+    let o = out.clone();
+    wv.evaluate_javascript(script, move |r| *o.borrow_mut() = Some(r.ok()));
+    let t = Instant::now();
+    while out.borrow().is_none() && t.elapsed() < limit {
+        spin();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let r = out.borrow_mut().take().flatten();
+    r
+}
+
+fn js_string(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '<' => o.push_str("\\u003c"),
+            c if (c as u32) < 0x20 || c == '\u{2028}' || c == '\u{2029}' => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+// Find in page: the text's matches marked by the selection, one at a time
+const FIND_JS: &str = r#"(function(t, cs, back) {
+  const f = window.__rxFind || (window.__rxFind = {t: null, i: -1});
+  const sel = getSelection();
+  if (!t) { f.t = null; f.i = -1; sel.removeAllRanges(); return 0; }
+  const norm = s => cs ? s : s.toLowerCase();
+  const q = norm(t);
+  const hits = [];
+  const w = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, {
+    acceptNode: n => { const p = n.parentElement; return p && !/^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName) ? 1 : 2; }
+  });
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    const s = norm(n.data);
+    for (let i = s.indexOf(q); i >= 0; i = s.indexOf(q, i + Math.max(q.length, 1))) hits.push([n, i]);
+  }
+  if (!hits.length) { f.t = t; f.i = -1; sel.removeAllRanges(); return 0; }
+  if (f.t !== t || f.i < 0) { f.t = t; f.i = back ? hits.length - 1 : 0; }
+  else f.i = (f.i + (back ? hits.length - 1 : 1)) % hits.length;
+  const [n, i] = hits[f.i];
+  const r = document.createRange();
+  r.setStart(n, i); r.setEnd(n, i + t.length);
+  sel.removeAllRanges(); sel.addRange(r);
+  const b = r.getBoundingClientRect();
+  if (b.top < 0 || b.bottom > innerHeight) scrollBy(0, b.top - innerHeight / 3);
+  if (b.left < 0 || b.right > innerWidth) scrollBy(b.left - innerWidth / 3, 0);
+  return hits.length;
+})"#;
+
+// What is under the pointer (CSS pixels): a link, its text, a picture,
+// whether it is a field to type in, whether text is selected
+const FEATURES_JS: &str = r#"(function(x, y) {
+  const e = document.elementFromPoint(x, y);
+  const a = e && e.closest('a[href]');
+  const img = e && e.closest('img');
+  const ed = !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' ||
+    (e.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|file|image|color|range|hidden)$/i.test(e.type)));
+  const sel = String(getSelection() || '');
+  return [a ? a.href : '', a ? a.textContent : '', img ? (img.currentSrc || img.src) : '', ed, sel.length > 0];
+})"#;
+
+// ---- tabs ----
+
+/// A Servo web view: a tab
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Tab(u32);
+
+impl Tab {
+    pub fn new(url: Option<&str>, _parent: Option<Tab>) -> Option<Tab> {
+        let mut u = parse(url.unwrap_or("about:blank")).or_else(|| parse("about:blank"))?;
+        // A file to download (a link opened in a tab): the tab stays empty
+        // and says so (the window closes it)
+        let download = u.scheme().starts_with("http") && is_download(u.path());
+        if download {
+            start_download(u.as_str());
+            u = parse("about:blank")?;
+        }
+        let (d, scale, size) = with(|s| (s.delegate.clone(), s.scale, s.size));
+        let ctx = Rc::new(SwglRenderingContext::new(PhysicalSize::new(size.0 as u32, size.1 as u32)));
+        let servo = servo_handle()?;
+        let wv = WebViewBuilder::new(&servo, ctx.clone())
+            .delegate(d.clone())
+            .clipboard_delegate(d.clone())
+            .hidpi_scale_factor(Scale::new(scale))
+            .url(u)
+            .build();
+        wv.resize(PhysicalSize::new(size.0 as u32, size.1 as u32));
+        wv.hide();
+        let id = with(|s| {
+            let id = s.next;
+            s.next += 1;
+            s.tabs.push(TabData { id, wv, ctx, loading: !download, pointer: 0, metrics: [0; 4], metrics_at: None, metrics_due: true, found: -1, recorded: String::new(), download_only: download });
+            id
+        });
+        Some(Tab(id))
+    }
+    /// A tab the page opened (a link to a new window), each once
+    pub fn opened() -> Option<Tab> {
+        with(|s| s.opened.pop_front()).map(Tab)
+    }
+    pub fn close(self) {
+        with(|s| {
+            s.tabs.retain(|t| t.id != self.0);
+        });
+    }
+    pub fn activate(self) {
+        with(|s| {
+            s.active = self.0;
+            for t in &s.tabs {
+                if t.id == self.0 {
+                    t.wv.show();
+                    t.wv.set_focused(true);
+                } else {
+                    t.wv.hide();
+                }
+            }
+            s.paint = true;
+            s.repaint_until = Some(Instant::now() + Duration::from_millis(800));
+        });
+    }
+    fn wv(self) -> Option<WebView> {
+        webview(self.0)
+    }
+    pub fn navigate(self, url: &str) -> bool {
+        let Some(wv) = self.wv() else { return false };
+        match parse(url).ok_or(()) {
+            Ok(u) => {
+                if is_download(u.path()) && u.scheme().starts_with("http") {
+                    return start_download(url);
+                }
+                wv.load(u);
+                with(|s| {
+                    if let Some(t) = s.tabs.iter_mut().find(|t| t.id == self.0) {
+                        t.loading = true;
+                        t.found = -1;
+                    }
+                });
+                true
+            }
+            Err(_) => false,
+        }
+    }
+    pub fn back(self) {
+        if let Some(wv) = self.wv() {
+            if wv.can_go_back() {
+                wv.go_back(1);
+            }
+        }
+    }
+    pub fn forward(self) {
+        if let Some(wv) = self.wv() {
+            if wv.can_go_forward() {
+                wv.go_forward(1);
+            }
+        }
+    }
+    pub fn reload(self, _all: bool) {
+        if let Some(wv) = self.wv() {
+            wv.reload();
+        }
+    }
+    pub fn stop(self) {
+        if let Some(wv) = self.wv() {
+            wv.evaluate_javascript("window.stop()", |_| {});
+        }
+        with(|s| {
+            if let Some(t) = s.tabs.iter_mut().find(|t| t.id == self.0) {
+                t.loading = false;
+            }
+        });
+    }
+    pub fn title(self) -> String {
+        self.wv().map(|w| w.page_title().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| w.url().map(|u| u.to_string()).unwrap_or_default())).unwrap_or_default()
+    }
+    pub fn url(self) -> String {
+        self.wv().and_then(|w| w.url()).map(|u| u.to_string()).unwrap_or_default()
+    }
+    pub fn status(self) -> String {
+        self.wv().and_then(|w| w.status_text()).unwrap_or_default()
+    }
+    pub fn state(self) -> State {
+        let Some(wv) = self.wv() else { return State::default() };
+        let scale = with(|s| s.scale);
+        with(|s| {
+            let Some(t) = s.tabs.iter().find(|t| t.id == self.0) else { return State::default() };
+            State {
+                loading: t.loading as c_int,
+                can_back: wv.can_go_back() as c_int,
+                can_forward: wv.can_go_forward() as c_int,
+                pointer: t.pointer,
+                found: t.found,
+                width: t.metrics[2],
+                height: t.metrics[3],
+                scroll_x: t.metrics[0],
+                scroll_y: t.metrics[1],
+                zoom: wv.page_zoom() * scale,
+                download_only: t.download_only as c_int,
+            }
+        })
+    }
+    /// The zoom: v (the window's scale times the page's zoom), or by v
+    pub fn zoom(self, v: f32, absolute: bool) {
+        let Some(wv) = self.wv() else { return };
+        let scale = with(|s| s.scale);
+        let z = if absolute { v / scale } else { wv.page_zoom() * v };
+        wv.set_page_zoom(z.clamp(0.25, 5.0));
+        with(|s| {
+            if let Some(t) = s.tabs.iter_mut().find(|t| t.id == self.0) {
+                t.metrics_due = true;
+            }
+        });
+    }
+    /// kind 0 move, 1 press, 2 release; button 1 left, 2 right
+    pub fn mouse(self, kind: i32, button: i32, x: i32, y: i32, _mods: i32) {
+        let Some(wv) = self.wv() else { return };
+        let point = WebViewPoint::Device(DevicePoint::new(x as f32, y as f32));
+        let ev = match kind {
+            0 => InputEvent::MouseMove(MouseMoveEvent::new(point)),
+            _ => {
+                // (the right button is the browser's menu)
+                if button != 1 {
+                    return;
+                }
+                let action = if kind == 1 { MouseButtonAction::Down } else { MouseButtonAction::Up };
+                InputEvent::MouseButton(MouseButtonEvent::new(action, MouseButton::Primary, point))
+            }
+        };
+        wv.notify_input_event(ev);
+    }
+    /// The wheel: dx, dy pixels (down and right positive)
+    pub fn wheel(self, x: i32, y: i32, dx: i32, dy: i32) {
+        let Some(wv) = self.wv() else { return };
+        let point = WebViewPoint::Device(DevicePoint::new(x as f32, y as f32));
+        let delta = WheelDelta { x: -dx as f64, y: -dy as f64, z: 0.0, mode: WheelMode::DeltaPixel };
+        wv.notify_input_event(InputEvent::Wheel(WheelEvent::new(delta, point)));
+        with(|s| {
+            if let Some(t) = s.tabs.iter_mut().find(|t| t.id == self.0) {
+                t.metrics_due = true;
+            }
+        });
+    }
+    /// A character or a key::*: whether the page used it (Servo scrolls
+    /// itself when the page does not)
+    pub fn key(self, k: u32) -> bool {
+        let Some(wv) = self.wv() else { return false };
+        let ctrl = Modifiers::CONTROL;
+        let named = |n: NamedKey| Key::Named(n);
+        let (key, mods) = match k {
+            key::COPY => {
+                wv.notify_input_event(InputEvent::EditingAction(ClipboardAction::Copy));
+                return true;
+            }
+            key::CUT => {
+                wv.notify_input_event(InputEvent::EditingAction(ClipboardAction::Cut));
+                return true;
+            }
+            key::PASTE => {
+                wv.notify_input_event(InputEvent::EditingAction(ClipboardAction::Paste));
+                return true;
+            }
+            key::SELECT_ALL => (Key::Character("a".into()), ctrl),
+            key::DELETE_LEFT => (named(NamedKey::Backspace), Modifiers::empty()),
+            key::TAB => (named(NamedKey::Tab), Modifiers::empty()),
+            key::SHIFT_TAB => (named(NamedKey::Tab), Modifiers::SHIFT),
+            key::CR => (named(NamedKey::Enter), Modifiers::empty()),
+            key::ESCAPE => (named(NamedKey::Escape), Modifiers::empty()),
+            key::LEFT => (named(NamedKey::ArrowLeft), Modifiers::empty()),
+            key::RIGHT => (named(NamedKey::ArrowRight), Modifiers::empty()),
+            key::UP => (named(NamedKey::ArrowUp), Modifiers::empty()),
+            key::DOWN => (named(NamedKey::ArrowDown), Modifiers::empty()),
+            key::DELETE_RIGHT => (named(NamedKey::Delete), Modifiers::empty()),
+            key::LINE_START => (named(NamedKey::Home), Modifiers::empty()),
+            key::LINE_END => (named(NamedKey::End), Modifiers::empty()),
+            key::TEXT_START => (named(NamedKey::Home), ctrl),
+            key::TEXT_END => (named(NamedKey::End), ctrl),
+            key::WORD_LEFT => (named(NamedKey::ArrowLeft), ctrl),
+            key::WORD_RIGHT => (named(NamedKey::ArrowRight), ctrl),
+            key::PAGE_UP => (named(NamedKey::PageUp), Modifiers::empty()),
+            key::PAGE_DOWN => (named(NamedKey::PageDown), Modifiers::empty()),
+            key::UNDO => (Key::Character("z".into()), ctrl),
+            key::REDO => (Key::Character("z".into()), ctrl | Modifiers::SHIFT),
+            c => match char::from_u32(c) {
+                Some(ch) if !ch.is_control() => (Key::Character(ch.to_string()), Modifiers::empty()),
+                _ => return false,
+            },
+        };
+        let code = match &key {
+            Key::Named(NamedKey::Enter) => Code::Enter,
+            Key::Named(NamedKey::Backspace) => Code::Backspace,
+            Key::Named(NamedKey::Tab) => Code::Tab,
+            Key::Named(NamedKey::Escape) => Code::Escape,
+            Key::Character(c) if c == " " => Code::Space,
+            _ => Code::Unidentified,
+        };
+        for state in [KeyState::Down, KeyState::Up] {
+            let ev = KeyboardEvent::new_without_event(state, key.clone(), code, Location::Standard, mods, false, false);
+            wv.notify_input_event(InputEvent::Keyboard(ev));
+        }
+        with(|s| {
+            if let Some(t) = s.tabs.iter_mut().find(|t| t.id == self.0) {
+                t.metrics_due = true;
+            }
+        });
+        true
+    }
+    /// Scroll by x, y device pixels, or to them
+    pub fn scroll(self, x: i32, y: i32, absolute: bool) {
+        let Some(wv) = self.wv() else { return };
+        if absolute {
+            let dppx = wv.device_pixels_per_css_pixel().get();
+            wv.evaluate_javascript(format!("scrollTo({}, {})", x as f32 / dppx, y as f32 / dppx), |_| {});
+        } else {
+            let (w, h) = webview_size(&wv);
+            wv.notify_scroll_event(
+                Scroll::Delta(servo::DeviceVector2D::new(x as f32, y as f32).into()),
+                WebViewPoint::Device(DevicePoint::new(w as f32 / 2.0, h as f32 / 2.0)),
+            );
+        }
+        with(|s| {
+            if let Some(t) = s.tabs.iter_mut().find(|t| t.id == self.0) {
+                t.metrics_due = true;
+            }
+        });
+    }
+    /// What is at x, y of the page
+    pub fn features(self, x: i32, y: i32) -> Features {
+        let Some(wv) = self.wv() else { return Features::default() };
+        let dppx = wv.device_pixels_per_css_pixel().get();
+        let js = format!("{FEATURES_JS}({}, {})", x as f32 / dppx, y as f32 / dppx);
+        let Some(JSValue::Array(v)) = eval_wait(&wv, &js, Duration::from_millis(400)) else { return Features::default() };
+        let s = |i: usize| match v.get(i) {
+            Some(JSValue::String(s)) if !s.is_empty() => Some(s.clone()),
+            _ => None,
+        };
+        let b = |i: usize| matches!(v.get(i), Some(JSValue::Boolean(true)));
+        let editable = b(3);
+        let selected = b(4);
+        Features {
+            link: s(0),
+            link_title: s(1).unwrap_or_default(),
+            image: s(2),
+            editable,
+            can_copy: selected,
+            can_cut: selected && editable,
+            can_paste: editable,
+        }
+    }
+    /// Download url into ~/Downloads
+    pub fn save(self, url: &str) -> bool {
+        start_download(url)
+    }
+    /// The page's source (as it is now) into path
+    pub fn source(self, path: &str) -> bool {
+        let Some(wv) = self.wv() else { return false };
+        match eval_wait(&wv, "'<!DOCTYPE html>\\n' + document.documentElement.outerHTML", Duration::from_secs(3)) {
+            Some(JSValue::String(s)) => std::fs::write(path, s).is_ok(),
+            _ => false,
+        }
+    }
+    /// How the page came: PAGE_*
+    pub fn page_state(self) -> i32 {
+        let u = self.url();
+        if u.starts_with("https:") {
+            PAGE_SECURE
+        } else if u.starts_with("http:") {
+            PAGE_INSECURE
+        } else if u.starts_with("file:") {
+            PAGE_LOCAL
+        } else {
+            PAGE_INTERNAL
+        }
+    }
+    /// Find text (empty: stop)
+    pub fn find(self, t: &str, flags: i32) {
+        let Some(wv) = self.wv() else { return };
+        let js = format!(
+            "{FIND_JS}({}, {}, {})",
+            if t.is_empty() { "null".to_string() } else { js_string(t) },
+            flags & crate::netsurf::FIND_CASE != 0,
+            flags & crate::netsurf::FIND_BACK != 0
+        );
+        let (d, id) = (with(|s| s.delegate.clone()), self.0);
+        wv.evaluate_javascript(js, move |r| {
+            let n = match r {
+                Ok(JSValue::Number(n)) => n as i32,
+                _ => 0,
+            };
+            d.push(Ev::Found(id, n));
+        });
+        if t.is_empty() {
+            with(|s| {
+                if let Some(t) = s.tabs.iter_mut().find(|t| t.id == self.0) {
+                    t.found = -1;
+                }
+            });
+        }
+    }
+}
+
+/// Whether the desktop's theme is a dark one (its background)
+pub fn theme_dark() -> bool {
+    let c = rustica_ui::current_theme().background;
+    let lum = ((c >> 16) & 0xff) * 3 + ((c >> 8) & 0xff) * 6 + (c & 0xff);
+    lum < 1280
+}
+
+/// The desktop's light or dark appearance, for pages that follow it
+/// (prefers-color-scheme). Not passed on yet: Servo 0.8 then draws a
+/// page's unstyled text pale, unreadable on the many pages that set a
+/// white background and no colours (2026-12-07)
+pub fn set_dark(dark: bool) {
+    const FOLLOW_THEME: bool = false;
+    if !FOLLOW_THEME {
+        return;
+    }
+    let wvs: Vec<WebView> = with(|s| s.tabs.iter().map(|t| t.wv.clone()).collect());
+    for w in wvs {
+        w.notify_theme_change(if dark { Theme::Dark } else { Theme::Light });
+    }
+}
+
+/// The text's size: NetSurf's font_size (tenths of a point; 128 is
+/// Servo's 16 pixels)
+pub fn set_font_size(tenths: i32) {
+    let px = (tenths as i64 * 16 + 64) / 128;
+    if let Some(s) = servo_handle() {
+        s.set_preference("fonts_default_size", servo::PrefValue::Int(px.clamp(8, 48)));
+    }
+}

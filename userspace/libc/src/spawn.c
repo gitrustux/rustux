@@ -27,7 +27,8 @@
 #define MAX_SPAWN_HANDLES 24
 #define STACK_SIZE (256 * 1024)
 #define ROOT_END 0x7ffffffff000ull
-#define MAX_IMAGE (64ull << 20)
+// (2026-12-07: 512 MB, for Servo: the browser engine is about 90 MB)
+#define MAX_IMAGE (512ull << 20)
 
 static uint64_t rd(const unsigned char *p, int n) {
     uint64_t v = 0;

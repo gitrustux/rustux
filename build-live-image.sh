@@ -32,7 +32,7 @@ VERSION="${RUSTUX_VERSION:-0.1.0}"
 ARCH="${RUSTUX_ARCH:-amd64}"
 
 # Image configuration
-IMG_SIZE="256M"  # the kernel holds the desktop and the browser (about 72 MB), and the system packages hold it again
+IMG_SIZE="512M"  # the kernel holds the desktop and the browser with Servo (about 180 MB), and the system packages hold it again
 IMG_NAME="rustica-live-${ARCH}-${VERSION}.img"
 
 # Colors

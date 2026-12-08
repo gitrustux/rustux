@@ -1,5 +1,5 @@
 # SpiderMonkey for Servo (2026-12-07, W4d; docs/BROWSER.md): the mozjs_sys
-# crate (servo/mozjs, SpiderMonkey 153, MPL-2.0) fetched from crates.io and
+# crate (servo/mozjs 153.6.0-1, the version servo 0.8 asks for; SpiderMonkey 153, MPL-2.0) fetched from crates.io and
 # checked by its SHA-256, unpacked into build/mozjs_sys with rustux.patch
 # applied (SpiderMonkey's configure refuses a static C++ library, taking it
 # for libstdc++; Rustux links LLVM's libc++ statically on purpose). Not
@@ -11,8 +11,8 @@
 # needs clang 19 or newer on the build machine (apt install clang-19), and
 # it is configured without its JIT (the portable baseline interpreter) and
 # without ICU (no Intl).
-V=153.8.0-1
-SHA=39d0cf4e4e359584059b8bfce071526f8cd36495f2270508fd7ba5891ecbb455
+V=153.6.0-1
+SHA=199dc451e15dc64f4c879abccb1c9956504dfebdc9f2ab0ecded313d481c949a
 D="$U/build/mozjs_sys"
 if [ -f "$D/.rustux-$V" ] && [ ! ./rustux.patch -nt "$D/.rustux-$V" ]; then
     echo "built: build/mozjs_sys ($V, already there)"

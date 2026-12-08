@@ -31,11 +31,15 @@ for dir in "${dirs[@]}"; do
     dir=${dir%/}/
     [ -f "$dir/Cargo.toml" ] || { [ $# -gt 0 ] && { echo "no package: $dir" >&2; exit 1; }; continue; }
     name=$(basename "$dir")
+    # (each package in a shell of its own: what its rustux-build sets, the
+    # C++ compilers for SpiderMonkey and Servo among it, stays with it; set
+    # -e does not reach into it, hence the exits)
+    (
     CARGO_ARGS=()
     RUSTUX_SKIP=
     [ -f "$dir/rustux-build" ] && . "$dir/rustux-build"
     # (rustux-build may say to skip it: the browser without NetSurf's library)
-    [ -n "$RUSTUX_SKIP" ] && { echo "skipped: $name ($RUSTUX_SKIP)"; continue; }
+    [ -n "$RUSTUX_SKIP" ] && { echo "skipped: $name ($RUSTUX_SKIP)"; exit 0; }
     # cargo doesn't see changes to the C library: always link again
     rm -f "build/rust/$TARGET/release/$name" "build/rust/$TARGET/release/deps/${name//-/_}"-*
     for f in "$dir/rustux-bins" "$dir/rustux-apps"; do
@@ -43,7 +47,7 @@ for dir in "${dirs[@]}"; do
         for b in $(cat "$f"); do rm -f "build/rust/$TARGET/release/$b" "build/rust/$TARGET/release/deps/${b//-/_}"-*; done
     done
     (cd "$dir" && cargo build --release --target $TARGET -Zbuild-std=std,panic_abort \
-        --target-dir "$U/build/rust" "${CARGO_ARGS[@]}")
+        --target-dir "$U/build/rust" "${CARGO_ARGS[@]}") || exit 1
     # The package's programs: its own name, or those listed in rustux-bins
     # (a library package with its demos, e.g. rustica-ui). Apps
     # (rustux-apps: FoxDen step FD3) go to apps/bin, outside the system
@@ -57,5 +61,7 @@ for dir in "${dirs[@]}"; do
     for b in $bins; do
         [ -f "build/rust/$TARGET/release/$b" ] && strip -o "$out/$b" "build/rust/$TARGET/release/$b"
     done
+    exit 0
+    ) || exit 1
 done
 echo "built: $(cd rust && ls -d */Cargo.toml | cut -d/ -f1 | tr '\n' ' ')"

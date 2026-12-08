@@ -1,20 +1,21 @@
 Package: org.rustica.browser
-Version: 3.12.0-7
+Version: 4.0.0-1
 Architecture: x86_64
 Kind: app
 Maintainer: The Rustux Authors <gitrustux@rustux>
-Homepage: https://www.netsurf-browser.org
-License: GPL-2.0-only
-Description: NetSurf web browser
- NetSurf (netsurf-browser.org), a small web browser with its own HTML and
- CSS engine, on Rustica, in a window of Rustica's own: tabs, an address bar
- that searches too (with suggestions), bookmarks and a start page, find in
- page, zoom and full screen, in the desktop's theme; a right-click menu,
- history, downloads and bookmarks (with folders, import and export);
- settings, private windows, zoom kept per site, the tabs back after a
- crash, and clearing browsing data.
- Pages over HTTP/1.1 and HTTP/2, HTTPS, Brotli and Zstandard; JavaScript
- (Duktape, ES5.1) with XMLHttpRequest; the clipboard shared with other
- apps; file uploads through the file chooser; downloads go to your
- Downloads folder. Its source and Rustica's changes are in the
- rustux repository (userspace/ports/netsurf).
+Homepage: https://servo.org
+License: GPL-2.0-only AND MPL-2.0
+Description: Web browser (Servo, and NetSurf)
+ Rustica's web browser: pages drawn by Servo (servo.org), the web engine
+ in Rust with SpiderMonkey's JavaScript, for today's sites; NetSurf
+ (netsurf-browser.org), lighter, as the other engine (Settings > General).
+ In a window of Rustica's own: tabs, an address bar that searches too
+ (with suggestions), bookmarks and a start page, find in page, zoom and
+ full screen, in the desktop's theme; a right-click menu, history,
+ downloads and bookmarks (with folders, import and export); settings,
+ private windows, zoom kept per site, the tabs back after a crash, and
+ clearing browsing data. HTTPS, the clipboard shared with other apps,
+ file uploads through the file chooser; downloads go to your Downloads
+ folder. Pages are drawn in software (no GPU needed). The sources and
+ Rustica's changes are in the rustux repository (userspace/ports/servo,
+ userspace/ports/netsurf, userspace/rust/browser).

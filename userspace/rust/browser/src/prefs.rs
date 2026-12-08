@@ -162,6 +162,20 @@ impl Browser {
         ui.dim_label("After a crash the tabs come back either way.");
         ui.space(10.0);
 
+        // (2026-12-07, W4e)
+        ui.heading("Page engine");
+        let r = if self.settings.renderer == "netsurf" { 1 } else { 0 };
+        if let Some(i) = choices(ui, "renderer", &strs(&["Servo: today's web, scripts and layout", "NetSurf: lighter, for older or simpler pages"]), Some(r)) {
+            self.settings.renderer = ["servo", "netsurf"][i].into();
+            self.settings_changed();
+            say(&format!("setting renderer {}", self.settings.renderer));
+            if self.settings.renderer != if ns::is_servo() { "servo" } else { "netsurf" } {
+                self.note = Some(("The page engine changes when the browser starts again".into(), Instant::now()));
+            }
+        }
+        ui.dim_label(&format!("Pages are drawn by {} now.", ns::name()));
+        ui.space(10.0);
+
         ui.heading("Home page");
         let h = match self.settings.home.as_str() {
             "start" => 0,

@@ -30,11 +30,13 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// Search engines: name, the address the words are added to
-/// (2026-12-04: Google and Bing left out: their results need JavaScript
-/// far beyond NetSurf's, a page saying so is all they show; back with W4's
-/// engine. A choice of one of them falls back to DuckDuckGo.)
-pub const ENGINES: [(&str, &str); 3] = [
+/// (2026-12-04: Google and Bing were left out, their results needing
+/// JavaScript far beyond NetSurf's; back 2026-12-07 with Servo, W4f. With
+/// NetSurf as the engine they show only a page asking for JavaScript.)
+pub const ENGINES: [(&str, &str); 5] = [
     ("DuckDuckGo", "https://html.duckduckgo.com/html/?q="),
+    ("Google", "https://www.google.com/search?q="),
+    ("Bing", "https://www.bing.com/search?q="),
     ("Mojeek", "https://www.mojeek.com/search?q="),
     ("Wikipedia", "https://en.wikipedia.org/wiki/Special:Search?search="),
 ];
@@ -58,6 +60,9 @@ pub struct Settings {
     pub zoom: i32,
     /// The text's size: NetSurf's font_size (tenths of a point)
     pub font_size: i32,
+    /// The engine that draws the pages (2026-12-07, W4e): "servo", or
+    /// "netsurf" (lighter, older)
+    pub renderer: String,
 }
 
 pub const ZOOMS: [i32; 13] = [30, 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
@@ -77,6 +82,7 @@ impl Settings {
             referer: true,
             zoom: 100,
             font_size: 128,
+            renderer: "servo".into(),
         };
         if let Ok(text) = std::fs::read_to_string(config_dir().join("browser.conf")) {
             for l in text.lines() {
@@ -95,6 +101,7 @@ impl Settings {
                     "referer" => s.referer = on,
                     "zoom" => s.zoom = v.parse().ok().filter(|z| ZOOMS.contains(z)).unwrap_or(100),
                     "font_size" => s.font_size = v.parse().ok().filter(|z| (60..=400).contains(z)).unwrap_or(128),
+                    "renderer" if v == "servo" || v == "netsurf" => s.renderer = v.into(),
                     _ => {}
                 }
             }
@@ -104,7 +111,7 @@ impl Settings {
 
     pub fn save(&self) {
         let text = format!(
-            "# The web browser's settings\nhome={}\nsearch={}\nbookmarks_bar={}\nstartup={}\njavascript={}\nimages={}\ncookies={}\ndo_not_track={}\nreferer={}\nzoom={}\nfont_size={}\n",
+            "# The web browser's settings\nhome={}\nsearch={}\nbookmarks_bar={}\nstartup={}\njavascript={}\nimages={}\ncookies={}\ndo_not_track={}\nreferer={}\nzoom={}\nfont_size={}\nrenderer={}\n",
             self.home,
             self.engine,
             self.bookmarks_bar as u8,
@@ -115,7 +122,8 @@ impl Settings {
             self.do_not_track as u8,
             self.referer as u8,
             self.zoom,
-            self.font_size
+            self.font_size,
+            self.renderer
         );
         let _ = std::fs::write(config_dir().join("browser.conf"), text);
     }

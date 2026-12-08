@@ -2,3 +2,18 @@
 # netsurf port builds (userspace/ports/build-ports.sh netsurf, which then
 # builds this package); without it, it is not built
 [ -f "$U/build/sysroot/lib/libnetsurf-rustica.a" ] || RUSTUX_SKIP="no NetSurf library: ports/build-ports.sh netsurf builds it"
+# Servo (2026-12-07, W4e): SpiderMonkey and Servo's changed crates from
+# their ports (ports/build-ports.sh mozjs servo); the C++ in them built
+# with Rustux's compilers for the target, clang 19 for the host and
+# bindgen (as rust/servotest)
+[ -d "$U/build/mozjs_sys" ] && [ -d "$U/build/servo-crates" ] || RUSTUX_SKIP="no mozjs_sys or servo crates: ports/build-ports.sh mozjs servo"
+export RX_HOST_CLANG=clang-19 RX_HOST_CLANGXX=clang++-19
+export TARGET_CC="$U/ports/tools/rx-clang" TARGET_CXX="$U/ports/tools/rx-c++" TARGET_AR=ar
+export HOST_CC=clang-19 HOST_CXX=clang++-19
+export LIBCLANG_PATH=/usr/lib/llvm-19/lib
+export MOZJS_FROM_SOURCE=1
+export CC_x86_64_unknown_linux_musl="$TARGET_CC" CXX_x86_64_unknown_linux_musl="$TARGET_CXX"
+unset CFLAGS_x86_64_unknown_linux_musl
+export LIBSQLITE3_FLAGS="-DSQLITE_DEFAULT_UNIX_VFS=\"unix-dotfile\" -DSQLITE_OMIT_WAL -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_MAX_MMAP_SIZE=0 -DHAVE_MREMAP=0"
+# FreeType: the freetype port's, found by pkg-config (NetSurf links it too)
+export PKG_CONFIG_PATH="$U/build/sysroot/lib/pkgconfig" PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_SYSROOT_DIR=

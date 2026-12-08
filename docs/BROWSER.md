@@ -1,9 +1,15 @@
 # The web browser (phase W)
 
-Rustica's web browser is **NetSurf** (https://www.netsurf-browser.org,
-GPL 2), ported 2026-11-26: a small browser written in C with its own HTML,
-CSS and layout engine (HTML 4 and much of HTML 5's markup, CSS 2.1 and
-parts of CSS 3).
+Rustica's web browser draws pages with **Servo** (https://servo.org, MPL
+2.0; since 2026-12-07, W4e): the web engine written in Rust, with
+SpiderMonkey for JavaScript and WebRender for drawing, here drawing in
+software (below, "Servo"). **NetSurf** (https://www.netsurf-browser.org,
+GPL 2), ported 2026-11-26, a small browser written in C with its own
+HTML, CSS and layout engine, stays as the lighter engine: Settings >
+General > Page engine chooses (at the next start), `--netsurf` or
+`--servo` for one window, and NetSurf draws if Servo cannot start. The
+window around the pages (tabs, address bar, menus, library, settings:
+below) is the same for both.
 
 It is an **app** like the Text Editor: `org.rustica.browser`
 (`userspace/apps/org.rustica.browser`, its program built from the port),
@@ -205,6 +211,68 @@ and since WF3 `startup=` (`home` or `last`), `javascript=`, `images=`,
 `zoom=` (percent), `font_size=` (tenths of a point). The browser prints `browser: ...` lines (pages loaded, searches, tabs,
 bookmarks) for the tests.
 
+## Servo (W4e, 2026-12-07)
+
+Servo 0.8 (crates.io) is built for Rustux like any Rust program (the
+`x86_64-unknown-linux-musl` target over Rustux's C library, `RUST.md`),
+its C++ (SpiderMonkey, SWGL's shaders, HarfBuzz) with LLVM's libc++
+(`CXX.md`). It runs **in the browser's process**: Servo's threads, no
+content processes (its IPC channels are in-process ones, ipc-channel's
+`force-inprocess`; Rustux has no `SCM_RIGHTS` or shared memory for its
+own). What it took:
+
+- **WebRender on SWGL.** Rustux has no GPU driver and no OpenGL.
+  WebRender, Servo's renderer, draws through OpenGL; SWGL is WebRender's
+  own software OpenGL (its shaders compiled to C++ by glsl-to-cxx, what
+  Firefox uses without a GPU). `swgl_context.rs` is Servo's
+  `RenderingContext` on it: the default framebuffer is memory the
+  browser copies into its window (rows flipped: OpenGL counts from the
+  bottom). Two choices of Firefox's for software rendering, in
+  `ports/servo` (servo-paint): cached pictures cleared with `glClear`,
+  not quads (SWGL has no `GL_ALWAYS` depth test), and gradients not
+  dithered (SWGL's shaders lack that variant). No WebGL (it would need
+  far more OpenGL than SWGL gives).
+- **SpiderMonkey** (`ports/mozjs`, W4d; `jstest`), without its JIT.
+- **Fonts without fontconfig**: `ports/servo` changes servo-fonts to read
+  `/usr/share/fonts` (and `~/.local/share/fonts`) itself
+  (`rustux_font_list.rs`); the generic families are the Noto fonts and
+  Inter. FreeType is the freetype port's (NetSurf's too).
+- The C library: `epoll`, `eventfd` (W4c), `clock_nanosleep`, `exp2f`,
+  `sched_setaffinity` (accepted, ignored), `RNDGETENTCNT`, long double
+  functions, `prctl`; programs up to 512 MB (spawn's limit was 64 MB);
+  `rxld.sh` finds the ports' libraries (`-lz`) in their sysroot. SQLite
+  inside Servo built as the sqlite port (`LIBSQLITE3_FLAGS`).
+
+The browser's side is `sv.rs`, the same interface as `ns.rs` (NetSurf's),
+`engine.rs` choosing between them. What NetSurf's core kept and Servo
+leaves to the embedder is there: the addresses visited (for the address
+bar's suggestions and History, `servo-history` in the app's data folder),
+downloads (libcurl on a thread each, into `~/Downloads`; Servo shows
+pages and pictures, so a link to an archive, an image file, a PDF... is
+downloaded), find in page and the right-click menu's questions (asked of
+the page in JavaScript), the scroll bar's numbers (likewise, a few times
+a second). A `<select>`'s list and `confirm()` are the window's menus;
+`alert()` is a line in the window; file fields use the system's file
+chooser. Servo's cookies and sites' storage are in the app's data folder
+(`servo/`), not kept for private windows; Servo shuts down properly when
+the window closes, which writes them.
+
+The browser with Servo is about 95 MB (NetSurf alone was 7 MB), and it is
+one of the apps in the boot image: the kernel is about 180 MB, the live
+image 512 MB. `rust/servotest` checks Servo without a window
+(`servotest`: a page loaded, laid out, scripted and drawn, pixel by
+pixel; `servotest URL OUT.png` saves a page's picture).
+
+Not yet with Servo: the pointer's shape over a page (the hand over
+links) follows only once the page has had a click (Servo takes no
+notice of the pointer's moves before; not understood yet), `prompt()`
+(answered "no"), pages following the
+desktop's dark theme (`prefers-color-scheme`: Servo 0.8 then draws a
+page's unstyled text pale on pages with white backgrounds), video and
+audio (no GStreamer), WebGL, pausing downloads, the site menu's
+certificate details. Pages draw in software, so big or animated pages
+are slower than on a GPU.
+
 ## How it is built
 
 The browser is a Rust program (`userspace/rust/browser`, on rustica-ui)
@@ -355,16 +423,13 @@ from the search engine), and the polyfills give `window.self`, `parent`,
 
 ## Not yet
 
-- **Modern JavaScript**: Duktape is ES5.1 (above). Google and Bing search,
-  YouTube's videos (and most video) wait for W4's engine. Mojeek answered
-  NetSurf with a page asking for JavaScript on the PC (2026-12-04), not
-  understood yet.
+- **Modern JavaScript** in NetSurf: Duktape is ES5.1 (above); Servo
+  (above) is the engine for today's sites. Video (YouTube's included)
+  waits for a media backend in either engine.
 - The certificate's details in the site's menu (needs the chain from
   curl's mbedTLS), pausing and resuming downloads, blocking third-party
   cookies, asking where to save each download.
 - SVG and WebP images, video.
-- A modern engine (Servo or Ladybird) remains the goal for later
-  (`CHECKLIST.md` phase W).
 
 ## Test
 

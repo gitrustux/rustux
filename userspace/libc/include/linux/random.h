@@ -14,5 +14,7 @@
 #define GRND_RANDOM 2
 #endif
 #define GRND_INSECURE 4
+// ioctl on /dev/urandom: the entropy count (always enough on Rustux)
+#define RNDGETENTCNT 0x80045200
 
 #endif

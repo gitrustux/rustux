@@ -40,7 +40,7 @@ W=$(mktemp -d)
 trap 'kill $Q 2>/dev/null; rm -rf "$W"' EXIT
 Q=""
 
-dd if=/dev/zero of="$W/boot.img" bs=1M count=128 status=none
+dd if=/dev/zero of="$W/boot.img" bs=1M count=256 status=none
 mformat -i "$W/boot.img" -F ::
 mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT
 mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI

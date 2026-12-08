@@ -1,0 +1,32 @@
+[package]
+name = "servotest"
+version = "0.1.0"
+edition = "2021"
+description = "Servo on Rustux: a page loaded, laid out, scripted and drawn without a GPU (W4)"
+license = "MIT"
+
+[dependencies]
+servo = { version = "=0.8.0", default-features = false, features = ["baked-in-resources", "bundled_freetype"] }
+# WebRender's software OpenGL (no GPU on Rustux), and what the rendering
+# context's interface names (the versions Servo 0.8 uses)
+swgl = "=0.70.0"
+gleam = "0.15"
+glow = "0.17"
+surfman = "0.14"
+dpi = "0.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+url = "2"
+# (Servo in one process: its IPC channels as in-process ones; Rustux has
+# no SCM_RIGHTS or shared memory for ipc-channel's own)
+ipc-channel = { version = "=0.23.2", features = ["force-inprocess"] }
+
+[patch.crates-io]
+# SpiderMonkey's source with Rustux's changes (ports/mozjs)
+mozjs_sys = { path = "../../build/mozjs_sys" }
+# Servo's crates with Rustux's changes (ports/servo)
+servo-fonts = { path = "../../build/servo-crates/servo-fonts-0.8.0" }
+servo-paint = { path = "../../build/servo-crates/servo-paint-0.8.0" }
+
+[profile.release]
+panic = "abort"
+opt-level = 2

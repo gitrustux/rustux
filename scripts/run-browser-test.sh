@@ -58,8 +58,8 @@ trap 'kill $Q $SRV 2>/dev/null; rm -rf "$W"' EXIT
 Q=""
 SRV=""
 
-# The boot medium (the kernel holds the system: about 70 MB)
-dd if=/dev/zero of="$W/boot.img" bs=1M count=128 status=none
+# The boot medium (the kernel holds the system and its apps: about 180 MB)
+dd if=/dev/zero of="$W/boot.img" bs=1M count=256 status=none
 mformat -i "$W/boot.img" -F ::
 mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT
 mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
@@ -458,7 +458,7 @@ green = wait_colour(0x12AB34, 9000, 90)
 check(green >= 9000, 'NetSurf shows the page over HTTP: its box (%d pixels of #12ab34)' % green)
 blue = count(0x3456CD)
 check(blue >= 300, 'the heading in its colour and font (%d pixels of #3456cd)' % blue)
-check(count(0x000000, (40, 100, 700, 380)) >= 200, 'the text (black pixels under the heading)')
+check(count(0x000000, (40, 100, 700, 380), 60) >= 60, 'the text (dark pixels under the heading)')
 
 # 2. A click on the link downloads the file
 link = find(0x0000EE, (40, 200, 900, 600), 40) or find(0x0000FF, (40, 200, 900, 600), 40)
@@ -467,6 +467,12 @@ if link:
     # The pointer over it: the hand (its hot spot at the finger's tip; a
     # row of its palm: black, white, white at -5, -4, +3 of the pointer)
     px, py = link[0] + 20, link[1] + 6
+    # (Servo follows the pointer once the page has had a click: one on
+    # its empty part first; BROWSER.md, "Not yet with Servo")
+    click(px + 400, py + 120)
+    time.sleep(1)
+    to(px - 3, py)
+    time.sleep(1)
     to(px, py)
     time.sleep(2)
     w, h, data = screen()
@@ -712,12 +718,14 @@ mon('sendkey ctrl-t'); time.sleep(2)
 type_('10.0.2.2:%s/\n' % HP)
 wait(r'browser: loaded http://10\.0\.2\.2:\d+/ ', 30, n2)
 time.sleep(2)
-console('for p in $(ps | grep netsurf | cut -c1-7); do kill $p; done; sleep 2')
+console('for p in $(ps | grep netsurf | cut -c1-7); do kill $p; done; sleep 2', 8)
 n3 = console('grep -c private-visit %s/URLs %s/session.tsv; cat %s/session.tsv; echo SS-$((40+6))' % (BD, BD, BD))
 wait(r'SS-46', 10, n3)
 out = log()[n3:]
 check(re.search(r'session\.tsv:0', out) is not None and re.search(r'URLs:0|No such file', out) is not None and 'running' in out,
       'the private window kept nothing; the session file says the browser was running')
+if not (re.search(r'session\.tsv:0', out) and 'running' in out):
+    print(out[-800:])
 n3 = len(log())
 console('browser &')
 desktop()

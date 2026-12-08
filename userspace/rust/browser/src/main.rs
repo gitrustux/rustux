@@ -4,21 +4,29 @@
 // version 2 (NetSurf's), found in userspace/ports/netsurf/src/COPYING.
 
 //! netsurf: Rustica's web browser (W2, 2026-12-04; docs/BROWSER.md).
-//! NetSurf's engine (the netsurf port's Rustica frontend, a C library:
-//! ns.rs) draws the pages; the window around them is rustica-ui's, in the
-//! desktop's theme: tabs, a toolbar with the address bar (an address, or
-//! words to search for, with suggestions from the bookmarks and the
-//! addresses visited), the bookmarks bar, a start page, find in page,
-//! zoom and full screen.
+//! Servo draws the pages (sv.rs, 2026-12-07, W4e), or NetSurf's engine
+//! (the netsurf port's Rustica frontend, a C library: ns.rs) when the
+//! settings or --netsurf say so, or Servo cannot start (engine.rs). The
+//! window around them is rustica-ui's, in the desktop's theme: tabs, a
+//! toolbar with the address bar (an address, or words to search for, with
+//! suggestions from the bookmarks and the addresses visited), the
+//! bookmarks bar, a start page, find in page, zoom and full screen.
 //!
-//!   netsurf [--private] [ADDRESS | FILE]
+//!   netsurf [--private] [--netsurf | --servo] [ADDRESS | FILE]
 //!
 //! Prints "browser: ..." lines for the tests.
 
+mod engine;
 mod library;
-mod ns;
+#[path = "ns.rs"]
+mod netsurf;
 mod prefs;
 mod store;
+mod sv;
+mod swgl_context;
+
+// (the window speaks to the engine as it spoke to NetSurf)
+use engine as ns;
 
 use rustica_ui::gfx::Rect;
 use rustica_ui::rustica_window::{Cursor, Event};
@@ -646,7 +654,7 @@ impl Browser {
                 self.settings.save();
                 self.write_start(ui);
             }
-            Act::About => self.load("about:credits"),
+            Act::About => self.load(if ns::is_servo() { "https://servo.org/" } else { "about:credits" }),
             Act::Quit => self.quit = true,
             Act::OpenTab(url, bg) => self.open_tab(url, bg, ui),
             Act::ReopenTab => {
@@ -888,6 +896,7 @@ impl Browser {
         for e in ctl.events.clone() {
             match e {
                 Event::Appearance { .. } => {
+                    ns::set_dark(sv::theme_dark());
                     self.write_start(ui);
                     for tu in &self.tabs {
                         if tu.tab.url() == self.start_url {
@@ -950,6 +959,10 @@ impl Browser {
         self.suggestions(ui);
         if self.library.is_none() && self.prefs.is_none() {
             self.page_input(ui, content);
+            if let Some((x, y, lines)) = ns::menu() {
+                say(&format!("page list of {}", lines.len()));
+                ui.open_popup("pagemenu", content.x + x as f32, content.y + y as f32, &lines);
+            }
         }
         // The mouse's back and forward buttons (buttons 4 and 5)
         if ui.input.buttons_pressed & 8 != 0 {
@@ -969,7 +982,7 @@ impl Browser {
         let t = self.tab();
         let title = t.title();
         let title = self.title_of(t, title);
-        ctl.requests.push(Request::Title(format!("{title} \u{2014} NetSurf{}", if self.private { " (private)" } else { "" })));
+        ctl.requests.push(Request::Title(format!("{title} \u{2014} {}{}", if ns::is_servo() { "Browser" } else { "NetSurf" }, if self.private { " (private)" } else { "" })));
         let (mx, my) = ui.input.mouse;
         let over_page = self.library.is_none() && self.prefs.is_none() && content.contains(mx, my) && ui.input_free() && self.scroll_drag.is_none() && mx < content.right() - ui.u(12.0);
         ctl.requests.push(Request::Cursor(if over_page { cursor_of(t.state().pointer) } else { Cursor::Arrow }));
@@ -1358,7 +1371,7 @@ impl Browser {
         items.push(("-".into(), None));
         items.push(("Clear browsing data\u{2026}        Ctrl+Shift+Del".into(), Some(Act::Prefs(prefs::PRIVACY))));
         items.push(("Settings".into(), Some(Act::Prefs(prefs::GENERAL))));
-        items.push(("About NetSurf".into(), Some(Act::About)));
+        items.push((format!("About {}", ns::name()), Some(Act::About)));
         items.push(("Quit        Ctrl+Q".into(), Some(Act::Quit)));
         let labels = menu_labels(&items);
         self.menu_acts = items.into_iter().map(|i| i.1).collect();
@@ -1469,6 +1482,13 @@ impl Browser {
             if let Some(Some(a)) = self.menu_acts.get(i).cloned() {
                 self.act(a, ui, ctl);
             }
+        }
+        // A list the page asked for (Servo: a <select>, confirm())
+        if let Some(i) = ui.popup("pagemenu") {
+            say(&format!("page list: chose {i}"));
+            ns::choose(Some(i));
+        } else if ns::menu_waiting() && !ui.popup_is_open("pagemenu") {
+            ns::choose(None);
         }
     }
 
@@ -1924,19 +1944,24 @@ thread_local! {
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let private = args.first().is_some_and(|a| a == "--private");
-    if private {
-        args.remove(0);
-    }
+    let private = args.iter().any(|a| a == "--private");
+    let force = args.iter().find(|a| *a == "--netsurf" || *a == "--servo").cloned();
+    args.retain(|a| a != "--private" && a != "--netsurf" && a != "--servo");
     let arg = args.into_iter().next();
     let scale = rustica_ui::app::scale_from_env();
     START.with(|_| ());
     let settings = Settings::load();
     ns::set_private(private, settings.cookies == "session");
-    if ns::init(1100, 600, scale).is_err() {
-        eprintln!("browser: NetSurf did not start");
+    let want_servo = match force.as_deref() {
+        Some("--netsurf") => false,
+        Some(_) => true,
+        None => settings.renderer == "servo",
+    };
+    if ns::init(1100, 600, scale, want_servo).is_err() {
+        eprintln!("browser: the engine did not start");
         std::process::exit(1);
     }
+    say(&format!("engine {}", ns::name()));
     let bookmarks = store::load_bookmarks();
     let start = store::write_start_page(&bookmarks, &rustica_ui::current_theme(), &settings.engine);
     let start_url = format!("file://{}", start.display());
@@ -2018,7 +2043,7 @@ fn main() {
     let ticker = b.clone();
     let fin = b.clone();
     let mut first_frame = true;
-    let r = rustica_ui::run("NetSurf", 1100, 640, None, move |ui, ctl| {
+    let r = rustica_ui::run("Web Browser", 1100, 640, None, move |ui, ctl| {
         if ctl.tick.is_none() {
             let t = ticker.clone();
             ctl.tick = Some(Box::new(move |ctl| t.borrow_mut().tick(ctl)));
@@ -2026,6 +2051,9 @@ fn main() {
         let mut br = b.borrow_mut();
         if first_frame {
             first_frame = false;
+            if let Some(w) = ctl.waker {
+                ns::set_waker(w);
+            }
             br.write_start(ui);
             if on_start {
                 br.focus_address(ui);

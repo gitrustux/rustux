@@ -62,7 +62,7 @@ truncate -s 128M "$W/data.img"
 mkfs.fat -F 32 -n SRVTEST "$W/data.img" >/dev/null
 mcopy -s -i "$W/data.img" "$W/d"/* ::
 
-dd if=/dev/zero of="$W/boot.img" bs=1M count=128 status=none
+dd if=/dev/zero of="$W/boot.img" bs=1M count=256 status=none
 mformat -i "$W/boot.img" -F ::
 mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT
 mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
