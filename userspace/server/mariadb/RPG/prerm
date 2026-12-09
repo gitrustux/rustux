@@ -1,0 +1,9 @@
+#!/bin/sh
+# (the data in /var/lib/mysql stays)
+R=${RPG_ROOT:-/}
+R=${R%/}
+if [ -z "$R" ]; then
+    svc stop mariadb
+    svc disable mariadb
+fi
+exit 0

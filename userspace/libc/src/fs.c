@@ -203,8 +203,9 @@ int open(const char *path, int flags, ...) {
         return -1;
     }
     __fds[fd].handle = c;
-    __fds[fd].flags = flags & (O_ACCMODE | O_APPEND | O_NONBLOCK);
+    __fds[fd].flags = flags & (O_ACCMODE | O_APPEND | O_NONBLOCK | O_DSYNC);
     __fds[fd].cloexec = (flags & O_CLOEXEC) != 0;
+    __fds[fd].iolock = 0;
     __fds[fd].path = malloc(strlen(rel) + 2);
     if (__fds[fd].path) {
         __fds[fd].path[0] = '/';

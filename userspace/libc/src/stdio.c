@@ -107,6 +107,30 @@ FILE *fopen(const char *restrict path, const char *restrict mode) {
     return f;
 }
 
+// (2026-12-09, SV3: MariaDB sends its error log to a file this way) The
+// stream's descriptor stays the same: the new file is put in its place
+// (dup2), so freopen(..., stderr) makes descriptor 2 the file too
+FILE *freopen(const char *restrict path, const char *restrict mode, FILE *restrict f) {
+    int flags = parse_mode(mode);
+    if (flags < 0) { errno = EINVAL; return 0; }
+    fflush(f);
+    if (path) {
+        int fd = open(path, flags, 0644);
+        if (fd < 0) { fclose(f); return 0; }
+        if (f->fd >= 0 && fd != f->fd) {
+            if (dup2(fd, f->fd) < 0) { close(fd); fclose(f); return 0; }
+            close(fd);
+        } else {
+            f->fd = fd;
+        }
+    }
+    f->rpos = f->rlen = f->wlen = 0;
+    f->ungot = -1;
+    f->eof = f->err = 0;
+    f->mode = isatty(f->fd) ? _IOLBF : _IOFBF;
+    return f;
+}
+
 int fclose(FILE *f) {
     int r = fflush(f);
     if (close(f->fd) < 0) r = EOF;

@@ -28,6 +28,7 @@
 #define LINEEDIT_H
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <rustux/console.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +54,7 @@ struct le {
     rx_handle_t console;
     unsigned char in[64];
     int in_len, in_pos;
+    const char *histfile;        // kept across sessions (le_load_history), or 0
 };
 
 static struct termios le_cooked;
@@ -189,11 +191,7 @@ static void le_set(struct le *e, const char *s) {
     e->len = e->cur = n;
 }
 
-static void le_add_history(struct le *e, const char *line) {
-    size_t n = strlen(line);
-    while (n && (line[n - 1] == '\n' || line[n - 1] == ' ')) n--;
-    if (!n) return;
-    if (e->nhist && strlen(e->history[e->nhist - 1]) == n && !strncmp(e->history[e->nhist - 1], line, n)) return;
+static void le_remember(struct le *e, const char *line, size_t n) {
     if (e->nhist == LE_HISTORY) {
         free(e->history[0]);
         memmove(e->history, e->history + 1, (LE_HISTORY - 1) * sizeof *e->history);
@@ -204,6 +202,58 @@ static void le_add_history(struct le *e, const char *line) {
     memcpy(h, line, n);
     h[n] = 0;
     e->history[e->nhist++] = h;
+}
+
+// The history kept in a file (2026-12-09: Up after a restart finds the
+// commands of earlier sessions): its last LE_HISTORY lines read at the
+// start, each new line added to it as it is entered. A file grown past
+// twice that is written again with its last LE_HISTORY lines. The file is
+// the user's alone (0600).
+static void le_load_history(struct le *e, const char *path) {
+    e->histfile = path;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char line[4096];
+    int total = 0;
+    while (fgets(line, sizeof line, f)) {
+        size_t n = strlen(line);
+        while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) n--;
+        if (n) le_remember(e, line, n);
+        total++;
+    }
+    fclose(f);
+    if (total > 2 * LE_HISTORY) {
+        char tmp[4200];
+        snprintf(tmp, sizeof tmp, "%s.new", path);
+        f = fopen(tmp, "w");
+        if (!f) return;
+        for (int i = 0; i < e->nhist; i++) fprintf(f, "%s\n", e->history[i]);
+        if (fclose(f) == 0) rename(tmp, path);
+        else unlink(tmp);
+    }
+}
+
+static void le_add_history(struct le *e, const char *line) {
+    size_t n = strlen(line);
+    while (n && (line[n - 1] == '\n' || line[n - 1] == ' ')) n--;
+    if (!n) return;
+    if (e->nhist && strlen(e->history[e->nhist - 1]) == n && !strncmp(e->history[e->nhist - 1], line, n)) return;
+    // (a line starting with a space is not written to the file, as bash's
+    // ignorespace: for a command with a password in it)
+    if (e->histfile && line[0] != ' ' && !memchr(line, '\n', n)) {
+        int fd = open(e->histfile, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            char *t = malloc(n + 1);
+            if (t) {
+                memcpy(t, line, n);
+                t[n] = '\n';
+                write(fd, t, n + 1);
+                free(t);
+            }
+            close(fd);
+        }
+    }
+    le_remember(e, line, n);
 }
 
 // ---- Tab completion ----

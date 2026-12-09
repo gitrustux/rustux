@@ -1,0 +1,13 @@
+#!/bin/sh
+# MariaDB's user, data folder and service (docs/SERVER.md)
+R=${RPG_ROOT:-/}
+R=${R%/}
+if [ -z "$R" ]; then
+    id mysql >/dev/null 2>&1 || useradd -u 89 -d /var/lib/mysql -s /bin/false -c "MariaDB" mysql
+    /opt/bin/mariadb-setup
+    svc reload
+    svc enable mariadb
+    svc restart mariadb
+    echo "MariaDB is starting (svc status mariadb): 127.0.0.1:3306, root's password in /etc/mariadb/root-password"
+fi
+exit 0

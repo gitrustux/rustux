@@ -14,6 +14,14 @@
 extern "C" {
 #endif
 
+// Linux's request numbers (direction, size, type, number), for programs
+// that name driver requests this way (2026-12-09, SV3)
+#define _IOC(dir, type, nr, size) (((unsigned long)(dir) << 30) | ((unsigned long)(size) << 16) | ((unsigned long)(type) << 8) | (unsigned long)(nr))
+#define _IO(type, nr) _IOC(0U, (type), (nr), 0)
+#define _IOW(type, nr, t) _IOC(1U, (type), (nr), sizeof(t))
+#define _IOR(type, nr, t) _IOC(2U, (type), (nr), sizeof(t))
+#define _IOWR(type, nr, t) _IOC(3U, (type), (nr), sizeof(t))
+
 struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
 
 #define TCGETS     0x5401

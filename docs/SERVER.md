@@ -4,7 +4,8 @@ Rustica can serve web sites: **nginx** in front, **PHP** behind it over
 FastCGI, **SQLite** for data. Each is a package from Rustica's repository,
 installed into `/opt` like anything that is not the system image, with
 its settings in `/etc` and a service the service manager runs. Added
-2026-12-03 (`CHECKLIST.md`, the server stack; MariaDB comes later).
+2026-12-03 (`CHECKLIST.md`, the server stack); **MariaDB** since
+2026-12-09 (SV3, below).
 
 ```
 sudo rpg install nginx php sqlite3     # the three (each alone works too)
@@ -117,6 +118,54 @@ R*Tree and the maths functions are built in. Rustux has no POSIX record
 locks yet, so SQLite locks a database with a lock folder beside it
 (`unix-dotfile`): safe between processes, but one writer or reader at a
 time, and no WAL journal.
+
+## MariaDB (SV3, 2026-12-09)
+
+```
+sudo rpg install mariadb          # FoxDen > Server > MariaDB does the same
+sudo cat /etc/mariadb/root-password
+php -r '$p = new PDO("mysql:host=127.0.0.1", "root", "PASSWORD"); ...'
+```
+
+The `mariadb` package (12.3.4-1): `mariadbd` (MariaDB 12.3.4) as the
+service `mariadb`, run as the user `mysql` (uid 89), on **127.0.0.1:3306**
+only. Installing it makes the data folder `/var/lib/mysql`
+(`/opt/bin/mariadb-setup`: the system tables, by `mariadbd --bootstrap`)
+with root's password, a random one, in `/etc/mariadb/root-password`
+(readable by root only); no anonymous users, no test database. Its
+settings are `/etc/mariadb/my.cnf` (and `conf.d/*.cnf`): InnoDB's buffer
+pool 128 MB (up to 512 MB while running), utf8mb4, the error log
+`/var/log/mariadb/error.log`. `svc stop` sends TERM: InnoDB writes its
+pages out and stops cleanly (`Shutdown complete`); killed after 60 s, its
+redo log brings it back to the last commit.
+
+**Connect to 127.0.0.1, not `localhost`**: Rustux has no Unix-domain
+sockets with a path yet, so there is no `mysqld.sock`; to MySQL clients
+`localhost` means that socket. PHP's `mysqli` and `pdo_mysql` (the php
+package since 8.5.13-7, through mysqlnd, PHP's own client) connect over
+TCP: `new mysqli('127.0.0.1', USER, PASSWORD, DB)`. A web application's
+own user: `CREATE USER 'app'@'127.0.0.1' IDENTIFIED BY '...'`
+(`skip-name-resolve`: users are matched by address).
+
+Built in: InnoDB, Aria, MyISAM, archive, blackhole, partitioning,
+sequences; TLS by wolfSSL. Not built: RocksDB, ColumnStore, Mroonga,
+Spider, CONNECT, DuckDB (what they need is not on Rustux), Galera,
+plugins as separate files (no `dlopen`), PAM. **Not yet:** the `mariadb`
+command-line client (its library needs a TLS library of its own; for now
+PHP), the Unix socket, `unix_socket` authentication.
+
+What Rustux's C library gained for it (2026-12-09): `freopen`, `pread`
+and `pwrite` safe between threads (InnoDB's I/O threads share a
+descriptor), reads of a regular file that return all asked for (one
+message carries 32 KiB; InnoDB took ten short reads as an error),
+`O_DSYNC`/`O_SYNC` (an fsync after each write), writable shared file
+mappings (a copy written back by `msync` and `munmap`; MariaDB's
+transaction coordinator log), `MAP_SYNC` refused (no persistent memory:
+InnoDB writes its redo log with `pwrite`, not through a mapping),
+`<net/if.h>`, `<netinet/ip.h>`, `<net/if_arp.h>`, `MADV_DONTDUMP`, the
+`_IOW`/`_IOR` macros; `rx-clang` links `-l` libraries from the ports'
+sysroot only. The ports gained `termcap` (one entry, xterm's) for the
+client to come.
 
 ## How they are built
 

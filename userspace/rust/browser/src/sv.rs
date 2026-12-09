@@ -126,6 +126,14 @@ impl WebViewDelegate for Delegate {
             }
             return;
         }
+        // (saved passwords: passwords.rs; the site from the page's address)
+        let page = webview.url();
+        if let Some(reply) = crate::passwords::message(&message, page.as_ref(), PRIVATE.with(|p| p.get())) {
+            if !reply.is_empty() {
+                webview.evaluate_javascript(reply, |_| {});
+            }
+            return;
+        }
         if std::env::var_os("BROWSER_CONSOLE").is_some() {
             crate::say(&format!("console {message}"));
         }
@@ -1414,7 +1422,8 @@ pub fn set_font_size(tenths: i32) {
     }
 }
 
-/// What goes into every page: Media Source Extensions (media.rs)
+/// What goes into every page: Media Source Extensions (media.rs), saved
+/// passwords (passwords.rs)
 thread_local!(static UCM: RefCell<Option<Rc<servo::UserContentManager>>> = const { RefCell::new(None) });
 
 fn user_content(servo: &Servo) -> Rc<servo::UserContentManager> {
@@ -1423,6 +1432,7 @@ fn user_content(servo: &Servo) -> Rc<servo::UserContentManager> {
             .get_or_insert_with(|| {
                 let m = Rc::new(servo::UserContentManager::new(servo));
                 m.add_script(Rc::new(servo::UserScript::new(crate::media::MSE_SHIM.to_string(), None)));
+                m.add_script(Rc::new(servo::UserScript::new(crate::passwords::SCRIPT.to_string(), None)));
                 m
             })
             .clone()

@@ -2956,7 +2956,14 @@ static int run_builtin(int argc, char **argv, int *status) {
             printf("%04o\n", (unsigned)m);
         }
     } else if (!strcmp(c, "history")) {
-        for (int i = 0; i < editor.nhist; i++) printf("%5d  %s\n", i + 1, editor.history[i]);
+        // history -c: forgets it, the file too
+        if (argc > 1 && !strcmp(argv[1], "-c")) {
+            for (int i = 0; i < editor.nhist; i++) free(editor.history[i]);
+            editor.nhist = editor.hpos = 0;
+            if (editor.histfile) truncate(editor.histfile, 0);
+        } else {
+            for (int i = 0; i < editor.nhist; i++) printf("%5d  %s\n", i + 1, editor.history[i]);
+        }
     } else if (!strcmp(c, "exec")) {
         // No exec: run the program, then leave with its status
         if (argc > 1) {
@@ -3212,6 +3219,16 @@ static int interactive_loop(void) {
     static char line[LINE_MAX_LEN];
     show_welcome();
     editor.console = console;
+    // The history of earlier sessions (~/.shell_history; HISTFILE= names
+    // another, HISTFILE empty keeps none)
+    static char histfile[PATH_MAX];
+    const char *hf = getenv("HISTFILE");
+    struct passwd *pw = getpwuid(geteuid());
+    const char *home = getenv("HOME");
+    if (!home || !*home) home = pw ? pw->pw_dir : 0;
+    if (hf) snprintf(histfile, sizeof histfile, "%s", hf);
+    else if (home && *home) snprintf(histfile, sizeof histfile, "%s/.shell_history", strcmp(home, "/") ? home : "");
+    if (*histfile) le_load_history(&editor, histfile);
     struct buf src = { 0 };
     for (;;) {
         fflush(stdout);

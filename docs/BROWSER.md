@@ -534,6 +534,28 @@ Mozilla's (`/etc/ssl/certs/ca-certificates.crt`, from certifi 2026.10.18,
 MPL 2.0). Entropy comes from the C library's `getrandom` (the CPU's RDRAND
 mixed with the clocks).
 
+## Saved passwords (2026-12-09)
+
+When a page's form with a password is sent (or its button pressed, or
+Enter in the password field), the browser offers, in a bar under the
+page, to keep it: **Save** (**Update** when it keeps another password for
+that user there), **Never for this site**, **Not now**. On that site's
+pages with a password field it then fills in the user name and password
+(the one for the user name already typed, if any). **Library >
+Passwords** (the menu's Passwords) lists them by site and user, each
+shown on request (Show) and removable.
+
+How: a script of the browser's in every page (`src/passwords.js`, as
+`mse.js`) watches the forms and talks to the browser through console
+messages; `src/passwords.rs` keeps them. The site is always taken from
+the address of the page itself, never from what the page says, and only
+the top page is watched (not frames). Passwords are filled in on https
+sites (and http on this computer) only, and nothing is offered or filled
+in a private window. They are kept in `passwords.tsv` in the browser's
+own data folder (its sandbox's; the file 0600), not encrypted: whoever
+can read your files can read them, as with other browsers without a main
+password. Servo only (not the NetSurf engine).
+
 ## Search results through a redirect (2026-12-04)
 
 DuckDuckGo's HTML page links each result through its redirect,

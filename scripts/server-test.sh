@@ -61,6 +61,31 @@ if [ "$1" = js ]; then
     exit 0
 fi
 
+# MariaDB (SV3, 2026-12-09): the package, PHP's mysqli and PDO, a restart
+if [ "$1" = db ]; then
+    rpg install -y /mnt/pkgs/mariadb_*.rpg
+    echo "DBPKG status=$?"
+    for i in $(seq 120); do grep -q "ready for connections" /var/log/mariadb/error.log 2>/dev/null && break; sleep 1; done
+    svc status mariadb | head -4
+    ls -l /etc/mariadb/root-password
+    PW=$(cat /etc/mariadb/root-password)
+    php /mnt/db.php "$PW"
+    cp /mnt/dbweb.php /var/www/html/db.php
+    echo DB-WEB-READY
+    exit 0
+fi
+if [ "$1" = dbrestart ]; then
+    svc restart mariadb
+    for i in $(seq 120); do [ "$(grep -c 'ready for connections' /var/log/mariadb/error.log)" -ge 2 ] && break; sleep 1; done
+    php /mnt/db.php "$(cat /etc/mariadb/root-password)" again
+    svc stop mariadb
+    sleep 3
+    echo "SHUTDOWNS $(grep -c 'Shutdown complete' /var/log/mariadb/error.log)"
+    grep -E "ERROR" /var/log/mariadb/error.log | head -5
+    echo DB-END
+    exit 0
+fi
+
 # 1. The packages (rpg install: their files, users, services)
 rpg install -y /mnt/pkgs/sqlite3_*.rpg /mnt/pkgs/nginx_*.rpg /mnt/pkgs/php_*.rpg
 echo "INSTALLED status=$?"

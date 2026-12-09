@@ -62,6 +62,7 @@ echo "Server packages in $OUT:"
 make sqlite3 sqlite3
 make nginx nginx
 make php php php-cgi
+make mariadb mariadbd
 make web-server
 make jstest jstest
 make fonts-cjk

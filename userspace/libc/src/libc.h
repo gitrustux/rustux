@@ -30,6 +30,7 @@ struct fd {
     uint32_t epoch;       // bumped by every call that names the fd (epoll's edge mode)
     int ep_latched;       // an edge-triggered epoll entry waits for the fd to be used
     rx_handle_t aux;      // a socketpair's end: the channel descriptors pass on (SV2b)
+    int iolock;           // pread/pwrite's seek, transfer, seek back, one thread at a time
 };
 
 // eventfd and epoll (epoll.c, 2026-12-07): kinds of fd of the library's own

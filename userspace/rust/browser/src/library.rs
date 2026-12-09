@@ -21,6 +21,7 @@ use std::time::Instant;
 pub const HISTORY: usize = 0;
 pub const DOWNLOADS: usize = 1;
 pub const BOOKMARKS: usize = 2;
+pub const PASSWORDS: usize = 3;
 
 pub struct Lib {
     pub tab: usize,
@@ -30,6 +31,8 @@ pub struct Lib {
     read_at: Option<Instant>,
     edit: Option<Edit>,
     confirm_clear: bool,
+    /// Passwords shown in clear (their sites and names)
+    shown_pw: Vec<(String, String)>,
 }
 
 struct Edit {
@@ -42,7 +45,7 @@ struct Edit {
 
 impl Lib {
     pub fn new(tab: usize) -> Lib {
-        Lib { tab, filter: String::new(), hist: Vec::new(), read_at: None, edit: None, confirm_clear: false }
+        Lib { tab, filter: String::new(), hist: Vec::new(), read_at: None, edit: None, confirm_clear: false, shown_pw: Vec::new() }
     }
 }
 
@@ -120,7 +123,7 @@ fn small_button(ui: &mut Ui, name: &str, label: &str, r: Rect) -> bool {
 
 /// Buttons right to left from x (their labels): which was clicked, and
 /// the x left of them
-fn buttons_left_of(ui: &mut Ui, id: &str, labels: &[&str], right: f32, y: f32, h: f32) -> (Option<usize>, f32) {
+pub(crate) fn buttons_left_of(ui: &mut Ui, id: &str, labels: &[&str], right: f32, y: f32, h: f32) -> (Option<usize>, f32) {
     let mut x = right;
     let mut hit = None;
     for (i, l) in labels.iter().enumerate().rev() {
@@ -144,7 +147,7 @@ impl Browser {
         ui.clear_focus();
         ui.set_focus("lib-filter");
         self.content_focus = false;
-        say(&format!("library {}", ["history", "downloads", "bookmarks"][tab]));
+        say(&format!("library {}", ["history", "downloads", "bookmarks", "passwords"][tab]));
     }
 
     pub(crate) fn close_library(&mut self, ui: &mut Ui) {
@@ -162,8 +165,8 @@ impl Browser {
         let mut lib = self.library.take().unwrap();
         // The tabs and the close button
         let mut tab = lib.tab;
-        ui.place(Rect::new(r.x + pad, r.y + ui.u(10.0), ui.u(420.0), b), |ui| {
-            ui.tabs("lib-tabs", &["History", "Downloads", "Bookmarks"], &mut tab);
+        ui.place(Rect::new(r.x + pad, r.y + ui.u(10.0), ui.u(540.0), b), |ui| {
+            ui.tabs("lib-tabs", &["History", "Downloads", "Bookmarks", "Passwords"], &mut tab);
         });
         if tab != lib.tab {
             lib.tab = tab;
@@ -182,6 +185,7 @@ impl Browser {
         let labels: &[&str] = match lib.tab {
             HISTORY => &["Clear history\u{2026}"],
             DOWNLOADS => &["Open the Downloads folder", "Clear the list"],
+            PASSWORDS => &[],
             _ => &["Add\u{2026}", "Import\u{2026}", "Export\u{2026}"],
         };
         let (hit, left) = buttons_left_of(ui, "lib-act", labels, r.right() - pad, y2, b);
@@ -225,6 +229,7 @@ impl Browser {
         match lib.tab {
             HISTORY => self.history_list(ui, &mut lib, list, &mut acts),
             DOWNLOADS => self.downloads_list(ui, &lib, list, &mut acts),
+            PASSWORDS => Self::passwords_list(ui, &mut lib, list),
             _ => self.bookmarks_list(ui, &mut lib, list, &mut acts),
         }
         if lib.confirm_clear {
@@ -351,6 +356,58 @@ impl Browser {
             if !bg {
                 acts.push(Act::CloseLibrary);
             }
+        }
+    }
+
+    /// The saved passwords (passwords.rs): site, user name, the password
+    /// hidden until Show; Remove
+    fn passwords_list(ui: &mut Ui, lib: &mut Lib, list: Rect) {
+        let th = ui.theme;
+        let f = lib.filter.to_lowercase();
+        let all: Vec<crate::passwords::Login> =
+            crate::passwords::list().into_iter().filter(|l| f.is_empty() || l.site.to_lowercase().contains(&f) || l.user.to_lowercase().contains(&f)).collect();
+        if all.is_empty() {
+            let t = if f.is_empty() { "No saved passwords. When you sign in on a site, the browser offers to save the password." } else { "None found" };
+            ui.text_at(list.x, list.y + ui.u(8.0), t, th.dim, false);
+            return;
+        }
+        let rh = ui.row_h() * 2.0 + ui.u(8.0);
+        let mut remove = None;
+        let mut toggle = None;
+        Self::rows(ui, "lib-pw", list, all.len(), rh, |ui, i, rr, live| {
+            let Some(l) = all.get(i) else { return };
+            ui.canvas.fill_rounded(Rect::new(rr.x, rr.y + ui.u(2.0), rr.w, rr.h - ui.u(4.0)), ui.u(6.0), th.surface);
+            let x = rr.x + ui.u(12.0);
+            let site = ui.elide(host(&l.site), rr.w * 0.4, false);
+            ui.text_at(x, rr.y + ui.u(8.0), &site, th.text, true);
+            let key = (l.site.clone(), l.user.clone());
+            let shown = lib.shown_pw.contains(&key);
+            let pw = if shown { l.pass.clone() } else { "\u{2022}".repeat(l.pass.chars().count().clamp(6, 12)) };
+            let user = if l.user.is_empty() { "(no user name)".to_string() } else { l.user.clone() };
+            let line = ui.elide(&format!("{user}   {pw}"), rr.w * 0.55, false);
+            ui.small_text_at(x, rr.y + ui.row_h() + ui.u(8.0), &line, th.dim);
+            if !live {
+                return;
+            }
+            let bh = ui.row_h() - ui.u(4.0);
+            let by = rr.y + (rr.h - bh) / 2.0;
+            let (hit, _) = buttons_left_of(ui, &format!("pw{i}"), &[if shown { "Hide" } else { "Show" }, "Remove"], rr.right() - ui.u(10.0), by, bh);
+            match hit {
+                Some(0) => toggle = Some(key),
+                Some(1) => remove = Some(key),
+                _ => {}
+            }
+        });
+        if let Some(k) = toggle {
+            if let Some(p) = lib.shown_pw.iter().position(|x| *x == k) {
+                lib.shown_pw.remove(p);
+            } else {
+                say("passwords: shown");
+                lib.shown_pw.push(k);
+            }
+        }
+        if let Some((site, user)) = remove {
+            crate::passwords::remove(&site, &user);
         }
     }
 

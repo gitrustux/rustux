@@ -21,6 +21,7 @@ mod library;
 mod media;
 #[path = "ns.rs"]
 mod netsurf;
+mod passwords;
 mod prefs;
 mod store;
 mod sv;
@@ -161,6 +162,8 @@ struct Browser {
     bookmarks: Vec<Bookmark>,
     start_url: String,
     find: Option<Find>,
+    /// A password a page sent, offered to be kept (passwords.rs)
+    pw_offer: Option<passwords::Offer>,
     fullscreen: bool,
     size: (i32, i32),
     /// The page's area last frame
@@ -943,8 +946,12 @@ impl Browser {
                 y += bh;
             }
         }
+        if self.pw_offer.is_none() {
+            self.pw_offer = passwords::take_offer();
+        }
         let find_h = if self.find.is_some() { bar_h } else { 0.0 };
-        let content = Rect::new(0.0, y, w, (h - y - find_h).max(1.0));
+        let pw_h = if self.pw_offer.is_some() && self.library.is_none() && self.prefs.is_none() { bar_h } else { 0.0 };
+        let content = Rect::new(0.0, y, w, (h - y - find_h - pw_h).max(1.0));
         if self.library.is_some() {
             self.content = content;
             self.library(ui, ctl, content);
@@ -956,6 +963,9 @@ impl Browser {
         }
         if self.find.is_some() {
             self.find_bar(ui, ctl, Rect::new(0.0, h - find_h, w, find_h));
+        }
+        if pw_h > 0.0 {
+            self.password_bar(ui, Rect::new(0.0, h - find_h - pw_h, w, pw_h));
         }
         self.suggestions(ui);
         if self.library.is_none() && self.prefs.is_none() {
@@ -1352,6 +1362,7 @@ impl Browser {
             ("History        Ctrl+H".into(), Some(Act::Library(library::HISTORY))),
             ("Downloads        Ctrl+J".into(), Some(Act::Library(library::DOWNLOADS))),
             ("Bookmarks        Ctrl+Shift+O".into(), Some(Act::Library(library::BOOKMARKS))),
+            ("Passwords".into(), Some(Act::Library(library::PASSWORDS))),
             ("-".into(), None),
             (
                 if self.bookmarked(&url).is_some() { "Remove bookmark        Ctrl+D" } else { "Bookmark this page        Ctrl+D" }.into(),
@@ -1490,6 +1501,39 @@ impl Browser {
             ns::choose(Some(i));
         } else if ns::menu_waiting() && !ui.popup_is_open("pagemenu") {
             ns::choose(None);
+        }
+    }
+
+    /// "Save the password for NAME on SITE?" (passwords.rs)
+    fn password_bar(&mut self, ui: &mut Ui, r: Rect) {
+        let th = ui.theme;
+        ui.canvas.fill_rect(r, th.surface);
+        ui.canvas.fill_rect(Rect::new(r.x, r.y, r.w, 1.0), th.border);
+        let b = ui.row_h();
+        let pad = ui.u(12.0);
+        let y = r.y + (r.h - b) / 2.0;
+        let Some(o) = self.pw_offer.clone() else { return };
+        let host = url::Url::parse(&o.login.site).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| o.login.site.clone());
+        let who = if o.login.user.is_empty() { String::new() } else { format!(" for {}", o.login.user) };
+        let text = if o.update { format!("Update the saved password{who} on {host}?") } else { format!("Save the password{who} on {host}?") };
+        let (hit, left) = library::buttons_left_of(ui, "pw-bar", &["Not now", "Never for this site", if o.update { "Update" } else { "Save" }], r.right() - pad, y, b);
+        let t = ui.elide(&text, (left - r.x - 2.0 * pad).max(ui.u(40.0)), false);
+        ui.text_at(r.x + pad, y + ui.u(6.0), &t, th.text, false);
+        match hit {
+            Some(2) => {
+                passwords::save(&o.login);
+                self.note = Some(("Password saved".into(), Instant::now()));
+                self.pw_offer = None;
+            }
+            Some(1) => {
+                passwords::never(&o.login.site);
+                self.pw_offer = None;
+            }
+            Some(0) => {
+                say("passwords: not now");
+                self.pw_offer = None;
+            }
+            _ => {}
         }
     }
 
@@ -1973,6 +2017,7 @@ fn main() {
         bookmarks,
         start_url,
         find: None,
+        pw_offer: None,
         fullscreen: false,
         size: (1100, 600),
         content: Rect::new(0.0, 0.0, 1.0, 1.0),

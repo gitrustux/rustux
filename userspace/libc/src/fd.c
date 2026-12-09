@@ -10,6 +10,7 @@
 // pipe (a socket).
 
 #include "libc.h"
+#include <fcntl.h>
 #include <errno.h>
 #include <rustux/console.h>
 #include <rustux/fs.h>
@@ -153,12 +154,24 @@ static ssize_t console_read(struct fd *f, char *p, size_t n) {
     return (ssize_t)k;
 }
 
+// A regular file gives all that was asked for, up to its end (2026-12-09,
+// SV3: one message carries 32 KiB, and InnoDB took the short reads as
+// errors after ten of them)
 static ssize_t file_read(struct fd *f, char *p, size_t n) {
-    uint32_t count = n > RX_FS_MAX_IO ? RX_FS_MAX_IO : (uint32_t)n;
-    size_t got = 0;
-    int r = __fs_call(f->handle, RX_FS_OP_READ, &count, sizeof count, 0, 0, 0, p, count, &got);
-    if (r < 0) { errno = -r; return -1; }
-    return (ssize_t)got;
+    size_t done = 0;
+    while (done < n) {
+        uint32_t count = n - done > RX_FS_MAX_IO ? RX_FS_MAX_IO : (uint32_t)(n - done);
+        size_t got = 0;
+        int r = __fs_call(f->handle, RX_FS_OP_READ, &count, sizeof count, 0, 0, 0, p + done, count, &got);
+        if (r < 0) {
+            if (done) break;
+            errno = -r;
+            return -1;
+        }
+        done += got;
+        if (got < count) break; // the end of the file
+    }
+    return (ssize_t)done;
 }
 
 static ssize_t file_write(struct fd *f, const char *p, size_t n) {
@@ -281,8 +294,11 @@ ssize_t write(int fd, const void *buf, size_t n) {
     switch (f->kind) {
     case RX_FD_CONSOLE:
         return console_write(f->handle, buf, n);
-    case RX_FD_FILE:
-        return file_write(f, buf, n);
+    case RX_FD_FILE: {
+        ssize_t k = file_write(f, buf, n);
+        if (k > 0 && (f->flags & O_DSYNC)) fsync(fd);
+        return k;
+    }
     case RX_FD_PIPE:
         return pipe_write(f, buf, n);
     case RX_FD_PTY:

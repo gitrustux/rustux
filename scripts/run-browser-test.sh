@@ -176,6 +176,25 @@ cat > "$W/www/upload.html" <<'UP'
 </form>
 </body></html>
 UP
+# Saved passwords (2026-12-09): a sign-in page that fills itself in and
+# is sent, the page after it; a second one that turns green when the
+# browser has filled in what it kept
+cat > "$W/www/login.html" <<'EOF'
+<!doctype html><html style="background:#405060"><head><title>Sign in</title></head><body style="margin:0">
+<form id="f" action="logged.html" method="get"><input id="u" type="text" name="user"> <input id="p" type="password" name="pw">
+<input type="submit" value="Sign in"></form>
+<script>setTimeout(function () { document.getElementById('u').value = 'ada'; document.getElementById('p').value = 's3cret';
+var f = document.getElementById('f'); if (f.requestSubmit) f.requestSubmit(); else f.submit(); }, 2500);</script>
+</body></html>
+EOF
+echo '<!doctype html><html style="background:#405060"><head><title>Signed in</title></head><body style="margin:0;height:100vh"></body></html>' > "$W/www/logged.html"
+cat > "$W/www/login2.html" <<'EOF'
+<!doctype html><html style="background:#777777"><head><title>Sign in again</title></head><body style="margin:0">
+<form><input id="u" type="text" name="user"> <input id="p" type="password" name="pw"></form>
+<script>function look() { if (document.getElementById('u').value === 'ada' && document.getElementById('p').value === 's3cret')
+document.documentElement.style.background = '#30a060'; } setInterval(look, 500);</script>
+</body></html>
+EOF
 SUM=$(sha256sum < "$W/www/big.zip" | cut -d' ' -f1)
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Rustica browser test CA" \
     -keyout "$W/ca.key" -out "$W/www/ca.pem" 2>/dev/null
@@ -898,6 +917,57 @@ console('browser http://10.0.2.2:%s/cookie > /tmp/ns9.log 2>&1 &' % HP)
 desktop()
 back = wait_colour(0x20A0B0, 30000, 60)
 check(back >= 30000, 'the browser closed and started again sends it back (%d pixels of #20a0b0)' % back)
+mon('sendkey alt-f4')
+time.sleep(2)
+
+# 13. Saved passwords (2026-12-09): a sign-in page sent, the bar under
+# the page offers to save it, Save; the browser started again fills in the
+# site's sign-in fields
+console('browser https://10.0.2.2:%s/login.html > /tmp/ns10.log 2>&1 &' % HS)
+desktop()
+wait_colour(0x405060, 30000, 60)
+time.sleep(6)
+# (maximized, Super+Up, so the bar under the page is on the screen
+# wherever the window was placed; Save its rightmost button: tried again
+# while the console says it was not kept)
+mon('sendkey meta_l-up')
+time.sleep(2)
+for attempt in range(4):
+    pg = find(0x405060, (0, 0, SW, SH), run=200)
+    if pg:
+        w, h, data = screen()
+        def is_pg(x, y):
+            p = 3 * (y * w + x)
+            return abs(data[p] - 0x40) <= 12 and abs(data[p + 1] - 0x50) <= 12 and abs(data[p + 2] - 0x60) <= 12
+        right, bottom = pg[0], pg[1] + 100
+        while right + 1 < w and is_pg(right + 1, pg[1] + 100):
+            right += 1
+        while bottom + 1 < h and is_pg(pg[0] + 100, bottom + 1):
+            bottom += 1
+        click(right - 37, bottom + 21)
+        time.sleep(2)
+    n = console('grep -c "passwords: kept" /tmp/ns10.log; echo KEPT-$((40+2))', 2)
+    m = wait(r'(\d+)\s+KEPT-42', 20, n)
+    desktop()
+    if m and m.group(1) != '0':
+        break
+    if os.environ.get('KEEP_SHOTS'):
+        screen()
+        import shutil; shutil.copy('%s/s%d.ppm' % (W_DIR, shot[0]), '%s/pw-%d.ppm' % (os.environ['KEEP_SHOTS'], attempt))
+    time.sleep(3)
+n = console('grep passwords /tmp/ns10.log; echo PW-$((40+2))', 2)
+wait(r'PW-42', 20, n)
+out = log()[n:]
+check('passwords: offered' in out, 'a sign-in form sent: the browser offers to save its password')
+check(re.search(r'passwords: kept for https://10\.0\.2\.2:\d+ \(ada\)', out) is not None, 'Save keeps it (for the site, user ada)')
+desktop()
+mon('sendkey alt-f4')
+n = console('for i in $(seq 60); do grep -q ended /tmp/ns10.log && break; sleep 1; done; tail -1 /tmp/ns10.log', 3)
+wait(r'org\.rustica\.browser ended', 90, n)
+console('browser https://10.0.2.2:%s/login2.html > /tmp/ns11.log 2>&1 &' % HS)
+desktop()
+filled = wait_colour(0x30A060, 30000, 60)
+check(filled >= 30000, 'started again, the browser fills in the saved user name and password (%d pixels of #30a060)' % filled)
 mon('sendkey alt-f4')
 time.sleep(2)
 

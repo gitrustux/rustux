@@ -23,6 +23,7 @@ extern "C" {
 #define FILENAME_MAX 4096
 #define FOPEN_MAX 1024
 #define L_tmpnam 20
+#define P_tmpdir "/tmp"
 #define TMP_MAX 238328
 
 #define _IOFBF 0
@@ -71,6 +72,7 @@ ssize_t getdelim(char **restrict line, size_t *restrict cap, int delim, FILE *re
 
 FILE *fopen(const char *restrict path, const char *restrict mode);
 FILE *fdopen(int fd, const char *mode);
+FILE *freopen(const char *restrict path, const char *restrict mode, FILE *restrict f);
 int fclose(FILE *f);
 int fseek(FILE *f, long offset, int whence);
 long ftell(FILE *f);

@@ -1,0 +1,25 @@
+#!/bin/sh
+# MariaDB's data folder, made once (the mariadb package's postinst): the
+# system tables, and root's password, a random one, in
+# /etc/mariadb/root-password (readable by root only). Run again, it does
+# nothing if /var/lib/mysql/mysql is there.
+D=/var/lib/mysql
+L=/var/log/mariadb
+mkdir -p $D $L
+chown mysql $D $L
+chmod 700 $D
+[ -d $D/mysql ] && exit 0
+PW=$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')
+umask 077
+printf '%s\n' "$PW" > /etc/mariadb/root-password
+(
+    echo "SET @skip_auth_anonymous=1;"
+    cat /opt/mariadb/share/mariadb_install.sql
+    printf "UPDATE mysql.global_priv SET priv=JSON_SET(priv, '%s', 'mysql_native_password', '%s', PASSWORD('%s')) WHERE User='root';\n" '$.plugin' '$.authentication_string' "$PW"
+) | /opt/bin/mariadbd --defaults-file=/etc/mariadb/my.cnf --bootstrap --user=mysql --log-error= > $L/setup.log 2>&1
+if [ -d $D/mysql ]; then
+    echo "mariadb-setup: the data folder is made; root's password is in /etc/mariadb/root-password"
+else
+    echo "mariadb-setup: the data folder could not be made ($L/setup.log)"
+    exit 1
+fi

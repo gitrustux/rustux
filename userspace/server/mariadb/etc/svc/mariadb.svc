@@ -1,0 +1,14 @@
+# MariaDB (the mariadb package, docs/SERVER.md): on 127.0.0.1:3306, its
+# data in /var/lib/mysql, its settings /etc/mariadb/my.cnf
+description=MariaDB database server
+exec=/opt/bin/mariadbd --defaults-file=/etc/mariadb/my.cnf
+user=mysql
+type=simple
+restart=on-failure
+restart_delay=2
+# TERM: InnoDB writes out its pages and stops cleanly; killed if it
+# has not after 60 s (its redo log still makes that safe)
+stop_signal=TERM
+stop_timeout=60
+after=netd
+target=multi-user

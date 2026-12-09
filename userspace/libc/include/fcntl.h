@@ -32,6 +32,13 @@ extern "C" {
 #define O_NOFOLLOW  0x20000
 #define O_PATH      0x200000
 #define O_LARGEFILE 0
+// (2026-12-09, SV3) O_DSYNC and O_SYNC: each write is followed by fsync;
+// O_DIRECT is accepted and means nothing (the filesystems have no cache to
+// go around but their own), as O_RSYNC
+#define O_DSYNC     0x1000
+#define O_SYNC      0x101000
+#define O_RSYNC     O_SYNC
+#define O_DIRECT    0x4000
 #define FD_CLOEXEC  1
 #define F_DUPFD 0
 #define F_GETFD 1

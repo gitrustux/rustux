@@ -60,6 +60,8 @@ open(sys.argv[1], 'wb').write(png)
 PY
 mkdir -p "$W/d/www/files" && echo one > "$W/d/www/files/a.txt" && echo two > "$W/d/www/files/b.txt"
 cp scripts/server-test.php "$W/d/www/test.php"
+cp scripts/server-test-db.php "$W/d/db.php"
+cp scripts/server-test-dbweb.php "$W/d/dbweb.php"
 truncate -s 128M "$W/data.img"
 mkfs.fat -F 32 -n SRVTEST "$W/data.img" >/dev/null
 mcopy -s -i "$W/data.img" "$W/d"/* ::
@@ -70,7 +72,7 @@ mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT
 mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
 
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-qemu-system-x86_64 -machine q35 -m 1G -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
+qemu-system-x86_64 -machine q35 -m 2G -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
     -drive file="$W/data.img",if=none,id=d,format=raw -device virtio-blk-pci,drive=d \
     -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:80 -device virtio-net-pci,netdev=n0 \
     -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait >/dev/null 2>&1 &
@@ -290,6 +292,32 @@ check('JSPKG status=0' in seg, 'rpg installs the jstest package')
 check(m is not None and m.group(0) == 'JS-END status=0' and 'jstest: all checks passed' in seg,
       'jstest: SpiderMonkey runs its %d checks' % seg.count('  ok   '))
 if not (m and m.group(0) == 'JS-END status=0'):
+    print(seg[-3000:])
+# 8. MariaDB (SV3): the package, PHP's mysqli and PDO, a page through
+#    nginx, a restart (the data kept), a clean stop
+m0 = len(log())
+type_('sh /mnt/t.sh db\n')
+m = wait(r'DB-WEB-READY', 300, m0)
+time.sleep(2)
+seg = log()[m0:]
+check('DBPKG status=0' in seg, 'rpg installs the mariadb package (its data folder made, the service started)')
+check(re.search(r'-rw------- .*root-password', seg) is not None, "root's password is readable by root only")
+check(re.search(r'wrong password: refused \d+', seg) is not None, 'a wrong password is refused')
+check('version: 12.3.4-MariaDB' in seg, 'PHP (PDO) connects to MariaDB 12.3.4 on 127.0.0.1')
+check(re.search(r'mysqli: 3 14\.75 fox,owl,\S+ 3', seg) is not None, 'tables made, rows written and read (PDO, mysqli; a rollback undone; UTF-8; JSON)')
+check('engine: InnoDB' in seg, 'the table is InnoDB')
+r = curl('/db.php')
+check(r is not None and re.search(r'dearest: \S+lan', r) is not None, 'a page through nginx and php-cgi reads MariaDB as its own user (%r)' % (r or '')[-40:])
+if fails:
+    print(seg[-2500:])
+    print(r)
+m0 = len(log())
+type_('sh /mnt/t.sh dbrestart\n')
+m = wait(r'DB-END', 300, m0)
+seg = log()[m0:]
+check(re.search(r'after restart: 3 14\.75 fox,owl,\S+ 3', seg) is not None, 'svc restart mariadb: the data is still there')
+check(re.search(r'SHUTDOWNS [2-9]', seg) is not None and '[ERROR]' not in seg, 'svc restart and svc stop: clean shutdowns (TERM), no errors in its log')
+if not m or 'after restart: 3' not in seg:
     print(seg[-3000:])
 type_('poweroff\n')
 time.sleep(3)

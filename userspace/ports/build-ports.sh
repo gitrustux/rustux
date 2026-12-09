@@ -28,7 +28,7 @@ BASE_CFLAGS+=" -nostdinc -isystem $GCCINC -isystem $U/libc/include -isystem $SYS
 
 PORTS=(zlib nghttp2 brotli zstd mbedtls curl libpng libjpeg-turbo freetype
        libwapcaplet libparserutils libhubbub libcss libdom libnsutils libnsbmp libnsgif libnspsl libutf8proc libnsfb netsurf
-       sqlite pcre2 nginx php libcxx mozjs servo)
+       sqlite pcre2 nginx php termcap libcxx mozjs servo mariadb)
 
 # compile OUTDIR FLAGS SOURCES...: one object per source (the source's path
 # with / as _), JOBS at a time; only sources newer than their object

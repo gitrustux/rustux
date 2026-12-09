@@ -21,6 +21,11 @@ extern "C" {
 #define PROT_WRITE 2
 #define PROT_EXEC  4
 #define MAP_SHARED    0x01
+// (2026-12-09) MAP_SHARED_VALIDATE: shared, unknown flags refused;
+// MAP_SYNC (persistent memory, DAX) is not there: refused, so a program
+// asking for it (InnoDB's redo log) writes the file instead
+#define MAP_SHARED_VALIDATE 0x03
+#define MAP_SYNC        0x80000
 #define MAP_PRIVATE   0x02
 #define MAP_FIXED     0x10
 #define MAP_ANONYMOUS 0x20
@@ -39,6 +44,8 @@ extern "C" {
 #define MADV_DOFORK     11
 #define MADV_HUGEPAGE   14
 #define MADV_NOHUGEPAGE 15
+#define MADV_DONTDUMP   16
+#define MADV_DODUMP     17
 #define POSIX_MADV_NORMAL     0
 #define POSIX_MADV_RANDOM     1
 #define POSIX_MADV_SEQUENTIAL 2

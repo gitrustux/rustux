@@ -356,7 +356,10 @@ file on standard input, or interactively at the console.
 
 Interactively: line editing (`lineedit.h`; arrows, Home/End, Ctrl+A/E/B/F,
 Ctrl+Left/Right and Alt+B/F by word, Backspace, Delete, Ctrl+D, Ctrl+W,
-Ctrl+U, Ctrl+K, Ctrl+L), history with Up/Down (the last 200 lines, not kept
+Ctrl+U, Ctrl+K, Ctrl+L), history with Up/Down (the last 200 lines; since 2026-12-09 kept in
+`~/.shell_history`, 0600, so they are there after a restart: `HISTFILE=`
+names another file, an empty `HISTFILE` keeps none, a line starting with
+a space is not written, `history -c` forgets them all; was: not kept
 across reboots), Tab completion of commands and paths (a second Tab lists
 the choices). An unfinished command (an open `if`, quote or trailing `|`)
 continues on the next line after `> `. The console is in raw mode while a

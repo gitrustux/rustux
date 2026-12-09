@@ -1799,3 +1799,32 @@ int pselect(int n, fd_set *r, fd_set *w, fd_set *x, const struct timespec *t, co
     errno = e;
     return k;
 }
+
+// ---- interface names (2026-12-09, <net/if.h>) ----
+// The network service owns the interfaces and this library has no request
+// for their names yet: none known
+
+#include <net/if.h>
+
+unsigned int if_nametoindex(const char *name) {
+    (void)name;
+    errno = ENXIO;
+    return 0;
+}
+
+char *if_indextoname(unsigned int index, char *name) {
+    (void)index;
+    (void)name;
+    errno = ENXIO;
+    return 0;
+}
+
+struct if_nameindex *if_nameindex(void) {
+    struct if_nameindex *p = calloc(1, sizeof *p);
+    if (!p) errno = ENOMEM;
+    return p;
+}
+
+void if_freenameindex(struct if_nameindex *p) {
+    free(p);
+}

@@ -14,7 +14,10 @@
 # sqlite port), session, tokenizer, zlib. PCRE2 is the pcre2 port's (no
 # JIT: Rustux's mmap gives no executable memory). Not yet: fileinfo (its
 # magic database is 20 MB), openssl (no OpenSSL port: mbedTLS), dom, xml and
-# simplexml (no libxml2), intl, gd, mysqli and pdo_mysql (with MariaDB).
+# simplexml (no libxml2), intl, gd.
+# mysqli and pdo_mysql (2026-12-09, SV3) through mysqlnd, PHP's own MySQL
+# protocol client (no client library needed), for the mariadb package:
+# its socket /run/mysqld/mysqld.sock.
 # php-cgi keeps PHP_FCGI_CHILDREN children answering requests (fork).
 B="$OBJ/tree"
 rm -rf "$B"
@@ -30,6 +33,7 @@ cp -a src/. "$B/"
         --disable-shared --enable-static --disable-opcache-jit --without-pcre-jit --with-external-pcre --disable-gcc-global-regs \
         --enable-ctype --enable-tokenizer --enable-session --enable-filter --enable-pdo --with-pdo-sqlite --with-sqlite3 \
         --with-zlib --enable-mbstring --disable-mbregex --with-iconv --enable-bcmath --enable-calendar --with-curl \
+        --enable-mysqlnd --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --with-mysql-sock=/run/mysqld/mysqld.sock \
         > "$OBJ/configure.log" 2>&1 || { tail -20 "$OBJ/configure.log"; exit 1; }
     make -s -j"$JOBS" > "$OBJ/make.log" 2>&1 || { grep -E "error|Error|No rule" "$OBJ/make.log" | head -20; exit 1; }
 )

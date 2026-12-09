@@ -44,14 +44,58 @@ static int fail(int e) {
 // in place): its bytes copied into fresh memory at mapping time. Right for
 // MAP_PRIVATE, and for MAP_SHARED mappings that are only read; a shared
 // writable mapping of a file (changes going back to the file) is refused
+// Writable shared file mappings (2026-12-09, SV3: MariaDB's transaction
+// coordinator log): a copy, as the others, written back to the file by
+// msync and munmap. Seen by this process only (another process mapping
+// the file sees it as of its own mmap or the last write-back).
+#define SHARED_MAX 32
+static struct { char *addr; size_t len; int fd; off_t off; } shared_maps[SHARED_MAX];
+static int shared_lock;
+
+static void shared_lock_take(void) {
+    while (__atomic_exchange_n(&shared_lock, 1, __ATOMIC_ACQUIRE)) sched_yield();
+}
+
+static void shared_lock_give(void) {
+    __atomic_store_n(&shared_lock, 0, __ATOMIC_RELEASE);
+}
+
+// Write back what of [a, a + n) shared mappings cover; with forget, the
+// mappings wholly inside it are dropped (munmap)
+static int shared_write_back(char *a, size_t n, int forget) {
+    int r = 0;
+    shared_lock_take();
+    for (int i = 0; i < SHARED_MAX; i++) {
+        char *s = shared_maps[i].addr;
+        if (!s) continue;
+        char *e = s + shared_maps[i].len;
+        char *lo = a > s ? a : s, *hi = a + n < e ? a + n : e;
+        if (lo < hi) {
+            size_t done = 0, want = (size_t)(hi - lo);
+            while (done < want) {
+                ssize_t k = pwrite(shared_maps[i].fd, lo + done, want - done, shared_maps[i].off + (lo - s) + (off_t)done);
+                if (k <= 0) { r = -1; break; }
+                done += (size_t)k;
+            }
+        }
+        if (forget && a <= s && e <= a + n) {
+            close(shared_maps[i].fd);
+            shared_maps[i].addr = 0;
+        }
+    }
+    shared_lock_give();
+    return r;
+}
+
 static void *map_file(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
     if (off < 0 || (off & 4095)) {
         errno = EINVAL;
         return MAP_FAILED;
     }
+    int keep = -1;
     if ((flags & MAP_SHARED) && (prot & PROT_WRITE)) {
-        errno = ENODEV;
-        return MAP_FAILED;
+        keep = dup(fd);
+        if (keep < 0) return MAP_FAILED;
     }
     struct stat st;
     if (fstat(fd, &st) < 0) return MAP_FAILED;
@@ -69,6 +113,7 @@ static void *map_file(void *addr, size_t len, int prot, int flags, int fd, off_t
         if (k < 0) {
             int e = errno;
             munmap(p, len);
+            if (keep >= 0) close(keep);
             errno = e;
             return MAP_FAILED;
         }
@@ -76,10 +121,34 @@ static void *map_file(void *addr, size_t len, int prot, int flags, int fd, off_t
         done += (size_t)k;
     }
     if (prot != (PROT_READ | PROT_WRITE)) mprotect(p, len, prot);
+    if (keep >= 0) {
+        int slot = -1;
+        shared_lock_take();
+        for (int i = 0; i < SHARED_MAX && slot < 0; i++) {
+            if (!shared_maps[i].addr) slot = i;
+        }
+        if (slot >= 0) {
+            shared_maps[slot].addr = p;
+            shared_maps[slot].len = len;
+            shared_maps[slot].fd = keep;
+            shared_maps[slot].off = off;
+        }
+        shared_lock_give();
+        if (slot < 0) {
+            close(keep);
+            munmap(p, len);
+            errno = ENOMEM;
+            return MAP_FAILED;
+        }
+    }
     return p;
 }
 
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+    if (flags & MAP_SYNC) {
+        errno = EOPNOTSUPP;
+        return MAP_FAILED;
+    }
     if (!(flags & MAP_ANONYMOUS)) {
         if (fd < 0 || !len) {
             errno = fd < 0 ? EBADF : EINVAL;
@@ -133,6 +202,7 @@ void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
 }
 
 int munmap(void *addr, size_t len) {
+    shared_write_back(addr, len, 1);
     if ((uint64_t)addr & 4095) return fail(EINVAL);
     rx_status_t r = rx_vmar_unmap(rx_vmar_root, (uint64_t)addr, (len + 4095) & ~4095ull);
     return r == RX_OK ? 0 : fail(EINVAL);
@@ -150,8 +220,9 @@ int posix_madvise(void *addr, size_t len, int advice) {
 }
 
 int msync(void *addr, size_t len, int flags) {
-    (void)addr; (void)len; (void)flags;
-    return 0;   // nothing is written back: file mappings are copies
+    (void)flags;
+    // (file mappings are copies: a writable shared one is written back)
+    return shared_write_back(addr, len, 0) < 0 ? -1 : 0;
 }
 
 int mlock(const void *addr, size_t len) { (void)addr; (void)len; return 0; }
@@ -401,22 +472,41 @@ ssize_t readv(int fd, const struct iovec *iov, int n) {
 }
 
 // Not atomic with respect to other users of the same open file
+// The filesystem service has no transfer at an offset: pread and pwrite
+// seek, transfer and seek back. Two threads doing it on one descriptor
+// (2026-12-09, SV3: InnoDB's I/O threads do) took turns, each with its own
+// place: one at a time now.
+static void io_lock(int fd) {
+    struct fd *f = __fd_get(fd);
+    if (!f) return;
+    while (__atomic_exchange_n(&f->iolock, 1, __ATOMIC_ACQUIRE)) sched_yield();
+}
+
+static void io_unlock(int fd) {
+    struct fd *f = __fd_get(fd);
+    if (f) __atomic_store_n(&f->iolock, 0, __ATOMIC_RELEASE);
+}
+
 ssize_t pread(int fd, void *buf, size_t n, off_t off) {
+    io_lock(fd);
     off_t old = lseek(fd, 0, SEEK_CUR);
-    if (old < 0 || lseek(fd, off, SEEK_SET) < 0) return -1;
+    if (old < 0 || lseek(fd, off, SEEK_SET) < 0) { io_unlock(fd); return -1; }
     ssize_t k = read(fd, buf, n);
     int e = errno;
     lseek(fd, old, SEEK_SET);
+    io_unlock(fd);
     errno = e;
     return k;
 }
 
 ssize_t pwrite(int fd, const void *buf, size_t n, off_t off) {
+    io_lock(fd);
     off_t old = lseek(fd, 0, SEEK_CUR);
-    if (old < 0 || lseek(fd, off, SEEK_SET) < 0) return -1;
+    if (old < 0 || lseek(fd, off, SEEK_SET) < 0) { io_unlock(fd); return -1; }
     ssize_t k = write(fd, buf, n);
     int e = errno;
     lseek(fd, old, SEEK_SET);
+    io_unlock(fd);
     errno = e;
     return k;
 }
