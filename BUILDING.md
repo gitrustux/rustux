@@ -87,6 +87,13 @@ published by the handoff's `apply.sh` (`scripts/publish-apps.sh`), not by
 `release.sh`. A changed app must get a new version; publishing the same
 version with different contents is refused.
 
+The browser's program is not in git (it is about 100 MB): git keeps its
+size and SHA-256 in `userspace/apps/prebuilt`, and `release.sh` runs
+`scripts/fetch-prebuilt.sh`, which takes it out of the browser's package
+in the apps repository (`/var/www/rustux.com/html/download/apps`) and
+checks it. If it says the version is not published, apply the handoff that
+brought it (its `apply.sh` gives the program with `--from`).
+
 ## Rules
 
 - Never publish two different builds under one number, and never reuse or

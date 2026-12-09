@@ -60,7 +60,7 @@ userspace/
                      Settings in rustica-apps, the desktop in rustica-desktop, netd, rpg, sshd, the browser...)
   ports/             third-party C and C++ code built for Rustux (zlib, curl, mbedTLS, FreeType,
                      NetSurf, nginx, PHP, SQLite, libc++...; ports/README.md)
-  apps/              FoxDen apps: one folder per app ID (manifest, RPG/control, icon), programs in apps/bin
+  apps/              FoxDen apps: one folder per app ID (manifest, RPG/control, icon), programs in apps/bin (the browser's fetched: apps/prebuilt)
   server/            server packages (nginx, php, sqlite3): RPG/ and their files
   bin/               the built programs (committed: building the kernel does not need a toolchain for them)
   build.sh, build-rust.sh   the builds of the C and Rust programs

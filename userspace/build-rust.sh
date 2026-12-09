@@ -62,8 +62,14 @@ for dir in "${dirs[@]}"; do
     [ -f "$dir/rustux-server" ] && out=server/bin
     for b in $bins; do
         [ -f "build/rust/$TARGET/release/$b" ] && strip -o "$out/$b" "build/rust/$TARGET/release/$b"
+        # (a program kept out of git, userspace/apps/prebuilt: its size and
+        # SHA-256 written there, git keeps that line; 2026-12-08)
+        if [ "$out" = apps/bin ] && [ -f "$out/$b" ] && grep -q "^$b " apps/prebuilt 2>/dev/null; then
+            sed -i "s|^$b \([^ ]*\) .*|$b \1 $(stat -c %s "$out/$b") $(sha256sum "$out/$b" | cut -d' ' -f1)|" apps/prebuilt
+            echo "build-rust: $out/$b: userspace/apps/prebuilt updated (commit it; raise the app's Version)"
+        fi
         # (the programs are committed: GitHub takes no file over 100 MiB)
-        # (one not kept, .gitignore's, may be larger: servotest)
+        # (one not kept, .gitignore's, may be larger: servotest, the browser)
         if [ -f "$out/$b" ] && [ "$(stat -c %s "$out/$b")" -gt 104857600 ] && ! git check-ignore -q "$out/$b" 2>/dev/null; then
             echo "build-rust: $out/$b is over 100 MiB, which GitHub refuses" >&2
             exit 1

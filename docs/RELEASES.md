@@ -144,8 +144,9 @@ download/apps/
 
 The apps are the folders of `userspace/apps/` (control file, manifest,
 icon; programs from `userspace/rust/foxden-apps`, built into
-`userspace/apps/bin/`): `scripts/build-apps.sh OUTDIR` makes their
-packages. Each handoff's `apply.sh` publishes them after the system's;
+`userspace/apps/bin/`; the browser's is kept out of git, see
+`userspace/apps/prebuilt` and `scripts/fetch-prebuilt.sh`, `BROWSER.md`):
+`scripts/build-apps.sh OUTDIR` makes their packages. Each handoff's `apply.sh` publishes them after the system's;
 by hand:
 
 ```

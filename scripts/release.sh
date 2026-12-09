@@ -278,6 +278,8 @@ layout
 
 # --- 2. rboot and the kernel
 say "Building rboot and the kernel"
+# The programs kept out of git (the browser: userspace/apps/prebuilt)
+scripts/fetch-prebuilt.sh || die "a program kept out of git is missing (above)"
 (cd rboot && cargo build --release --target x86_64-unknown-uefi) || die "rboot did not build"
 # RUSTICA_VERSION: the build's number in /etc/os-release (build.rs)
 RUSTICA_VERSION="$V" cargo build --release --bin rustux --features uefi_kernel --target x86_64-unknown-uefi || die "the kernel did not build"

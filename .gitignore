@@ -33,3 +33,7 @@ Thumbs.db
 
 # servotest (2026-12-07): about 90 MB, built and run in QEMU, not kept
 /userspace/server/bin/servotest
+
+# Programs too large for git (2026-12-08): named with their SHA-256 in
+# userspace/apps/prebuilt, fetched by scripts/fetch-prebuilt.sh
+/userspace/apps/bin/netsurf

@@ -266,6 +266,7 @@ fn main() {
     // /usr/share/rpg/apps/ID/; packagesd makes a package of each one and
     // installs it once
     println!("cargo:rerun-if-changed=userspace/apps");
+    println!("cargo:rerun-if-changed=userspace/apps/prebuilt");
     for id in fs::read_to_string("userspace/apps/preinstalled").unwrap_or_default().lines().map(str::trim) {
         if id.is_empty() || id.starts_with('#') {
             continue;
@@ -285,7 +286,29 @@ fn main() {
         }
         let prog = format!("userspace/apps/bin/{}", exec.rsplit('/').next().unwrap());
         println!("cargo:rerun-if-changed={}", prog);
-        assert!(std::path::Path::new(&prog).is_file(), "{}: no program {} (userspace/build-rust.sh makes it)", id, prog);
+        assert!(
+            std::path::Path::new(&prog).is_file(),
+            "{}: no program {} (userspace/build-rust.sh makes it; one kept out of git, userspace/apps/prebuilt: scripts/fetch-prebuilt.sh)",
+            id,
+            prog
+        );
+        // A program kept out of git must be the build git names (its size;
+        // scripts/fetch-prebuilt.sh checks the SHA-256)
+        let base = exec.rsplit('/').next().unwrap();
+        if let Some(bytes) = fs::read_to_string("userspace/apps/prebuilt").unwrap_or_default().lines().find_map(|l| {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            (w.len() >= 4 && w[0] == base).then(|| w[2].to_string())
+        }) {
+            let have = fs::metadata(&prog).map(|m| m.len().to_string()).unwrap_or_default();
+            assert!(
+                have == bytes,
+                "{}: {} is {} bytes, userspace/apps/prebuilt names a build of {} (scripts/fetch-prebuilt.sh)",
+                id,
+                prog,
+                have,
+                bytes
+            );
+        }
         files.push((prog, format!("usr/share/rpg/apps/{}/{}", id, exec)));
     }
 

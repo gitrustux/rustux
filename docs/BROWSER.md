@@ -395,8 +395,22 @@ libcurl over mbedTLS for HTTP and HTTPS (with nghttp2 for HTTP/2, and
 Brotli's and Zstandard's decoders), FreeType for text, libpng,
 libjpeg-turbo, NetSurf's own libraries (HTML parser, DOM, CSS, images).
 `ports/build-ports.sh` builds them and NetSurf (with NetSurf's own Makefile
-and `tools/rx-cc`); the program is committed in `userspace/apps/bin/` like
-the other apps' programs.
+and `tools/rx-cc`); the program goes to `userspace/apps/bin/netsurf`.
+
+**The program is not in git** (2026-12-08). At about 100 MB it reached
+GitHub's limit for a file (100 MiB), and every version committed stayed in
+the repository's history (14 by then, 30-40 MB each compressed). Git keeps
+one line of `userspace/apps/prebuilt` instead: the program's name, its app,
+size and SHA-256. `userspace/build-rust.sh` writes that line when it builds
+the browser; the program travels in the app's package
+(`https://rustux.com/download/apps`) or, for a version not published yet,
+with a handoff (`netsurf.gz.part00`, `01`, ...). `scripts/fetch-prebuilt.sh`
+puts it in `userspace/apps/bin/` from the handoff (`--from DIR`), from the
+apps repository on the server, or from rustux.com, and uses it only if its
+SHA-256 is the one git names; `scripts/release.sh` and the handoffs'
+`apply.sh` run it before the kernel is built, and `build.rs` refuses a
+program of another size. A new browser build therefore always gets a new
+app Version (a published package never changes).
 
 Our changes to NetSurf are in `userspace/ports/netsurf/rustica.patch`
 (applied in `src/`):

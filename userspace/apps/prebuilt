@@ -1,0 +1,6 @@
+# Programs kept out of git (2026-12-08, scripts/fetch-prebuilt.sh):
+#   NAME APP-ID BYTES SHA256
+# userspace/build-rust.sh writes a program's line when it builds it;
+# scripts/fetch-prebuilt.sh gets userspace/apps/bin/NAME from the app's
+# published package (or a handoff) and checks it against this line.
+netsurf org.rustica.browser 103016592 f950cf7141df6895e100c8f988d27679f92c152192cc4047eee7fd9089877473
