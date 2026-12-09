@@ -11,6 +11,8 @@
 #   jstest    /opt/bin/jstest: SpiderMonkey's checks (W4, 2026-12-07)
 #   fonts-cjk /opt/share/fonts/noto-cjk: Chinese, Japanese and Korean fonts
 #             for the browser (2026-12-07; no programs)
+#   web-server nginx, php and sqlite3 together (FoxDen step FD8: a bundle,
+#             FoxDen > Server; no files of its own)
 #
 # Each is userspace/server/NAME (RPG/control, its scripts, its files) plus
 # its programs from userspace/server/bin (built by
@@ -60,5 +62,6 @@ echo "Server packages in $OUT:"
 make sqlite3 sqlite3
 make nginx nginx
 make php php php-cgi
+make web-server
 make jstest jstest
 make fonts-cjk

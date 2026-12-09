@@ -60,7 +60,7 @@ if command -v ffmpeg >/dev/null && ffmpeg -loglevel error -f lavfi -i "sine=freq
 fi
 export MP3
 
-qemu-system-x86_64 -machine q35 -m 512M -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw,if=none,id=u \
+qemu-system-x86_64 -machine q35 -m "${MEM:-1G}" -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw,if=none,id=u \
     -device qemu-xhci -device usb-storage,drive=u \
     -audiodev wav,id=snd,path="$W/out.wav",out.frequency=48000 -device intel-hda -device hda-output,audiodev=snd \
     -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait >/dev/null 2>&1 &

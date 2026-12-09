@@ -1,0 +1,17 @@
+Package: web-server
+Version: 1.0-1
+Architecture: x86_64
+Section: server
+Kind: service
+Service-Name: Web server: nginx, PHP and SQLite
+Service-Units: nginx php-cgi
+Service-Ports: tcp/80
+Service-Folders: /var/www/html
+Service-Url: http://localhost/
+Maintainer: The Rustux Authors
+Depends: nginx, php, sqlite3
+Description: a web server with PHP and SQLite, set up together
+ nginx serving /var/www/html on port 80, PHP's .php pages through
+ php-cgi, SQLite for their data (PDO). Installs the nginx, php and
+ sqlite3 packages; open port 80 in the firewall to reach it from other
+ computers (FoxDen > Server, or sudo rpg service open-ports web-server).

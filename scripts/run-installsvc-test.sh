@@ -83,7 +83,7 @@ echo "" > "$W/cmdline.txt"
 mcopy -i "$W/boot.img" "$W/cmdline.txt" ::/EFI/BOOT/cmdline.txt
 
 rm -f "$W/mon" "$W/qmp" "$W/console.log"
-qemu-system-x86_64 -machine q35 -m 512M -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
+qemu-system-x86_64 -machine q35 -m "${MEM:-1G}" -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
     -drive file="$W/repo.fat",if=none,id=r,format=raw -device virtio-blk-pci,drive=r \
     -device qemu-xhci,id=x -device usb-tablet,bus=x.0 \
     -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
@@ -210,7 +210,7 @@ C, H = 'org.rustica.calculator', 'org.test.homeapp'
 V = re.search(r'^Version: *(\S+)', open('userspace/apps/org.rustica.calculator/RPG/control').read(), re.M).group(1)   # the Calculator's version in userspace/apps
 # The Calculator and the System Monitor come with the system since
 # 2026-12-03: taken away first, so the users install them as from FoxDen
-sh('for i in $(seq 90); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done; rpg remove org.rustica.calculator org.rustica.sysmon', 'S0P', 130)
+sh('for i in $(seq 240); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done; rpg remove org.rustica.calculator org.rustica.sysmon', 'S0P', 280)
 out = sh('mount LABEL=SVCREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test && rpg key add /mnt/archive.pem archive-test; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/good platform 1; rpg source add file:///mnt/sys redfox main; useradd -m carol; echo carol:pwc | chpasswd; useradd -m -G sudo erin; echo erin:pwe | chpasswd; svc restart packagesd; sleep 2; rpg update', 'SETUP-DONE', 150)
 check('file:///mnt/good platform 1: 3 apps' in out and 'file:///mnt/sys redfox: 1 packages' in out, 'the sources are read (3 apps, 1 system package)')
 

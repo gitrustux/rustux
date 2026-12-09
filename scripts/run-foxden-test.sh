@@ -13,7 +13,10 @@
 #      administrator; FoxDen's sheet takes erin's name and password and it
 #      installs; on Installed she turns its network permission off
 #      (appctl then gives it files:home only);
-#   4. its pictures are cached in ~/.cache/foxden; the console works.
+#   4. its pictures are cached in ~/.cache/foxden; the console works;
+#   5. FoxDen > Server (FD8): the server packages installed from files (the
+#      web-server bundle with nginx, php, sqlite3) are listed and a page
+#      opens; Drivers lists the devices and their drivers.
 # Exit status 0 if all is well.
 #
 #   scripts/run-foxden-test.sh [KERNEL.efi]
@@ -54,7 +57,11 @@ APPS_SRC=$W/src scripts/build-apps.sh "$W/apps" org.test.homeapp > /dev/null || 
 for f in "$W"/apps/*.rpg; do put "$D/good" "$f"; done
 "$RPG" index --apps "$D/good" > /dev/null
 openssl pkeyutl -sign -inkey "$W/apps.key" -rawin -in "$D/good/platform/1/Release" -out "$D/good/platform/1/Release.sig"
-truncate -s 32M "$W/repo.fat"; mkfs.fat -n FOXREPO "$W/repo.fat" >/dev/null
+# The server packages (FoxDen step FD8)
+scripts/make-server-packages.sh "$W/spk" > /dev/null || { echo "the server packages did not build"; exit 2; }
+mkdir -p "$D/pkgs"
+cp "$W"/spk/sqlite3_*.rpg "$W"/spk/nginx_*.rpg "$W"/spk/php_*.rpg "$W"/spk/web-server_*.rpg "$D/pkgs/"
+truncate -s 64M "$W/repo.fat"; mkfs.fat -n FOXREPO "$W/repo.fat" >/dev/null
 mcopy -s -i "$W/repo.fat" "$D"/* ::
 
 dd if=/dev/zero of="$W/boot.img" bs=1M count=256 status=none
@@ -65,7 +72,7 @@ echo desktop > "$W/cmdline.txt"
 mcopy -i "$W/boot.img" "$W/cmdline.txt" ::/EFI/BOOT/cmdline.txt
 
 rm -f "$W/mon" "$W/qmp" "$W/console.log"
-qemu-system-x86_64 -machine q35 -m 512M -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
+qemu-system-x86_64 -machine q35 -m "${MEM:-1G}" -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
     -drive file="$W/repo.fat",if=none,id=r,format=raw -device virtio-blk-pci,drive=r \
     -device qemu-xhci,id=x -device usb-tablet,bus=x.0 \
     -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
@@ -202,7 +209,7 @@ NAMES['\\'] = 'backslash'
 
 # The Calculator and the System Monitor come with the system since
 # 2026-12-03: taken away first, so FoxDen installs one as a user would
-out = console('for i in $(seq 90); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done; rpg remove org.rustica.calculator org.rustica.sysmon; mount LABEL=FOXREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test; rpg key list | grep apps-test | cut -d" " -f1 >> /etc/rpg/store-keys; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/good platform 1; rpg update; useradd -m carol; echo carol:pwc | chpasswd; useradd -m -G sudo erin; echo erin:pwe | chpasswd; echo S0-DONE', 130, r'(?<!echo )S0-DONE\r?\n')
+out = console('for i in $(seq 240); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done; rpg remove org.rustica.calculator org.rustica.sysmon; mount LABEL=FOXREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test; rpg key list | grep apps-test | cut -d" " -f1 >> /etc/rpg/store-keys; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/good platform 1; rpg update; useradd -m carol; echo carol:pwc | chpasswd; useradd -m -G sudo erin; echo erin:pwe | chpasswd; echo S0-DONE', 280, r'(?<!echo )S0-DONE\r?\n')
 check('file:///mnt/good platform 1: 3 apps' in out, 'the apps source is read (3 apps)')
 
 def since(n, pat, t):
@@ -267,10 +274,30 @@ check(since(n, r'foxden: permissions %s: files:home\r?\n' % re.escape(H), 10), '
 out = console("su carol -c 'appctl permissions %s'" % H, 4)
 check(re.search(r'gets: files:home\r?\n\(narrowed', out) is not None, 'appctl gives it files:home only from then on')
 
+# 5. FoxDen > Server and Drivers (FD8)
+out = console('rpg install -y /mnt/pkgs/sqlite3_*.rpg /mnt/pkgs/nginx_*.rpg /mnt/pkgs/php_*.rpg /mnt/pkgs/web-server_*.rpg > /dev/null 2>&1 && echo S5-INSTALLED-OK || echo S5-INSTALLED-BAD', 120, r'(?<!echo )S5-INSTALLED-[OB]')
+check('S5-INSTALLED-OK' in out, 'the server packages are installed (from files)')
+n = len(log())
+console('RUSTICA_WINDOW_AT=60,40 foxden --server web-server & sleep 1; echo S5-STARTED', 8, r'(?<!echo )S5-STARTED\r?\n')
+check(since(n, r'foxden: 4 server packages \(4 installed\)', 30), 'FoxDen > Server lists the server packages (Kind: service), the bundle with them')
+time.sleep(6)
+def shot(name):
+    f = '%s/%s.ppm' % (W_DIR, name)
+    mon('screendump ' + f)
+    time.sleep(1.5)
+    os.system('convert %s /tmp/%s.png 2>/dev/null' % (f, name))
+shot('fd8-server')
+n = len(log())
+console('RUSTICA_WINDOW_AT=400,240 foxden --drivers & sleep 1; echo S6-STARTED', 8, r'(?<!echo )S6-STARTED\r?\n')
+check(since(n, r'foxden: \d+ devices, \d+ with a driver', 30), 'FoxDen > Drivers lists the devices and their drivers')
+time.sleep(5)
+shot('fd8-drivers')
+
 # 4. The console
 out = console('echo console works', 2)
 check('\nconsole works' in out, 'the console works')
 
+open('/tmp/foxden-console.log', 'w').write(log())
 if fails:
     print('run-foxden-test: %d checks failed' % fails)
     print(log()[-8000:])

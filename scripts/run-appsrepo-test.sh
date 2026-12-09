@@ -101,7 +101,7 @@ echo desktop > "$W/cmdline.txt"
 mcopy -i "$W/boot.img" "$W/cmdline.txt" ::/EFI/BOOT/cmdline.txt
 
 rm -f "$W/mon" "$W/qmp" "$W/console.log"
-qemu-system-x86_64 -machine q35 -m 512M -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
+qemu-system-x86_64 -machine q35 -m "${MEM:-1G}" -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
     -drive file="$W/repo.fat",if=none,id=r,format=raw -device virtio-blk-pci,drive=r \
     -device qemu-xhci,id=x -device usb-tablet,bus=x.0 \
     -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
@@ -238,8 +238,8 @@ V = re.search(r'^Version: *(\S+)', open('userspace/apps/org.rustica.calculator/R
 
 # 1. The apps source (the Calculator and the System Monitor come with the
 # system since 2026-12-03: taken away first, so they install from it)
-console('for i in $(seq 90); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done; rpg remove org.rustica.calculator org.rustica.sysmon; echo PRE-DONE', 130, r'(?<!echo )PRE-DONE\r?\n')
-out = console('mount LABEL=APPSREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test && rpg key add /mnt/archive.pem archive-test; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/good platform 1; rpg update; rpg search calculator; rpg install -y %s; rpg list --apps; echo S1-DONE' % C, 40, r'S1-DONE\r?\n')
+console('for i in $(seq 240); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done; rpg remove org.rustica.calculator org.rustica.sysmon; echo check never > /etc/rpg/updates.conf; svc restart packagesd; echo PRE-DONE', 280, r'(?<!echo )PRE-DONE\r?\n')
+out = console('mount LABEL=APPSREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test && rpg key add /mnt/archive.pem archive-test; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/good platform 1; rpg update; rpg search calculator; rpg install -y %s; rpg list --apps; echo S1-$((40+2))' % C, 150, r'S1-42\r?\n')
 check('file:///mnt/good platform 1: 2 apps' in out, 'rpg update reads the apps source (2 apps)')
 check('org.rustica.calculator %s - Calculator: add, subtract, multiply and divide (app)' % V in out, 'rpg search finds the Calculator')
 check('asks for: nothing (its own folder and data, a window)' in out, 'rpg install shows what it asks for')
@@ -248,7 +248,7 @@ check('org.rustica.calculator %s: installed' % V in out and re.search(r'org\.rus
 # 2. Running them (from the console: what they print shows there); keys
 # typed into the Calculator (it has the focus)
 n2 = len(log())
-out = console('rpg install -y org.rustica.sysmon; RUSTICA_WINDOW_AT=300,150 appctl run %s & RUSTICA_WINDOW_AT=700,150 appctl run org.rustica.sysmon & sleep 1; echo S2-DONE' % C, 25, r'S2-DONE\r?\n')
+out = console('rpg install -y org.rustica.sysmon; RUSTICA_WINDOW_AT=300,150 appctl run %s & RUSTICA_WINDOW_AT=700,150 appctl run org.rustica.sysmon & sleep 1; echo S2-$((40+2))' % C, 25, r'S2-42\r?\n')
 time.sleep(4)
 qmp_click(450, 190)
 type_('12+30*2\n')
@@ -259,19 +259,19 @@ check('calculator: 12+30*2 = 72' in out, 'typed keys reach it: 12+30*2 = 72')
 check(re.search(r'sysmon: \d+ CPUs, \d+ MiB of \d+ MiB memory in use', out) is not None, 'the System Monitor installs and starts')
 
 # 3. What is refused
-out = console('rpg source remove 1; rpg source add apps file:///mnt/syskey platform 1; rpg update; rpg source remove 1; rpg source add apps file:///mnt/withsys platform 1; rpg update; rpg source remove 1; rpg source add apps file:///mnt/tampered platform 1; rpg update; rpg source remove 1; rpg source add file:///mnt/sysrepo redfox main; rpg update; rpg install -y org.test.sneaky; ls /apps; echo S3-DONE', 40, r'S3-DONE\r?\n')
+out = console('rpg source remove 1; rpg source add apps file:///mnt/syskey platform 1; rpg update; rpg source remove 1; rpg source add apps file:///mnt/withsys platform 1; rpg update; rpg source remove 1; rpg source add apps file:///mnt/tampered platform 1; rpg update; rpg source remove 1; rpg source add file:///mnt/sysrepo redfox main; rpg update; rpg install -y org.test.sneaky; echo APPS-$((1+1)); ls /apps; echo S3-$((40+2))', 150, r'S3-42\r?\n')
 check('syskey platform 1: REFUSED: the signature of Release is not by a trusted apps key' in out, 'an apps index signed with the archive key is refused')
 check('withsys platform 1: REFUSED: ' in out and 'hello: a system package in an app source: refused' in out, 'an apps index listing a system package is refused')
 check('tampered platform 1: REFUSED: ' in out and "differs from Release's" in out, 'Apps.gz changed after signing is refused')
-check('an app in a system repository: refused' in out and 'org.test.sneaky' not in out.split('ls /apps')[-1].split('S3-DONE')[0], 'an app in a system repository is refused')
+check('an app in a system repository: refused' in out and 'org.test.sneaky' not in out.split('APPS-2')[-1].split('S3-42')[0], 'an app in a system repository is refused')
 
 # 4. A newer version from the apps source
-out = console('rpg source remove 1; rpg source add apps file:///mnt/good2 platform 1; rpg update; rpg upgrade -y; rpg list --apps; echo S4-DONE', 40, r'S4-DONE\r?\n')
+out = console('rpg source remove 1; rpg source add apps file:///mnt/good2 platform 1; rpg update; rpg upgrade -y; rpg list --apps; echo S4-$((40+2))', 150, r'S4-42\r?\n')
 check('org.rustica.calculator %s -> 1.1.0' % V in out and re.search(r'org\.rustica\.calculator +1\.1\.0', out) is not None, 'rpg upgrade brings the Calculator 1.1.0')
 
 # 5. Removing it
-out = console('rpg remove %s; ls /apps; echo S5-DONE' % C, 15, r'S5-DONE\r?\n')
-check('%s 1.1.0: removed' % C in out and C not in out.split('ls /apps')[-1].split('S5-DONE')[0], 'rpg remove removes it')
+out = console('rpg remove %s; echo APPS-$((1+1)); ls /apps; echo S5-$((40+2))' % C, 15, r'S5-42\r?\n')
+check('%s 1.1.0: removed' % C in out and C not in out.split('APPS-2')[-1].split('S5-42')[0], 'rpg remove removes it')
 out = console('echo console works', 2)
 check('\nconsole works' in out, 'the console works')
 

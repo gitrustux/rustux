@@ -33,7 +33,7 @@ echo desktop > "$W/cmdline.txt"
 mcopy -i "$W/boot.img" "$W/cmdline.txt" ::/EFI/BOOT/cmdline.txt
 boot() { # name, extra QEMU arguments
     rm -f "$W/mon" "$W/qmp" "$W/console.log"
-    qemu-system-x86_64 -machine q35 -m 512M -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
+    qemu-system-x86_64 -machine q35 -m "${MEM:-1G}" -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
         -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
         -qmp unix:"$W/qmp",server,nowait "${@:2}" >/dev/null 2>&1 &
     Q=$!

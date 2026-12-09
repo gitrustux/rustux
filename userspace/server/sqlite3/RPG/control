@@ -1,7 +1,9 @@
 Package: sqlite3
-Version: 3.54.1-1
+Version: 3.54.1-2
 Architecture: x86_64
 Section: server
+Kind: service
+Service-Name: SQLite
 Maintainer: The Rustux Authors
 Homepage: https://sqlite.org
 Description: SQLite's command-line shell

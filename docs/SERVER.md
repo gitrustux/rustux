@@ -63,6 +63,13 @@ upgrades, the package's beside it as `.rpg-new`):
   files to php-cgi); `location /files/ { autoindex on; }` in a file there
   lists a folder.
 
+FoxDen > Server (FoxDen step FD8) lists these packages and the bundle
+**`web-server`** (nginx, php and sqlite3 together): installing, starting
+and stopping their services, opening port 80 in the firewall, the site
+and its folder; from the command line `sudo rpg install web-server` and
+`sudo rpg service open-ports web-server` (`rpg service start|stop|restart|
+status NAME` too).
+
 `nginx -t` checks the configuration; **`svc reload nginx`** (or `nginx -s
 reload`) applies it without stopping the site: SIGHUP to the master,
 which reads the configuration again, starts new workers and lets the old

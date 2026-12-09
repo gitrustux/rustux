@@ -28,6 +28,17 @@ if [ "$1" = killworker ]; then
     exit 0
 fi
 
+# rpg service (FoxDen step FD8): the bundle's services restarted and
+# looked at
+if [ "$1" = service ]; then
+    rpg service restart web-server
+    echo "SVC status=$?"
+    sleep 3
+    rpg service status nginx | head -n 3
+    echo SVC-END
+    exit 0
+fi
+
 # svc reload nginx (SV2b, 2026-12-08: SIGHUP to its master): a header
 # added to the configuration, then the master's pid before and after
 if [ "$1" = reload ]; then
@@ -53,6 +64,11 @@ fi
 # 1. The packages (rpg install: their files, users, services)
 rpg install -y /mnt/pkgs/sqlite3_*.rpg /mnt/pkgs/nginx_*.rpg /mnt/pkgs/php_*.rpg
 echo "INSTALLED status=$?"
+# The bundle (FoxDen step FD8: Kind service; what it depends on is there)
+rpg install -y /mnt/pkgs/web-server_*.rpg
+echo "BUNDLE status=$?"
+rpg list --kind service
+echo KINDS-END
 rpg list --installed
 
 # 2. SQLite (sqlite3 is found in /opt/bin by PATH)
@@ -80,8 +96,8 @@ echo 'rewrite ^/hello/(\w+)$ /test.php?name=$1 last;' > /etc/nginx/default.d/hel
 nginx -t
 svc restart nginx
 # The firewall lets no new connections in but SSH's: the administrator
-# opens the web server's port
-fwctl allow tcp 80
+# opens the web server's port (FD8: rpg service, as FoxDen > Server does)
+rpg service open-ports web-server
 sleep 3
 svc list
 if ss -ltn 2>/dev/null | grep -q ':80 '; then echo NGINX-UP; else echo NGINX-FAILED; logs -t nginx | tail; cat /var/log/nginx/error.log; fi

@@ -141,6 +141,12 @@ m = wait(r'INSTALLED status=\d+', 180, n)
 out = log()[n:]
 check(m is not None and m.group(0) == 'INSTALLED status=0', 'rpg installs sqlite3, nginx and php')
 check(all(re.search(r'(?m)^%s\s' % p, out) for p in ('sqlite3', 'nginx', 'php')), 'rpg list --installed has them')
+# FoxDen step FD8: server packages are Kind: service, the bundle with them
+m = wait(r'KINDS-END', 60, n)
+out = log()[n:]
+seg = out[out.find('BUNDLE status'):out.find('KINDS-END')] if m else ''
+check('BUNDLE status=0' in out and all(re.search(r'(?m)^%s\s' % p, seg) for p in ('nginx', 'php', 'sqlite3', 'web-server')),
+      'rpg list --kind service: nginx, php, sqlite3 and the web-server bundle')
 
 # 2. SQLite
 m = wait(r'SQLITE-DONE', 120, n)
@@ -236,6 +242,17 @@ if m:
         check(gone and len(workers2) == len(workers), 'a killed worker is replaced by the master (SIGCHLD)')
         r = curl('/')
         check(' 200 ' in (r.splitlines()[0] if r else ''), 'and nginx still serves')
+        check('the firewall lets tcp port 80 in' in log()[n:], 'rpg service open-ports: port 80 opened (FD8)')
+        m0 = len(log())
+        type_('sh /mnt/t.sh service\n')
+        k = wait(r'SVC-END', 60, m0)
+        seg = log()[m0:]
+        r = curl('/')
+        check(k is not None and 'SVC status=0' in seg and 'nginx: restarted' in seg and 'php-cgi: restarted' in seg
+              and re.search(r'running', seg) is not None and ' 200 ' in (r.splitlines()[0] if r else ''),
+              'rpg service restart web-server: nginx and php-cgi restarted, serving again (FD8)')
+        workers2 = [p for p in procs() if p[2] == 'nginx' and p[1] == 'www-data']
+        masters = [p for p in procs() if p[2] == 'nginx' and p[1] == 'root']
         # 6. svc reload nginx (SV2b: SIGHUP to the master, as nginx -s
         #    reload): the configuration read again, new workers, the master
         #    the same

@@ -15,6 +15,10 @@
 //   install NAME|/FILE.rpg...     rpg install -y
 //   remove [--purge] NAME...      rpg remove
 //   upgrade               rpg upgrade -y
+//   service ACTION NAME   rpg service ACTION NAME (FoxDen step FD8): a
+//                         server package's services started, stopped or
+//                         restarted, its ports opened or closed in the
+//                         firewall; an administrator's
 //
 // For install, remove and upgrade it asks rpg first what would change
 // (rpg plan) and decides: apps from app sources that ask for neither
@@ -937,6 +941,35 @@ static void config(rx_handle_t ch, const rx_sender_t *who, char *args, char *aut
     send_done(ch, code);
 }
 
+// service ACTION NAME (FoxDen step FD8): an administrator's; rpg (as
+// root) checks NAME is an installed server package and does it
+static void service(rx_handle_t ch, const rx_sender_t *who, char *args, char *auth) {
+    char who_ok[300], action[24] = "", name[100] = "";
+    if (sscanf(args, "%23s %99s", action, name) != 2 || strchr(name, '/') ||
+        (strcmp(action, "start") && strcmp(action, "stop") && strcmp(action, "restart") && strcmp(action, "open-ports") &&
+         strcmp(action, "close-ports"))) {
+        deny(ch, "service", "service start|stop|restart|open-ports|close-ports NAME");
+        return;
+    }
+    int admin = admin_ok(who, auth, who_ok, sizeof who_ok);
+    if (auth) memset(auth, 0, strlen(auth));
+    if (!admin) {
+        char msg[400];
+        if (who_ok[0] && !strstr(who_ok, "wrong password")) snprintf(msg, sizeof msg, "denied %s", who_ok);
+        else snprintf(msg, sizeof msg, "auth %s", who_ok[0] ? who_ok : !strncmp(action, "open", 4) || !strncmp(action, "close", 5)
+                                                                          ? "changing the firewall" : "starting and stopping services");
+        send_text(ch, msg);
+        return;
+    }
+    char *argv[] = { RPG, "service", action, name, 0 };
+    struct stream st = { ch, "service" };
+    pthread_mutex_lock(&busy);
+    int code = run(argv, stream_line, &st);
+    pthread_mutex_unlock(&busy);
+    syslog(LOG_INFO, "service %s %s, by %s", action, name, who->euid == 0 ? "root" : who_ok);
+    send_done(ch, code);
+}
+
 struct client {
     rx_handle_t ch;
 };
@@ -982,12 +1015,14 @@ static void *serve(void *arg) {
             change(ch, &who, "upgrade", 0, rest);
         } else if (!strncmp(msg, "config ", 7)) {
             config(ch, &who, msg + 7, rest);
+        } else if (!strncmp(msg, "service ", 8)) {
+            service(ch, &who, msg + 8, rest);
         } else if (!strncmp(msg, "install ", 8) || !strncmp(msg, "remove ", 7)) {
             char *sp = strchr(msg, ' ');
             *sp = 0;
             change(ch, &who, msg, sp + 1, rest);
         } else {
-            send_text(ch, "error status, check, update, install, remove, upgrade or config");
+            send_text(ch, "error status, check, update, install, remove, upgrade, config or service");
         }
         memset(msg, 0, sizeof msg);
     }

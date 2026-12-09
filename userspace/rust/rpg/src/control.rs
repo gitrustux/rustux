@@ -10,7 +10,8 @@
 //!   Package: hello
 //!   Version: 1.0-1
 //!   Architecture: x86_64          (aarch64, riscv64, or all)
-//!   Kind: system                  (or app: FoxDen's, FOXDEN.md)
+//!   Kind: system                  (or app: FoxDen's, FOXDEN.md; service or
+//!                                 driver: FoxDen's Server and Drivers, FD8)
 //!   Depends: rustica-base (>= 0.1), foo | bar
 //!   Conflicts: ...   Provides: ...
 //!   Maintainer: ...  Homepage: ...  Section: ...
@@ -143,8 +144,10 @@ impl Control {
         if a != "all" && !ARCHS.contains(&a) {
             return Err(format!("{a}: the architecture is {} or all", ARCHS.join(", ")));
         }
-        if !["system", "app"].contains(&self.kind()) {
-            return Err(format!("{}: Kind is system or app", self.kind()));
+        // (FoxDen step FD8: service, servers such as nginx, and driver;
+        // both installed as system packages are, FoxDen shows them apart)
+        if !["system", "app", "service", "driver"].contains(&self.kind()) {
+            return Err(format!("{}: Kind is system, app, service or driver", self.kind()));
         }
         if self.summary().trim().is_empty() {
             return Err("no Description (its first line is the summary)".into());
@@ -246,7 +249,7 @@ mod tests {
             "Package: hello\nVersion: 1\nArchitecture: i386\nDescription: x\n",
             "Package: hello\nVersion: 1\nArchitecture: all\n",
             "Package: hello\nVersion: 1\nArchitecture: all\nDescription: x\nDepends: a (> 1\n",
-            "Package: hello\nVersion: 1\nArchitecture: all\nDescription: x\nKind: driver\n",
+            "Package: hello\nVersion: 1\nArchitecture: all\nDescription: x\nKind: gadget\n",
         ] {
             let r = Control::parse(t).and_then(|c| c.check());
             assert!(r.is_err(), "{t}");

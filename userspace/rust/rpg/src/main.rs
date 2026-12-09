@@ -63,10 +63,12 @@ const USAGE: &str = "usage: rpg [--root DIR] COMMAND ...
   install [-y] NAME|./FILE.rpg...  install packages, with what they need
   remove [--purge] NAME...     remove packages (--purge: their configuration files too)
   autoremove [-y]              remove packages installed for others, no longer needed
-  search WORD... [--names-only]  packages the sources have
+  search WORD... [--names-only] [--kind KIND]  packages the sources have
   show NAME | ./FILE.rpg       a package's control fields
   policy [NAME...]             installed and candidate versions, and where from
   list [--installed|--upgradable|--held|--apps [--available]] [--json]
+  list --kind service|driver [--available]   server packages or drivers (FoxDen's Server and Drivers)
+  service start|stop|restart|status|open-ports|close-ports NAME   a server package's services and firewall ports
   permissions ID [grant|revoke PERMISSION...]   an app's permissions, for you
   depends NAME | rdepends NAME what a package needs, what needs it
   hold NAME... | unhold NAME...  keep a package at its version
@@ -149,6 +151,8 @@ fn main() {
                 (!items.is_empty()).then(|| format!("remove {}", items.join(" ")))
             }
             "update" => Some("update".to_string()),
+            // (FoxDen step FD8: an administrator's; status is anyone's)
+            "service" if rest.len() == 2 && rest[0] != "status" => Some(format!("service {} {}", rest[0], rest[1])),
             "config" if !rest.is_empty() => Some(format!("config {}", rest.join(" "))),
             "upgrade" | "full-upgrade" | "dist-upgrade" if !rest.iter().any(|a| a == "--plan") => Some("upgrade".to_string()),
             _ => None,
@@ -175,8 +179,12 @@ fn main() {
             }
             ctx.begin().and_then(|_lock| cmd::install(&ctx, &items, yes))
         }
-        "update" => ctx.begin().and_then(|_lock| {
-            if !cmd::update(&ctx)? {
+        // (the lock let go before exit: a source refused used to leave it,
+        // and the next rpg waited half a minute for it, 2026-12-09)
+        "update" => ctx.begin().and_then(|lock| {
+            let ok = cmd::update(&ctx);
+            drop(lock);
+            if !ok? {
                 exit(1);
             }
             Ok(())
@@ -206,6 +214,7 @@ fn main() {
             })
         }
         "search" => cmd::search(&ctx, rest),
+        "service" => cmd::service(&ctx, rest),
         "plan" => cmd::plan(&ctx, rest),
         "config" => cmd::config(&ctx, rest),
         "permissions" => cmd::permissions(&ctx, rest),
@@ -343,6 +352,11 @@ fn list(ctx: &Ctx, args: &[String]) -> Result<(), String> {
     if let Some(i) = args.iter().position(|a| a == "--file") {
         let f = args.get(i + 1).ok_or("list --apps --file FILE.rpg")?;
         return cmd::list_apps_file(ctx, f);
+    }
+    // rpg list --kind service|driver [--available] (FoxDen step FD8)
+    if let Some(i) = args.iter().position(|a| a == "--kind") {
+        let k = args.get(i + 1).ok_or("list --kind service|driver|system|app [--available]")?;
+        return cmd::list_kind(ctx, k, args.iter().any(|a| a == "--available"), args.iter().any(|a| a == "--json"));
     }
     for a in args {
         if !["--installed", "--json", "--upgradable", "--held", "--apps", "--available"].contains(&a.as_str()) {

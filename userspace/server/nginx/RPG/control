@@ -2,6 +2,12 @@ Package: nginx
 Version: 1.30.8-4
 Architecture: x86_64
 Section: server
+Kind: service
+Service-Name: nginx web server
+Service-Units: nginx
+Service-Ports: tcp/80
+Service-Folders: /var/www/html /etc/nginx
+Service-Url: http://localhost/
 Maintainer: The Rustux Authors
 Homepage: https://nginx.org
 Description: the nginx web server

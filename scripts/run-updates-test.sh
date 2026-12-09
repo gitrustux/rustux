@@ -59,6 +59,9 @@ openssl genpkey -algorithm ed25519 -out "$W/test.key" 2>/dev/null
 openssl pkey -in "$W/test.key" -pubout -out "$W/disk/test.pub.pem"
 openssl pkeyutl -sign -inkey "$W/test.key" -rawin -in "$W/disk/repo/dists/redfox/Release" -out "$W/disk/repo/dists/redfox/Release.sig"
 cat > "$W/disk/setup.sh" <<'EOF'
+# The apps that come with the system go in first (the browser's 100 MB
+# take a while): restarting packagesd meanwhile would start that again
+for i in $(seq 240); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done
 rpg install /mnt/hello-up_1.0_all.rpg
 rpg key add /mnt/test.pub.pem rpg-test
 rpg source remove 1
@@ -87,7 +90,7 @@ echo desktop > "$W/cmdline.txt"
 mcopy -i "$W/boot.img" "$W/cmdline.txt" ::/EFI/BOOT/cmdline.txt
 
 rm -f "$W/mon" "$W/qmp" "$W/console.log"
-qemu-system-x86_64 -machine q35 -m 512M -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
+qemu-system-x86_64 -machine q35 -m "${MEM:-1G}" -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
     -drive file="$W/repo.fat",if=none,id=r,format=raw -device virtio-blk-pci,drive=r \
     -device qemu-xhci,id=x -device usb-tablet,bus=x.0 \
     -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
@@ -203,7 +206,7 @@ time.sleep(3)
 
 # 1. The setup, and the installer service's own check
 n0 = len(log())
-out = console('mount LABEL=RPGREPO /mnt && sh /mnt/setup.sh', 90, r'SETUP-DONE')
+out = console('mount LABEL=RPGREPO /mnt && sh /mnt/setup.sh', 330, r'SETUP-DONE')
 check('hello-up 1.0: installed' in out, 'hello-up 1.0 installed')
 check(re.search(r'hello-up +1\.0 -> 1\.1', out) is not None and re.search(r'hello-dep +new 1\.0 .*for hello-up', out) is not None,
       'the installer service\'s daily check found hello-up 1.0 -> 1.1 and the new hello-dep')

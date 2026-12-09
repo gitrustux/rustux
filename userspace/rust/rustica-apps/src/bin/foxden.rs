@@ -6,8 +6,10 @@
 
 //! foxden: FoxDen, Rustica's app store (FoxDen step FD5, docs/FOXDEN.md).
 //!
-//!   foxden [ID | --updates | FILE.rpg]   an app's page, the Updates
-//!                              page, or a package file's app (FD7c)
+//!   foxden [ID | --updates | --server [NAME] | --drivers | FILE.rpg]
+//!                              an app's page, the Updates page, Server
+//!                              (a server package's page), Drivers, or a
+//!                              package file's app (FD7c)
 //!
 //! An app not from FoxDen (FoxDen step FD7c: from a package file, or an
 //! app source no store key signs) says so on its card and page; its
@@ -27,6 +29,15 @@
 //! an administrator's password: FoxDen asks for it in its own sheet and
 //! hands it to rpg. Icons and screenshots are fetched once (curl, or a
 //! file:// copy) into ~/.cache/foxden/ID/.
+//!
+//! Server (FoxDen step FD8): the server packages (`Kind: service`:
+//! nginx, PHP, SQLite, bundles of them) from Rustica's repository, kept
+//! out of Home and the categories: each one's page says what it is and
+//! what it serves; Install and Remove (an administrator's), then its
+//! services' state with Start, Stop, Restart, its ports opened in the
+//! firewall, the site and its folders opened (rpg service, through the
+//! installer service). Drivers: the devices and the drivers the system
+//! drives them with (lspci), read-only until drivers are packages.
 //!
 //! It prints what happens ("foxden: ..."), for the tests.
 
@@ -172,6 +183,115 @@ fn load_from(args: &[&str]) -> Result<Vec<App>, String> {
     }
     apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(apps)
+}
+
+// ---- server packages and drivers (FoxDen step FD8) ----
+
+#[derive(Clone, Default, Debug)]
+struct Srv {
+    id: String,
+    version: String,
+    name: String,
+    summary: String,
+    description: Vec<String>,
+    units: Vec<String>,
+    ports: Vec<String>,   // "tcp/80"
+    folders: Vec<String>,
+    url: String,
+    depends: String,
+    homepage: String,
+    license: String,
+    size: u64,
+    installed_size: u64,
+    installed: Option<String>,
+    upgradable: bool,
+}
+
+fn load_services() -> Result<Vec<Srv>, String> {
+    let o = Command::new("/bin/rpg").args(["list", "--kind", "service", "--available"]).output().map_err(|e| format!("rpg: {e}"))?;
+    if !o.status.success() {
+        return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+    }
+    let text = String::from_utf8_lossy(&o.stdout).to_string();
+    let mut out = Vec::new();
+    for st in stanzas(&text) {
+        let get = |k: &str| st.iter().find(|(f, _)| f.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone()).unwrap_or_default();
+        let words = |k: &str| get(k).split_whitespace().map(str::to_string).collect::<Vec<_>>();
+        let desc = get("Description");
+        let mut lines = desc.lines();
+        let first = lines.next().unwrap_or("").to_string();
+        out.push(Srv {
+            id: get("Package"),
+            version: get("Version"),
+            name: if get("Service-Name").is_empty() { get("Package") } else { get("Service-Name") },
+            summary: first,
+            description: lines.map(str::to_string).collect(),
+            units: words("Service-Units"),
+            ports: words("Service-Ports"),
+            folders: words("Service-Folders"),
+            url: get("Service-Url"),
+            depends: get("Depends"),
+            homepage: get("Homepage"),
+            license: get("License"),
+            size: get("Size").parse().unwrap_or(0),
+            installed_size: get("Installed-Size").parse().unwrap_or(0),
+            installed: Some(get("Installed")).filter(|v| !v.is_empty()),
+            upgradable: get("Upgradable") == "yes",
+        });
+    }
+    // Bundles (they depend on others) first, then by name
+    out.sort_by(|a, b| (a.depends.is_empty(), a.name.to_lowercase()).cmp(&(b.depends.is_empty(), b.name.to_lowercase())));
+    Ok(out)
+}
+
+/// A unit's state (svc show): "running", "stopped"..., and its main
+/// process's id ("" if none)
+fn unit_state(unit: &str) -> (String, String) {
+    let Ok(o) = Command::new("/bin/svc").args(["show", unit]).output() else { return ("unknown".into(), String::new()) };
+    let text = String::from_utf8_lossy(&o.stdout).to_string();
+    let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or("").to_string();
+    let st = get("State");
+    (if st.is_empty() { "not there".into() } else { st }, get("MainPID").trim_start_matches('0').to_string())
+}
+
+#[derive(Clone, Debug)]
+struct Dev {
+    slot: String,
+    what: String,
+    ids: String,
+    driver: String,
+    kernel: bool,
+    restarts: u32,
+}
+
+/// The PCI devices and their drivers (lspci -k --json: one object a line)
+fn load_devices() -> Vec<Dev> {
+    let Ok(o) = Command::new("/bin/lspci").args(["-k", "--json"]).output() else { return Vec::new() };
+    let text = String::from_utf8_lossy(&o.stdout).to_string();
+    let field = |l: &str, k: &str| -> String {
+        let key = format!("\"{k}\":");
+        let Some(i) = l.find(&key) else { return String::new() };
+        let r = &l[i + key.len()..];
+        if let Some(q) = r.strip_prefix('"') {
+            q.split('"').next().unwrap_or("").to_string()
+        } else {
+            r.split([',', '}']).next().unwrap_or("").trim().to_string()
+        }
+    };
+    text.lines()
+        .filter(|l| l.contains("\"slot\""))
+        .map(|l| Dev {
+            slot: field(l, "slot").trim_start_matches("0000:").to_string(),
+            what: match field(l, "vendor_name").as_str() {
+                "" | "null" => format!("{} — vendor {}", field(l, "class_name"), field(l, "vendor")),
+                v => format!("{} — {v}", field(l, "class_name")),
+            },
+            ids: format!("{}:{}", field(l, "vendor"), field(l, "device")),
+            driver: if field(l, "driver") == "null" { String::new() } else { field(l, "driver") },
+            kernel: field(l, "kernel") == "true",
+            restarts: field(l, "restarts").parse().unwrap_or(0),
+        })
+        .collect()
 }
 
 /// The system's updates, from the installer service's last check
@@ -382,12 +502,21 @@ enum Page {
     Installed,
     Updates,
     App(String),
+    Server,
+    ServerPage(String),
+    Drivers,
 }
 
-const TABS: [&str; 5] = ["Home", "Categories", "Search", "Installed", "Updates"];
+const TABS: [&str; 7] = ["Home", "Categories", "Search", "Installed", "Updates", "Server", "Drivers"];
 
 struct FoxDen {
     apps: Vec<App>,
+    /// Server packages (FD8), their services' states (when looked at),
+    /// the devices (Drivers)
+    servers: Vec<Srv>,
+    states: HashMap<String, (String, String)>,
+    states_at: Option<std::time::Instant>,
+    devices: Option<Vec<Dev>>,
     error: Option<String>,
     page: Page,
     tab: usize,
@@ -441,6 +570,31 @@ impl FoxDen {
                 );
             }
             Err(e) => self.error = Some(e),
+        }
+        match load_services() {
+            Ok(s) => {
+                println!("foxden: {} server packages ({} installed)", s.len(), s.iter().filter(|x| x.installed.is_some()).count());
+                self.servers = s;
+            }
+            Err(e) => println!("foxden: server packages: {e}"),
+        }
+        self.states_at = None;
+    }
+
+    fn server(&self, id: &str) -> Option<&Srv> {
+        self.servers.iter().find(|s| s.id == id)
+    }
+
+    /// The installed servers' services, looked at again every 5 s
+    fn refresh_states(&mut self) {
+        if self.states_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(5)) {
+            return;
+        }
+        self.states_at = Some(std::time::Instant::now());
+        let units: Vec<String> = self.servers.iter().filter(|s| s.installed.is_some()).flat_map(|s| s.units.clone()).collect();
+        for u in units {
+            let st = unit_state(&u);
+            self.states.insert(u, st);
         }
     }
 
@@ -525,8 +679,13 @@ impl FoxDen {
         let job = self.job.take().unwrap();
         let lines = job.lines.lock().unwrap().clone();
         let ok = st.success();
-        let name = job.id.as_deref().and_then(|i| self.app(i)).map(|a| a.name.clone()).unwrap_or_default();
+        let name = job
+            .id
+            .as_deref()
+            .and_then(|i| self.app(i).map(|a| a.name.clone()).or_else(|| self.server(i).map(|s| s.name.clone())))
+            .unwrap_or_default();
         let text = match (job.what.as_str(), ok) {
+            ("service", true) => lines.last().cloned().map(|l| format!("{name}: {l}.")).unwrap_or_else(|| format!("{name}: done.")),
             ("install", true) => format!("{name} is installed."),
             ("remove", true) => format!("{name} is removed. Your data for it stays."),
             ("upgrade", true) => "The updates are installed.".to_string(),
@@ -545,7 +704,10 @@ impl FoxDen {
         self.message = Some((text, !ok));
         self.reload();
         if let (true, Some(id)) = (ok, &job.id) {
-            if matches!(self.page, Page::App(_)) {
+            if matches!(self.page, Page::ServerPage(_)) {
+                // (its services' states at once)
+                self.states_at = None;
+            } else if matches!(self.page, Page::App(_)) {
                 let id = id.clone();
                 self.open_page(Page::App(id));
             }
@@ -947,6 +1109,206 @@ impl FoxDen {
         }
     }
 
+    // ---- Server and Drivers (FoxDen step FD8) ----
+
+    fn server_list(&mut self, ui: &mut Ui, ctl: &mut Control) {
+        self.refresh_states();
+        ctl.wake_after = Some(std::time::Duration::from_secs(5));
+        ui.heading("Server");
+        ui.dim_label("Web servers, databases and the tools they need. They are part of the system, not apps: installing");
+        ui.dim_label("one asks an administrator, and they run as services, without a sandbox.");
+        if self.servers.is_empty() {
+            ui.dim_label("No server packages yet: Check for updates (the Updates page), or rpg update.");
+            return;
+        }
+        let list = self.servers.clone();
+        let h = (ui.remaining_height() / ui.scale - 8.0).max(80.0);
+        let mut open: Option<String> = None;
+        ui.scroll_area("servers", h, |ui| {
+            for s in &list {
+                ui.push_id(&s.id);
+                ui.row(|ui| {
+                    if ui.button(&s.name) {
+                        open = Some(s.id.clone());
+                    }
+                    let state = match &s.installed {
+                        None => "not installed".to_string(),
+                        Some(v) => {
+                            let run: Vec<String> = s.units.iter().map(|u| format!("{u} {}", self.states.get(u).map(|x| x.0.as_str()).unwrap_or("…"))).collect();
+                            format!("installed {v}{}{}", if s.upgradable { ", an update" } else { "" }, if run.is_empty() { String::new() } else { format!(" — {}", run.join(", ")) })
+                        }
+                    };
+                    ui.dim_label(&format!("{}  ({state})", s.summary));
+                });
+                ui.pop_id();
+            }
+        });
+        if let Some(id) = open {
+            println!("foxden: server page {id}");
+            self.states_at = None;
+            self.open_page(Page::ServerPage(id));
+        }
+    }
+
+    fn server_page(&mut self, ui: &mut Ui, ctl: &mut Control, id: &str) {
+        let Some(s) = self.server(id).cloned() else {
+            ui.label(&format!("{id}: no source has it."));
+            return;
+        };
+        self.refresh_states();
+        ctl.wake_after = Some(std::time::Duration::from_secs(5));
+        let busy = self.job.is_some();
+        let mut act: Option<(&str, String)> = None;
+        let h = (ui.remaining_height() / ui.scale - 8.0).max(80.0);
+        ui.scroll_area("server", h, |ui| {
+            ui.heading(&s.name);
+            ui.dim_label(&s.summary);
+            ui.row(|ui| {
+                if busy {
+                    ui.dim_label("Working…");
+                } else if s.installed.is_none() {
+                    if ui.primary_button("Install") {
+                        act = Some(("install", String::new()));
+                    }
+                } else {
+                    if s.upgradable && ui.button("Update") {
+                        act = Some(("install", String::new()));
+                    }
+                    if ui.button("Remove") {
+                        act = Some(("remove", String::new()));
+                    }
+                }
+            });
+            if s.installed.is_some() {
+                ui.separator();
+                if !s.units.is_empty() {
+                    ui.label("Its services");
+                    for u in &s.units {
+                        let (st, pid) = self.states.get(u).cloned().unwrap_or(("…".into(), String::new()));
+                        ui.dim_label(&format!("    {u}: {st}{}", if pid.is_empty() { String::new() } else { format!(" (process {pid})") }));
+                    }
+                    ui.row(|ui| {
+                        if !busy {
+                            for (label, a) in [("Start", "start"), ("Stop", "stop"), ("Restart", "restart")] {
+                                if ui.button(label) {
+                                    act = Some(("service", a.to_string()));
+                                }
+                            }
+                        }
+                    });
+                }
+                if !s.ports.is_empty() {
+                    let ports: Vec<String> = s.ports.iter().map(|p| p.replace('/', " port ")).collect();
+                    ui.label(&format!("It serves {}", ports.join(", ")));
+                    ui.dim_label("    The firewall keeps other computers out until the port is opened.");
+                    ui.row(|ui| {
+                        if !busy && ui.button("Open in the firewall") {
+                            act = Some(("service", "open-ports".into()));
+                        }
+                        if !busy && ui.button("Close in the firewall") {
+                            act = Some(("service", "close-ports".into()));
+                        }
+                    });
+                }
+                ui.row(|ui| {
+                    if !s.url.is_empty() && ui.button("Open the site") {
+                        act = Some(("site", s.url.clone()));
+                    }
+                    for f in &s.folders {
+                        if ui.button(&format!("Open {f}")) {
+                            act = Some(("folder", f.clone()));
+                        }
+                    }
+                });
+            }
+            ui.separator();
+            for l in &s.description {
+                if l.is_empty() {
+                    ui.space(4.0);
+                } else {
+                    ui.label(l);
+                }
+            }
+            ui.space(6.0);
+            ui.label("Information");
+            let rows: Vec<(&str, String)> = vec![
+                ("Version", match (&s.installed, s.upgradable) {
+                    (Some(i), true) => format!("{i} installed, {} available", s.version),
+                    _ => s.version.clone(),
+                }),
+                ("Installs with it", s.depends.clone()),
+                ("Services", s.units.join(", ")),
+                ("Folders", s.folders.join(", ")),
+                ("License", s.license.clone()),
+                ("Homepage", s.homepage.clone()),
+                ("Download", if s.size > 0 { size_text(s.size) } else { String::new() }),
+                ("Installed size", if s.installed_size > 0 { size_text(s.installed_size * 1024) } else { String::new() }),
+                ("Package", s.id.clone()),
+            ];
+            for (k, v) in rows.into_iter().filter(|(_, v)| !v.is_empty()) {
+                ui.dim_label(&format!("    {k}:  {v}"));
+            }
+        });
+        match act {
+            Some(("install", _)) => self.run("install", Some(&s.id), &["install", "-y", &s.id]),
+            Some(("remove", _)) => self.confirm_remove = Some(s.id.clone()),
+            Some(("service", a)) => {
+                println!("foxden: service {a} {}", s.id);
+                self.run("service", Some(&s.id), &["service", &a, &s.id]);
+            }
+            Some(("site", url)) => {
+                println!("foxden: open the site {url}");
+                if let Err(e) = Command::new("/bin/browser").arg(&url).spawn() {
+                    self.message = Some((format!("browser: {e}"), true));
+                }
+            }
+            Some(("folder", f)) => {
+                println!("foxden: open the folder {f}");
+                if let Err(e) = Command::new("/bin/files").arg(&f).spawn() {
+                    self.message = Some((format!("files: {e}"), true));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn drivers(&mut self, ui: &mut Ui) {
+        if self.devices.is_none() {
+            let d = load_devices();
+            println!("foxden: {} devices, {} with a driver", d.len(), d.iter().filter(|x| !x.driver.is_empty() || x.kernel).count());
+            self.devices = Some(d);
+        }
+        ui.heading("Drivers");
+        ui.dim_label("The drivers come with the system and are updated with it. Drivers in packages of their own,");
+        ui.dim_label("for hardware the system does not drive yet, will be listed and installed here.");
+        if ui.button("Look again") {
+            self.devices = None;
+            return;
+        }
+        let list = self.devices.clone().unwrap_or_default();
+        let (with, without): (Vec<Dev>, Vec<Dev>) = list.into_iter().partition(|d| !d.driver.is_empty() || d.kernel);
+        let h = (ui.remaining_height() / ui.scale - 8.0).max(80.0);
+        ui.scroll_area("drivers", h, |ui| {
+            ui.label(&format!("Driven ({})", with.len()));
+            for d in &with {
+                let how = if d.kernel {
+                    "by the kernel".to_string()
+                } else {
+                    format!("{}{}", d.driver, if d.restarts > 0 { format!(", restarted {} times", d.restarts) } else { String::new() })
+                };
+                ui.dim_label(&format!("    {}  {}  [{}]: {how}", d.slot, d.what, d.ids));
+            }
+            ui.space(6.0);
+            ui.label(&format!("No driver ({})", without.len()));
+            if without.is_empty() {
+                ui.dim_label("    Every device has one.");
+            }
+            for d in &without {
+                ui.dim_label(&format!("    {}  {}  [{}]", d.slot, d.what, d.ids));
+            }
+        });
+    }
+
     /// The administrator's password, for the job waiting on it
     fn auth_sheet(&mut self, ui: &mut Ui, why: &str) {
         ui.heading("An administrator's password is needed");
@@ -1004,9 +1366,11 @@ impl FoxDen {
         }
         // The confirmation for Remove
         if let Some(id) = self.confirm_remove.clone() {
-            let name = self.app(&id).map(|a| a.name.clone()).unwrap_or(id.clone());
+            let srv = self.server(&id).map(|s| s.name.clone());
+            let name = self.app(&id).map(|a| a.name.clone()).or(srv.clone()).unwrap_or(id.clone());
+            let what = if srv.is_some() { "Its programs and services go; its configuration and your files (a site's pages) stay." } else { "Its folder goes; your data for it stays." };
             self.base(ui, ctl);
-            match ui.dialog(&format!("Remove {name}?"), "Its folder goes; your data for it stays.", &["Remove", "Cancel"]) {
+            match ui.dialog(&format!("Remove {name}?"), what, &["Remove", "Cancel"]) {
                 Some(0) => {
                     self.confirm_remove = None;
                     self.run("remove", Some(&id), &["remove", &id]);
@@ -1022,6 +1386,7 @@ impl FoxDen {
     fn base(&mut self, ui: &mut Ui, ctl: &mut Control) {
         let title = match &self.page {
             Page::App(id) => format!("{} — FoxDen", self.app(id).map(|a| a.name.clone()).unwrap_or(id.clone())),
+            Page::ServerPage(id) => format!("{} — FoxDen", self.server(id).map(|a| a.name.clone()).unwrap_or(id.clone())),
             _ => "FoxDen".to_string(),
         };
         ctl.requests.push(Request::Title(title));
@@ -1041,10 +1406,15 @@ impl FoxDen {
                     1 => Page::Categories,
                     2 => Page::Search,
                     3 => Page::Installed,
-                    _ => Page::Updates,
+                    4 => Page::Updates,
+                    5 => Page::Server,
+                    _ => Page::Drivers,
                 };
             }
         });
+        if matches!(self.page, Page::ServerPage(_)) && ui.button("← Back") {
+            self.page = Page::Server;
+        }
         if matches!(self.page, Page::App(_)) && ui.button("← Back") {
             self.page = match self.tab {
                 1 => Page::Categories,
@@ -1084,6 +1454,9 @@ impl FoxDen {
             Page::Installed => self.installed(ui),
             Page::Updates => self.updates(ui),
             Page::App(id) => self.app_page(ui, &id),
+            Page::Server => self.server_list(ui, ctl),
+            Page::ServerPage(id) => self.server_page(ui, ctl, &id),
+            Page::Drivers => self.drivers(ui),
         }
     }
 }
@@ -1114,7 +1487,7 @@ fn fit(ui: &mut Ui, text: &str, px: f32, w: f32, bold: bool) -> String {
 fn main() {
     let arg = std::env::args().nth(1);
     if arg.as_deref().is_some_and(|a| a == "-h" || a == "--help") {
-        println!("usage: foxden [ID | --updates | FILE.rpg]");
+        println!("usage: foxden [ID | --updates | --server [NAME] | --drivers | FILE.rpg]");
         return;
     }
     let (me, uid) = user();
@@ -1122,6 +1495,10 @@ fn main() {
     let (pic_tx, pic_rx) = mpsc::channel();
     let mut f = FoxDen {
         apps: Vec::new(),
+        servers: Vec::new(),
+        states: HashMap::new(),
+        states_at: None,
+        devices: None,
         error: None,
         page: Page::Home,
         tab: 0,
@@ -1150,6 +1527,18 @@ fn main() {
         Some("--updates") => {
             f.tab = 4;
             f.page = Page::Updates;
+        }
+        // FoxDen > Server, or a server package's page (FD8)
+        Some("--server") => {
+            f.tab = 5;
+            match std::env::args().nth(2) {
+                Some(id) => f.open_page(Page::ServerPage(id)),
+                None => f.page = Page::Server,
+            }
+        }
+        Some("--drivers") => {
+            f.tab = 6;
+            f.page = Page::Drivers;
         }
         // A package file (FD7c): its app's page, from the file
         Some(path) if path.ends_with(".rpg") => {

@@ -571,6 +571,42 @@ with `outside anyone`, still refused one asking for `files:home`, unable
 to change the setting; `rpg list --apps --file`; developer mode's view and
 run; FoxDen showing a package file's app.
 
+## Server and Drivers (step FD8, 2026-12-08)
+
+FoxDen has two more tabs, apart from the apps:
+
+- **Server**: the server packages of Rustica's own repository, marked
+  `Kind: service` in their control files (nginx, php, sqlite3, and the
+  bundle `web-server`, which depends on the three). They stay system
+  packages: signed with the archive key, installed for everyone, not
+  sandboxed (a web server has to reach the system), so installing or
+  removing one needs an administrator, as any system package does
+  (FoxDen's password sheet). Their control files say what FoxDen shows:
+  `Service-Name`, `Service-Units` (their services), `Service-Ports`
+  (`tcp/80`), `Service-Folders`, `Service-Url`. A package's page has
+  Install, Update, Remove; once installed, its services' state (every 5 s),
+  **Start, Stop, Restart**, **Open in the firewall** / Close (its ports),
+  **Open the site** (the default browser) and its folders (Files, which
+  asks for the administrator's password for protected folders). Bundles
+  are listed first.
+- **Drivers**: the devices (`lspci -k`) and what drives each, the kernel
+  or a driver program (with how often it was restarted), and the devices
+  without one. Read-only: drivers come with the system image until they
+  are packages of their own (`Kind: driver`, `LABS.md` step AI0).
+
+Underneath, rpg: `rpg list --kind service|driver [--available]`, `rpg
+search --kind KIND`, and **`rpg service start|stop|restart|status|
+open-ports|close-ports NAME`** (svc and fwctl for the package's units and
+ports, then `fwctl save`). Run by a user, `rpg service` (but status) goes
+through the installer service (`service ACTION NAME`), which needs an
+administrator; FoxDen runs it so. `foxden --server [NAME]`, `foxden
+--drivers` open those pages. Tests: the server test (`rpg list --kind`,
+`rpg service open-ports` and `restart`), the FoxDen test (section 5).
+
+Not yet: Settings > Apps and the panel's Updates showing the kinds apart;
+a server package's log in FoxDen (`svc status UNIT` shows its last lines);
+on Rustica Server (no desktop) the same through `rpg` only.
+
 ## Not yet
 
 The `system` permission's sandbox-free run; FD7b (a service on rustux.com:

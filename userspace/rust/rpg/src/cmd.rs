@@ -465,7 +465,14 @@ pub fn autoremove(ctx: &Ctx, yes: bool) -> Result<(), String> {
 
 pub fn search(ctx: &Ctx, args: &[String]) -> Result<(), String> {
     let names_only = args.iter().any(|a| a == "--names-only");
-    let words: Vec<String> = args.iter().filter(|a| !a.starts_with("--")).map(|a| a.to_lowercase()).collect();
+    // --kind KIND (FoxDen step FD8): only packages of that kind
+    let kind = args.iter().position(|a| a == "--kind").and_then(|i| args.get(i + 1)).cloned();
+    let words: Vec<String> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && args[i - 1] == "--kind"))
+        .map(|(_, a)| a.to_lowercase())
+        .collect();
     if words.is_empty() {
         return Err("search for what? (rpg search WORD...)".into());
     }
@@ -483,6 +490,9 @@ pub fn search(ctx: &Ctx, args: &[String]) -> Result<(), String> {
         } else {
             format!("{n} {} {} {} {}", a.c.get("Description").unwrap_or(""), a.c.get("App-Name").unwrap_or(""), a.c.get("App-Summary").unwrap_or(""), a.c.get("Categories").unwrap_or("")).to_lowercase()
         };
+        if kind.as_deref().is_some_and(|k| a.c.kind() != k) {
+            continue;
+        }
         if words.iter().all(|w| hay.contains(w.as_str())) && seen.insert(n) {
             hits.push(a);
         }
@@ -998,5 +1008,148 @@ pub fn pool_path(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     println!("{}", repo::pool_path(args.get(1).map(|s| s.as_str()).unwrap_or("main"), p.control.name(), &base));
+    Ok(())
+}
+
+/// rpg list --kind KIND [--available] (FoxDen step FD8): the packages of
+/// one kind (service: servers such as nginx; driver), installed, or with
+/// --available what the sources have too, as control stanzas with Source,
+/// Installed and Upgradable (as list --apps --available)
+pub fn list_kind(ctx: &Ctx, kind: &str, available: bool, json: bool) -> Result<(), String> {
+    if !["system", "app", "service", "driver"].contains(&kind) {
+        return Err(format!("{kind}: the kinds are system, app, service, driver"));
+    }
+    if kind == "app" && available {
+        return list_apps_available(ctx);
+    }
+    let installed = ctx.db.installed()?;
+    if !available {
+        let mut pk: Vec<&Control> = installed.iter().filter(|c| c.kind() == kind).collect();
+        pk.sort_by(|a, b| a.name().cmp(b.name()));
+        if json {
+            let items: Vec<String> = pk
+                .iter()
+                .map(|c| format!("{{\"name\":{},\"version\":{},\"summary\":{}}}", json_q(c.name()), json_q(c.version()), json_q(c.summary())))
+                .collect();
+            println!("[{}]", items.join(","));
+        } else if pk.is_empty() {
+            println!("No {kind} packages are installed.");
+        } else {
+            let w0 = pk.iter().map(|c| c.name().len()).max().unwrap_or(4).max(4);
+            let w1 = pk.iter().map(|c| c.version().len()).max().unwrap_or(7).max(7);
+            for c in pk {
+                println!("{:w0$}  {:w1$}  {}", c.name(), c.version(), c.summary());
+            }
+        }
+        return Ok(());
+    }
+    let av: Vec<Avail> = for_installed(ctx, repo::available(&ctx.db)?).into_iter().filter(|a| a.c.kind() == kind).collect();
+    let mut names: Vec<&str> = av.iter().map(|a| a.name()).chain(installed.iter().filter(|c| c.kind() == kind).map(|c| c.name())).collect();
+    names.sort();
+    names.dedup();
+    let mut out = Vec::new();
+    for n in names {
+        let inst = installed.iter().find(|c| c.name() == n);
+        let mut c = match repo::candidate(&av, n) {
+            Some(a) => {
+                let mut c = a.c.clone();
+                c.set("Source", a.source.base());
+                c
+            }
+            None => {
+                let mut c = inst.unwrap().clone();
+                for f in ["Status", "Auto", "Hold"] {
+                    c.remove(f);
+                }
+                c.set("Source", "-");
+                c
+            }
+        };
+        if let Some(i) = inst {
+            c.set("Installed", i.version());
+            if version::compare(c.version(), i.version()) == std::cmp::Ordering::Greater {
+                c.set("Upgradable", "yes");
+            }
+        }
+        out.push(c.text());
+    }
+    print!("{}", out.join("\n"));
+    Ok(())
+}
+
+fn json_q(s: &str) -> String {
+    let mut o = String::from("\"");
+    for ch in s.chars() {
+        match ch {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+/// rpg service ACTION NAME (FoxDen step FD8): a server package's services
+/// (its control's Service-Units) started, stopped, restarted or looked at
+/// (svc), its ports (Service-Ports: tcp/80 ...) opened or closed in the
+/// firewall (fwctl, then saved). As root; others go through the installer
+/// service, which asks an administrator (status is anyone's)
+pub fn service(ctx: &Ctx, args: &[String]) -> Result<(), String> {
+    let [action, name] = args else {
+        return Err("service start|stop|restart|status|open-ports|close-ports NAME".into());
+    };
+    let installed = ctx.db.installed()?;
+    let c = installed.iter().find(|c| c.name() == name.as_str()).ok_or(format!("{name} is not installed"))?;
+    if c.kind() != "service" {
+        return Err(format!("{name} is not a server package (Kind: service)"));
+    }
+    let units: Vec<&str> = c.get("Service-Units").unwrap_or("").split_whitespace().collect();
+    let ports: Vec<(String, String)> = c
+        .get("Service-Ports")
+        .unwrap_or("")
+        .split_whitespace()
+        .filter_map(|p| p.split_once('/').map(|(a, b)| (a.to_string(), b.to_string())))
+        .collect();
+    let run = |prog: &str, a: &[&str]| -> Result<(), String> {
+        let st = std::process::Command::new(prog).args(a).status().map_err(|e| format!("{prog}: {e}"))?;
+        if st.success() { Ok(()) } else { Err(format!("{} {} failed", prog.rsplit('/').next().unwrap_or(prog), a.join(" "))) }
+    };
+    match action.as_str() {
+        "status" => {
+            if units.is_empty() {
+                println!("{name} has no services");
+            }
+            for u in &units {
+                let _ = run("/bin/svc", &["status", u]);
+            }
+        }
+        "start" | "stop" | "restart" => {
+            if units.is_empty() {
+                return Err(format!("{name} has no services to {action}"));
+            }
+            for u in &units {
+                run("/bin/svc", &[action.as_str(), u])?;
+                println!("{u}: {}", match action.as_str() { "start" => "started", "stop" => "stopped", _ => "restarted" });
+            }
+        }
+        "open-ports" | "close-ports" => {
+            if ports.is_empty() {
+                return Err(format!("{name} serves no ports"));
+            }
+            for (proto, port) in &ports {
+                if action == "open-ports" {
+                    run("/bin/fwctl", &["allow", proto, port])?;
+                    println!("the firewall lets {proto} port {port} in");
+                } else {
+                    let _ = run("/bin/fwctl", &["delete", "allow", proto, port]);
+                    println!("the firewall no longer lets {proto} port {port} in");
+                }
+            }
+            run("/bin/fwctl", &["save"])?;
+        }
+        _ => return Err("service start|stop|restart|status|open-ports|close-ports NAME".into()),
+    }
     Ok(())
 }
