@@ -957,6 +957,47 @@ pub fn pmm_free_page(paddr: PAddr) -> RxStatus {
     }
 }
 
+/// Copy-on-write (SV2b, 2026-12-08): one more owner of an allocated page
+/// (a forked process's VMO shares it until one of them writes)
+pub fn pmm_page_share(paddr: PAddr) {
+    let mut pmm = PMM.lock();
+    if let Some(a) = pmm.arena_for(paddr) {
+        if let Some(i) = a.index_of(paddr) {
+            let pg = &mut a.pages()[i];
+            if pg.state == PageState::Allocated {
+                pg.ref_count += 1;
+            }
+        }
+    }
+}
+
+/// How many own an allocated page (1: only one, which may write it)
+pub fn pmm_page_owners(paddr: PAddr) -> u32 {
+    let mut pmm = PMM.lock();
+    match pmm.arena_for(paddr) {
+        Some(a) => match a.index_of(paddr) {
+            Some(i) => a.pages()[i].ref_count,
+            None => 1,
+        },
+        None => 1,
+    }
+}
+
+/// One owner fewer: the page is freed when it was the last
+pub fn pmm_page_unshare(paddr: PAddr) {
+    let mut pmm = PMM.lock();
+    if let Some(a) = pmm.arena_for(paddr) {
+        if let Some(i) = a.index_of(paddr) {
+            let pg = &mut a.pages()[i];
+            if pg.state == PageState::Allocated && pg.ref_count > 1 {
+                pg.ref_count -= 1;
+                return;
+            }
+        }
+        a.free_page(paddr);
+    }
+}
+
 /// Free `count` contiguous pages starting at `paddr`
 pub fn pmm_free_contiguous(paddr: PAddr, count: usize) -> RxStatus {
     if count == 0 {

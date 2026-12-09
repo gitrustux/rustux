@@ -47,10 +47,14 @@ The first is `packagesd`, the installer service.
 | `log` | `console`: stdout and stderr to the screen instead of the log |
 | `console` | `yes`: the unit holds the console (fds 0-2 are the console, with the shell's control channel) |
 | `system_job` | `yes`: it gets the system job (to look at and end other processes: authd) |
+| `stop_signal` | (SV2b) a signal (`TERM`, `QUIT`, `INT`, a number) sent first on `svc stop`, a restart and at power-off, so the program can shut down cleanly; its job is ended if it is still there after `stop_timeout`; none: ended at once (none) |
+| `stop_timeout` | seconds `stop_signal` gets (10) |
+| `reload_signal` | (SV2b) what `svc reload UNIT` sends its main process (`HUP` for nginx); none: `svc reload UNIT` restarts it (none) |
 | `keep_processes` | `yes`: what it started stays when its program ends (`mounts`: the filesystem servers, which end when the filesystems are shut down); not ended by `svc stop` or at power-off either (step 19) |
 
 systemd's spellings `ExecStart`, `Requires`, `WantedBy`, `RestartSec`,
-`Environment`, `WorkingDirectory` are accepted too. Unknown keys are logged
+`Environment`, `WorkingDirectory`, `KillSignal`, `TimeoutStopSec` are
+accepted too. Unknown keys are logged
 and ignored.
 
 A unit is **enabled** when `/etc/svc/enabled/NAME` exists (`svc enable`
@@ -146,7 +150,8 @@ starts the desktop alone.
 ## Shutdown
 
 `poweroff` and `reboot` (or `svc poweroff`) ask init: it stops every unit
-(their jobs are ended; up to 2 s to go), then logd last so that it records
+(a unit with `stop_signal` gets it and up to its `stop_timeout`; the others'
+jobs are ended; up to 2 s to go; what is still there then is ended), then logd last so that it records
 the rest, then every filesystem writes everything out and is marked clean
 (step 17), then the power. The next boot's `logs -b -1` ends with "the
 services have stopped; writing out the disks".

@@ -218,7 +218,8 @@ pub struct Process {
     pub pml4: u64,
     pub aspace: Arc<Aspace>,
     pub handles: SpinMutex<HandleTable>,
-    pub name: alloc::string::String,
+    /// Its program's name (exec changes it: SV2b)
+    name: SpinMutex<alloc::string::String>,
     /// I/O ports this process may use (`ioports_request`); None = none
     pub io_map: SpinMutex<Option<alloc::boxed::Box<[u8; crate::arch::amd64::descriptor::IO_MAP_BYTES]>>>,
     /// CPU time used by all its threads, ns
@@ -227,6 +228,14 @@ pub struct Process {
     pub creds: SpinMutex<Creds>,
     /// Where its threads' faults go (exception_entry, W6); 0: they end it
     pub exc_entry: AtomicU64,
+    /// POSIX signals (SV2b): bit N-1 for signal N. Those with a handler
+    /// and those ignored (signal_config), and those sent and not yet taken
+    pub sig_handled: AtomicU64,
+    pub sig_ignored: AtomicU64,
+    pub sig_pending: AtomicU64,
+    /// The koid of the process that made it (process_create, fork; 0: the
+    /// kernel): getppid (SV2b)
+    pub parent_koid: AtomicU64,
     inner: SpinMutex<ProcInner>,
 }
 
@@ -258,11 +267,15 @@ impl Process {
             pml4,
             aspace: Aspace::new(pml4),
             handles: SpinMutex::new(HandleTable::new()),
-            name: alloc::string::String::from(name),
+            name: SpinMutex::new(alloc::string::String::from(name)),
             io_map: SpinMutex::new(None),
             runtime_ns: AtomicU64::new(0),
             creds: SpinMutex::new(creds),
             exc_entry: AtomicU64::new(0),
+            sig_handled: AtomicU64::new(0),
+            sig_ignored: AtomicU64::new(0),
+            sig_pending: AtomicU64::new(0),
+            parent_koid: AtomicU64::new(0),
             inner: SpinMutex::new(ProcInner { state: ProcState::Initial, threads: Vec::new(), return_code: 0, start_time: 0 }),
         });
         job.add_process(&p)?;
@@ -271,6 +284,14 @@ impl Process {
 
     pub fn state(&self) -> ProcState {
         self.inner.lock().state
+    }
+
+    pub fn name(&self) -> alloc::string::String {
+        self.name.lock().clone()
+    }
+
+    pub fn set_name(&self, n: &str) {
+        *self.name.lock() = alloc::string::String::from(n);
     }
 
     /// Scheduler ids of its running threads
@@ -390,6 +411,10 @@ pub struct Thread {
     pub runtime_ns: AtomicU64,
     /// User FS base (thread-local storage), loaded when the thread runs
     pub fs_base: AtomicU64,
+    /// POSIX signals (SV2b): the ones it blocks, and those sent to it
+    /// alone (pthread_kill)
+    pub sig_mask: AtomicU64,
+    pub sig_pending: AtomicU64,
     inner: SpinMutex<(ThreadState, u32)>,
 }
 
@@ -404,6 +429,8 @@ impl Thread {
             process: process.clone(),
             runtime_ns: AtomicU64::new(0),
             fs_base: AtomicU64::new(0),
+            sig_mask: AtomicU64::new(0),
+            sig_pending: AtomicU64::new(0),
             inner: SpinMutex::new((ThreadState::New, 0)),
         }))
     }

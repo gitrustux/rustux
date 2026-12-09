@@ -361,6 +361,7 @@ Topics (Zircon numbers; structs in `<rustux/syscalls.h>`):
 | `TASK_RUNTIME` 25 | process, thread | `INSPECT` | `{ i64 cpu_time; i64 queue_time; i64 page_fault_time; i64 lock_contention_time; }` ns (only `cpu_time` is measured) |
 | `INTERRUPT_MSI` 0x1000 | MSI interrupt | `INSPECT` | `{ u64 address; u32 data; u32 vector; }`: what to program into the device (`ERR_BAD_STATE` for an ISA interrupt) |
 | `BTI` 0x1001 | BTI | `INSPECT` | `{ u64 minimum_contiguity; u64 aspace_size; u64 pmo_count; u64 quarantine_count; }`: 4096, all addresses, ranges pinned now, 0 |
+| `PROCESS_PARENT` 0x1002 | process | `INSPECT` | `u64`: the koid of the process that made it (`process_create`, `process_fork`), 0 for the kernel's; kept by `process_exec` (SV2b: `getppid`) |
 
 For the koid lists, as many koids as fit in `size` are written; `actual`
 gets how many, `avail` how many exist. For the others both are 1. A buffer
@@ -410,8 +411,13 @@ copy of the caller:
 
 - **memory**: every mapping at the same address with the same
   permissions. A VMO the process maps writable (and not `FORK_SHARE`) is
-  copied once, every committed page now (copy-on-write later), and all its
-  mappings in the child show the copy; read-only mappings (program text,
+  copied once, **on write** (since 2026-12-08, SV2b): the copy shares
+  every committed page with the original (each page gets one more owner in
+  the PMM's page record, and both VMOs mark it), the parent's writable
+  mappings of it become read-only, and the first write to such a page in
+  either process copies it (a write fault with the page present), or
+  keeps it once its other owners have let go. All its mappings in the
+  child show the copy; read-only mappings (program text,
   the boot image's files), device memory (physical, contiguous, wired
   VMOs) and mappings made with `FORK_SHARE` (option `1 << 20` of
   `vmar_map`: mmap's `MAP_SHARED`) are shared;
@@ -426,9 +432,34 @@ copy of the caller:
   and FS base), which returns from this call with `FORK_CHILD` (1). The
   caller's other threads are not copied.
 
+- **signals** (SV2b): the handled and ignored signals; the thread's
+  mask; nothing pending. Its parent (`getppid`) is the caller.
+
 The parent gets 0 and a process handle (`PROCESS` rights) in `*proc_out`.
 `options` must be 0. Errors: `ERR_NO_MEMORY` (the copy did not fit),
 `ERR_INVALID_ARGS`; the child is then not made.
+
+#### PROCESS_EXEC (0x3A) ✅
+
+`process_exec(rx_handle_t other, rx_handle_t boot, uint64_t entry,
+uint64_t sp)` (2026-12-08, SV2b; the C library's `execve`) — the calling
+process becomes another program and keeps its koid (its pid), parent,
+job, credentials, signal mask and ignored signals. `other` is a process
+made with `process_create` and never started (`DESTROY` right), with the
+new program already loaded into its address space (the loader of
+`rx_spawn`, a stack mapped); `boot` a channel end holding its processargs
+message. The kernel ends the caller's other threads (waiting for them, 5
+s at most: `ERR_TIMED_OUT`), exchanges the user halves of the two page
+tables and the two address spaces' mappings (`swap_user_halves`), closes
+every handle of the process but `boot`, which gets a new value, forgets
+the fault entry and the signal handlers, sets the thread pointer to 0
+and the name to `other`'s, and ends `other` with the old program's
+memory. The thread then starts at `entry` with RSP `sp` and RDI the new
+`boot` value, all other registers 0 (as a new process's first thread).
+Handled in the int 0x80 entry (it changes the registers the return
+restores). Returns only on failure: `ERR_WRONG_TYPE`, `ERR_ACCESS_DENIED`
+(not `other`'s owner, or the caller itself), `ERR_BAD_STATE` (`other`
+was started).
 
 #### SPAWN (0x03) / SPAWN_PROCESS (0x0B) — removed
 
@@ -814,6 +845,11 @@ the kernel writes). Servers decide what a request may do by it
 | `JOB_SET_POLICY` | 0x33 | Add policy bits to a job (the app sandbox) | ✅ |
 | `EXCEPTION_ENTRY` | 0x34 | Where this process's faults go (Exceptions, below) | ✅ |
 | `EXCEPTION_RETURN` | 0x35 | Go on after a fault with the registers given | ✅ |
+| `SIGNAL_CONFIG` | 0x36 | The signals this process handles and ignores (Signals, below) | ✅ |
+| `SIGNAL_MASK` | 0x37 | The signals a thread blocks | ✅ |
+| `PROCESS_SIGNAL` | 0x38 | Send a signal to a process or a thread | ✅ |
+| `SIGNAL_TAKE` | 0x39 | Take the signals waiting for the calling thread | ✅ |
+| `PROCESS_EXEC` | 0x3A | Become another program (above, with `PROCESS_FORK`) | ✅ |
 
 #### Exceptions: EXCEPTION_ENTRY (0x34), EXCEPTION_RETURN (0x35) (2026-12-08, W6)
 
@@ -853,6 +889,41 @@ sets the entry; its trampoline saves the FPU registers, gives the handler
 a `siginfo_t` (`si_code`, `si_addr`) and a `ucontext_t` with Linux's
 register layout (`<sys/ucontext.h>`, `REG_RIP`...), and resumes with what
 the handler left there. `sigtest` (11 checks, `signals.sh` in `runtests`).
+
+#### Signals: SIGNAL_CONFIG (0x36) to SIGNAL_TAKE (0x39) (2026-12-08, SV2b)
+
+POSIX signals sent by one program to another (`kill`), the kernel's half;
+the C library's half is in `USERSPACE.md` "Signals". Signal N (1-64) is
+bit N-1 of a 64-bit set.
+
+- `signal_config(uint64_t handled, uint64_t ignored)`: the signals the
+  calling process has a handler for, and those it ignores (the C library
+  calls it at every `sigaction`). Inherited by `process_fork`; `process_exec`
+  forgets the handled ones.
+- `signal_mask(uint64_t mask, uint64_t *old, rx_handle_t thread)`: the
+  signals the calling thread (or `thread`, one of this process's not
+  started yet) blocks from now on, the previous set in `*old` (unless 0).
+  SIGKILL (9) and SIGSTOP (19) are never blocked.
+- `process_signal(rx_handle_t h, uint32_t n)`: send signal `n` to a
+  process, or to one thread (`h` a thread: `pthread_kill`). Rights and
+  users as `task_kill` (`DESTROY`; another user's processes only root's).
+  SIGKILL ends it at once. An ignored signal is dropped. One nobody
+  handles takes its default action: SIGCHLD, SIGCONT, SIGURG and SIGWINCH
+  are dropped; any other ends the process with return code -2048 - N
+  (`WIFSIGNALED`, `WTERMSIG` = N), unless every thread blocks it, when it
+  waits (for `sigwait`). One with a handler waits in the process (or the
+  thread) and raises **`SIGNAL_PENDING` (bit 4)** on every thread that
+  does not block it, and on the process while anything waits. SIGSTOP:
+  `ERR_NOT_SUPPORTED` (no job control). `ERR_BAD_STATE` for a process that
+  has ended.
+- `signal_take(uint64_t mask, uint32_t flags, uint64_t *out)`: take the
+  waiting signals in `mask` the calling thread does not block (sent to it
+  or to its process) into `*out`; flags 1: blocked ones too (`sigwait`);
+  flags 2: only the lowest. `SIGNAL_PENDING` follows.
+
+The kernel does not interrupt a thread: the C library waits on its
+thread's `SIGNAL_PENDING` beside what it waits for, takes the signals and
+runs the handlers itself. `sigtest` (signals sent: 17 checks).
 
 #### JOB_CREATE (0x30)
 

@@ -22,6 +22,8 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/sysinfo.h>
+#include <time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -47,7 +49,12 @@ static void *spinner(void *arg) {
     return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    // (exec in place: the program run by exec says its ids, its fd 3)
+    if (argc > 1 && !strcmp(argv[1], "--ids")) {
+        printf("%ld %ld %d\n", (long)getpid(), (long)getppid(), (int)write(3, "x", 1));
+        return 0;
+    }
     printf("forktest: fork\n");
     pid_t me = getpid();
 
@@ -226,6 +233,81 @@ int main(void) {
     while ((k = read(p[0], buf + n, sizeof buf - 1 - (size_t)n)) > 0) n += k;
     close(p[0]);
     check(strcmp(buf, "from exec\n") == 0 && exit_status(pid) == 0, "fork, then exec a program with a pipe as its output (execlp, PATH)");
+    // Descriptors over a socketpair (SCM_RIGHTS, SV2b): the child sends
+    // a pipe's write end; the parent writes into it and reads the other end
+    {
+        int sp[2], pp[2];
+        socketpair(AF_UNIX, SOCK_STREAM, 0, sp);
+        pipe(pp);
+        pid = fork();
+        if (pid == 0) {
+            char c = 'f';
+            struct iovec iov = { &c, 1 };
+            char ctl[CMSG_SPACE(sizeof(int))];
+            memset(ctl, 0, sizeof ctl);
+            struct msghdr mh;
+            memset(&mh, 0, sizeof mh);
+            mh.msg_iov = &iov;
+            mh.msg_iovlen = 1;
+            mh.msg_control = ctl;
+            mh.msg_controllen = sizeof ctl;
+            struct cmsghdr *cm = CMSG_FIRSTHDR(&mh);
+            cm->cmsg_level = SOL_SOCKET;
+            cm->cmsg_type = SCM_RIGHTS;
+            cm->cmsg_len = CMSG_LEN(sizeof(int));
+            memcpy(CMSG_DATA(cm), &pp[1], sizeof(int));
+            _exit(sendmsg(sp[1], &mh, 0) == 1 ? 0 : 1);
+        }
+        close(pp[1]);
+        char c = 0;
+        struct iovec iov = { &c, 1 };
+        char ctl[CMSG_SPACE(sizeof(int))];
+        struct msghdr mh;
+        memset(&mh, 0, sizeof mh);
+        mh.msg_iov = &iov;
+        mh.msg_iovlen = 1;
+        mh.msg_control = ctl;
+        mh.msg_controllen = sizeof ctl;
+        ssize_t got = recvmsg(sp[0], &mh, 0);
+        struct cmsghdr *cm = CMSG_FIRSTHDR(&mh);
+        int passed = -1;
+        if (cm && cm->cmsg_type == SCM_RIGHTS) memcpy(&passed, CMSG_DATA(cm), sizeof(int));
+        int wrote = passed >= 0 ? (int)write(passed, "via", 3) : -1;
+        if (passed >= 0) close(passed);
+        memset(buf, 0, sizeof buf);
+        int st = exit_status(pid);
+        n = (int)read(pp[0], buf, sizeof buf - 1);
+        check(got == 1 && c == 'f' && wrote == 3 && n == 3 && !strcmp(buf, "via") && st == 0,
+              "a descriptor passed over a socketpair (SCM_RIGHTS) works in the other process");
+        close(pp[0]);
+        close(sp[0]);
+        close(sp[1]);
+    }
+
+    // exec in place (SV2b): the same process id and parent; a descriptor
+    // with FD_CLOEXEC is closed, one without kept
+    pipe(p);
+    pid = fork();
+    if (pid == 0) {
+        dup2(p[1], 1);
+        int keep = open("/dev/null", O_WRONLY);
+        dup2(keep, 3);
+        fcntl(3, F_SETFD, FD_CLOEXEC);
+        close(p[0]);
+        close(p[1]);
+        execl("/bin/forktest", "forktest", "--ids", (char *)0);
+        _exit(127);
+    }
+    close(p[1]);
+    memset(buf, 0, sizeof buf);
+    n = 0;
+    while ((k = read(p[0], buf + n, sizeof buf - 1 - (size_t)n)) > 0) n += k;
+    close(p[0]);
+    long epid = 0, eppid = 0;
+    int ew = 0;
+    sscanf(buf, "%ld %ld %d", &epid, &eppid, &ew);
+    check(epid == pid && eppid == me && ew < 0 && exit_status(pid) == 0,
+          "exec keeps the process id and parent; a descriptor with FD_CLOEXEC is closed");
     pid = fork();
     if (pid == 0) {
         char *const v[] = { "false", 0 };
@@ -239,6 +321,55 @@ int main(void) {
         _exit(errno == ENOENT ? 5 : 1);
     }
     check(exit_status(pid) == 5, "exec of a missing file fails with ENOENT (and returns)");
+
+    // Copy-on-write (SV2b, 2026-12-08): a fork shares the memory until one
+    // side writes; 64 MiB touched, then forked: free memory barely moves,
+    // each side's writes stay its own, and forks are quick
+    {
+        size_t big = 64u << 20;
+        char *m = mmap(0, big, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        for (size_t i = 0; i < big; i += 4096) m[i] = (char)(i >> 12);
+        int p2c[2], c2p[2];
+        pipe(p2c);
+        pipe(c2p);
+        struct sysinfo si;
+        sysinfo(&si);
+        unsigned long before = si.freeram;
+        pid = fork();
+        if (pid == 0) {
+            struct sysinfo s2;
+            sysinfo(&s2);
+            long used = (long)before - (long)s2.freeram;
+            char c;
+            // the parent's first: does the child still see the old byte?
+            read(p2c[0], &c, 1);
+            int ok = m[0] == 0 && m[4096] == 1;
+            m[8192] = 'c';   // the child's write
+            write(c2p[1], "x", 1);
+            _exit(ok && used < (8l << 20) ? 0 : 1 + (used >= (8l << 20)));
+        }
+        m[0] = 'p';          // the parent's write, before the child reads
+        write(p2c[1], "x", 1);
+        char c;
+        read(c2p[0], &c, 1);
+        int st = exit_status(pid);
+        check(st == 0, "copy-on-write: 64 MiB forked without being copied; the parent's write unseen by the child");
+        check(m[0] == 'p' && m[8192] == 2, "the child's write unseen by the parent");
+        struct timespec t0, t1;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        int all = 1;
+        for (int i = 0; i < 20; i++) {
+            pid = fork();
+            if (pid == 0) _exit(m[4096] == 1 ? 0 : 1);
+            all &= exit_status(pid) == 0;
+        }
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        long ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+        check(all, "20 forks of a 64 MiB process, each child reading it");
+        if (getenv("FORKTEST_TIME")) printf("  (20 forks of 64 MiB: %ld ms)\n", ms);
+        munmap(m, big);
+        close(p2c[0]); close(p2c[1]); close(c2p[0]); close(c2p[1]);
+    }
 
     printf("forktest: %s\n", failed ? "FAILED" : "all passed");
     return failed != 0;

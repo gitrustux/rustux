@@ -138,7 +138,7 @@ pub fn start_thread(thread: &Arc<Thread>, first: bool, entry: u64, sp: u64, arg1
     let ppid = table.current_pid().unwrap_or(0);
     let mut e = table::Process::new(tid, ppid, thread.clone(), kstack, sp, entry);
     unsafe { run::set_start_args(e.kernel_rsp, arg1, arg2) };
-    e.set_name(process.name.clone());
+    e.set_name(process.name());
     run::reset_flags(tid);
     table.insert(e);
     Ok(tid)
@@ -170,7 +170,7 @@ pub fn start_forked(thread: &Arc<Thread>, parent_top: u64, rax: u64) -> Result<u
     let ppid = table.current_pid().unwrap_or(0);
     let mut e = table::Process::new(tid, ppid, thread.clone(), kstack, 0, 0);
     e.kernel_rsp = unsafe { run::prepare_fork_stack(kstack, parent_top, rax) };
-    e.set_name(process.name.clone());
+    e.set_name(process.name());
     run::reset_flags(tid);
     table.insert(e);
     Ok(tid)

@@ -46,8 +46,8 @@ Read /etc/svc: 16 units
 running
 State=running
 Starts=2
-LastExit=-1024
-sleeper was killed
+LastExit=-2063
+sleeper was ended by signal 15
 State=running
 Starts=3
 inactive

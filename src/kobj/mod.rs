@@ -56,6 +56,10 @@ pub mod signals {
     pub const WRITABLE: u32 = 1 << 1;
     /// Process: exited
     pub const TERMINATED: u32 = 1 << 3;
+    /// Process, thread: a POSIX signal waits for it (SV2b, 2026-12-08;
+    /// docs/SYSCALL.md "Signals"). On a thread: one it does not block; on
+    /// a process: any (sigwait)
+    pub const SIGNAL_PENDING: u32 = 1 << 4;
     /// User signals 0..7 (bits 24..31): any object, set by programs
     pub const USER_ALL: u32 = 0xFF00_0000;
 }

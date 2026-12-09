@@ -1684,6 +1684,12 @@ static void drain_input(void) {
 }
 
 static void report(int64_t code) {
+    // ended by signal N (SV2b): the kernel's -2048 - N
+    if (code <= -2049 && code >= -2048 - 64) {
+        int n = (int)(-2048 - code);
+        if (n != 2 && n != 13) fprintf(stderr, ANSI_RED "[ended by signal %d (%s)]" ANSI_RESET "\n", n, strsignal(n));
+        return;
+    }
     if (code < 0) {
         const char *why = code == RX_TASK_RETCODE_SYSCALL_KILL ? "killed"
                         : code == RX_TASK_RETCODE_EXCEPTION_KILL ? "crashed (CPU exception)" : "exit code";
@@ -1695,6 +1701,7 @@ static void report(int64_t code) {
 static int status_of(int64_t code) {
     if (code == RX_TASK_RETCODE_SYSCALL_KILL) return 137;
     if (code == RX_TASK_RETCODE_EXCEPTION_KILL) return 139;
+    if (code <= -2049 && code >= -2048 - 64) return 128 + (int)(-2048 - code);
     if (code < 0) return 1;
     return (int)(code & 0xFF);
 }

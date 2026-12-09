@@ -24,6 +24,10 @@ typedef struct { unsigned long fds_bits[FD_SETSIZE / 64]; } fd_set;
 #define FD_ISSET(d, s) (((s)->fds_bits[(d) / 64] & (1UL << ((d) % 64))) != 0)
 
 int select(int n, fd_set *r, fd_set *w, fd_set *e, struct timeval *tv);
+// (SV2b) select with a signal mask for its wait
+struct timespec;
+#include <signal.h>
+int pselect(int n, fd_set *r, fd_set *w, fd_set *e, const struct timespec *timeout, const sigset_t *mask);
 
 #ifdef __cplusplus
 }

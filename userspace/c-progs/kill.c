@@ -4,37 +4,72 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT
 
-// kill PID...: end processes (PIDs as shown by ps). Rustux has no
-// signals: a signal option such as -9 is accepted and ignored; the process
-// always ends at once with exit code -1024.
+// kill [-SIGNAL] PID...: send a signal to processes (PIDs as shown by
+// ps): TERM unless another is given (since 2026-12-08, SV2b; before, the
+// process always ended at once).
 
 #include "tasks.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
-struct find { uint64_t koid; int found; rx_status_t r; };
+struct find { uint64_t koid; int found; rx_status_t r; int sig; };
 
+// The signal through the kernel (SV2b: TERM by default, as on Unix; a
+// program without a handler for it ends at once)
 static void match(rx_handle_t p, uint64_t koid, uint64_t job, void *ctx) {
     (void)job;
     struct find *f = ctx;
     if (koid != f->koid || f->found) return;
     f->found = 1;
-    f->r = rx_task_kill(p);
+    f->r = f->sig ? (rx_status_t)rx_syscall(0x38, (int64_t)p, f->sig, 0, 0, 0, 0) : RX_OK;
+}
+
+static const struct { const char *name; int n; } sigs[] = {
+    { "HUP", 1 }, { "INT", 2 }, { "QUIT", 3 }, { "ILL", 4 }, { "TRAP", 5 }, { "ABRT", 6 }, { "BUS", 7 }, { "FPE", 8 },
+    { "KILL", 9 }, { "USR1", 10 }, { "SEGV", 11 }, { "USR2", 12 }, { "PIPE", 13 }, { "ALRM", 14 }, { "TERM", 15 },
+    { "CHLD", 17 }, { "CONT", 18 }, { "STOP", 19 }, { "TSTP", 20 }, { "URG", 23 }, { "WINCH", 28 }, { "IO", 29 }, { "SYS", 31 },
+};
+
+static int sig_of(const char *s) {
+    if (*s >= '0' && *s <= '9') {
+        int n = atoi(s);
+        return n >= 0 && n <= 64 ? n : -1;
+    }
+    if (!strncasecmp(s, "SIG", 3)) s += 3;
+    for (size_t i = 0; i < sizeof sigs / sizeof sigs[0]; i++)
+        if (!strcasecmp(s, sigs[i].name)) return sigs[i].n;
+    return -1;
 }
 
 int main(int argc, char **argv) {
     int status = 0, any = 0;
     uint64_t self = rx_koid_of(rx_proc_self);
     if (argc == 2 && !strcmp(argv[1], "--help")) {
-        printf("Usage: kill PID...\nEnd processes (PIDs as ps shows them). Signal options (-9, -TERM) are\n"
-               "accepted and ignored: Rustux has no signals, a process always ends at once.\n");
+        printf("Usage: kill [-SIGNAL | -s SIGNAL | -n N] PID...\n       kill -l\n"
+               "Send a signal to processes (PIDs as ps shows them): TERM unless another is\n"
+               "given (-HUP, -9, -s USR1); 0 only checks they exist. A program without a\n"
+               "handler for it ends (most signals), KILL always.\n");
         return 0;
     }
+    int sig = 15;
     for (int i = 1; i < argc; i++) {
-        if (argv[i][0] == '-') continue; // -9, -TERM, ...: no signals
+        if (!strcmp(argv[i], "-l") || !strcmp(argv[i], "-L")) {
+            for (size_t k = 0; k < sizeof sigs / sizeof sigs[0]; k++) printf("%2d %s\n", sigs[k].n, sigs[k].name);
+            return 0;
+        }
+        if (argv[i][0] == '-' && argv[i][1]) {
+            const char *name = argv[i] + 1;
+            if ((!strcmp(argv[i], "-s") || !strcmp(argv[i], "-n")) && i + 1 < argc) name = argv[++i];
+            if ((sig = sig_of(name)) < 0) {
+                fprintf(stderr, "kill: %s: no such signal (kill -l lists them)\n", name);
+                return 2;
+            }
+            continue;
+        }
         char *end;
-        struct find f = { strtoull(argv[i], &end, 10), 0, 0 };
+        struct find f = { strtoull(argv[i], &end, 10), 0, 0, sig };
         any = 1;
         if (*end || !f.koid) {
             fprintf(stderr, "kill: %s: not a process id\n", argv[i]);
@@ -52,6 +87,9 @@ int main(int argc, char **argv) {
             status = 1;
         } else if (f.r == RX_ERR_ACCESS_DENIED) {
             fprintf(stderr, "kill: %s: Operation not permitted\n", argv[i]);   // another user's (step 17)
+            status = 1;
+        } else if (f.r == RX_ERR_NOT_SUPPORTED) {
+            fprintf(stderr, "kill: %s: that signal is not supported (no job control)\n", argv[i]);
             status = 1;
         } else if (f.r != RX_OK) {
             fprintf(stderr, "kill: %s: error %lld\n", argv[i], (long long)f.r);

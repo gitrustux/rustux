@@ -90,11 +90,13 @@ struct linger { int l_onoff; int l_linger; };
 #define MSG_OOB       0x0001
 #define MSG_PEEK      0x0002
 #define MSG_DONTROUTE 0x0004
+#define MSG_CTRUNC    0x0008
 #define MSG_TRUNC     0x0020
 #define MSG_DONTWAIT  0x0040
 #define MSG_EOR       0x0080
 #define MSG_WAITALL   0x0100
 #define MSG_NOSIGNAL  0x4000
+#define MSG_CMSG_CLOEXEC 0x40000000
 
 #define SHUT_RD   0
 #define SHUT_WR   1

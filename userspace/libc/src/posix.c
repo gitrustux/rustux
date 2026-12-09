@@ -180,15 +180,16 @@ static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t dead
     // another thread may close or replace the fd meanwhile (tokio does),
     // which then reads as POLLNVAL rather than touching what is gone
     struct seen { int i, kind; void *who; };
-    rx_wait_item_t items_s[64];
+    // (and room for the signals' items: SV2b)
+    rx_wait_item_t items_s[64 + 1 + RX_SIG_ITEMS_MAX];
     struct seen map_s[64];
     rx_wait_item_t *items = items_s;
     struct seen *map = map_s;
     int ready = 0, m = 0, nested = 0;
     if (extra_fired) *extra_fired = 0;
-    if (n + 1 > 64) {
+    if (n > 64) {
         if (n > 16000) return fail(EINVAL);
-        items = malloc((n + 1) * sizeof *items);
+        items = malloc((n + 1 + RX_SIG_ITEMS_MAX) * sizeof *items);
         map = malloc((n + 1) * sizeof *map);
         if (!items || !map) {
             free(items);
@@ -277,6 +278,9 @@ static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t dead
         items[m].waitfor = extra_sig;
         m++;
     }
+    // A signal's handler ends the wait (EINTR)
+    int sbase = m, ns = __rx_sig_items(items + m, RX_SIG_ITEMS_MAX);
+    m += ns;
     uint64_t deadline = ready || timeout_ms == 0 ? 0 : deadline_in;
     if (nested) {
         uint64_t soon = rx_clock_get_monotonic() + 10000000ull;
@@ -302,6 +306,7 @@ static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t dead
     if (r != RX_OK && r != RX_ERR_TIMED_OUT)
         for (int k = 0; k < m; k++) items[k].pending = 0;
     if (extra && (items[nfd].pending & extra_sig) && extra_fired) *extra_fired = 1;
+    int ran = __rx_sig_after(items + sbase, ns);
     m = nfd;
     for (int k = 0; k < m; k++) {
         struct pollfd *p = &fds[map[k].i];
@@ -339,6 +344,7 @@ static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t dead
         free(items);
         free(map);
     }
+    if (ran && !ready) return fail(EINTR);
     return ready;
 }
 
@@ -705,6 +711,7 @@ int getentropy(void *buf, size_t len) {
 // ---- signals: recorded, never delivered ----
 
 static struct sigaction actions[NSIG];
+static void sig_config(void);
 static stack_t altstack = { 0, SS_DISABLE, 0 };
 
 #if defined(__x86_64__)
@@ -789,6 +796,7 @@ int sigaction(int sig, const struct sigaction *restrict act, struct sigaction *r
             if (rx_syscall(0x34, (int64_t)(uintptr_t)__rx_exc_trampoline, 0, 0, 0, 0, 0) == 0) exc_entry_set = 1;
         }
 #endif
+        sig_config();
     }
     return 0;
 }
@@ -823,70 +831,356 @@ int sigismember(const sigset_t *s, int sig) {
     if (sig <= 0 || sig >= NSIG) return fail(EINVAL);
     return (s->__bits[(sig - 1) / (8 * sizeof(long))] >> ((sig - 1) % (8 * sizeof(long)))) & 1;
 }
+// ---- POSIX signals (SV2b, 2026-12-08; docs/USERSPACE.md "Signals") ----
+//
+// The kernel keeps the signals sent and not taken, each thread's mask,
+// and which signals this process handles or ignores (signal_config, told
+// at each sigaction). A signal nobody handles takes its default action in
+// the kernel (most end the process). One with a handler raises
+// SIGNAL_PENDING on the threads that do not block it; the waits signals
+// may interrupt (poll, select, epoll, sleeps, pause, sigsuspend, waitpid,
+// sigwait) wait on it too, take the signals (signal_take) and run their
+// handlers, then return EINTR. A thread that never waits so (a busy loop)
+// runs its handlers at its next such wait. SIGCHLD is the C library's own:
+// a child it started ending, seen by those waits.
+
+#define SBIT(n) (1ull << ((n) - 1))
+#define DEFAULT_IGNORE (SBIT(SIGCHLD) | SBIT(SIGCONT) | SBIT(SIGURG) | SBIT(SIGWINCH))
+uint64_t __rx_sig_handled;
+
+static void sig_config(void) {
+    uint64_t h = 0, ig = 0;
+    for (int s = 1; s < NSIG; s++) {
+        if (actions[s].sa_handler == SIG_IGN) ig |= SBIT(s);
+        else if (actions[s].sa_handler != SIG_DFL) h |= SBIT(s);
+    }
+    __rx_sig_handled = h;
+    rx_syscall(0x36, (int64_t)h, (int64_t)ig, 0, 0, 0, 0);
+}
+
+static void setmask(uint64_t m) {
+    __self()->sigmask = m;
+    rx_syscall(0x37, (int64_t)m, 0, 0, 0, 0, 0);
+}
+
+// Run signal sig's handler on this thread (or its default action)
+static void run_one(int sig, siginfo_t *si) {
+    struct sigaction a = actions[sig];
+    if (a.sa_handler == SIG_IGN) return;
+    if (a.sa_handler == SIG_DFL) {
+        if (DEFAULT_IGNORE & SBIT(sig)) return;
+        // (the handler went meanwhile: its default action, the kernel's)
+        rx_syscall(0x38, (int64_t)__self()->handle, sig, 0, 0, 0, 0);
+        return;
+    }
+    if (a.sa_flags & SA_RESETHAND) {
+        actions[sig].sa_handler = SIG_DFL;
+        actions[sig].sa_flags &= ~SA_SIGINFO;
+        sig_config();
+    }
+    uint64_t old = __self()->sigmask;
+    uint64_t blk = old | a.sa_mask.__bits[0] | ((a.sa_flags & SA_NODEFER) ? 0 : SBIT(sig));
+    if (blk != old) setmask(blk);
+    int e = errno;
+    if (a.sa_flags & SA_SIGINFO) a.sa_sigaction(sig, si, 0);
+    else a.sa_handler(sig);
+    errno = e;
+    if (blk != old) setmask(old);
+}
+
+static void run_sig(int sig, int code) {
+    siginfo_t si;
+    memset(&si, 0, sizeof si);
+    si.si_signo = sig;
+    si.si_code = code;
+    run_one(sig, &si);
+}
+
+int __rx_sig_run(void) {
+    int ran = 0;
+    for (;;) {
+        uint64_t got = 0;
+        if (rx_syscall(0x39, -1, 0, (int64_t)(uintptr_t)&got, 0, 0, 0) != 0 || !got) return ran;
+        for (int s = 1; s < NSIG; s++) {
+            if (got & SBIT(s)) {
+                run_sig(s, SI_USER);
+                ran++;
+            }
+        }
+    }
+}
+
+int __rx_sig_items(rx_wait_item_t *it, int max) {
+    if (!__rx_sig_handled || max < 1) return 0;
+    struct __pthread *t = __self();
+    it[0].handle = t->handle;
+    it[0].waitfor = RX_SIGNAL_PENDING;
+    it[0].pending = 0;
+    int n = 1;
+    if ((__rx_sig_handled & SBIT(SIGCHLD)) && !(t->sigmask & SBIT(SIGCHLD))) n += __spawn_child_items(it + 1, max - 1);
+    return n;
+}
+
+int __rx_sig_after(rx_wait_item_t *it, int n) {
+    if (n <= 0) return 0;
+    int ran = 0;
+    if (n > 1 && __spawn_children_ended(it + 1, n - 1)) {
+        run_sig(SIGCHLD, CLD_EXITED);
+        ran++;
+    }
+    if (it[0].pending & RX_SIGNAL_PENDING) ran += __rx_sig_run();
+    return ran;
+}
+
 int sigprocmask(int how, const sigset_t *restrict set, sigset_t *restrict old) {
-    (void)how; (void)set;
-    if (old) sigemptyset(old);
+    uint64_t cur = __self()->sigmask, nm = cur;
+    if (set) {
+        uint64_t m = set->__bits[0];
+        if (how == SIG_BLOCK) nm = cur | m;
+        else if (how == SIG_UNBLOCK) nm = cur & ~m;
+        else if (how == SIG_SETMASK) nm = m;
+        else return fail(EINVAL);
+        nm &= ~(SBIT(SIGKILL) | SBIT(SIGSTOP));
+    }
+    if (old) {
+        sigemptyset(old);
+        old->__bits[0] = cur;
+    }
+    if (nm != cur) {
+        setmask(nm);
+        // (what was waiting for them runs now, as on Unix)
+        if (cur & ~nm) __rx_sig_run();
+    }
     return 0;
 }
 int pthread_sigmask(int how, const sigset_t *restrict set, sigset_t *restrict old) {
-    sigprocmask(how, set, old);
+    return sigprocmask(how, set, old) < 0 ? errno : 0;
+}
+
+int sigisemptyset(const sigset_t *s) { return s->__bits[0] == 0; }
+
+// What waits blocked cannot be read without taking it: an empty set
+int sigpending(sigset_t *set) { sigemptyset(set); return 0; }
+
+int pthread_kill(pthread_t th, int sig) {
+    struct __pthread *t = (struct __pthread *)th;
+    if (sig < 0 || sig >= NSIG) return EINVAL;
+    if (!sig) return 0;
+    int64_t r = rx_syscall(0x38, (int64_t)t->handle, sig, 0, 0, 0, 0);
+    if (r != 0) return r == RX_ERR_NOT_SUPPORTED ? EINVAL : ESRCH;
+    if (t == __self()) __rx_sig_run();
     return 0;
 }
 
-// A signal sent to ourselves ends the program (as the default action of
-// most signals does), unless it is ignored
+// A signal sent to this thread: its handler has run (unless blocked) when
+// raise returns; with none, its default action (most end the program)
 int raise(int sig) {
-    if (sig <= 0 || sig >= NSIG) return fail(EINVAL);
-    if (actions[sig].sa_handler == SIG_IGN || sig == SIGCHLD || sig == SIGWINCH || sig == SIGCONT) return 0;
-    if (actions[sig].sa_handler != SIG_DFL) {
-        actions[sig].sa_handler(sig);
-        return 0;
+    int e = pthread_kill((pthread_t)__self(), sig);
+    return e ? fail(e) : 0;
+}
+
+void psignal(int sig, const char *s) {
+    if (s && *s) fprintf(stderr, "%s: ", s);
+    fprintf(stderr, "%s\n", strsignal(sig));
+}
+
+// Wait until a signal's handler has run (or SIGCHLD's child ended)
+static void wait_for_signal(void) {
+    for (;;) {
+        if (__rx_sig_run()) return;
+        rx_wait_item_t it[RX_SIG_ITEMS_MAX];
+        int n = __rx_sig_items(it, RX_SIG_ITEMS_MAX);
+        if (!n) {
+            // no handler: nothing can end this wait but the end of the program
+            rx_handle_t ev;
+            if (rx_event_create(0, &ev) == RX_OK) rx_object_wait_one(ev, RX_EVENT_SIGNALED, RX_TIME_INFINITE, 0);
+            continue;
+        }
+        rx_object_wait_many(it, (uint64_t)n, RX_TIME_INFINITE);
+        if (__rx_sig_after(it, n)) return;
     }
-    _exit(128 + sig);
 }
 
 int pause(void) {
-    rx_handle_t ev;
-    if (rx_event_create(0, &ev) == RX_OK) rx_object_wait_one(ev, RX_EVENT_SIGNALED, RX_TIME_INFINITE, 0);
+    wait_for_signal();
     return fail(EINTR);
 }
 
-// Signals are not delivered, but one: SIGCHLD, when a child (started
-// with fork, posix_spawn or spawn) ends while the process waits in
-// sigsuspend with a handler for it (2026-12-03: nginx's master learns so
-// that a worker ended and starts another). The handler runs inside
-// sigsuspend, as POSIX allows; then it returns -1 with EINTR. Otherwise
-// waiting for a signal is waiting for good.
-int __spawn_wait_child_end(void);
 int sigsuspend(const sigset_t *mask) {
-    struct sigaction a = actions[SIGCHLD];
-    int want = a.sa_handler != SIG_DFL && a.sa_handler != SIG_IGN && !(mask && sigismember(mask, SIGCHLD));
-    if (want && __spawn_wait_child_end()) {
-        if (a.sa_flags & SA_SIGINFO) {
-            siginfo_t info;
-            memset(&info, 0, sizeof info);
-            info.si_signo = SIGCHLD;
-            a.sa_sigaction(SIGCHLD, &info, 0);
-        } else {
-            a.sa_handler(SIGCHLD);
-        }
-        return fail(EINTR);
-    }
-    return pause();
+    uint64_t old = __self()->sigmask;
+    if (mask) setmask(mask->__bits[0] & ~(SBIT(SIGKILL) | SBIT(SIGSTOP)));
+    wait_for_signal();
+    if (mask) setmask(old);
+    return fail(EINTR);
 }
 
-unsigned int alarm(unsigned int seconds) { (void)seconds; return 0; }
-#include <sys/time.h>
-int setitimer(int which, const struct itimerval *restrict nv, struct itimerval *restrict old) {
-    (void)which; (void)nv;
-    if (old) memset(old, 0, sizeof *old);
-    errno = ENOSYS;
-    return -1;
+// sigwait and friends: the signals in set (blocked, usually), taken one
+// at a time, lowest first
+int sigtimedwait(const sigset_t *restrict set, siginfo_t *restrict info, const struct timespec *restrict to) {
+    uint64_t want = set->__bits[0] & ~(SBIT(SIGKILL) | SBIT(SIGSTOP));
+    uint64_t deadline = to ? rx_clock_get_monotonic() + (uint64_t)to->tv_sec * 1000000000ull + (uint64_t)to->tv_nsec
+                           : RX_TIME_INFINITE;
+    for (;;) {
+        uint64_t got = 0;
+        if (rx_syscall(0x39, (int64_t)want, 3, (int64_t)(uintptr_t)&got, 0, 0, 0) == 0 && got) {
+            int s = __builtin_ctzll(got) + 1;
+            if (info) {
+                memset(info, 0, sizeof *info);
+                info->si_signo = s;
+                info->si_code = SI_USER;
+            }
+            return s;
+        }
+        uint64_t now = rx_clock_get_monotonic();
+        if (now >= deadline) return fail(EAGAIN);
+        // Woken by its thread's SIGNAL_PENDING (one it does not block:
+        // its handler runs, EINTR) or the process's (any signal; one not
+        // in the set keeps it up: then 10 ms at most, and look again)
+        uint32_t seen = 0;
+        rx_object_wait_one(rx_proc_self, RX_SIGNAL_PENDING, 0, &seen);
+        rx_wait_item_t it[1 + RX_SIG_ITEMS_MAX];
+        int k = 0;
+        uint64_t until = deadline;
+        if (seen & RX_SIGNAL_PENDING) {
+            if (until > now + 10000000ull) until = now + 10000000ull;
+        } else {
+            it[0].handle = rx_proc_self;
+            it[0].waitfor = RX_SIGNAL_PENDING;
+            it[0].pending = 0;
+            k = 1;
+        }
+        int ns = __rx_sig_items(it + k, RX_SIG_ITEMS_MAX);
+        if (k + ns) {
+            rx_object_wait_many(it, (uint64_t)(k + ns), until);
+        } else {
+            struct timespec t = { 0, (long)(until - now) };
+            nanosleep(&t, 0);
+        }
+        if (__rx_sig_after(it + k, ns)) return fail(EINTR);
+    }
 }
-int getitimer(int which, struct itimerval *cur) {
-    (void)which;
-    if (cur) memset(cur, 0, sizeof *cur);
+int sigwaitinfo(const sigset_t *restrict set, siginfo_t *restrict info) { return sigtimedwait(set, info, 0); }
+int sigwait(const sigset_t *restrict set, int *restrict sig) {
+    int s;
+    while ((s = sigwaitinfo(set, 0)) < 0)
+        if (errno != EINTR) return errno;
+    *sig = s;
     return 0;
+}
+
+// ---- alarm and setitimer(ITIMER_REAL) (SV2b, 2026-12-08) ----
+//
+// A kernel timer and a thread of the C library's own, started the first
+// time, which waits for it with every signal blocked and sends SIGALRM to
+// the process (the kernel gives it to a thread that does not block it).
+// A forked child starts with no alarm, as on Unix. ITIMER_VIRTUAL and
+// ITIMER_PROF are not supported.
+#include <sys/time.h>
+#include <pthread.h>
+static volatile int alarm_lock;
+static rx_handle_t alarm_timer, alarm_wake;
+static uint64_t alarm_at, alarm_every;   // monotonic ns; 0: none
+static pid_t alarm_pid;
+
+static void *alarm_main(void *arg) {
+    (void)arg;
+    sigset_t all;
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, 0);
+    for (;;) {
+        rx_wait_item_t it[2] = { { alarm_timer, RX_TIMER_SIGNALED, 0 }, { alarm_wake, RX_EVENT_SIGNALED, 0 } };
+        rx_object_wait_many(it, 2, RX_TIME_INFINITE);
+        rx_object_signal(alarm_wake, RX_EVENT_SIGNALED, 0);
+        int fire = 0;
+        __lock(&alarm_lock);
+        uint64_t now = rx_clock_get_monotonic();
+        if (alarm_at && now >= alarm_at) {
+            fire = 1;
+            if (alarm_every) {
+                while (alarm_at <= now) alarm_at += alarm_every;
+                rx_timer_set(alarm_timer, alarm_at, 0);
+            } else {
+                alarm_at = 0;
+                rx_timer_cancel(alarm_timer);
+            }
+        }
+        __unlock(&alarm_lock);
+        if (fire) rx_syscall(0x38, (int64_t)rx_proc_self, SIGALRM, 0, 0, 0, 0);
+    }
+    return 0;
+}
+
+// (with alarm_lock held) the timer and its thread, made in this process
+static int alarm_ready(void) {
+    if (alarm_pid == getpid() && alarm_timer) return 0;
+    // (a forked child: the parent's are not its own)
+    alarm_at = alarm_every = 0;
+    if (rx_timer_create(0, 0, &alarm_timer) != RX_OK) return -1;
+    if (rx_event_create(0, &alarm_wake) != RX_OK) return -1;
+    sigset_t all, old;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+    pthread_t t;
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, 64 * 1024);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    int r = pthread_create(&t, &a, alarm_main, 0);
+    pthread_sigmask(SIG_SETMASK, &old, 0);
+    if (r) return -1;
+    alarm_pid = getpid();
+    return 0;
+}
+
+static void left_of(uint64_t at, struct timeval *tv) {
+    uint64_t now = rx_clock_get_monotonic(), d = at > now ? at - now : (at ? 1000 : 0);
+    tv->tv_sec = (time_t)(d / 1000000000ull);
+    tv->tv_usec = (suseconds_t)(d % 1000000000ull / 1000);
+}
+
+int setitimer(int which, const struct itimerval *restrict nv, struct itimerval *restrict old) {
+    if (which != ITIMER_REAL) return fail(ENOSYS);
+    __lock(&alarm_lock);
+    if (alarm_pid != getpid()) alarm_at = alarm_every = 0;
+    if (old) {
+        memset(old, 0, sizeof *old);
+        if (alarm_at) {
+            left_of(alarm_at, &old->it_value);
+            old->it_interval.tv_sec = (time_t)(alarm_every / 1000000000ull);
+            old->it_interval.tv_usec = (suseconds_t)(alarm_every % 1000000000ull / 1000);
+        }
+    }
+    if (nv) {
+        uint64_t v = (uint64_t)nv->it_value.tv_sec * 1000000000ull + (uint64_t)nv->it_value.tv_usec * 1000ull;
+        uint64_t every = (uint64_t)nv->it_interval.tv_sec * 1000000000ull + (uint64_t)nv->it_interval.tv_usec * 1000ull;
+        if (!v) {
+            alarm_at = alarm_every = 0;
+            if (alarm_pid == getpid() && alarm_timer) rx_timer_cancel(alarm_timer);
+        } else if (alarm_ready() < 0) {
+            __unlock(&alarm_lock);
+            return fail(EAGAIN);
+        } else {
+            alarm_at = rx_clock_get_monotonic() + v;
+            alarm_every = every;
+            rx_timer_set(alarm_timer, alarm_at, 0);
+            rx_object_signal(alarm_wake, 0, RX_EVENT_SIGNALED);
+        }
+    }
+    __unlock(&alarm_lock);
+    return 0;
+}
+
+int getitimer(int which, struct itimerval *cur) {
+    if (which != ITIMER_REAL) return fail(ENOSYS);
+    return setitimer(which, 0, cur);
+}
+
+unsigned int alarm(unsigned int seconds) {
+    struct itimerval nv, old;
+    memset(&nv, 0, sizeof nv);
+    nv.it_value.tv_sec = seconds;
+    if (setitimer(ITIMER_REAL, &nv, &old) < 0) return 0;
+    return (unsigned)old.it_value.tv_sec + (old.it_value.tv_usec >= 500000 || (!old.it_value.tv_sec && old.it_value.tv_usec) ? 1 : 0);
 }
 
 // ---- users and groups (step 17): the kernel keeps them per process ----
@@ -969,7 +1263,13 @@ int setpgid(pid_t p, pid_t g) { (void)p; (void)g; return 0; }
 // The parent's process id in a child made by fork; 0 otherwise (a
 // program started with spawn does not know its parent)
 pid_t __rx_ppid;
-pid_t getppid(void) { return __rx_ppid; }
+// The process that made this one (the kernel knows since SV2b: forked,
+// spawned or exec'd alike); 0 if that was the kernel
+pid_t getppid(void) {
+    uint64_t k = 0;
+    if (rx_object_get_info(rx_proc_self, 0x1002, &k, sizeof k, 0, 0) != RX_OK) return __rx_ppid;
+    return (pid_t)k;
+}
 int chroot(const char *path) { (void)path; return fail(EPERM); }
 
 // fork is in fork.c, execve in pspawn.c (2026-12-03)
@@ -1163,15 +1463,7 @@ int getrlimit(int resource, struct rlimit *r) {
 }
 int setrlimit(int resource, const struct rlimit *r) { (void)resource; (void)r; return 0; }
 
-struct sysinfo {
-    long uptime;
-    unsigned long loads[3];
-    unsigned long totalram, freeram, sharedram, bufferram, totalswap, freeswap;
-    unsigned short procs, pad;
-    unsigned long totalhigh, freehigh;
-    unsigned mem_unit;
-    char reserved[256];
-};
+#include <sys/sysinfo.h>
 int sysinfo(struct sysinfo *s) {
     rx_system_stats_t st;
     memset(s, 0, sizeof *s);

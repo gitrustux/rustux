@@ -59,6 +59,8 @@ typedef int sig_atomic_t;
 #define SIGTTIN 21
 #define SIGTTOU 22
 #define NSIG 65
+#define SIGRTMIN 34
+#define SIGRTMAX 64
 
 #define SA_NOCLDSTOP 1
 #define SA_SIGINFO 4
@@ -80,6 +82,14 @@ typedef int sig_atomic_t;
 #define FPE_FLTDIV 3
 #define FPE_FLTINV 7
 #define TRAP_BRKPT 1
+
+// si_code (SV2b)
+#define SI_USER 0
+#define SI_QUEUE (-1)
+#define SI_TKILL (-6)
+#define SI_KERNEL 0x80
+#define CLD_EXITED 1
+#define CLD_KILLED 2
 
 #define SIG_BLOCK 0
 #define SIG_UNBLOCK 1
@@ -130,6 +140,15 @@ int pthread_sigmask(int how, const sigset_t *restrict set, sigset_t *restrict ol
 int kill(pid_t pid, int sig);
 int raise(int sig);
 int sigsuspend(const sigset_t *mask);
+// (SV2b, 2026-12-08)
+struct timespec;
+int sigpending(sigset_t *set);
+int sigwait(const sigset_t *restrict set, int *restrict sig);
+int sigwaitinfo(const sigset_t *restrict set, siginfo_t *restrict info);
+int sigtimedwait(const sigset_t *restrict set, siginfo_t *restrict info, const struct timespec *restrict timeout);
+int sigisemptyset(const sigset_t *s);
+int pthread_kill(pthread_t t, int sig);
+void psignal(int sig, const char *s);
 
 #ifdef __cplusplus
 }

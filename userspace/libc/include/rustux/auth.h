@@ -69,6 +69,7 @@ extern "C" {
 #define RX_SVC_RELOAD       8u   // read /etc/svc again
 #define RX_SVC_RESET_FAILED 9u   // a failed unit (or all: name "") back to inactive
 #define RX_SVC_ISOLATE      10u  // switch to a target: rescue or multi-user
+#define RX_SVC_RELOAD_UNIT  11u  // its reload_signal (SV2b), else a restart
 
 typedef struct {
     uint32_t op;    // RX_SYSTEM_OP_SVC

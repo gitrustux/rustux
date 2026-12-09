@@ -29,6 +29,7 @@ struct fd {
     void *ext;            // an eventfd's or epoll's state (epoll.c), shared by dups
     uint32_t epoch;       // bumped by every call that names the fd (epoll's edge mode)
     int ep_latched;       // an edge-triggered epoll entry waits for the fd to be used
+    rx_handle_t aux;      // a socketpair's end: the channel descriptors pass on (SV2b)
 };
 
 // eventfd and epoll (epoll.c, 2026-12-07): kinds of fd of the library's own
@@ -93,6 +94,7 @@ struct __pthread {
     const void *tsd[RX_KEYS_MAX];
     struct __pthread *next;     // on the list of ended detached threads
     char name[32];
+    uint64_t sigmask;           // the signals it blocks (SV2b; the kernel has a copy)
 };
 
 _Static_assert(__builtin_offsetof(struct __pthread, canary) == 0x28, "the stack protector reads %fs:0x28");
@@ -145,5 +147,20 @@ void __stdio_flush_all(void);
 void __malloc_init(void);
 void __env_init(char **envp);
 int __set_errno_status(rx_status_t s);   // sets errno, returns -1
+
+// POSIX signals (SV2b, posix.c): the wait items a wait that signals may
+// interrupt adds (the thread's SIGNAL_PENDING; SIGCHLD's children), at
+// most RX_SIG_ITEMS_MAX, and after the wait: the handlers run, how many
+#define RX_SIG_ITEMS_MAX 66
+// rx_spawn_etc's flag for execve (SV2b): this process becomes the program
+#define RX_SPAWN_EXEC_ 0x100u
+extern uint64_t __rx_sig_handled;
+int __rx_sig_items(rx_wait_item_t *items, int max);
+int __rx_sig_after(rx_wait_item_t *items, int n);
+int __rx_sig_run(void);
+// pspawn.c: the children whose end SIGCHLD has not told yet, as wait
+// items; after the wait, how many of them ended (each told once)
+int __spawn_child_items(rx_wait_item_t *items, int max);
+int __spawn_children_ended(rx_wait_item_t *items, int n);
 
 #endif

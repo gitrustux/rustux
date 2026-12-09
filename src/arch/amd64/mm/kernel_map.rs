@@ -543,6 +543,23 @@ pub unsafe fn protect_4k(pml4: u64, vaddr: u64, flags: u64) -> bool {
     true
 }
 
+/// Exchange the lower halves (PML4 entries 0-255: all user mappings) of
+/// two user page tables, then flush this CPU's TLB (exec in place, SV2b:
+/// the process keeps its page table, with the new program's contents).
+/// The caller makes sure no other CPU runs either address space.
+///
+/// # Safety
+/// Both must be user PML4s from [`new_user_pml4`].
+pub unsafe fn swap_user_halves(a: u64, b: u64) {
+    let (ta, tb) = (table(a), table(b));
+    for i in 0..256 {
+        let x = *ta.add(i);
+        *ta.add(i) = *tb.add(i);
+        *tb.add(i) = x;
+    }
+    core::arch::asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _, options(nostack));
+}
+
 /// Free the page-table pages of a user address space's lower half and the
 /// PML4 itself. The pages they mapped are not touched (they belong to VMOs).
 ///

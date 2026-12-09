@@ -7,3 +7,9 @@ restart=on-failure
 restart_delay=2
 after=netd php-cgi
 target=multi-user
+# (SV2b, 2026-12-08) svc reload nginx: the configuration read again, new
+# workers, the old ones finish their requests (nginx -s reload does the
+# same); svc stop: TERM first, nginx's own quick shutdown
+reload_signal=HUP
+stop_signal=TERM
+stop_timeout=10

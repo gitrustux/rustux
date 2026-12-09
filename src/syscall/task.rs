@@ -55,6 +55,7 @@ pub fn sys_process_create(args: SyscallArgs) -> SyscallRet {
         // The new process acts as its creator does (step 17)
         let creds = *current_process()?.creds.lock();
         let process = launch::new_process(&job, &name, creds)?;
+        process.parent_koid.store(current_process()?.koid, core::sync::atomic::Ordering::Relaxed);
         let vmar = Vmar::root(process.aspace.clone());
         let hp = install(KObject::Process(process), Rights::PROCESS)?;
         let hv = match install(KObject::Vmar(vmar), Rights::VMAR) {
@@ -126,7 +127,7 @@ pub fn sys_process_fork(args: SyscallArgs) -> SyscallRet {
         let parent = me.process.clone();
         let parent_top = crate::process::table::with_process(tid, |e| e.kernel_stack).ok_or(RxStatus::ERR_BAD_STATE)?;
         let creds = *parent.creds.lock();
-        let child = launch::new_process(&parent.job, &parent.name, creds)?;
+        let child = launch::new_process(&parent.job, &parent.name(), creds)?;
         // (its fault handler, as the memory it is in, the parent's: W6)
         child.exc_entry.store(parent.exc_entry.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
         let kill = |c: &Arc<Process>| {
@@ -148,6 +149,14 @@ pub fn sys_process_fork(args: SyscallArgs) -> SyscallRet {
             }
         };
         thread.fs_base.store(me.fs_base.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
+        // (its signal handlers and mask: the parent's; nothing pending)
+        {
+            use core::sync::atomic::Ordering::Relaxed;
+            child.sig_handled.store(parent.sig_handled.load(Relaxed), Relaxed);
+            child.sig_ignored.store(parent.sig_ignored.load(Relaxed), Relaxed);
+            child.parent_koid.store(parent.koid, Relaxed);
+            thread.sig_mask.store(me.sig_mask.load(Relaxed), Relaxed);
+        }
         // The child's handles: the parent's, with its own objects swapped in
         let mut vmars: alloc::vec::Vec<(Arc<Vmar>, Arc<Vmar>)> = alloc::vec::Vec::new();
         let table = parent.handles.lock().fork_clone(|o| match o {
@@ -387,6 +396,8 @@ const INFO_SOCKET: u32 = 22;
 /// Rustux topics
 const INFO_INTERRUPT_MSI: u32 = 0x1000;
 const INFO_BTI: u32 = 0x1001;
+/// A process's parent's koid, u64 (SV2b: getppid)
+const INFO_PROCESS_PARENT: u32 = 0x1002;
 
 /// The thread objects of a process that are running
 fn threads_of(p: &Process) -> alloc::vec::Vec<Arc<Thread>> {
@@ -505,6 +516,11 @@ pub fn sys_object_get_info(args: SyscallArgs) -> SyscallRet {
                 push(&mut out, m.address);
                 out.extend_from_slice(&m.data.to_le_bytes());
                 out.extend_from_slice(&m.vector.to_le_bytes());
+            }
+            INFO_PROCESS_PARENT => {
+                let (obj, _) = lookup(h, Rights::INSPECT)?;
+                let KObject::Process(p) = obj else { return Err(RxStatus::ERR_WRONG_TYPE) };
+                push(&mut out, p.parent_koid.load(core::sync::atomic::Ordering::Relaxed));
             }
             INFO_BTI => {
                 // { minimum_contiguity, aspace_size, pmo_count, quarantine_count }
@@ -660,8 +676,8 @@ pub fn sys_object_get_property(args: SyscallArgs) -> SyscallRet {
             return Err(RxStatus::ERR_NOT_SUPPORTED);
         }
         let name = match &obj {
-            KObject::Process(p) => p.name.clone(),
-            KObject::Thread(t) => t.process.name.clone(),
+            KObject::Process(p) => p.name(),
+            KObject::Thread(t) => t.process.name(),
             _ => alloc::string::String::new(),
         };
         // NUL-terminated, cut to fit (Zircon names are at most 31 bytes)
@@ -739,4 +755,239 @@ pub fn sys_exception_entry(args: SyscallArgs) -> SyscallRet {
         current_process()?.exc_entry.store(entry, core::sync::atomic::Ordering::Relaxed);
         Ok(0)
     })())
+}
+
+
+// ---------------------------------------------------------------------
+// POSIX signals (SV2b, 2026-12-08; docs/SYSCALL.md "Signals")
+//
+// The kernel keeps, per process, the signals with a handler and those
+// ignored (the C library tells it: signal_config), and the signals sent
+// and not taken; per thread, the ones it blocks. A signal sent
+// (process_signal) that nobody handles takes its default action here:
+// ignored (SIGCHLD, SIGCONT, SIGURG, SIGWINCH) or the process ends with
+// RETCODE_SIGNAL - N, unless every thread blocks it (then it waits:
+// sigwait). One with a handler waits in the process and raises
+// SIGNAL_PENDING on every thread that does not block it; the C library
+// waits on its thread's handle beside what it waits for (poll, epoll,
+// sigsuspend, sleeps...) and the first thread to take it (signal_take)
+// runs the handler.
+// ---------------------------------------------------------------------
+
+/// Return code of a process ended by signal N: RETCODE_SIGNAL - N
+pub const RETCODE_SIGNAL: i64 = -2048;
+const SIGKILL: u32 = 9;
+const SIGSTOP: u32 = 19;
+const fn sbit(n: u32) -> u64 {
+    1u64 << (n - 1)
+}
+/// SIGCHLD, SIGCONT, SIGURG, SIGWINCH: ignored unless handled
+const DEFAULT_IGNORE: u64 = sbit(17) | sbit(18) | sbit(23) | sbit(28);
+
+/// SIGNAL_PENDING on the process and its threads, as what waits says
+fn sig_refresh(p: &Arc<Process>) {
+    use core::sync::atomic::Ordering::Acquire;
+    use crate::kobj::signals::SIGNAL_PENDING;
+    let pend = p.sig_pending.load(Acquire);
+    for t in threads_of(p) {
+        let mine = (pend | t.sig_pending.load(Acquire)) & !t.sig_mask.load(Acquire);
+        if mine != 0 {
+            t.signals.update(0, SIGNAL_PENDING);
+        } else {
+            t.signals.update(SIGNAL_PENDING, 0);
+        }
+    }
+    if pend != 0 {
+        p.signals.update(0, SIGNAL_PENDING);
+    } else {
+        p.signals.update(SIGNAL_PENDING, 0);
+    }
+}
+
+/// Send signal `n` (1..=64) to a process, or to one thread of it
+pub fn send_signal(p: &Arc<Process>, thread: Option<&Arc<Thread>>, n: u32) {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire};
+    let bit = sbit(n);
+    if n == SIGKILL {
+        run::kill_process(p.clone(), RETCODE_SIGNAL - n as i64);
+        return;
+    }
+    if p.sig_ignored.load(Acquire) & bit != 0 {
+        return;
+    }
+    if p.sig_handled.load(Acquire) & bit == 0 {
+        if DEFAULT_IGNORE & bit != 0 {
+            return;
+        }
+        let threads = threads_of(p);
+        let blocked_by_all = !threads.is_empty() && match thread {
+            Some(t) => t.sig_mask.load(Acquire) & bit != 0,
+            None => threads.iter().all(|t| t.sig_mask.load(Acquire) & bit != 0),
+        };
+        if !blocked_by_all {
+            run::kill_process(p.clone(), RETCODE_SIGNAL - n as i64);
+            return;
+        }
+    }
+    match thread {
+        Some(t) => t.sig_pending.fetch_or(bit, AcqRel),
+        None => p.sig_pending.fetch_or(bit, AcqRel),
+    };
+    sig_refresh(p);
+}
+
+/// signal_config(handled, ignored): the signals this process handles and
+/// ignores (the C library's sigaction)
+pub fn sys_signal_config(args: SyscallArgs) -> SyscallRet {
+    use core::sync::atomic::Ordering::Release;
+    let (handled, ignored) = (args.arg(0) as u64, args.arg(1) as u64);
+    ret((|| {
+        let p = current_process()?;
+        p.sig_handled.store(handled & !ignored, Release);
+        p.sig_ignored.store(ignored, Release);
+        Ok(0)
+    })())
+}
+
+/// signal_mask(mask, *old, thread): the signals the calling thread (or
+/// `thread`, a thread of this process not started yet: pthread_create
+/// gives it its creator's) blocks from now on (SIGKILL and SIGSTOP never);
+/// the previous set in *old (if not 0)
+pub fn sys_signal_mask(args: SyscallArgs) -> SyscallRet {
+    use core::sync::atomic::Ordering::AcqRel;
+    let (mask, old, th) = (args.arg(0) as u64, args.arg(1), args.arg_u32(2));
+    ret((|| {
+        if old != 0 {
+            user::check(old, 8, true)?;
+        }
+        let t = if th == 0 {
+            run::current_thread().ok_or(RxStatus::ERR_BAD_STATE)?.1
+        } else {
+            match lookup(th, 0)?.0 {
+                KObject::Thread(t) if Arc::ptr_eq(&t.process, &current_process()?) => t,
+                KObject::Thread(_) => return Err(RxStatus::ERR_ACCESS_DENIED),
+                _ => return Err(RxStatus::ERR_WRONG_TYPE),
+            }
+        };
+        let was = t.sig_mask.swap(mask & !(sbit(SIGKILL) | sbit(SIGSTOP)), AcqRel);
+        if old != 0 {
+            user::write_u64(old, was)?;
+        }
+        sig_refresh(&t.process);
+        Ok(0)
+    })())
+}
+
+/// process_signal(handle, n): send signal n (1..=64) to a process (or a
+/// thread: to it alone). Rights and users as task_kill. SIGSTOP is not
+/// supported (no job control)
+pub fn sys_process_signal(args: SyscallArgs) -> SyscallRet {
+    let (h, n) = (args.arg_u32(0), args.arg_u32(1));
+    ret((|| {
+        if n == 0 || n > 64 {
+            return Err(RxStatus::ERR_INVALID_ARGS);
+        }
+        if n == SIGSTOP {
+            return Err(RxStatus::ERR_NOT_SUPPORTED);
+        }
+        let (obj, rights) = lookup(h, 0)?;
+        let (p, t) = match obj {
+            KObject::Process(p) => (p, None),
+            KObject::Thread(t) => (t.process.clone(), Some(t)),
+            _ => return Err(RxStatus::ERR_WRONG_TYPE),
+        };
+        if !rights.has(Rights::DESTROY) || !may_manage(&p) {
+            return Err(RxStatus::ERR_ACCESS_DENIED);
+        }
+        if p.state() == task::ProcState::Dead {
+            return Err(RxStatus::ERR_BAD_STATE);
+        }
+        send_signal(&p, t.as_ref(), n);
+        Ok(0)
+    })())
+}
+
+/// signal_take(mask, flags, *out): take the waiting signals in `mask`
+/// that the calling thread does not block (flags & 1: blocked ones too,
+/// for sigwait; flags & 2: only the lowest of them), sent to it or to its
+/// process; written to *out
+pub fn sys_signal_take(args: SyscallArgs) -> SyscallRet {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire};
+    let (mask, flags, out) = (args.arg(0) as u64, args.arg_u32(1), args.arg(2));
+    ret((|| {
+        if flags & !3 != 0 {
+            return Err(RxStatus::ERR_INVALID_ARGS);
+        }
+        user::check(out, 8, true)?;
+        let (_, t) = run::current_thread().ok_or(RxStatus::ERR_BAD_STATE)?;
+        let p = t.process.clone();
+        let mut want = mask & if flags & 1 != 0 { !0 } else { !t.sig_mask.load(Acquire) };
+        if flags & 2 != 0 {
+            let have = (t.sig_pending.load(Acquire) | p.sig_pending.load(Acquire)) & want;
+            want = have & have.wrapping_neg();
+        }
+        let a = t.sig_pending.fetch_and(!want, AcqRel) & want;
+        let b = p.sig_pending.fetch_and(!want, AcqRel) & want;
+        sig_refresh(&p);
+        user::write_u64(out, a | b)?;
+        Ok(0)
+    })())
+}
+
+/// process_exec(other, boot) and its new registers: exec in place (SV2b,
+/// 2026-12-08; docs/SYSCALL.md "process_exec"). `other` is a process made
+/// with process_create and never started, the new program loaded into its
+/// address space (the C library's loader, as for spawn); `boot` a channel
+/// end with its processargs message. The calling process's other threads
+/// end; its address space and `other`'s are exchanged (so it keeps its id,
+/// its parent, its job, credentials and signal mask), `other` ends with
+/// the old program's memory; every handle of this process is closed but
+/// `boot`, which keeps a new value, returned; the fault handler and the
+/// signal handlers go (ignored signals stay), the thread pointer is 0,
+/// the name becomes `other`'s. The int 0x80 entry then starts the thread
+/// at the entry point.
+pub fn exec_into(other_h: u32, boot_h: u32) -> Result<u32, RxStatus> {
+    use core::sync::atomic::Ordering::Relaxed;
+    let (_, me) = run::current_thread().ok_or(RxStatus::ERR_BAD_STATE)?;
+    let p = me.process.clone();
+    let (obj, rights) = lookup(other_h, 0)?;
+    let KObject::Process(o) = obj else { return Err(RxStatus::ERR_WRONG_TYPE) };
+    if !rights.has(Rights::DESTROY) || Arc::ptr_eq(&o, &p) || !may_manage(&o) {
+        return Err(RxStatus::ERR_ACCESS_DENIED);
+    }
+    if o.state() != task::ProcState::Initial {
+        return Err(RxStatus::ERR_BAD_STATE);
+    }
+    match lookup(boot_h, 0)?.0 {
+        KObject::Channel(_) => {}
+        _ => return Err(RxStatus::ERR_WRONG_TYPE),
+    }
+    // The other threads end first (POSIX); 5 s at most
+    for t in threads_of(&p) {
+        if !Arc::ptr_eq(&t, &me) {
+            kill_thread(t);
+        }
+    }
+    let until = crate::kobj::now_ns() + 5_000_000_000;
+    while p.thread_ids().len() > 1 {
+        if crate::kobj::now_ns() > until {
+            return Err(RxStatus::ERR_TIMED_OUT);
+        }
+        run::block_current(crate::kobj::now_ns() + 1_000_000);
+    }
+    p.aspace.swap_with(&o.aspace)?;
+    p.exc_entry.store(0, Relaxed);
+    p.sig_handled.store(0, Relaxed);
+    me.fs_base.store(0, Relaxed);
+    run::set_fs_base(0);
+    p.set_name(&o.name());
+    // Every handle but boot's
+    let (boot, brights) = take(boot_h)?;
+    let old = p.handles.lock().take_all();
+    let v = install(boot, brights.0);
+    drop(old);
+    // The old program's memory goes with `other`
+    let _ = o.begin_kill(task::RETCODE_KILLED);
+    drop(o.finalize());
+    v
 }

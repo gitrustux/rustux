@@ -445,6 +445,9 @@ int pthread_create(pthread_t *restrict out, const pthread_attr_t *restrict attr,
     if (r == RX_OK) {
         t->handle = h;
         r = set_thread_pointer(h, t);
+        // (its creator's signal mask, before it runs: SV2b)
+        t->sigmask = __self()->sigmask;
+        if (r == RX_OK && t->sigmask) rx_syscall(0x37, (int64_t)t->sigmask, 0, (int64_t)h, 0, 0, 0);
         if (r == RX_OK) r = rx_thread_start(h, (uint64_t)__thread_entry, (uint64_t)(map + GUARD + stack), (uint64_t)t, 0);
         if (r != RX_OK) rx_handle_close(h);
     }

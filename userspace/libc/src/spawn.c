@@ -207,6 +207,9 @@ static rx_status_t spawn_image(rx_handle_t job, const char *name, const void *el
     if (r != RX_OK) goto fail;
 
     const char *base = strrchr(name, '/') ? strrchr(name, '/') + 1 : name;
+    // (execve, SV2b: the program is loaded into a process never started,
+    // whose address space this process then takes: process_exec)
+    int exec = (flags & RX_SPAWN_EXEC_) != 0;
     r = rx_process_create(job, base, strlen(base), 0, &proc, &vmar);
     if (r != RX_OK) goto fail;
     if (spawn_as && (r = rx_process_set_creds_of(proc, spawn_as)) != RX_OK) { errno = EPERM; goto fail_errno; }
@@ -221,14 +224,23 @@ static rx_status_t spawn_image(rx_handle_t job, const char *name, const void *el
                     ROOT_END - STACK_SIZE - RX_ROOT_VMAR_BASE, stack, 0, STACK_SIZE, &addr);
     rx_handle_close(stack);
     if (r != RX_OK) goto fail;
-    if ((r = rx_thread_create(proc, "main", 4, 0, &thread)) != RX_OK) goto fail;
+    if (!exec && (r = rx_thread_create(proc, "main", 4, 0, &thread)) != RX_OK) goto fail;
 
     // Standard handles first, then file descriptors, namespace, extras
     rx_handle_t std[4] = { 0, 0, 0, vmar };
     uint32_t std_info[4] = { RX_PA_PROC_SELF, RX_PA_THREAD_SELF, RX_PA_JOB_DEFAULT, RX_PA_VMAR_ROOT };
-    rx_handle_duplicate(proc, RX_RIGHT_SAME_RIGHTS, &std[0]);
-    rx_handle_duplicate(thread, RX_RIGHT_SAME_RIGHTS, &std[1]);
-    rx_handle_duplicate(job, RX_RIGHT_SAME_RIGHTS, &std[2]);
+    if (exec) {
+        // (this process's own: it is the one that goes on)
+        rx_handle_duplicate(rx_proc_self, RX_RIGHT_SAME_RIGHTS, &std[0]);
+        rx_handle_duplicate(__self()->handle, RX_RIGHT_SAME_RIGHTS, &std[1]);
+        rx_handle_duplicate(rx_job_default, RX_RIGHT_SAME_RIGHTS, &std[2]);
+        rx_handle_duplicate(rx_vmar_root, RX_RIGHT_SAME_RIGHTS, &std[3]);
+        rx_handle_close(vmar);
+    } else {
+        rx_handle_duplicate(proc, RX_RIGHT_SAME_RIGHTS, &std[0]);
+        rx_handle_duplicate(thread, RX_RIGHT_SAME_RIGHTS, &std[1]);
+        rx_handle_duplicate(job, RX_RIGHT_SAME_RIGHTS, &std[2]);
+    }
     vmar = 0;
     rx_handle_t all[MAX_SPAWN_HANDLES];
     uint32_t all_info[MAX_SPAWN_HANDLES], m = 0;
@@ -279,6 +291,11 @@ static rx_status_t spawn_image(rx_handle_t job, const char *name, const void *el
     free(msg);
     msg = 0;
     if (r != RX_OK) goto fail;
+    if (exec) {
+        // Returns only if it failed
+        r = (rx_status_t)rx_syscall(0x3A, (int64_t)proc, (int64_t)boot1, (int64_t)entry, (int64_t)(ROOT_END - 8), 0, 0);
+        goto fail;
+    }
     r = rx_process_start(proc, thread, entry, ROOT_END - 8, boot1, 0); // boot1 moves
     boot1 = 0;
     if (r != RX_OK) goto fail;

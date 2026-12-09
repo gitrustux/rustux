@@ -45,7 +45,7 @@ svc is-active sleeper
 kill $(svc show sleeper | grep MainPID | cut -d= -f2)
 sleep 2
 svc show sleeper | grep -E '^(State|Starts|LastExit)='
-logs -b -u init -o cat | grep 'sleeper was killed' | cut -d';' -f1
+logs -b -u init -o cat | grep 'sleeper was ended' | cut -d';' -f1
 svc restart sleeper
 svc show sleeper | grep -E '^(State|Starts)='
 svc stop sleeper

@@ -156,43 +156,84 @@ log (docs/SERVICES.md).
 ## fork and exec
 
 Since 2026-12-03 (the server stack: nginx's workers, PHP's children;
-`libc/src/fork.c`, the kernel's `process_fork`, `SYSCALL.md`):
+`libc/src/fork.c`, the kernel's `process_fork`, `SYSCALL.md`); copy-on-write,
+exec in place, signals and descriptors over socketpairs since 2026-12-08
+(SV2b):
 
-- **`fork`** (and `vfork`, the same) copies the process: its memory (a
-  child's writes are its own; `mmap(MAP_SHARED | MAP_ANONYMOUS)` memory is
-  shared, for a server's processes to share state), its open files
-  (shared as on Unix: one open file, one offset; each process gets its own
-  connection to the filesystem service), pipes, the console, network
-  sockets (a listening socket's connections are each accepted by one of the
-  processes accepting on it; a connection's bytes can be read and written
-  by both), the namespace, the directory and the environment. The child
-  has only the calling thread; the C library's locks are held across the
-  fork, and `pthread_atfork` handlers run. `getppid` gives the parent's id
-  in a forked child (0 in a program started with spawn). The parent can
+- **`fork`** (and `vfork`, the same) copies the process: its memory
+  (**copied on write**: both share the pages until one of them writes a
+  page, so a fork of a large process is quick and costs little memory;
+  `mmap(MAP_SHARED | MAP_ANONYMOUS)` memory is shared, for a server's
+  processes to share state), its open files (shared as on Unix: one open
+  file, one offset; each process gets its own connection to the filesystem
+  service), pipes, the console, network sockets (a listening socket's
+  connections are each accepted by one of the processes accepting on it; a
+  connection's bytes can be read and written by both), the namespace, the
+  directory, the environment, the signal handlers and mask. The child has
+  only the calling thread; the C library's locks are held across the fork,
+  and `pthread_atfork` handlers run. `getppid` gives the parent's id (the
+  kernel records who made each process, forked or spawned). The parent can
   `waitpid` and `kill` its forked children like spawned ones.
-- **`SIGCHLD`**: Rustux delivers no signals yet, except this one: a
-  process waiting in `sigsuspend` with a `SIGCHLD` handler gets it (the
-  handler runs, `sigsuspend` returns `EINTR`) when one of its children
-  ends. nginx's master waits so, and starts a new worker for one that ended.
 - **`execve`** (and `execv`, `execvp` searching `PATH`, `execl`, `execlp`,
-  `execle`): a process cannot load another program into itself yet, so
-  the program starts as a new process with this one's open files (those
-  without `FD_CLOEXEC`, 16 at most; network sockets and pseudo-terminals
-  are not passed), its directory and the environment given; this process
-  closes its files and waits, then ends with the program's exit status, so
-  whoever waits for it gets the program's. Unlike Unix the program has a
-  process id of its own and this process remains, doing nothing, until it
-  ends. A program that cannot be started makes `execve` return -1
-  (`ENOENT`, `ENOEXEC`, ...) as on Unix.
+  `execle`) runs the program **in this process** (the kernel's
+  `process_exec`): the same process id, parent, job, credentials and signal
+  mask; the open files without `FD_CLOEXEC` (files, pipes, socketpairs,
+  the console; 16 at most; network sockets and pseudo-terminals are not
+  passed), the directory and the environment given; other threads end;
+  handlers go back to their defaults (ignored signals stay ignored). Whoever
+  waits for the process gets the program's status. A program that cannot
+  be started makes `execve` return -1 (`ENOENT`, `ENOEXEC`, ...) as on Unix.
+  (Until SV2b the program started as a new process and this one waited
+  for it.)
+- **Descriptors over a socketpair** (`sendmsg`/`recvmsg` with
+  `SCM_RIGHTS`): files, pipes, socketpair ends and the console pass to the
+  process at the other end (a channel beside the socket carries them; they
+  come with the next `recvmsg`). Not over network sockets, and network
+  sockets and pseudo-terminals do not pass (`EOPNOTSUPP`). `AF_UNIX`
+  sockets bound to a path do not exist yet (socketpairs only).
 - `fcntl(F_SETOWN)` and `ioctl(FIOASYNC)` are accepted (no `SIGIO` is
-  sent). Descriptors cannot be passed over sockets yet (`SCM_RIGHTS`:
-  `recvmsg` returns no ancillary data).
-
-Not yet: memory copied on write instead of at once (a fork copies all the
-memory a process has written: a few milliseconds for a server's worker,
-more for a large process), other signals, a real `exec` in place.
+  sent).
 
 `forktest` (`fork.sh` in `runtests`) checks it all.
+
+## Signals
+
+POSIX signals since 2026-12-08 (SV2b; the kernel's half in `SYSCALL.md`
+"Signals"; `libc/src/posix.c`):
+
+- **Sending**: `kill(pid, sig)` (`-pid` is pid: no process groups; 0 this
+  process), `raise`, `pthread_kill`, the `kill` command (still ends a
+  process at once whatever the signal it is given). SIGKILL ends a process
+  at once; SIGSTOP and SIGCONT are not supported (no job control).
+- **Default actions**: SIGCHLD, SIGCONT, SIGURG and SIGWINCH are ignored;
+  every other signal ends the process (`WIFSIGNALED`, `WTERMSIG`), as on
+  Linux (no core files).
+- **Handlers** (`sigaction`, `signal`; `SA_SIGINFO`, `SA_RESETHAND`,
+  `SA_NODEFER`, `sa_mask`) run on a thread that does not block the signal,
+  **when it waits**: in `poll`, `select`, `ppoll`, `epoll_wait`,
+  `nanosleep`, `sleep`, `usleep`, `clock_nanosleep`, `pause`,
+  `sigsuspend`, `waitpid`, `sigwait`. Those calls then return `EINTR`
+  (`nanosleep` with the time left). A thread that never waits so (a loop
+  that only computes) runs the handler at its next such wait: the kernel
+  does not interrupt a running thread. A blocked read or write on a pipe,
+  a file or a socket is not interrupted either (as if `SA_RESTART`).
+- **Masks**: `sigprocmask`, `pthread_sigmask` (per thread, inherited by
+  new threads, `fork` and `exec`); a signal blocked by every thread waits
+  until one unblocks it (its handler runs then) or `sigwait`,
+  `sigwaitinfo`, `sigtimedwait` take it. `sigsuspend` sets a mask for its
+  wait. `sigpending` reports none.
+- **SIGALRM**: `alarm`, `setitimer`/`getitimer` with `ITIMER_REAL` (a
+  thread of the C library's own waits for a kernel timer and sends it);
+  not `ITIMER_VIRTUAL` or `ITIMER_PROF`. Not inherited by `fork`.
+- **SIGCHLD**: the C library's own: a child it started (fork, posix_spawn,
+  spawn) ending runs its handler in those waits.
+- **Faults** (W6): SIGSEGV, SIGILL, SIGFPE, SIGBUS and SIGTRAP from the
+  CPU go to their handlers at once, on the faulting thread, with the
+  registers (`<ucontext.h>`); `docs/SYSCALL.md` "Exceptions".
+- Services: a unit's `stop_signal` and `reload_signal` (`SERVICES.md`):
+  `svc reload nginx` sends SIGHUP.
+
+`sigtest` (`signals.sh` in `runtests`): faults and signals sent.
 
 ## Threads
 
@@ -255,13 +296,7 @@ file (writes going back to it) is refused with `ENODEV`.
 `mmap` (anonymous memory; files copied in, 2026-12-07), `munmap`, `mprotect`; `sysconf`,
 `getauxval` (page size), `getrandom`/`getentropy` (RDRAND mixed with the
 clocks), `getopt`/`getopt_long`, `strtod`, `posix_memalign`, `strerror_r`.
-Signals are recorded but never delivered (`sigaction`, `signal`, signal
-sets and masks succeed; `raise` ends the program unless the signal is
-ignored or caught), except SIGCHLD (below) and **faults** (2026-12-08,
-W6): a handler for SIGSEGV, SIGILL, SIGFPE, SIGBUS or SIGTRAP is called
-on the faulting thread with the registers at the fault (`<ucontext.h>`),
-and the program goes on where the handler leaves them (or `siglongjmp`s);
-`docs/SYSCALL.md` "Exceptions". `mmap`'s anonymous memory may be made
+Signals: "Signals" above (SV2b). `mmap`'s anonymous memory may be made
 executable with `mprotect` (a JIT's code), as on Linux. User ids are all 0 (root) until step 17.
 `dl_iterate_phdr` reports the program's own headers; `dlopen`/`dlsym`
 find nothing (no dynamic linking).

@@ -25,6 +25,10 @@ struct pollfd { int fd; short events, revents; };
 typedef unsigned long nfds_t;
 
 int poll(struct pollfd *fds, nfds_t n, int timeout_ms);
+// (SV2b) poll with a signal mask for its wait
+struct timespec;
+#include <signal.h>
+int ppoll(struct pollfd *fds, nfds_t n, const struct timespec *timeout, const sigset_t *mask);
 
 #ifdef __cplusplus
 }

@@ -67,6 +67,7 @@ static void release(struct fd *f) {
     if (f->kind == RX_FD_SOCKET) __sock_release(f);
     if (f->kind == RX_FD_EVENT || f->kind == RX_FD_EPOLL) __ext_release(f);
     if (f->handle) rx_handle_close(f->handle);
+    if (f->aux) rx_handle_close(f->aux);
     free(f->rbuf);
     free(f->path);
     memset(f, 0, sizeof *f);
@@ -336,6 +337,8 @@ int dup2(int fd, int fd2) {
     if (sock) __sock_ref(f);
     void *ext = f->ext;
     if (ext) __ext_ref(f);
+    rx_handle_t aux = 0;
+    if (f->aux && rx_handle_duplicate(f->aux, RX_RIGHT_SAME_RIGHTS, &aux) != RX_OK) aux = 0;
     // The new contents first, then the old released (the slot never
     // looks free in between)
     if (__fds[fd2].kind != RX_FD_NONE && __fds[fd2].kind != RX_FD_RESERVED) __epoll_forget(fd2);
@@ -348,6 +351,7 @@ int dup2(int fd, int fd2) {
     n.pty = pty;
     n.sock = sock;
     n.ext = ext;
+    n.aux = aux;
     __fds[fd2] = n;
     if (old.kind != RX_FD_NONE && old.kind != RX_FD_RESERVED) release(&old);
     return fd2;
@@ -378,16 +382,15 @@ void _exit(int status) {
     __builtin_unreachable();
 }
 
+int __rx_sleep_until(uint64_t at);
 int usleep(unsigned long usec) {
-    rx_handle_t t;
-    if (rx_timer_create(0, 0, &t) != RX_OK) return -1;
-    rx_timer_set(t, rx_clock_get_monotonic() + (uint64_t)usec * 1000, 0);
-    rx_object_wait_one(t, RX_TIMER_SIGNALED, RX_TIME_INFINITE, 0);
-    rx_handle_close(t);
-    return 0;
+    int r = __rx_sleep_until(rx_clock_get_monotonic() + (uint64_t)usec * 1000);
+    return r ? (errno = r, -1) : 0;
 }
 
 unsigned int sleep(unsigned int seconds) {
-    usleep((unsigned long)seconds * 1000000ul);
-    return 0;
+    uint64_t at = rx_clock_get_monotonic() + (uint64_t)seconds * 1000000000ull;
+    if (__rx_sleep_until(at) == 0) return 0;
+    uint64_t now = rx_clock_get_monotonic();
+    return at > now ? (unsigned)((at - now + 999999999ull) / 1000000000ull) : 0;
 }

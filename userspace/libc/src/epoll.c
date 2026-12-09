@@ -453,8 +453,14 @@ int epoll_wait(int epfd, struct epoll_event *events, int maxevents, int timeout)
 }
 
 int epoll_pwait(int epfd, struct epoll_event *events, int maxevents, int timeout, const sigset_t *sigmask) {
-    (void)sigmask;   // signals are not masked per call (SIGCHLD only, delivered in sigsuspend)
-    return epoll_wait(epfd, events, maxevents, timeout);
+    // (SV2b) the mask for the wait, the old one back after
+    sigset_t old;
+    if (sigmask) pthread_sigmask(SIG_SETMASK, sigmask, &old);
+    int r = epoll_wait(epfd, events, maxevents, timeout);
+    int e = errno;
+    if (sigmask) pthread_sigmask(SIG_SETMASK, &old, 0);
+    errno = e;
+    return r;
 }
 
 int epoll_pwait2(int epfd, struct epoll_event *events, int maxevents, const struct timespec *t, const sigset_t *sigmask) {

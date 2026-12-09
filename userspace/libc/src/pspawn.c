@@ -258,6 +258,8 @@ int posix_spawnp(pid_t *restrict pid, const char *restrict file, const posix_spa
 static int status_of(int64_t code) {
     if (code == RX_TASK_RETCODE_SYSCALL_KILL) return SIGKILL;
     if (code == -1025) return SIGSEGV; // crashed
+    // ended by signal N (SV2b): the kernel's -2048 - N
+    if (code <= -2049 && code >= -2048 - 64) return (int)(-2048 - code);
     return (int)((code & 0xFF) << 8);
 }
 
@@ -276,7 +278,21 @@ pid_t waitpid(pid_t pid, int *status, int options) {
     }
     __unlock(&children_lock);
     if (!n) return (pid_t)(errno = ECHILD, -1);
-    rx_status_t r = rx_object_wait_many(items, (uint64_t)n, (options & WNOHANG) ? 0 : RX_TIME_INFINITE);
+    rx_status_t r;
+    if (options & WNOHANG) {
+        r = rx_object_wait_many(items, (uint64_t)n, 0);
+    } else {
+        // (a signal's handler ends the wait: EINTR, SV2b)
+        rx_wait_item_t all[MAX_CHILDREN + RX_SIG_ITEMS_MAX];
+        memcpy(all, items, (size_t)n * sizeof *items);
+        int ns = __rx_sig_items(all + n, RX_SIG_ITEMS_MAX);
+        r = rx_object_wait_many(all, (uint64_t)(n + ns), RX_TIME_INFINITE);
+        memcpy(items, all, (size_t)n * sizeof *items);
+        int ended = 0;
+        for (int k = 0; k < n; k++) ended |= (items[k].pending & RX_PROCESS_TERMINATED) != 0;
+        if (__rx_sig_after(all + n, ns) && !ended) return (pid_t)(errno = EINTR, -1);
+        if (r == RX_OK && !ended) return waitpid(pid, status, options);
+    }
     if (r == RX_ERR_TIMED_OUT) return 0;
     if (r != RX_OK) return (pid_t)__set_errno_status(r);
     for (int k = 0; k < n; k++) {
@@ -311,24 +327,37 @@ int waitid(int idtype, unsigned id, void *info, int options) {
     return -1;
 }
 
-// Every signal but 0 (which only checks the process exists) ends the process
+// kill (SV2b): the signal sent through the kernel (process_signal),
+// which runs its default action or leaves it for the process's handler;
+// 0 only checks the process exists. No process groups: -PID is PID (a
+// child that made itself a group's leader), 0 this process
 int kill(pid_t pid, int sig) {
     if (sig < 0 || sig >= NSIG) return (errno = EINVAL, -1);
-    if (pid == getpid()) return raise(sig);
-    rx_handle_t h = 0;
+    if (pid < -1) pid = -pid;
+    else if (pid == 0) pid = getpid();
+    else if (pid == -1) return (errno = EPERM, -1);
+    int self = pid == getpid();
+    rx_handle_t h = self ? rx_proc_self : 0;
     int owned = 0;
-    __lock(&children_lock);
-    for (int i = 0; i < MAX_CHILDREN; i++)
-        if (children[i].pid == pid && pid > 0) h = children[i].proc;
-    __unlock(&children_lock);
     if (!h) {
-        if (pid <= 0 || rx_object_get_child(rx_job_default, (uint64_t)pid, RX_RIGHT_SAME_RIGHTS, &h) != RX_OK)
+        __lock(&children_lock);
+        for (int i = 0; i < MAX_CHILDREN; i++)
+            if (children[i].pid == pid) h = children[i].proc;
+        __unlock(&children_lock);
+    }
+    if (!h) {
+        if (rx_object_get_child(rx_job_default, (uint64_t)pid, RX_RIGHT_SAME_RIGHTS, &h) != RX_OK)
             return (errno = ESRCH, -1);
         owned = 1;
     }
-    rx_status_t r = sig ? rx_task_kill(h) : RX_OK;
+    int64_t r = 0;
+    if (sig) r = rx_syscall(0x38, (int64_t)h, sig, 0, 0, 0, 0);
     if (owned) rx_handle_close(h);
-    return r == RX_OK ? 0 : __set_errno_status(r);
+    if (r == RX_ERR_ACCESS_DENIED) return (errno = EPERM, -1);
+    if (r == RX_ERR_NOT_SUPPORTED) return (errno = EINVAL, -1);
+    if (r != 0) return (errno = ESRCH, -1);
+    if (self && sig) __rx_sig_run();
+    return 0;
 }
 
 // ---- system, popen, pclose (2026-12-03, for the server stack's ports:
@@ -447,51 +476,48 @@ void __spawn_remember(pid_t pid, rx_handle_t proc) {
     if (remember(pid, proc) < 0) rx_handle_close(proc);
 }
 
-// sigsuspend (posix.c): wait until a child whose end has not been
-// announced ends; 1 then (each child that has ended is announced once).
-// No such child: wait for good (no signal can come).
-int __spawn_wait_child_end(void) {
-    for (;;) {
-        rx_wait_item_t items[MAX_CHILDREN];
-        int idx[MAX_CHILDREN], n = 0;
-        __lock(&children_lock);
-        for (int i = 0; i < MAX_CHILDREN; i++) {
-            if (children[i].pid && !children[i].announced) {
-                items[n].handle = children[i].proc;
-                items[n].waitfor = RX_PROCESS_TERMINATED;
-                items[n].pending = 0;
-                idx[n++] = i;
-            }
+// SIGCHLD (SV2b, posix.c's waits): the children whose end has not been
+// told yet, as wait items
+int __spawn_child_items(rx_wait_item_t *it, int max) {
+    int n = 0;
+    __lock(&children_lock);
+    for (int i = 0; i < MAX_CHILDREN && n < max; i++) {
+        if (children[i].pid && !children[i].announced) {
+            it[n].handle = children[i].proc;
+            it[n].waitfor = RX_PROCESS_TERMINATED;
+            it[n].pending = 0;
+            n++;
         }
-        __unlock(&children_lock);
-        if (!n) {
-            pause();
-            return 0;
-        }
-        if (rx_object_wait_many(items, (uint64_t)n, RX_TIME_INFINITE) != RX_OK) return 0;
-        int any = 0;
-        __lock(&children_lock);
-        for (int k = 0; k < n; k++) {
-            int i = idx[k];
-            if ((items[k].pending & RX_PROCESS_TERMINATED) && children[i].proc == items[k].handle) {
-                children[i].announced = 1;
-                any = 1;
-            }
-        }
-        __unlock(&children_lock);
-        if (any) return 1;
     }
+    __unlock(&children_lock);
+    return n;
 }
 
-// execve (2026-12-03, with fork: docs/USERSPACE.md "fork and exec"). A
-// Rustux process cannot load another program into itself yet, so the
-// program starts as a new process with this one's open files (those
-// without FD_CLOEXEC, 16 at most; sockets and pseudo-terminals stay
-// behind), its directory and `envp`; this process closes its own files
-// (a pipe's reader sees its end when the program's ends) and waits for the
-// program, then ends with its exit code: whoever waits for this process
-// gets the program's status. Unlike Unix, the program has a process id of
-// its own, and this process remains (doing nothing) until it ends.
+// After the wait: how many of them ended (each is told once)
+int __spawn_children_ended(rx_wait_item_t *it, int n) {
+    int any = 0;
+    __lock(&children_lock);
+    for (int k = 0; k < n; k++) {
+        if (!(it[k].pending & RX_PROCESS_TERMINATED)) continue;
+        for (int i = 0; i < MAX_CHILDREN; i++) {
+            if (children[i].pid && children[i].proc == it[k].handle && !children[i].announced) {
+                children[i].announced = 1;
+                any++;
+            }
+        }
+    }
+    __unlock(&children_lock);
+    return any;
+}
+
+// execve (2026-12-03; in place since 2026-12-08, SV2b: docs/USERSPACE.md
+// "fork and exec"): the program is loaded into a new process that never
+// starts, and the kernel gives this process its address space
+// (process_exec): the same process id, parent, job and credentials, the
+// open files without FD_CLOEXEC (files, pipes, the console; 16 at most;
+// network sockets and pseudo-terminals are not passed), the directory,
+// `envp`, the signal mask; handlers back to their defaults, other threads
+// ended. Returns only when it fails (-1, errno).
 int execve(const char *path, char *const argv[], char *const envp[]) {
     rx_spawn_handle_t hs[16];
     uint32_t nh = 0;
@@ -512,14 +538,8 @@ int execve(const char *path, char *const argv[], char *const envp[]) {
         errno = ENOMEM;
         return -1;
     }
-    rx_handle_t proc;
     errno = 0;
-    rx_status_t r = rx_spawn(path, argv, env, RX_SPAWN_CLONE_NS, hs, nh, &proc);
-    if (r != RX_OK) {
-        if (!errno) errno = ENOENT;
-        return -1;
-    }
-    for (int fd = 0; fd < MAX_FDS; fd++)
-        if (__fds[fd].kind != RX_FD_NONE && __fds[fd].kind != RX_FD_RESERVED) close(fd);
-    rx_exit(rx_wait_process(proc));
+    rx_spawn_etc(rx_job_default, path, argv, env, RX_SPAWN_CLONE_NS | RX_SPAWN_EXEC_, hs, nh, 0);
+    if (!errno) errno = ENOENT;
+    return -1;
 }

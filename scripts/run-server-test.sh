@@ -17,6 +17,8 @@
 #      than nginx's buffers too, phpinfo()), a page that runs
 #      PHP, reads a query string and a POSTed form, uses SQLite through
 #      PDO, JSON and PCRE;
+#   6. svc reload nginx (SV2b, 2026-12-08): SIGHUP to the master, the new
+#      configuration served by new workers;
 #   5. several processes (fork, 2026-12-03): nginx's master as root and its
 #      workers as www-data, php-cgi's parent and four children, a slow PHP
 #      request not holding up a quick one, a killed worker replaced.
@@ -234,6 +236,22 @@ if m:
         check(gone and len(workers2) == len(workers), 'a killed worker is replaced by the master (SIGCHLD)')
         r = curl('/')
         check(' 200 ' in (r.splitlines()[0] if r else ''), 'and nginx still serves')
+        # 6. svc reload nginx (SV2b: SIGHUP to the master, as nginx -s
+        #    reload): the configuration read again, new workers, the master
+        #    the same
+        m0 = len(log())
+        type_('sh /mnt/t.sh reload\n')
+        k = wait(r'MASTER (\d+) (\d+)', 40, m0)
+        r = curl('/')
+        check(k is not None and 'RELOAD status=0' in log()[m0:] and re.search(r'(?im)^x-reloaded: yes', r or '') is not None,
+              'svc reload nginx: the new configuration serves (SIGHUP to the master)')
+        ps3 = procs()
+        masters3 = [p for p in ps3 if p[2] == 'nginx' and p[1] == 'root']
+        workers3 = [p for p in ps3 if p[2] == 'nginx' and p[1] == 'www-data']
+        old_ids = {p[0] for p in workers2}
+        check(k is not None and k.group(1) == k.group(2) and [p[0] for p in masters3] == [p[0] for p in masters]
+              and len(workers3) == len(workers2) and not old_ids & {p[0] for p in workers3},
+              'the master stays; new workers replace the old ones (%d)' % len(workers3))
         type_('sh /mnt/t.sh log\n')
         time.sleep(4)
         out = log()[n:]
@@ -246,7 +264,7 @@ if m:
         # (the worker killed above is an alert of its own: "exited on signal")
         bad = [l for l in seg.splitlines() if ('[alert]' in l or '[emerg]' in l or '[crit]' in l) and 'exited on signal' not in l]
         check(not bad, 'nginx\'s error log has no alerts (%d: %s)' % (len(bad), bad[:2]))
-# 6. SpiderMonkey (W4d): the jstest package, then its checks
+# 7. SpiderMonkey (W4d): the jstest package, then its checks
 m0 = len(log())
 type_('sh /mnt/t.sh js\n')
 m = wait(r'JS-END status=\d+', 240, m0)

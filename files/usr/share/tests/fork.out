@@ -14,6 +14,11 @@ forktest: fork
   ok   three children accept from one listening socket: 6 connections answered
   ok   every child served some of them
   ok   fork, then exec a program with a pipe as its output (execlp, PATH)
+  ok   a descriptor passed over a socketpair (SCM_RIGHTS) works in the other process
+  ok   exec keeps the process id and parent; a descriptor with FD_CLOEXEC is closed
   ok   the exec'd program's exit status reaches waitpid
   ok   exec of a missing file fails with ENOENT (and returns)
+  ok   copy-on-write: 64 MiB forked without being copied; the parent's write unseen by the child
+  ok   the child's write unseen by the parent
+  ok   20 forks of a 64 MiB process, each child reading it
 forktest: all passed

@@ -63,10 +63,12 @@ upgrades, the package's beside it as `.rpg-new`):
   files to php-cgi); `location /files/ { autoindex on; }` in a file there
   lists a folder.
 
-`nginx -t` checks the configuration; `svc restart nginx` applies it.
-Rustux delivers no signals to programs yet (only `SIGCHLD` to a waiting
-parent), so `nginx -s reload` and `nginx -s stop` stop nginx instead of
-reloading it: use `svc restart nginx`.
+`nginx -t` checks the configuration; **`svc reload nginx`** (or `nginx -s
+reload`) applies it without stopping the site: SIGHUP to the master,
+which reads the configuration again, starts new workers and lets the old
+ones finish their requests (since 2026-12-08, SV2b: signals; the unit's
+`reload_signal=HUP`). `svc stop nginx` sends TERM first (nginx's quick
+shutdown; ended after 10 s if it is still there).
 
 Built in: HTTP/1.1, static files, `gzip` and `gzip_static`, `autoindex`,
 `rewrite` and regular expressions (PCRE2), `fastcgi`, `proxy`,
@@ -133,7 +135,7 @@ The C library gained for them: wide characters and multibyte text
 libm), `<fenv.h>`, `<sys/resource.h>`, `<sys/file.h>` (`flock`), record
 lock constants for `fcntl`, `system`, `popen`, temporary files
 (`mkstemp`, `mkdtemp`, `tmpfile`...), `random`, `strcoll`, `strchrnul`,
-`siginfo_t` and more signal numbers, `setitimer` (not yet working),
+`siginfo_t` and more signal numbers, `setitimer` (working since SV2b),
 `<sys/un.h>`, `<sys/sysmacros.h>`, `CMSG_*`, `IN6_IS_ADDR_*`, the DNS
 header and `dn_skipname`, the full `struct lconv`, and two fixes: IFUNC
 relocations are applied before a program's constructors (PHP chooses its
@@ -162,14 +164,14 @@ returns 0 before its time limit when a wake-up finds nothing ready
 without timeout"), and `send`/`recv`/`sendmsg` work on socketpairs (the
 master's channels to its workers: "sendmsg() failed (88: Not a socket)";
 descriptors still do not pass). PHP's error log is made by the package
-(`/var/log/php/error.log`). Packages nginx 1.30.8-3, php 8.5.13-3.
+(`/var/log/php/error.log`). Packages nginx 1.30.8-3, php 8.5.13-3 (8.5.13-4 and 1.30.8-4 since SV2b: signals, `svc reload nginx`).
 
 ## Not yet
 
-- Signals for programs (`nginx -s reload`), memory copied on write (a
-  fork copies at once).
 - HTTPS in nginx (an OpenSSL port, or nginx on mbedTLS).
 - MariaDB (and PHP's mysqli and pdo_mysql).
 - OPcache (shared memory), the PCRE JIT (executable memory),
-  `IPV6_V6ONLY`, POSIX record locks (SQLite's WAL), `setitimer`
-  (`max_execution_time`).
+  `IPV6_V6ONLY`, POSIX record locks (SQLite's WAL).
+- `AF_UNIX` sockets with a path (`bind` to a file: MariaDB's, PostgreSQL's
+  and PHP-FPM's local sockets); socketpairs work, descriptors pass over
+  them.

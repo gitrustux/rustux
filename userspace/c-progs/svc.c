@@ -13,6 +13,7 @@
 //   svc start|stop|restart UNIT...
 //   svc enable|disable [--now] UNIT...
 //   svc reload                      read /etc/svc again (systemctl: daemon-reload)
+//   svc reload UNIT                 its reload_signal (nginx: HUP), or a restart
 //   svc reset-failed [UNIT]
 //   svc isolate rescue|multi-user   switch targets
 //   svc is-active|is-enabled|is-failed UNIT
@@ -391,9 +392,9 @@ int main(int argc, char **argv) {
         }
         return rc;
     }
-    // reload alone reads /etc/svc again; reload UNIT restarts it (there is no reload signal)
+    // reload alone reads /etc/svc again; reload UNIT sends its
+    // reload_signal (nginx: HUP), or restarts it if it has none (SV2b)
     if ((!strcmp(cmd, "reload") && !nn) || !strcmp(cmd, "daemon-reload")) return simple(RX_SVC_RELOAD, 0);
-    if (!strcmp(cmd, "reload")) cmd = "restart";
     if (!strcmp(cmd, "get-default") || !strcmp(cmd, "target")) {
         ask(RX_SVC_LIST, 0);
         parse_rows();
@@ -421,6 +422,7 @@ int main(int argc, char **argv) {
         const char *n = names[i];
         if (!strcmp(cmd, "start")) rc |= simple(RX_SVC_START, n) || wait_up(n);
         else if (!strcmp(cmd, "stop")) rc |= simple(RX_SVC_STOP, n);
+        else if (!strcmp(cmd, "reload")) rc |= simple(RX_SVC_RELOAD_UNIT, n);
         else if (!strcmp(cmd, "restart") || !strcmp(cmd, "try-restart") || !strcmp(cmd, "reload-or-restart"))
             rc |= simple(RX_SVC_RESTART, n) || wait_up(n);
         else if (!strcmp(cmd, "enable")) rc |= simple(RX_SVC_ENABLE, n) || (now && (simple(RX_SVC_START, n) || wait_up(n)));

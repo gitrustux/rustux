@@ -57,6 +57,16 @@ pub enum VmoKind {
     Wired,
 }
 
+/// A page list entry's low bit (SV2b, 2026-12-08): the page is shared
+/// copy-on-write with another VMO (a forked process's): mapped read-only,
+/// and copied before it is written unless its other owners are gone
+/// (pmm::pmm_page_owners)
+const COW: u64 = 1;
+
+fn phys(e: u64) -> u64 {
+    e & !(PAGE - 1)
+}
+
 /// Pages per chunk of a [`PageList`] (2 MiB of memory per 4 KiB chunk)
 const CHUNK: usize = 512;
 
@@ -271,16 +281,39 @@ impl Vmo {
         }
     }
 
+    /// The page at `index`, to be written: committed (zeroed) if it was
+    /// not, its own copy if it was shared copy-on-write
     fn commit(pages: &mut PageList, index: usize) -> Result<u64, RxStatus> {
-        if pages.get(index) == 0 {
+        let e = pages.get(index);
+        if e == 0 {
             let p = pmm::pmm_alloc_user_page().map_err(|_| RxStatus::ERR_NO_MEMORY)?;
             unsafe { core::ptr::write_bytes(kernel_map::phys_to_virt(p) as *mut u8, 0, PAGE as usize) };
             if pages.set(index, p).is_err() {
                 pmm::pmm_free_page(p);
                 return Err(RxStatus::ERR_NO_MEMORY);
             }
+            return Ok(p);
         }
-        Ok(pages.get(index))
+        if e & COW != 0 {
+            let old = phys(e);
+            if pmm::pmm_page_owners(old) <= 1 {
+                // (the others let go of it: ours alone now)
+                let _ = pages.set(index, old);
+                return Ok(old);
+            }
+            let p = pmm::pmm_alloc_user_page().map_err(|_| RxStatus::ERR_NO_MEMORY)?;
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    kernel_map::phys_to_virt(old) as *const u8,
+                    kernel_map::phys_to_virt(p) as *mut u8,
+                    PAGE as usize,
+                )
+            };
+            let _ = pages.set(index, p);
+            pmm::pmm_page_unshare(old);
+            return Ok(p);
+        }
+        Ok(e)
     }
 
     /// Copy `len` bytes at `offset` to `dst`.
@@ -298,7 +331,7 @@ impl Vmo {
             let pos = offset + done;
             let in_page = pos % PAGE;
             let n = (PAGE - in_page).min(len - done);
-            let p = pages.get((pos / PAGE) as usize);
+            let p = phys(pages.get((pos / PAGE) as usize));
             if p == 0 {
                 core::ptr::write_bytes(dst.add(done as usize), 0, n as usize);
             } else {
@@ -349,7 +382,9 @@ impl Vmo {
     }
 
     /// The pages of a page-aligned range as they are: physical addresses,
-    /// 0 for pages not committed yet (nothing is committed)
+    /// 0 for pages not committed yet (nothing is committed); the low bit
+    /// set for a page shared copy-on-write (map it read-only:
+    /// [`cow_split`])
     pub fn present_pages(&self, offset: u64, len: u64) -> Result<Vec<u64>, RxStatus> {
         self.check_range(offset, len)?;
         let pages = self.pages.lock();
@@ -361,7 +396,21 @@ impl Vmo {
         Ok(out)
     }
 
-    /// Commit one page (page-aligned `offset`) and return it
+    /// The page at page-aligned `offset` for reading: committed if it was
+    /// not, and whether it is shared copy-on-write (then map it read-only)
+    pub fn page_for_read(&self, offset: u64) -> Result<(u64, bool), RxStatus> {
+        self.check_range(offset, PAGE)?;
+        let mut pages = self.pages.lock();
+        let i = (offset / PAGE) as usize;
+        let e = pages.get(i);
+        if e & COW != 0 {
+            return Ok((phys(e), true));
+        }
+        Ok((Self::commit(&mut pages, i)?, false))
+    }
+
+    /// Commit one page (page-aligned `offset`) and return it (its own copy
+    /// if it was shared copy-on-write)
     pub fn commit_page(&self, offset: u64) -> Result<u64, RxStatus> {
         self.check_range(offset, PAGE)?;
         let mut pages = self.pages.lock();
@@ -386,7 +435,7 @@ impl Vmo {
             if j >= src.len() {
                 break;
             }
-            let p = src.get(j);
+            let p = phys(src.get(j));
             if p != 0 {
                 let q = Self::commit(&mut dst, i)?;
                 unsafe {
@@ -396,6 +445,33 @@ impl Vmo {
                         PAGE as usize,
                     )
                 };
+            }
+        }
+        drop(dst);
+        Ok(child)
+    }
+
+    /// A copy of the whole VMO that shares its pages copy-on-write
+    /// (process_fork, SV2b): both VMOs mark each committed page, which
+    /// gets one more owner; the first to write it copies it (or keeps it,
+    /// once alone). The caller must take write access away from this
+    /// VMO's pages where they are mapped.
+    pub fn snapshot_cow(&self) -> Result<Arc<Vmo>, RxStatus> {
+        if self.kind != VmoKind::Paged {
+            return self.snapshot(0, self.size());
+        }
+        let child = Vmo::new(self.size())?;
+        let mut src = self.pages.lock();
+        let mut dst = child.pages.lock();
+        for i in 0..src.len() {
+            let e = src.get(i);
+            if e == 0 {
+                continue;
+            }
+            dst.set(i, phys(e) | COW)?;
+            pmm::pmm_page_share(phys(e));
+            if e & COW == 0 {
+                let _ = src.set(i, e | COW);
             }
         }
         drop(dst);
@@ -427,8 +503,15 @@ impl Drop for Vmo {
         if self.kind == VmoKind::Physical || self.kind == VmoKind::Wired {
             return;
         }
+        // (a page shared copy-on-write is freed with its last owner)
         self.pages.lock().for_each_committed(|p| {
-            pmm::pmm_free_page(p);
+            pmm::pmm_page_unshare(phys(p));
         });
     }
+}
+
+/// A [`Vmo::present_pages`] entry: (physical address, shared
+/// copy-on-write: map it without write access)
+pub fn cow_split(e: u64) -> (u64, bool) {
+    (phys(e), e & COW != 0)
 }

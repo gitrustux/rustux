@@ -587,8 +587,10 @@ int socketpair(int domain, int type, int protocol, int sv[2]) {
         __fd_unreserve(a);
         return -1;
     }
-    rx_handle_t x, y;
+    rx_handle_t x, y, cx = 0, cy = 0;
     rx_status_t st = rx_socket_create(0, &x, &y);
+    // (and a channel beside it, for descriptors sent with SCM_RIGHTS: SV2b)
+    if (st == RX_OK && rx_channel_create(0, &cx, &cy) != RX_OK) cx = cy = 0;
     if (st != RX_OK) {
         __fd_unreserve(a);
         __fd_unreserve(b);
@@ -598,8 +600,10 @@ int socketpair(int domain, int type, int protocol, int sv[2]) {
     n.kind = RX_FD_PIPE;
     n.flags = O_RDWR | ((type & SOCK_NONBLOCK) ? O_NONBLOCK_ : 0);
     n.handle = x;
+    n.aux = cx;
     __fds[a] = n;
     n.handle = y;
+    n.aux = cy;
     __fds[b] = n;
     sv[0] = a;
     sv[1] = b;
@@ -960,9 +964,96 @@ ssize_t send(int fd, const void *buf, size_t n, int flags) {
     return sendto(fd, buf, n, flags, 0, 0);
 }
 
+// Descriptors (SCM_RIGHTS, SV2b) pass between the ends of a socketpair:
+// files, pipes, socketpair ends (without their own descriptor channel)
+// and the console go as handles on the channel beside the socket, and
+// come with the next recvmsg on the other end. Network sockets and
+// pseudo-terminals do not pass (EOPNOTSUPP); nor over network sockets.
+#define MAX_PASS 32
+struct pass_hdr { uint32_t count; int32_t kind[MAX_PASS]; uint32_t flags[MAX_PASS]; };
+
+static int send_fds(struct fd *f, const struct msghdr *msg) {
+    if (!msg->msg_control || msg->msg_controllen < sizeof(struct cmsghdr)) return 0;
+    struct pass_hdr h;
+    rx_handle_t hs[MAX_PASS];
+    memset(&h, 0, sizeof h);
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(msg); c; c = CMSG_NXTHDR((struct msghdr *)msg, c)) {
+        if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+        int n = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+        const int *fds = (const int *)CMSG_DATA(c);
+        for (int i = 0; i < n; i++) {
+            struct fd *g = __fd_get(fds[i]);
+            int ok = g && (g->kind == RX_FD_FILE || g->kind == RX_FD_PIPE || g->kind == RX_FD_CONSOLE) && h.count < MAX_PASS;
+            rx_handle_t x = ok ? __fd_export(fds[i]) : 0;
+            if (!x) {
+                for (uint32_t k = 0; k < h.count; k++) rx_handle_close(hs[k]);
+                return fail(g ? EOPNOTSUPP : EBADF);
+            }
+            h.kind[h.count] = g->kind;
+            h.flags[h.count] = (uint32_t)g->flags;
+            hs[h.count++] = x;
+        }
+    }
+    if (!h.count) return 0;
+    if (!f->aux) {
+        for (uint32_t k = 0; k < h.count; k++) rx_handle_close(hs[k]);
+        return fail(EOPNOTSUPP);
+    }
+    rx_status_t r = rx_channel_write(f->aux, 0, &h, sizeof h, hs, h.count);
+    return r == RX_OK ? 0 : __set_errno_status(r);
+}
+
+static void recv_fds(struct fd *f, struct msghdr *msg, int flags) {
+    size_t room = msg->msg_control ? msg->msg_controllen : 0;
+    msg->msg_controllen = 0;
+    if (!f->aux) return;
+    struct pass_hdr h;
+    rx_handle_t hs[MAX_PASS];
+    uint32_t nb = 0, nh = 0;
+    memset(&h, 0, sizeof h);
+    if (rx_channel_read(f->aux, 0, &h, hs, sizeof h, MAX_PASS, &nb, &nh) != RX_OK) return;
+    size_t fit = room >= CMSG_LEN(0) ? (room - CMSG_LEN(0)) / sizeof(int) : 0;
+    int *out = 0;
+    struct cmsghdr *c = 0;
+    if (fit) {
+        c = (struct cmsghdr *)msg->msg_control;
+        memset(c, 0, sizeof *c);
+        out = (int *)CMSG_DATA(c);
+    }
+    uint32_t got = 0;
+    for (uint32_t i = 0; i < nh; i++) {
+        int nfd = got < fit ? __fd_alloc(0) : -1;
+        if (nfd < 0) {
+            rx_handle_close(hs[i]);
+            msg->msg_flags |= MSG_CTRUNC;
+            continue;
+        }
+        struct fd n = { 0 };
+        n.kind = i < MAX_PASS ? h.kind[i] : RX_FD_PIPE;
+        n.flags = (int)(i < MAX_PASS ? h.flags[i] : O_RDWR) & ~O_NONBLOCK_;
+        n.handle = hs[i];
+        n.cloexec = (flags & MSG_CMSG_CLOEXEC) != 0;
+        __fds[nfd] = n;
+        out[got++] = nfd;
+    }
+    if (got) {
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        c->cmsg_len = (socklen_t)CMSG_LEN(got * sizeof(int));
+        msg->msg_controllen = CMSG_SPACE(got * sizeof(int));
+    }
+}
+
 ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
-    // Descriptors (SCM_RIGHTS) do not pass yet: the data goes, the
-    // receiver gets no ancillary data (nginx copes)
+    if (msg->msg_controllen && msg->msg_control) {
+        struct fd *f = __fd_get(fd);
+        if (!f) return -1;
+        if (f->kind != RX_FD_PIPE) {
+            // (over a network socket: not supported; data only, as before)
+        } else if (send_fds(f, msg) < 0) {
+            return -1;
+        }
+    }
     size_t total = 0;
     for (int i = 0; i < msg->msg_iovlen; i++) total += msg->msg_iov[i].iov_len;
     char *b = malloc(total ? total : 1);
@@ -978,16 +1069,13 @@ ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
 }
 
 ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
-    // No ancillary data comes (no descriptors passed over sockets yet)
-    if (msg->msg_control && msg->msg_controllen) memset(msg->msg_control, 0, msg->msg_controllen);
-    msg->msg_controllen = 0;
-    msg->msg_flags = 0;
     size_t total = 0;
     for (int i = 0; i < msg->msg_iovlen; i++) total += msg->msg_iov[i].iov_len;
     char *b = malloc(total ? total : 1);
     if (!b) return fail(ENOMEM);
     socklen_t nl = msg->msg_namelen;
     ssize_t r = recvfrom(fd, b, total, flags, msg->msg_name, msg->msg_name ? &nl : 0);
+    msg->msg_flags = 0;
     if (r >= 0) {
         size_t off = 0, left = (size_t)r < total ? (size_t)r : total;
         for (int i = 0; i < msg->msg_iovlen && left; i++) {
@@ -997,9 +1085,12 @@ ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
             left -= k;
         }
         msg->msg_namelen = nl;
-        msg->msg_controllen = 0;
         msg->msg_flags = (size_t)r > total ? MSG_TRUNC : 0;
     }
+    // The descriptors sent with the data (a socketpair's end)
+    struct fd *f = __fd_get(fd);
+    if (r >= 0 && f && f->kind == RX_FD_PIPE) recv_fds(f, msg, flags);
+    else msg->msg_controllen = 0;
     free(b);
     return r;
 }
@@ -1679,4 +1770,32 @@ void __sock_fork_child(struct fd *f) {
         free(q);
     }
     s->q = 0;
+}
+
+// (SV2b) poll and select with a signal mask for their wait
+int ppoll(struct pollfd *fds, nfds_t n, const struct timespec *t, const sigset_t *mask) {
+    int ms = t ? (int)(t->tv_sec * 1000 + (t->tv_nsec + 999999) / 1000000) : -1;
+    sigset_t old;
+    if (mask) pthread_sigmask(SIG_SETMASK, mask, &old);
+    int r = poll(fds, n, ms);
+    int e = errno;
+    if (mask) pthread_sigmask(SIG_SETMASK, &old, 0);
+    errno = e;
+    return r;
+}
+
+int pselect(int n, fd_set *r, fd_set *w, fd_set *x, const struct timespec *t, const sigset_t *mask) {
+    struct timeval tv, *tp = 0;
+    if (t) {
+        tv.tv_sec = t->tv_sec;
+        tv.tv_usec = (t->tv_nsec + 999) / 1000;
+        tp = &tv;
+    }
+    sigset_t old;
+    if (mask) pthread_sigmask(SIG_SETMASK, mask, &old);
+    int k = select(n, r, w, x, tp);
+    int e = errno;
+    if (mask) pthread_sigmask(SIG_SETMASK, &old, 0);
+    errno = e;
+    return k;
 }

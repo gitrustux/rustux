@@ -28,6 +28,18 @@ if [ "$1" = killworker ]; then
     exit 0
 fi
 
+# svc reload nginx (SV2b, 2026-12-08: SIGHUP to its master): a header
+# added to the configuration, then the master's pid before and after
+if [ "$1" = reload ]; then
+    m1=$(cat /run/nginx.pid)
+    echo 'add_header X-Reloaded yes always;' > /etc/nginx/default.d/zz-reload.conf
+    svc reload nginx
+    echo "RELOAD status=$?"
+    sleep 4
+    echo "MASTER $m1 $(cat /run/nginx.pid)"
+    exit 0
+fi
+
 # SpiderMonkey's checks (2026-12-07, W4d): the jstest package installed
 # and run
 if [ "$1" = js ]; then

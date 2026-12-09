@@ -599,7 +599,9 @@ fn handle_exception_regs(vector: u64, code: Option<u64>, frame: &InterruptFrame,
     let mut oom = false;
     if vector == 14 && user {
         let c = code.unwrap_or(0);
-        if c & 1 == 0 {
+        // (not present: demand paging; present and written: a page shared
+        // copy-on-write, SV2b)
+        if c & 1 == 0 || c & 3 == 3 {
             if let Some((_, t)) = rustux::process::run::current_thread() {
                 match t.process.aspace.fault_in(cr2, c & 2 != 0, c & 0x10 != 0) {
                     Ok(()) => return,
@@ -646,7 +648,7 @@ fn handle_exception_regs(vector: u64, code: Option<u64>, frame: &InterruptFrame,
     if user {
         if let Some((_, t)) = rustux::process::run::current_thread() {
             debug_print(" program=");
-            debug_print(&t.process.name);
+            debug_print(&t.process.name());
             debug_print(" koid=");
             print_dec(t.process.koid);
         }
@@ -872,6 +874,24 @@ struct Int80Regs {
 extern "sysv64" fn rustux_int80_dispatch(regs: &mut Int80Regs) {
     use rustux::syscall::{SyscallArgs, syscall_dispatch};
 
+    // process_exec (SV2b): a new program in this process, started here
+    if regs.rax as u32 == 0x3A {
+        match rustux::syscall::task::exec_into(regs.rdi as u32, regs.rsi as u32) {
+            Ok(boot) => {
+                let (entry, sp) = (regs.rdx, regs.r10);
+                *regs = Int80Regs { r15: 0, r14: 0, r13: 0, r12: 0, r11: 0, r10: 0, r9: 0, r8: 0, rbp: 0, rdi: boot as u64, rsi: 0, rdx: 0, rcx: 0, rbx: 0, rax: 0 };
+                let iret = unsafe { (regs as *mut Int80Regs).add(1) as *mut u64 };
+                unsafe {
+                    iret.write(entry);
+                    iret.add(2).write(0x202);
+                    iret.add(3).write(sp);
+                }
+            }
+            Err(e) => regs.rax = rustux::syscall::err_to_ret(e) as u64,
+        }
+        rustux::process::run::exit_if_killed();
+        return;
+    }
     // exception_return (W6) changes the registers the IRETQ restores
     if regs.rax as u32 == 0x35 {
         exception_return(regs);

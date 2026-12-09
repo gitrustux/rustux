@@ -212,12 +212,14 @@ impl Aspace {
         let pages = vmo.present_pages(vmo_offset, len)?;
         if perms != 0 {
             let flags = pte_flags(perms, vmo.cache_policy());
-            for (i, &p) in pages.iter().enumerate() {
-                if p == 0 {
+            for (i, &e) in pages.iter().enumerate() {
+                if e == 0 {
                     continue;
                 }
+                let (p, cow) = super::vmo::cow_split(e);
+                let f = if cow { flags & !kernel_map::PTE_WRITABLE } else { flags };
                 let va = base + i as u64 * PAGE;
-                if unsafe { kernel_map::map_4k(self.pml4, va, p, flags, alloc_table_page) }.is_err() {
+                if unsafe { kernel_map::map_4k(self.pml4, va, p, f, alloc_table_page) }.is_err() {
                     for j in 0..i {
                         unsafe { kernel_map::unmap_4k(self.pml4, base + j as u64 * PAGE) };
                     }
@@ -301,7 +303,14 @@ impl Aspace {
                 } else if was == 0 {
                     remap.push((va, m.vmo.clone(), m.vmo_offset + i * PAGE));
                 } else {
-                    unsafe { kernel_map::protect_4k(pml4, va, pte_flags(perms, m.vmo.cache_policy())) };
+                    // (a page shared copy-on-write stays read-only)
+                    let mut f = pte_flags(perms, m.vmo.cache_policy());
+                    if f & kernel_map::PTE_WRITABLE != 0
+                        && m.vmo.present_pages(m.vmo_offset + i * PAGE, PAGE).map_or(false, |v| super::vmo::cow_split(v[0]).1)
+                    {
+                        f &= !kernel_map::PTE_WRITABLE;
+                    }
+                    unsafe { kernel_map::protect_4k(pml4, va, f) };
                 }
             }
         }
@@ -310,9 +319,13 @@ impl Aspace {
         // Pages of a mapping that had no access were never put in the page
         // tables: those already committed go in now, the rest on first touch
         for (va, vmo, off) in remap {
-            let p = vmo.present_pages(off, PAGE)?[0];
+            let (p, cow) = super::vmo::cow_split(vmo.present_pages(off, PAGE)?[0]);
             if p != 0 {
-                unsafe { kernel_map::map_4k(pml4, va, p, pte_flags(perms, vmo.cache_policy()), alloc_table_page) }
+                let mut f = pte_flags(perms, vmo.cache_policy());
+                if cow {
+                    f &= !kernel_map::PTE_WRITABLE;
+                }
+                unsafe { kernel_map::map_4k(pml4, va, p, f, alloc_table_page) }
                     .map_err(|_| RxStatus::ERR_NO_MEMORY)?;
             }
         }
@@ -337,16 +350,39 @@ impl Aspace {
             return Err(RxStatus::ERR_ACCESS_DENIED);
         }
         let page_va = va & !(PAGE - 1);
-        let p = m.vmo.commit_page(m.vmo_offset + (page_va - k))?;
-        // Another thread may have mapped it meanwhile: the same page again is fine
-        unsafe { kernel_map::map_4k(self.pml4, page_va, p, pte_flags(m.perms, m.vmo.cache_policy()), alloc_table_page) }
-            .map_err(|_| RxStatus::ERR_NO_MEMORY)
+        let off = m.vmo_offset + (page_va - k);
+        let mut flags = pte_flags(m.perms, m.vmo.cache_policy());
+        if !write {
+            // A read: a page shared copy-on-write is mapped read-only
+            let (p, cow) = m.vmo.page_for_read(off)?;
+            if cow {
+                flags &= !kernel_map::PTE_WRITABLE;
+            }
+            // Another thread may have mapped it meanwhile: the same page again is fine
+            return unsafe { kernel_map::map_4k(self.pml4, page_va, p, flags, alloc_table_page) }
+                .map_err(|_| RxStatus::ERR_NO_MEMORY);
+        }
+        // A write: the page is this VMO's own from now on (copied if it
+        // was shared copy-on-write, SV2b), the read-only one replaced
+        let p = m.vmo.commit_page(off)?;
+        let was = unsafe { kernel_map::translate(self.pml4, page_va) };
+        let replaced = matches!(was, Some(q) if q & !(PAGE - 1) != p);
+        if was.is_some() {
+            // (the read-only translation out of this CPU's TLB too)
+            unsafe { kernel_map::unmap_4k(self.pml4, page_va) };
+        }
+        let r = unsafe { kernel_map::map_4k(self.pml4, page_va, p, flags, alloc_table_page) }.map_err(|_| RxStatus::ERR_NO_MEMORY);
+        if r.is_ok() && replaced {
+            // (the old page's translation out of every CPU's, outside the lock)
+            drop(inner);
+            crate::arch::amd64::smp::tlb_shootdown(self.pml4);
+        }
+        r
     }
 
     /// `process_fork`: give `child` (a new, empty address space) the same
     /// mappings at the same addresses. Memory the process can write is
-    /// copied (every committed page, now: copy-on-write later), once per
-    /// VMO, so two mappings of one VMO stay two views of one copy; memory
+    /// copied on write (SV2b), once per VMO, so two mappings of one VMO stay two views of one copy; memory
     /// it cannot write (program text, the boot image's files), device
     /// memory and FORK_SHARE mappings are shared. Returns each copied VMO
     /// with its copy (the caller gives the child's VMO handles the copies).
@@ -356,20 +392,55 @@ impl Aspace {
         if inner.dead {
             return Err(RxStatus::ERR_BAD_STATE);
         }
-        // The VMOs to copy: written through some private mapping
+        // The VMOs to copy: written through some private mapping. Copied
+        // on write (SV2b, 2026-12-08): both share the pages, and the
+        // parent's writable mappings of them become read-only until it
+        // writes (a fault then copies the page, or keeps it once alone)
         let mut copies: Vec<(Arc<Vmo>, Arc<Vmo>)> = Vec::new();
         for m in inner.maps.values() {
             let private = !m.fork_share && matches!(m.vmo.kind, VmoKind::Paged);
             if private && m.perms & opts::PERM_WRITE != 0 && !copies.iter().any(|(o, _)| Arc::ptr_eq(o, &m.vmo)) {
-                let c = m.vmo.snapshot(0, m.vmo.size())?;
+                let c = m.vmo.snapshot_cow()?;
                 copies.push((m.vmo.clone(), c));
             }
         }
+        let mut changed = false;
+        for (&addr, m) in inner.maps.iter() {
+            if m.perms & opts::PERM_WRITE == 0 || !copies.iter().any(|(o, _)| Arc::ptr_eq(o, &m.vmo)) {
+                continue;
+            }
+            let ro = pte_flags(m.perms & !opts::PERM_WRITE, m.vmo.cache_policy());
+            for i in 0..m.size / PAGE {
+                changed |= unsafe { kernel_map::protect_4k(self.pml4, addr + i * PAGE, ro) };
+            }
+        }
+
         for (&addr, m) in inner.maps.iter() {
             let vmo = copies.iter().find(|(o, _)| Arc::ptr_eq(o, &m.vmo)).map_or_else(|| m.vmo.clone(), |(_, c)| c.clone());
             child.map_ex(ROOT_BASE, ROOT_END, Some(addr), vmo, m.vmo_offset, m.size, m.perms, m.max_perms, m.fork_share)?;
         }
+        drop(inner);
+        // (outside the lock: a CPU taking a fault waits for it with
+        // interrupts off, and could not answer the shootdown)
+        if changed {
+            crate::arch::amd64::smp::tlb_shootdown(self.pml4);
+        }
         Ok(copies)
+    }
+
+    /// exec in place (SV2b): this address space takes `other`'s mappings
+    /// and page tables (a new program loaded there), and `other` this one's
+    /// (dropped with it). No thread may be running in either.
+    pub fn swap_with(&self, other: &Aspace) -> Result<(), RxStatus> {
+        let (first, second) = if (self as *const Aspace) < (other as *const Aspace) { (self, other) } else { (other, self) };
+        let mut a = first.inner.lock();
+        let mut b = second.inner.lock();
+        if a.dead || b.dead {
+            return Err(RxStatus::ERR_BAD_STATE);
+        }
+        core::mem::swap(&mut a.maps, &mut b.maps);
+        unsafe { kernel_map::swap_user_halves(self.pml4, other.pml4) };
+        Ok(())
     }
 
     /// The process is gone: drop every mapping (returned so the caller drops

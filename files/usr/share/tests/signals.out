@@ -10,4 +10,22 @@ sigtest: faults as signals
   ok   a forked child keeps its parent's handler
   ok   2000 faults handled in a row
   ok   without a handler a fault ends the program
+sigtest: signals sent
+  ok   raise: the handler ran before raise returned
+  ok   kill to oneself: the handler ran
+  ok   an ignored signal does nothing
+  ok   SIGTERM's handler in a child waiting in poll: poll ends with EINTR
+  ok   without a handler SIGTERM ends the process (WTERMSIG)
+  ok   a blocked SIGHUP taken by sigwait
+  ok   nanosleep ends with EINTR and the time left
+  ok   epoll_wait ends with EINTR
+  ok   a blocked signal waits, and runs when unblocked
+  ok   sigsuspend: the handler runs, the mask comes back
+  ok   a process's signal goes to the thread that does not block it
+  ok   pthread_kill to oneself
+  ok   SIGCHLD's handler when a child ends (poll: EINTR)
+  ok   alarm(1): SIGALRM's handler runs in pause
+  ok   setitimer: SIGALRM every 50 ms, until turned off
+  ok   without a handler, SIGALRM ends the process
+  ok   SIGKILL ends a busy process
 sigtest: all checks passed

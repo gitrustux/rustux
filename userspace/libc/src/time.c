@@ -71,13 +71,46 @@ int gettimeofday(struct timeval *restrict tv, void *restrict tz) {
     return 0;
 }
 
+// Wait until `at` on the monotonic clock: 0, or EINTR when a signal's
+// handler ran first (SV2b)
+int __rx_sleep_until(uint64_t at) {
+    rx_handle_t t;
+    if (rx_timer_create(0, 0, &t) != RX_OK) return ENOMEM;
+    rx_timer_set(t, at, 0);
+    rx_wait_item_t it[1 + RX_SIG_ITEMS_MAX];
+    int r = 0;
+    for (;;) {
+        it[0].handle = t;
+        it[0].waitfor = RX_TIMER_SIGNALED;
+        it[0].pending = 0;
+        int ns = __rx_sig_items(it + 1, RX_SIG_ITEMS_MAX);
+        rx_object_wait_many(it, (uint64_t)(1 + ns), RX_TIME_INFINITE);
+        if (__rx_sig_after(it + 1, ns)) {
+            r = EINTR;
+            break;
+        }
+        if (it[0].pending & RX_TIMER_SIGNALED) break;
+    }
+    rx_handle_close(t);
+    return r;
+}
+
+static void left(uint64_t at, struct timespec *rem) {
+    if (!rem) return;
+    uint64_t now = rx_clock_get_monotonic(), d = at > now ? at - now : 0;
+    rem->tv_sec = (time_t)(d / 1000000000ull);
+    rem->tv_nsec = (long)(d % 1000000000ull);
+}
+
 int nanosleep(const struct timespec *req, struct timespec *rem) {
     if (req->tv_sec < 0 || req->tv_nsec < 0 || req->tv_nsec >= 1000000000) { errno = EINVAL; return -1; }
-    rx_handle_t t;
-    if (rx_timer_create(0, 0, &t) != RX_OK) { errno = ENOMEM; return -1; }
-    rx_timer_set(t, rx_clock_get_monotonic() + (uint64_t)req->tv_sec * 1000000000ull + (uint64_t)req->tv_nsec, 0);
-    rx_object_wait_one(t, RX_TIMER_SIGNALED, RX_TIME_INFINITE, 0);
-    rx_handle_close(t);
+    uint64_t at = rx_clock_get_monotonic() + (uint64_t)req->tv_sec * 1000000000ull + (uint64_t)req->tv_nsec;
+    int r = __rx_sleep_until(at);
+    if (r) {
+        if (r == EINTR) left(at, rem);
+        errno = r;
+        return -1;
+    }
     if (rem) rem->tv_sec = rem->tv_nsec = 0;
     return 0;
 }
@@ -96,13 +129,10 @@ int clock_nanosleep(clockid_t clock, int flags, const struct timespec *req, stru
     } else {
         at = now + want;
     }
-    rx_handle_t t;
-    if (rx_timer_create(0, 0, &t) != RX_OK) return ENOMEM;
-    rx_timer_set(t, at, 0);
-    rx_object_wait_one(t, RX_TIMER_SIGNALED, RX_TIME_INFINITE, 0);
-    rx_handle_close(t);
-    if (rem && !(flags & TIMER_ABSTIME)) rem->tv_sec = rem->tv_nsec = 0;
-    return 0;
+    int r = __rx_sleep_until(at);
+    if (r == EINTR && !(flags & TIMER_ABSTIME)) left(at, rem);
+    else if (!r && rem && !(flags & TIMER_ABSTIME)) rem->tv_sec = rem->tv_nsec = 0;
+    return r;
 }
 
 clock_t clock(void) {

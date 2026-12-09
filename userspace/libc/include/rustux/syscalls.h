@@ -56,6 +56,8 @@ typedef int64_t rx_status_t;
 #define RX_TIMER_SIGNALED     (1u << 3)
 #define RX_PROCESS_TERMINATED (1u << 3)
 #define RX_THREAD_TERMINATED  (1u << 3)
+// Process, thread: a POSIX signal waits (SV2b; docs/SYSCALL.md "Signals")
+#define RX_SIGNAL_PENDING     (1u << 4)
 #define RX_USER_SIGNAL_0      (1u << 24)
 
 // Rights

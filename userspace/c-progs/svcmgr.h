@@ -60,6 +60,10 @@ typedef struct {
     char name[32], desc[96], exec[256], user[32], needs[160], after[160], env[512], dir[128], ready[64];
     int type, restart, restart_ms, start_limit, targets, console, system_job, log_console, keep_processes;
     int enabled_default; // enabled=yes (units of /usr/lib/svc)
+    // (SV2b, 2026-12-08) stop_signal: sent first on stop (a database
+    // shuts down cleanly), the job killed after stop_timeout; 0: killed at
+    // once. reload_signal: what svc reload UNIT sends (0: it restarts)
+    int stop_sig, stop_ms, reload_sig;
 } ucfg_t;
 
 typedef struct {
@@ -70,7 +74,7 @@ typedef struct {
     rx_handle_t kept_job;  // keep_processes: the job of an ended run, left alone
     uint64_t pid;
     int64_t since_ms, last_code;
-    int64_t deadline;      // monotonic ns: the restart (RESTART_WAIT), giving up on ready (STARTING)
+    int64_t deadline;      // monotonic ns: the restart (RESTART_WAIT), giving up on ready (STARTING), the kill (STOPPING)
     int have_code, starts, order;
     int64_t recent[8];     // monotonic ns of the last starts
     int nrecent;
@@ -172,11 +176,24 @@ static int parse_ms(const char *v) {
     return (int)(s * 1000 + frac);
 }
 
+// A signal by name (TERM, SIGTERM) or number
+static int signal_number(const char *v) {
+    static const struct { const char *n; int s; } names[] = {
+        { "HUP", 1 }, { "INT", 2 }, { "QUIT", 3 }, { "KILL", 9 }, { "USR1", 10 }, { "USR2", 12 }, { "TERM", 15 }, { "WINCH", 28 },
+    };
+    if (!strncmp(v, "SIG", 3)) v += 3;
+    if (*v >= '0' && *v <= '9') return atoi(v);
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (!strcmp(v, names[i].n)) return names[i].s;
+    return -1;
+}
+
 // key=value lines; problems are logged (prefixed with where they are)
 static void unit_parse(ucfg_t *c, const char *name, const char *text, const char *where) {
     memset(c, 0, sizeof *c);
     cfg_set(c->name, sizeof c->name, name);
     c->restart_ms = 1000;
+    c->stop_ms = 10000;
     c->start_limit = 5;
     c->targets = TGT_MULTI;
     const char *p = text;
@@ -224,6 +241,11 @@ static void unit_parse(ucfg_t *c, const char *name, const char *text, const char
             else ulog(LOG_WARNING, "%s:%d: restart is no, on-failure or always, not %s", where, lineno, v);
         } else if (!strcmp(k, "restart_delay") || !strcmp(k, "restartsec")) c->restart_ms = parse_ms(v);
         else if (!strcmp(k, "start_limit")) c->start_limit = atoi(v);
+        else if (!strcmp(k, "stop_signal") || !strcmp(k, "killsignal")) {
+            if ((c->stop_sig = signal_number(v)) <= 0) ulog(LOG_WARNING, "%s:%d: no signal %s", where, lineno, v), c->stop_sig = 0;
+        } else if (!strcmp(k, "reload_signal")) {
+            if ((c->reload_sig = signal_number(v)) <= 0) ulog(LOG_WARNING, "%s:%d: no signal %s", where, lineno, v), c->reload_sig = 0;
+        } else if (!strcmp(k, "stop_timeout") || !strcmp(k, "timeoutstopsec")) c->stop_ms = parse_ms(v);
         else if (!strcmp(k, "target") || !strcmp(k, "wantedby")) {
             c->targets = 0;
             if (strstr(v, "multi-user")) c->targets |= TGT_MULTI;
@@ -622,9 +644,17 @@ static void unit_start(unit_t *u) {
 static void unit_stop(unit_t *u) {
     u->restart_pending = 0;
     if (u->proc) {
-        if (u->state != U_STOPPING) ulog(LOG_INFO, "stopping %s", u->c.name);
+        if (u->state == U_STOPPING) return;
+        ulog(LOG_INFO, "stopping %s", u->c.name);
         u->state = U_STOPPING;
-        rx_task_kill(u->job ? u->job : u->proc);
+        u->deadline = 0;
+        // stop_signal first; the job killed if it is still there after
+        // stop_timeout (svc_tick)
+        if (u->c.stop_sig && u->c.stop_sig != 9 && rx_syscall(0x38, (int64_t)u->proc, u->c.stop_sig, 0, 0, 0, 0) == 0) {
+            u->deadline = mono_ns() + (int64_t)u->c.stop_ms * 1000000;
+        } else {
+            rx_task_kill(u->job ? u->job : u->proc);
+        }
     } else if (u->state != U_FAILED) {
         u->state = U_INACTIVE;
         u->since_ms = ms_now();
@@ -666,6 +696,7 @@ static void unit_ended(unit_t *u) {
     char how[48];
     if (code == RX_TASK_RETCODE_SYSCALL_KILL) snprintf(how, sizeof how, "was killed");
     else if (code == RX_TASK_RETCODE_EXCEPTION_KILL) snprintf(how, sizeof how, "crashed (a CPU exception)");
+    else if (code <= -2049 && code >= -2048 - 64) snprintf(how, sizeof how, "was ended by signal %d", (int)(-2048 - code));
     else snprintf(how, sizeof how, "exited with code %lld", (long long)code);
     if (u->state == U_STOPPING || svc_shutting_down) {
         u->state = U_INACTIVE;
@@ -715,6 +746,11 @@ static void svc_tick(void) {
     for (int i = 0; i < nunits; i++) {
         unit_t *u = &units[i];
         if (u->state == U_RESTART_WAIT && now >= u->deadline) u->state = U_WAITING;
+        if (u->state == U_STOPPING && u->deadline && now >= u->deadline && u->proc) {
+            ulog(LOG_WARNING, "%s did not stop in %d s: ended", u->c.name, u->c.stop_ms / 1000);
+            rx_task_kill(u->job ? u->job : u->proc);
+            u->deadline = 0;
+        }
         if (u->state == U_STARTING) {
             rx_handle_t h;
             if (rx_service_connect(u->c.ready, &h) == 0) {
@@ -733,6 +769,7 @@ static uint64_t svc_deadline(void) {
     int64_t d = INT64_MAX;
     for (int i = 0; i < nunits; i++) {
         if (units[i].state == U_RESTART_WAIT && units[i].deadline < d) d = units[i].deadline;
+        if (units[i].state == U_STOPPING && units[i].deadline && units[i].deadline < d) d = units[i].deadline;
         if (units[i].state == U_STARTING) {
             int64_t poll = mono_ns() + 50000000; // look again in 50 ms
             if (poll < d) d = poll;
@@ -777,9 +814,16 @@ static void svc_stop_all(void) {
         for (int i = 0; i < nunits; i++) {
             unit_t *u = &units[i];
             int last = !strcmp(u->c.name, "logd");
-            if (u->proc && last == pass) rx_task_kill(u->job ? u->job : u->proc);
+            if (u->proc && last == pass) {
+                if (u->c.stop_sig && u->c.stop_sig != 9 && rx_syscall(0x38, (int64_t)u->proc, u->c.stop_sig, 0, 0, 0, 0) == 0) continue;
+                rx_task_kill(u->job ? u->job : u->proc);
+            }
         }
-        int64_t until = mono_ns() + 2000000000;
+        // (stop_signal: as long as the longest stop_timeout; then ended)
+        int64_t wait_ms = 2000;
+        for (int i = 0; i < nunits; i++)
+            if (units[i].proc && units[i].c.stop_sig && units[i].c.stop_ms > wait_ms) wait_ms = units[i].c.stop_ms;
+        int64_t until = mono_ns() + wait_ms * 1000000;
         for (int i = 0; i < nunits; i++) {
             unit_t *u = &units[i];
             int last = !strcmp(u->c.name, "logd");
@@ -787,6 +831,10 @@ static void svc_stop_all(void) {
             uint32_t pend = 0;
             int64_t left = until - mono_ns();
             rx_object_wait_one(u->proc, RX_PROCESS_TERMINATED, rx_clock_get_monotonic() + (uint64_t)(left > 0 ? left : 0), &pend);
+            if (!(pend & RX_PROCESS_TERMINATED)) {
+                rx_task_kill(u->job ? u->job : u->proc);
+                rx_object_wait_one(u->proc, RX_PROCESS_TERMINATED, rx_clock_get_monotonic() + 2000000000ull, &pend);
+            }
             if (pend & RX_PROCESS_TERMINATED) unit_ended(u);
         }
         if (pass == 0) ulog(LOG_NOTICE, "the services have stopped; writing out the disks");
@@ -923,6 +971,19 @@ static void svc_request(const rx_svc_req_t *rq, uint32_t len, const rx_sender_t 
         } else {
             u->state = U_INACTIVE;
             unit_start(u);
+        }
+    } else if (cmd == RX_SVC_RELOAD_UNIT) {
+        // reload_signal to its main process (nginx: HUP); none: a restart
+        if (u->proc && u->c.reload_sig && rx_syscall(0x38, (int64_t)u->proc, u->c.reload_sig, 0, 0, 0, 0) == 0) {
+            ulog(LOG_INFO, "reloading %s", u->c.name);
+            reply_add("Reloaded %s\n", u->c.name);
+        } else if (u->proc) {
+            unit_stop(u);
+            u->restart_pending = 1;
+            reply_add("Restarted %s (it has no reload_signal)\n", u->c.name);
+        } else {
+            reply_add("%s is not running\n", u->c.name);
+            st = -ESRCH;
         }
     } else if (cmd == RX_SVC_ENABLE || cmd == RX_SVC_DISABLE) {
         st = set_enabled(u, cmd == RX_SVC_ENABLE);
