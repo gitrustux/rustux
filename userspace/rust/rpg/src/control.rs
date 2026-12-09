@@ -110,6 +110,13 @@ impl Control {
     pub fn arch(&self) -> &str {
         self.get("Architecture").unwrap_or("")
     }
+    /// A server package (FoxDen step FD8): Kind: service, or a system
+    /// package of Section: server (how they are published, so that rpg
+    /// from before FD8 reads the index)
+    pub fn is_service(&self) -> bool {
+        self.kind() == "service" || (self.kind() == "system" && self.get("Section") == Some("server"))
+    }
+
     pub fn kind(&self) -> &str {
         self.get("Kind").unwrap_or("system")
     }
@@ -255,4 +262,9 @@ mod tests {
             assert!(r.is_err(), "{t}");
         }
     }
+}
+
+/// A kind this rpg knows (an index may list others, for newer rpg)
+pub fn known_kind(c: &Control) -> bool {
+    ["system", "app", "service", "driver"].contains(&c.kind())
 }

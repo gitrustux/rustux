@@ -1,8 +1,7 @@
 Package: web-server
-Version: 1.0-1
+Version: 1.0-2
 Architecture: x86_64
 Section: server
-Kind: service
 Service-Name: Web server: nginx, PHP and SQLite
 Service-Units: nginx php-cgi
 Service-Ports: tcp/80

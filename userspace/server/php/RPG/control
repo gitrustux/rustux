@@ -1,8 +1,7 @@
 Package: php
-Version: 8.5.13-5
+Version: 8.5.13-6
 Architecture: x86_64
 Section: server
-Kind: service
 Service-Name: PHP
 Service-Units: php-cgi
 Service-Folders: /var/www/html /etc/php

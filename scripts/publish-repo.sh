@@ -135,6 +135,10 @@ while IFS= read -r f; do
 done < <(find "$REPO/pool" -name '*.rpg' 2>/dev/null)
 n=$(find "$STAGE/pool" -name '*.rpg' | wc -l)
 "$RPG" index "$STAGE" --suite "$SUITE" > /dev/null
+# Only kinds every installed rpg reads (system, app): rpg before 2026-12-09
+# refused a whole index with another (Kind: service stopped updates)
+bad=$(find "$STAGE/dists" -name Packages.gz -exec zcat {} + | sed -n 's/^Kind: *//p' | sort -u | { grep -vxE 'system|app' || true; } | tr '\n' ' ')
+[ -z "$bad" ] || die "a package of a kind installed systems cannot read ($bad): nothing published"
 openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$STAGE/dists/$SUITE/Release" -out "$STAGE/dists/$SUITE/Release.sig"
 chmod -R a+rX "$STAGE/dists" "$STAGE/pool"
 # As a client: only the public key, rpg update from the staging folder

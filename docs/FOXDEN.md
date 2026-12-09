@@ -576,7 +576,7 @@ run; FoxDen showing a package file's app.
 FoxDen has two more tabs, apart from the apps:
 
 - **Server**: the server packages of Rustica's own repository, marked
-  `Kind: service` in their control files (nginx, php, sqlite3, and the
+  `Section: server` in their control files (nginx, php, sqlite3, and the
   bundle `web-server`, which depends on the three). They stay system
   packages: signed with the archive key, installed for everyone, not
   sandboxed (a web server has to reach the system), so installing or
@@ -593,6 +593,15 @@ FoxDen has two more tabs, apart from the apps:
   or a driver program (with how often it was restarted), and the devices
   without one. Read-only: drivers come with the system image until they
   are packages of their own (`Kind: driver`, `LABS.md` step AI0).
+
+Not `Kind: service` (2026-12-09): 0.2.18 published them so, and every
+rpg before it refused the whole index for a kind it did not know, which
+stopped updates. They went back to `Kind: system` (nginx 1.30.8-6, php
+8.5.13-6, sqlite3 3.54.1-3, web-server 1.0-2); rpg counts `Section:
+server` as the service kind, now passes over a package of a kind it does
+not know instead of refusing the source, and `publish-repo.sh` refuses an
+index with any kind but system and app (a new kind can go out once every
+supported system runs an rpg that passes it over).
 
 Underneath, rpg: `rpg list --kind service|driver [--available]`, `rpg
 search --kind KIND`, and **`rpg service start|stop|restart|status|

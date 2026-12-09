@@ -1,8 +1,7 @@
 Package: nginx
-Version: 1.30.8-5
+Version: 1.30.8-6
 Architecture: x86_64
 Section: server
-Kind: service
 Service-Name: nginx web server
 Service-Units: nginx
 Service-Ports: tcp/80

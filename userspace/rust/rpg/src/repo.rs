@@ -313,6 +313,12 @@ fn update_one(db: &Db, f: &mut Fetcher, s: &Source) -> Result<usize, String> {
         let text = String::from_utf8(plain).map_err(|_| format!("{path}: not text"))?;
         let st = control::parse_stanzas(&text).map_err(|e| format!("{path}: {e}"))?;
         for c in &st {
+            // (a kind of package a newer rpg knows: passed over, not the
+            // whole source refused; 2026-12-09: Kind: service stopped every
+            // older rpg from updating)
+            if !control::known_kind(c) {
+                continue;
+            }
             index_entry(c, s).map_err(|e| format!("{path}: {e}"))?;
         }
         count += st.len();
@@ -392,7 +398,7 @@ pub fn available(db: &Db) -> Result<Vec<Avail>, String> {
             let p = dir.join(list);
             let Ok(t) = std::fs::read_to_string(&p) else { continue };
             for c in control::parse_stanzas(&t).map_err(|e| format!("{}: {e}", p.display()))? {
-                if c.arch() == ARCH || c.arch() == "all" {
+                if (c.arch() == ARCH || c.arch() == "all") && control::known_kind(&c) {
                     let mut a = index_entry(&c, &s)?;
                     a.store = from_store;
                     out.push(a);

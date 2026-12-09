@@ -490,7 +490,7 @@ pub fn search(ctx: &Ctx, args: &[String]) -> Result<(), String> {
         } else {
             format!("{n} {} {} {} {}", a.c.get("Description").unwrap_or(""), a.c.get("App-Name").unwrap_or(""), a.c.get("App-Summary").unwrap_or(""), a.c.get("Categories").unwrap_or("")).to_lowercase()
         };
-        if kind.as_deref().is_some_and(|k| a.c.kind() != k) {
+        if kind.as_deref().is_some_and(|k| if k == "service" { !a.c.is_service() } else { a.c.kind() != k }) {
             continue;
         }
         if words.iter().all(|w| hay.contains(w.as_str())) && seen.insert(n) {
@@ -1023,8 +1023,10 @@ pub fn list_kind(ctx: &Ctx, kind: &str, available: bool, json: bool) -> Result<(
         return list_apps_available(ctx);
     }
     let installed = ctx.db.installed()?;
+    // (service: Section server too, how server packages are published)
+    let of = |c: &Control| if kind == "service" { c.is_service() } else { c.kind() == kind };
     if !available {
-        let mut pk: Vec<&Control> = installed.iter().filter(|c| c.kind() == kind).collect();
+        let mut pk: Vec<&Control> = installed.iter().filter(|c| of(c)).collect();
         pk.sort_by(|a, b| a.name().cmp(b.name()));
         if json {
             let items: Vec<String> = pk
@@ -1043,8 +1045,8 @@ pub fn list_kind(ctx: &Ctx, kind: &str, available: bool, json: bool) -> Result<(
         }
         return Ok(());
     }
-    let av: Vec<Avail> = for_installed(ctx, repo::available(&ctx.db)?).into_iter().filter(|a| a.c.kind() == kind).collect();
-    let mut names: Vec<&str> = av.iter().map(|a| a.name()).chain(installed.iter().filter(|c| c.kind() == kind).map(|c| c.name())).collect();
+    let av: Vec<Avail> = for_installed(ctx, repo::available(&ctx.db)?).into_iter().filter(|a| of(&a.c)).collect();
+    let mut names: Vec<&str> = av.iter().map(|a| a.name()).chain(installed.iter().filter(|c| of(c)).map(|c| c.name())).collect();
     names.sort();
     names.dedup();
     let mut out = Vec::new();
@@ -1102,8 +1104,8 @@ pub fn service(ctx: &Ctx, args: &[String]) -> Result<(), String> {
     };
     let installed = ctx.db.installed()?;
     let c = installed.iter().find(|c| c.name() == name.as_str()).ok_or(format!("{name} is not installed"))?;
-    if c.kind() != "service" {
-        return Err(format!("{name} is not a server package (Kind: service)"));
+    if !c.is_service() {
+        return Err(format!("{name} is not a server package (Section: server)"));
     }
     let units: Vec<&str> = c.get("Service-Units").unwrap_or("").split_whitespace().collect();
     let ports: Vec<(String, String)> = c
