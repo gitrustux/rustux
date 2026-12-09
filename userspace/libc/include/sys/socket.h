@@ -86,6 +86,16 @@ struct linger { int l_onoff; int l_linger; };
 #define SO_RCVTIMEO   20
 #define SO_SNDTIMEO   21
 #define SO_ACCEPTCONN 30
+#define SO_PASSCRED   16
+#define SO_PEERCRED   17
+#define SO_DOMAIN     39
+// The other end's process, user and group (SO_PEERCRED; Unix-domain
+// sockets, 2026-12-09)
+struct ucred {
+    pid_t pid;
+    uid_t uid;
+    gid_t gid;
+};
 
 #define MSG_OOB       0x0001
 #define MSG_PEEK      0x0002

@@ -49,6 +49,7 @@ The first is `packagesd`, the installer service.
 | `system_job` | `yes`: it gets the system job (to look at and end other processes: authd) |
 | `stop_signal` | (SV2b) a signal (`TERM`, `QUIT`, `INT`, a number) sent first on `svc stop`, a restart and at power-off, so the program can shut down cleanly; its job is ended if it is still there after `stop_timeout`; none: ended at once (none) |
 | `stop_timeout` | seconds `stop_signal` gets (10) |
+| `runtime_dir` | (UX1) a name: `/run/NAME` is made at each start and given to the service's `user` (its sockets, its pid file; `/run` is in memory, empty after a reboot) (none) |
 | `reload_signal` | (SV2b) what `svc reload UNIT` sends its main process (`HUP` for nginx); none: `svc reload UNIT` restarts it (none) |
 | `keep_processes` | `yes`: what it started stays when its program ends (`mounts`: the filesystem servers, which end when the filesystems are shut down); not ended by `svc stop` or at power-off either (step 19) |
 

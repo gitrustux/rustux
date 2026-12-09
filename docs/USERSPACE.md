@@ -189,8 +189,8 @@ exec in place, signals and descriptors over socketpairs since 2026-12-08
   `SCM_RIGHTS`): files, pipes, socketpair ends and the console pass to the
   process at the other end (a channel beside the socket carries them; they
   come with the next `recvmsg`). Not over network sockets, and network
-  sockets and pseudo-terminals do not pass (`EOPNOTSUPP`). `AF_UNIX`
-  sockets bound to a path do not exist yet (socketpairs only).
+  sockets and pseudo-terminals do not pass (`EOPNOTSUPP`). The same
+  over `AF_UNIX` sockets bound to a path (2026-12-09, `NETWORK.md`).
 - `fcntl(F_SETOWN)` and `ioctl(FIOASYNC)` are accepted (no `SIGIO` is
   sent).
 

@@ -123,8 +123,32 @@ pub fn apps() -> Vec<App> {
         }
     }
     println!("launcher: {} applications, {} apps", system, v.len() - system);
+    // "Web Browser" (browser.app: the default browser, whichever it is)
+    // and the default browser's own entry were two lines (2026-12-09: the
+    // browser app is named "Web Browser" too): the default one's own entry
+    // is left out, browser.app starts it
+    if v.iter().any(|a| a.id == "browser") {
+        let def = default_browser();
+        v.retain(|a| a.id != def);
+    }
     v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     v
+}
+
+/// The default browser's app ID, as /bin/browser chooses it: browser=ID in
+/// ~/.config/rustica/defaults, else /etc/rustica/defaults, else
+/// org.rustica.browser
+fn default_browser() -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    for f in [format!("{home}/.config/rustica/defaults"), "/etc/rustica/defaults".to_string()] {
+        let t = std::fs::read_to_string(&f).unwrap_or_default();
+        if let Some(id) = t.lines().find_map(|l| l.trim().strip_prefix("browser=").map(|v| v.trim().to_string())).filter(|id| !id.is_empty()) {
+            if std::path::Path::new(&format!("/apps/{id}/manifest")).exists() {
+                return id;
+            }
+        }
+    }
+    "org.rustica.browser".into()
 }
 
 fn spawn(cmd: &[String]) -> bool {

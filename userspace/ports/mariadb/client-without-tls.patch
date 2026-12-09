@@ -1,0 +1,81 @@
+diff -ruN a/libmariadb/CMakeLists.txt b/libmariadb/CMakeLists.txt
+--- a/libmariadb/CMakeLists.txt	2026-12-09 14:34:12.595653564 -0600
++++ b/libmariadb/CMakeLists.txt	2026-12-09 14:34:12.651653567 -0600
+@@ -388,9 +388,15 @@
+     FIND_PACKAGE(OpenSSL)
+   ENDIF()
+   IF(OPENSSL_FOUND)
++    IF(RUSTUX_NO_TLS)
++      # (Rustux: wolfSSL's OpenSSL layer for the hashes; no TLS transport)
++      add_compile_definitions(HAVE_OPENSSL)
++      SET(SSL_SOURCES "${CC_SOURCE_DIR}/libmariadb/secure/openssl_crypt.c")
++    ELSE()
+     add_compile_definitions(HAVE_OPENSSL HAVE_TLS)
+     SET(SSL_SOURCES "${CC_SOURCE_DIR}/libmariadb/secure/openssl.c"
+                     "${CC_SOURCE_DIR}/libmariadb/secure/openssl_crypt.c")
++    ENDIF()
+     SET(SSL_LIBRARIES ${OPENSSL_SSL_LIBRARY} ${OPENSSL_CRYPTO_LIBRARY})
+     IF(WIN32 AND EXISTS ${OPENSSL_INCLUDE_DIR}/openssl/applink.c)
+      SET(HAVE_OPENSSL_APPLINK_C 1)
+diff -ruN a/libmariadb/libmariadb/mariadb_lib.c b/libmariadb/libmariadb/mariadb_lib.c
+--- a/libmariadb/libmariadb/mariadb_lib.c	2026-12-09 14:34:12.231471471 -0600
++++ b/libmariadb/libmariadb/mariadb_lib.c	2026-12-09 14:34:31.015967790 -0600
+@@ -1668,8 +1668,10 @@
+   char *connection_handler= (mysql->options.extension) ?
+                             mysql->options.extension->connection_handler : 0;
+ 
++#ifdef HAVE_TLS
+   if (!mysql->options.extension || !mysql->options.extension->tls_verification_callback)
+     mysql_optionsv(mysql, MARIADB_OPT_TLS_VERIFICATION_CALLBACK, ma_pvio_tls_verify_server_cert);
++#endif
+ 
+   if ((client_flag & CLIENT_ALLOWED_FLAGS) != client_flag)
+   {
+@@ -1686,7 +1688,9 @@
+   if (!mysql->options.extension || !mysql->options.extension->status_callback)
+     mysql_optionsv(mysql, MARIADB_OPT_STATUS_CALLBACK, NULL, NULL);
+ 
++#ifdef HAVE_TLS
+   reset_tls_error(mysql);
++#endif
+ 
+   /* if host contains a semicolon or equal sign, we need to parse connection string */
+   if (host && (strchr(host, ';') || strchr(host, '=')))
+@@ -2708,7 +2712,9 @@
+     mysql_close_memory(mysql);
+     mysql_close_options(mysql);
+     ma_clear_session_state(mysql);
+-    reset_tls_error(mysql);
++  #ifdef HAVE_TLS
++  reset_tls_error(mysql);
++#endif
+ 
+ 
+     if (mysql->net.extension)
+@@ -4182,7 +4188,9 @@
+   case MARIADB_OPT_TLS_VERIFICATION_CALLBACK:
+     if (!arg1)
+     {
++#ifdef HAVE_TLS
+       mysql->options.extension->tls_verification_callback= ma_pvio_tls_verify_server_cert;
++#endif
+     } else {
+       mysql->options.extension->tls_verification_callback= arg1;
+     }
+diff -ruN a/libmariadb/plugins/auth/my_auth.c b/libmariadb/plugins/auth/my_auth.c
+--- a/libmariadb/plugins/auth/my_auth.c	2026-12-09 14:34:12.233351022 -0600
++++ b/libmariadb/plugins/auth/my_auth.c	2026-12-09 14:34:31.018145901 -0600
+@@ -912,9 +912,13 @@
+ 
+     mysql->info= NULL; /* no need to confuse the client with binary info */
+ 
++#ifdef HAVE_TLS
+     if (!(fplen= ma_tls_get_finger_print(mysql->net.pvio->ctls, MA_HASH_SHA256,
+                                          fp, sizeof(fp))))
+       return 1; /* error is already set */
++#else
++    return 1; /* no TLS: no fingerprint to check */
++#endif
+ 
+     if (auth_plugin->hash_password_bin(mysql, buf, &buflen) ||
+         !(ctx= ma_hash_new(MA_HASH_SHA256)))

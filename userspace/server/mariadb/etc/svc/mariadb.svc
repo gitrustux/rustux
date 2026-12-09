@@ -1,8 +1,11 @@
-# MariaDB (the mariadb package, docs/SERVER.md): on 127.0.0.1:3306, its
+# MariaDB (the mariadb package, docs/SERVER.md): on 127.0.0.1:3306 and
+# /run/mysqld/mysqld.sock, its
 # data in /var/lib/mysql, its settings /etc/mariadb/my.cnf
 description=MariaDB database server
 exec=/opt/bin/mariadbd --defaults-file=/etc/mariadb/my.cnf
 user=mysql
+# /run/mysqld (the socket, /run/mysqld/mysqld.sock), made at each start
+runtime_dir=mysqld
 type=simple
 restart=on-failure
 restart_delay=2

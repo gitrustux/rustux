@@ -6,6 +6,8 @@
 #
 #   sqlite3   /opt/bin/sqlite3
 #   nginx     /opt/bin/nginx, /etc/nginx, the nginx service
+#   mariadb   /opt/bin/mariadbd, mariadb, mariadb-dump, /etc/mariadb, the
+#             mariadb service (SV3, UX1)
 #   php       /opt/bin/php, /opt/bin/php-cgi, /etc/php, the php-cgi service,
 #             /etc/nginx/default.d/php.conf
 #   jstest    /opt/bin/jstest: SpiderMonkey's checks (W4, 2026-12-07)
@@ -62,7 +64,7 @@ echo "Server packages in $OUT:"
 make sqlite3 sqlite3
 make nginx nginx
 make php php php-cgi
-make mariadb mariadbd
+make mariadb mariadbd mariadb mariadb-dump
 make web-server
 make jstest jstest
 make fonts-cjk

@@ -71,6 +71,24 @@ struct termios {
 #define VTIME 5
 #define VMIN 6
 #define VSUSP 10
+// (Linux's places for the rest, 2026-12-09: readline names them; the
+// console's line editing uses the ones above)
+#define VSTART 8
+#define VSTOP 9
+#define VEOL 11
+#define VREPRINT 12
+#define VDISCARD 13
+#define VWERASE 14
+#define VLNEXT 15
+#define VEOL2 16
+// tcflow, tcflush
+#define TCOOFF 0
+#define TCOON 1
+#define TCIOFF 2
+#define TCION 3
+#define TCIFLUSH 0
+#define TCOFLUSH 1
+#define TCIOFLUSH 2
 // tcsetattr
 #define TCSANOW 0
 #define TCSADRAIN 1
@@ -85,6 +103,9 @@ speed_t cfgetispeed(const struct termios *t);
 int cfsetospeed(struct termios *t, speed_t s);
 int cfsetispeed(struct termios *t, speed_t s);
 int tcflush(int fd, int queue);
+int tcflow(int fd, int action);
+int tcdrain(int fd);
+int tcsendbreak(int fd, int duration);
 
 #ifdef __cplusplus
 }

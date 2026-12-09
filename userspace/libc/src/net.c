@@ -548,6 +548,7 @@ static int new_fd(struct sock *s, rx_handle_t data, int flags) {
 // ---- the calls ----
 
 int socket(int domain, int type, int protocol) {
+    if (domain == AF_UNIX) return __unix_socket(type);
     int base = type & 0xf, flags = type & ~0xf;
     if (domain != AF_INET && domain != AF_INET6) return fail(EAFNOSUPPORT);
     if (flags & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) return fail(EINVAL);
@@ -624,6 +625,7 @@ static int do_bind(struct sock *s, const rx_netaddr_t *a) {
 }
 
 int bind(int fd, const struct sockaddr *addr, socklen_t len) {
+    if (__unix_fd(fd)) return __unix_bind(fd, addr, len);
     struct sock *s = sock_of(fd, 0);
     if (!s) return -1;
     rx_netaddr_t a;
@@ -637,6 +639,7 @@ int bind(int fd, const struct sockaddr *addr, socklen_t len) {
 }
 
 int listen(int fd, int backlog) {
+    if (__unix_fd(fd)) return __unix_listen(fd, backlog);
     struct sock *s = sock_of(fd, 0);
     if (!s) return -1;
     if (s->type != SOCK_STREAM) return fail(EOPNOTSUPP);
@@ -653,6 +656,7 @@ int listen(int fd, int backlog) {
 }
 
 int accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags) {
+    if (__unix_fd(fd)) return __unix_accept(fd, addr, len, flags);
     struct fd *f;
     struct sock *s = sock_of(fd, &f);
     if (!s) return -1;
@@ -721,6 +725,7 @@ static int finish_connect(struct fd *f, struct sock *s, uint64_t deadline) {
 }
 
 int connect(int fd, const struct sockaddr *addr, socklen_t len) {
+    if (__unix_fd(fd)) return __unix_connect(fd, addr, len);
     struct fd *f;
     struct sock *s = sock_of(fd, &f);
     if (!s) return -1;
@@ -1108,6 +1113,7 @@ long __sock_write(struct fd *f, const char *buf, size_t n) {
 }
 
 int shutdown(int fd, int how) {
+    if (__unix_fd(fd)) return __unix_shutdown(fd, how);
     struct fd *f;
     struct sock *s = sock_of(fd, &f);
     if (!s) return -1;
@@ -1132,6 +1138,7 @@ static void settle(struct fd *f, struct sock *s) {
 }
 
 int getsockname(int fd, struct sockaddr *addr, socklen_t *len) {
+    if (__unix_fd(fd)) return __unix_name(fd, addr, len, 0);
     struct fd *f;
     struct sock *s = sock_of(fd, &f);
     if (!s) return -1;
@@ -1145,6 +1152,7 @@ int getsockname(int fd, struct sockaddr *addr, socklen_t *len) {
 }
 
 int getpeername(int fd, struct sockaddr *addr, socklen_t *len) {
+    if (__unix_fd(fd)) return __unix_name(fd, addr, len, 1);
     struct fd *f;
     struct sock *s = sock_of(fd, &f);
     if (!s) return -1;
@@ -1167,6 +1175,7 @@ static int int_val(const void *val, socklen_t len) {
 }
 
 int setsockopt(int fd, int level, int name, const void *val, socklen_t len) {
+    if (__unix_fd(fd)) return __unix_setsockopt(fd, level, name, val, len);
     struct sock *s = sock_of(fd, 0);
     if (!s) return -1;
     if (!val && len) return fail(EFAULT);
@@ -1233,6 +1242,7 @@ static int put_tv(void *val, socklen_t *len, uint64_t ns) {
 }
 
 int getsockopt(int fd, int level, int name, void *val, socklen_t *len) {
+    if (__unix_fd(fd)) return __unix_getsockopt(fd, level, name, val, len);
     struct fd *f;
     struct sock *s = sock_of(fd, &f);
     if (!s) return -1;

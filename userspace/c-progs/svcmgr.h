@@ -58,6 +58,7 @@ enum { R_NO, R_ON_FAILURE, R_ALWAYS };
 
 typedef struct {
     char name[32], desc[96], exec[256], user[32], needs[160], after[160], env[512], dir[128], ready[64];
+    char runtime_dir[48];   // runtime_dir=NAME: /run/NAME made for it (its user's) at each start
     int type, restart, restart_ms, start_limit, targets, console, system_job, log_console, keep_processes;
     int enabled_default; // enabled=yes (units of /usr/lib/svc)
     // (SV2b, 2026-12-08) stop_signal: sent first on stop (a database
@@ -227,6 +228,10 @@ static void unit_parse(ucfg_t *c, const char *name, const char *text, const char
         else if (!strcmp(k, "after")) cfg_set(c->after, sizeof c->after, v);
         else if (!strcmp(k, "dir") || !strcmp(k, "workingdirectory")) cfg_set(c->dir, sizeof c->dir, v);
         else if (!strcmp(k, "ready")) cfg_set(c->ready, sizeof c->ready, v);
+        else if (!strcmp(k, "runtime_dir") || !strcmp(k, "runtimedirectory")) {
+            if (strchr(v, '/') || !strcmp(v, ".") || !strcmp(v, "..")) ulog(LOG_WARNING, "%s:%d: runtime_dir is a name in /run, not a path", where, lineno);
+            else cfg_set(c->runtime_dir, sizeof c->runtime_dir, v);
+        }
         else if (!strcmp(k, "env") || !strcmp(k, "environment")) {
             size_t l = strlen(c->env);
             if (l + strlen(v) + 2 < sizeof c->env) snprintf(c->env + l, sizeof c->env - l, "%s%s", l ? "\n" : "", v);
@@ -448,6 +453,13 @@ static void unit_spawn(unit_t *u) {
     }
     rx_creds_t cr;
     udb_creds(pw, &cr);
+    // runtime_dir=: /run/NAME, the service's (its sockets, its pid file)
+    if (u->c.runtime_dir[0]) {
+        char rd[64];
+        snprintf(rd, sizeof rd, "/run/%s", u->c.runtime_dir);
+        mkdir(rd, 0755);
+        if (chown(rd, pw->pw_uid, pw->pw_gid) != 0) ulog(LOG_WARNING, "%s: %s could not be given to %s", u->c.name, rd, pw->pw_name);
+    }
     // The environment: the user's, PWD, TERM on the console, then env= lines
     static char envbuf[1400];
     char *envp[32];

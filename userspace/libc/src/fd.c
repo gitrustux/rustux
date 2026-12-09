@@ -368,6 +368,11 @@ int dup2(int fd, int fd2) {
     n.sock = sock;
     n.ext = ext;
     n.aux = aux;
+    n.unix_end = f->unix_end;
+    n.peer_known = f->peer_known;
+    n.peer_pid = f->peer_pid;
+    n.peer_uid = f->peer_uid;
+    n.peer_gid = f->peer_gid;
     __fds[fd2] = n;
     if (old.kind != RX_FD_NONE && old.kind != RX_FD_RESERVED) release(&old);
     return fd2;

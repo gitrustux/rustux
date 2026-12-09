@@ -12,6 +12,7 @@
 #include <rustux/process.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/socket.h>
 
 #define MAX_FDS 1024  // as Linux's default (64 ran out in the browser on heavy sites, 2026-11-27)
 
@@ -31,7 +32,28 @@ struct fd {
     int ep_latched;       // an edge-triggered epoll entry waits for the fd to be used
     rx_handle_t aux;      // a socketpair's end: the channel descriptors pass on (SV2b)
     int iolock;           // pread/pwrite's seek, transfer, seek back, one thread at a time
+    // A Unix-domain socket's (unix.c): 1 for a connected end (RX_FD_PIPE),
+    // and who is at the other end (accepted ones: the client's)
+    int unix_end;
+    int peer_known;
+    uint64_t peer_pid;
+    uint32_t peer_uid, peer_gid;
 };
+
+// Unix-domain stream sockets bound to a path (unix.c, 2026-12-09): an
+// unconnected or bound one, or a listening one (handle: the channel its
+// connections arrive on, published at its path in fsd)
+#define RX_FD_UNIX 9
+int __unix_socket(int type);
+int __unix_fd(int fd);
+int __unix_bind(int fd, const struct sockaddr *addr, socklen_t len);
+int __unix_listen(int fd, int backlog);
+int __unix_accept(int fd, struct sockaddr *addr, socklen_t *len, int flags);
+int __unix_connect(int fd, const struct sockaddr *addr, socklen_t len);
+int __unix_name(int fd, struct sockaddr *addr, socklen_t *len, int peer);
+int __unix_getsockopt(int fd, int level, int name, void *val, socklen_t *len);
+int __unix_setsockopt(int fd, int level, int name, const void *val, socklen_t len);
+int __unix_shutdown(int fd, int how);
 
 // eventfd and epoll (epoll.c, 2026-12-07): kinds of fd of the library's own
 #define RX_FD_EVENT 7     // handle: an event, RX_USER_SIGNAL_0 while the count is not 0

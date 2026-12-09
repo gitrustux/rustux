@@ -1,0 +1,24 @@
+unixtest: Unix-domain sockets
+  ok   socket, bind and listen at /tmp/unixtest.sock
+  ok   the path is there while it listens
+  ok   getsockname gives the path
+  ok   SO_ACCEPTCONN
+  ok   non-blocking accept with no client: EAGAIN
+  ok   poll: not readable while no client waits
+  ok   poll: readable when a client connects
+  ok   accept
+  ok   SO_PEERCRED: the client's user and process
+  ok   the client's words arrive
+  ok   and the answer goes back
+  ok   a descriptor passed over it (SCM_RIGHTS)
+  ok   the client's half-close: end of file
+  ok   the client saw everything it expected
+  ok   100 connections in a row, 64 KiB each
+  ok   bind to a path in use: EADDRINUSE
+  ok   bind in a folder that is not there: ENOENT
+  ok   connect to no such path: ENOENT
+  ok   connect after the listener closed: ECONNREFUSED
+  ok   the path removed (unlink)
+  ok   bound again after that
+  ok   datagram sockets: not yet (refused)
+unixtest: all checks passed

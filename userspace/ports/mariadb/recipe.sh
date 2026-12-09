@@ -12,8 +12,10 @@
 # separate files (no dlopen), PAM and GSSAPI; built in: InnoDB, Aria,
 # MyISAM, archive, blackhole, partitioning, sequences; TLS by wolfSSL
 # (bundled, built without its Intel assembly, which needs SSSE3 and AES-NI
-# that QEMU's default processor lacks). Not yet: the mariadb client
-# (libmariadb needs a TLS library of its own to build).
+# that QEMU's default processor lacks). The mariadb client and
+# mariadb-dump (UX1): libmariadb built without TLS of its own (its
+# connections are this computer's: the Unix socket, 127.0.0.1), its
+# hashes from the same wolfSSL (client-without-tls.patch).
 #
 # Its tools that run during the build (comp_err, gen_lex_hash...) are built
 # for the build machine first (build/mariadb-host), as MariaDB's
@@ -45,6 +47,10 @@ if [ ! -f "$S/.unpacked" ]; then
     (cd "$OBJ/fmt" && unzip -q "$F")
     touch "$S/.unpacked"
 fi
+if [ ! -f "$S/.client-patched" ]; then
+    (cd "$S" && patch -p1 -s < "$U/ports/mariadb/client-without-tls.patch") || { echo "mariadb: the client patch does not apply"; exit 1; }
+    touch "$S/.client-patched"
+fi
 FMT=$OBJ/fmt/fmt-12.2.0/include
 NO="-DPLUGIN_AUDIT_NULL=NO -DPLUGIN_AUTH_GSSAPI=NO -DPLUGIN_AUTH_GSSAPI_CLIENT=NO -DPLUGIN_AUTH_PAM=NO -DPLUGIN_AUTH_TEST_PLUGIN=NO -DPLUGIN_AWS_KEY_MANAGEMENT=NO -DPLUGIN_COLUMNSTORE=NO -DPLUGIN_CONNECT=NO -DPLUGIN_CRACKLIB_PASSWORD_CHECK=NO -DPLUGIN_DAEMON_EXAMPLE=NO -DPLUGIN_DEBUG_KEY_MANAGEMENT=NO -DPLUGIN_DIALOG_EXAMPLES=NO -DPLUGIN_DUCKDB=NO -DPLUGIN_EXAMPLE=NO -DPLUGIN_EXAMPLE_KEY_MANAGEMENT=NO -DPLUGIN_FEDERATED=NO -DPLUGIN_FEDERATEDX=NO -DPLUGIN_FEEDBACK=NO -DPLUGIN_FILE_KEY_MANAGEMENT=NO -DPLUGIN_FTEXAMPLE=NO -DPLUGIN_FUNC_TEST=NO -DPLUGIN_HANDLERSOCKET=NO -DPLUGIN_HASHICORP_KEY_MANAGEMENT=NO -DPLUGIN_LOCALES=NO -DPLUGIN_METADATA_LOCK_INFO=NO -DPLUGIN_MROONGA=NO -DPLUGIN_OQGRAPH=NO -DPLUGIN_PASSWORD_REUSE_CHECK=NO -DPLUGIN_PERFSCHEMA=NO -DPLUGIN_PLUGIN_NAME_ASCII=NO -DPLUGIN_PLUGIN_NAME_NON_ASCII=NO -DPLUGIN_PROVIDER_LZMA=NO -DPLUGIN_PROVIDER_LZO=NO -DPLUGIN_PROVIDER_SNAPPY=NO -DPLUGIN_QA_AUTH_CLIENT=NO -DPLUGIN_QA_AUTH_INTERFACE=NO -DPLUGIN_QA_AUTH_SERVER=NO -DPLUGIN_QUERY_CACHE_INFO=NO -DPLUGIN_QUERY_RESPONSE_TIME=NO -DPLUGIN_ROCKSDB=NO -DPLUGIN_SERVER_AUDIT=NO -DPLUGIN_SIMPLE_PASSWORD_CHECK=NO -DPLUGIN_SPHINX=NO -DPLUGIN_SPIDER=NO -DPLUGIN_SQL_ERRLOG=NO -DPLUGIN_TEST_SQL_DISCOVERY=NO -DPLUGIN_TEST_SQL_SERVICE=NO -DPLUGIN_TEST_VERSIONING=NO -DPLUGIN_TYPE_MYSQL_JSON=NO -DPLUGIN_TYPE_MYSQL_TIMESTAMP=NO -DPLUGIN_TYPE_TEST=NO -DPLUGIN_VIDEX=NO "
 COMMON="-DCMAKE_BUILD_TYPE=Release -DWITH_UNIT_TESTS=OFF -DWITH_WSREP=OFF -DWITH_EMBEDDED_SERVER=OFF \
@@ -70,11 +76,16 @@ TOOLS=$(cd "$U/ports/tools" && pwd)
         -DWITH_PCRE=system -DWITH_ZLIB=system -DZLIB_INCLUDE_DIR="$SYSROOT/include" -DZLIB_LIBRARY="$SYSROOT/lib/libz.a" \
         -DWITH_READLINE=ON -DCURSES_LIBRARY="$SYSROOT/lib/libtermcap.a" -DCURSES_INCLUDE_PATH="$SYSROOT/include" \
         -DPLUGIN_ARCHIVE=STATIC -DPLUGIN_BLACKHOLE=STATIC \
+        -DRUSTUX_NO_TLS=ON -DOPENSSL_FOUND=TRUE -DOPENSSL_CRYPTO_LIBRARY="$B/extra/wolfssl/libwolfssl.a" \
+        -DOPENSSL_SSL_LIBRARY="$B/extra/wolfssl/libwolfssl.a" \
+        "-DCMAKE_C_FLAGS=-DWOLFSSL_USER_SETTINGS -I$B/extra/wolfssl -I$S/extra/wolfssl/wolfssl -I$S/extra/wolfssl/wolfssl/wolfssl" \
         > "$OBJ/configure.log" 2>&1 || { tail -30 "$OBJ/configure.log"; exit 1; }
-    make -s -j"$JOBS" mariadbd > "$OBJ/make.log" 2>&1 || { grep -E "error|Error" "$OBJ/make.log" | head -20; exit 1; }
+    { make -s -j"$JOBS" wolfssl && make -s -j"$JOBS" mariadbd mariadb mariadb-dump; } > "$OBJ/make.log" 2>&1 || { grep -E "error|Error" "$OBJ/make.log" | head -20; exit 1; }
 )
 mkdir -p "$U/server/bin"
 strip -o "$U/server/bin/mariadbd" "$B/sql/mariadbd"
+strip -o "$U/server/bin/mariadb" "$B/client/mariadb"
+strip -o "$U/server/bin/mariadb-dump" "$B/client/mariadb-dump"
 # Its files: the package's /opt/mariadb/share
 SH=$U/server/mariadb/opt/mariadb/share
 rm -rf "$SH/english" "$SH/charsets"
@@ -87,4 +98,4 @@ cp -r "$B/sql/share/english" "$S/sql/share/charsets" "$SH/"
     cat "$B/scripts/mariadb_system_tables.sql" "$B/scripts/mariadb_performance_tables.sql" "$B/scripts/mariadb_system_tables_data.sql" \
         "$B/scripts/maria_add_gis_sp_bootstrap.sql" "$B/scripts/mariadb_sys_schema.sql"
 } > "$SH/mariadb_install.sql"
-echo "built: server/bin/mariadbd, server/mariadb/opt/mariadb/share"
+echo "built: server/bin/mariadbd, mariadb, mariadb-dump, server/mariadb/opt/mariadb/share"

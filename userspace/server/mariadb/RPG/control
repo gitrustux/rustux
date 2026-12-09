@@ -1,5 +1,5 @@
 Package: mariadb
-Version: 12.3.4-1
+Version: 12.3.4-2
 Architecture: x86_64
 Section: server
 Service-Name: MariaDB
@@ -7,12 +7,12 @@ Service-Units: mariadb
 Service-Folders: /var/lib/mysql /etc/mariadb
 Maintainer: The Rustux Authors
 Homepage: https://mariadb.org
-Description: MariaDB: the database server
- MariaDB 12.3.4 (GPL 2): mariadbd as a service, on 127.0.0.1:3306 (this
- computer only; no Unix socket yet: connect to 127.0.0.1), with InnoDB,
- Aria, MyISAM, archive, blackhole and partitioning. Its data in
- /var/lib/mysql, made at install with root's password, a random one, in
- /etc/mariadb/root-password (root may read it). Settings in
- /etc/mariadb/my.cnf and /etc/mariadb/conf.d. PHP reaches it through
- mysqli and PDO (the php package). Not yet: the mariadb command-line
- client.
+Description: MariaDB: the database server and its client
+ MariaDB 12.3.4 (GPL 2): mariadbd as a service, on this computer only:
+ the Unix socket /run/mysqld/mysqld.sock (what "localhost" means) and
+ 127.0.0.1:3306, with InnoDB, Aria, MyISAM, archive, blackhole and
+ partitioning. Its data in /var/lib/mysql, made at install with root's
+ password, a random one, in /etc/mariadb/root-password (root may read
+ it). Settings in /etc/mariadb/my.cnf and /etc/mariadb/conf.d. The
+ mariadb command-line client and mariadb-dump; PHP reaches it through
+ mysqli and PDO (the php package).

@@ -306,6 +306,12 @@ check(re.search(r'wrong password: refused \d+', seg) is not None, 'a wrong passw
 check('version: 12.3.4-MariaDB' in seg, 'PHP (PDO) connects to MariaDB 12.3.4 on 127.0.0.1')
 check(re.search(r'mysqli: 3 14\.75 fox,owl,\S+ 3', seg) is not None, 'tables made, rows written and read (PDO, mysqli; a rollback undone; UTF-8; JSON)')
 check('engine: InnoDB' in seg, 'the table is InnoDB')
+check(re.search(r'localhost: Localhost via UNIX socket 3', seg) is not None, 'mysqli to "localhost": the Unix socket /run/mysqld/mysqld.sock')
+check('pdo socket: 3' in seg, 'PDO with unix_socket=')
+check(re.search(r's[rwx-]{9} .*mysql .*mysqld\.sock', seg) is not None, 'the socket is in /run/mysqld (runtime_dir=)')
+check('client: 3 /run/mysqld/mysqld.sock' in seg, 'the mariadb client: a query given with -e, over the socket')
+check(re.search(r'client stdin: \S+lan', seg) is not None, 'the mariadb client: statements read from its input')
+check('dump inserts: 1' in seg, 'mariadb-dump writes the table out')
 r = curl('/db.php')
 check(r is not None and re.search(r'dearest: \S+lan', r) is not None, 'a page through nginx and php-cgi reads MariaDB as its own user (%r)' % (r or '')[-40:])
 if fails:

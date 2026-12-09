@@ -27,3 +27,9 @@ $r = $m->query("SELECT COUNT(*), SUM(price), GROUP_CONCAT(name ORDER BY id), SUM
 echo ($again ? 'after restart: ' : 'mysqli: '), implode(' ', $r->fetch_row()), "\n";
 $r = $m->query("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA='shop' AND TABLE_NAME='item'");
 echo 'engine: ', $r->fetch_row()[0], "\n";
+// "localhost": the Unix socket (/run/mysqld/mysqld.sock, UX1)
+$l = new mysqli('localhost', 'root', $pw, 'shop');
+if ($l->connect_errno) echo 'localhost: ', $l->connect_error, "\n";
+else echo 'localhost: ', $l->host_info, ' ', $l->query('SELECT COUNT(*) FROM item')->fetch_row()[0], "\n";
+$u = new PDO('mysql:unix_socket=/run/mysqld/mysqld.sock;dbname=shop', 'root', $pw);
+echo 'pdo socket: ', $u->query('SELECT COUNT(*) FROM item')->fetchColumn(), "\n";

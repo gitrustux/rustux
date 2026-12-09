@@ -70,6 +70,13 @@ if [ "$1" = db ]; then
     ls -l /etc/mariadb/root-password
     PW=$(cat /etc/mariadb/root-password)
     php /mnt/db.php "$PW"
+    # The mariadb client (UX1): over the socket, as root with its password
+    ls -l /run/mysqld
+    mariadb -uroot -p"$PW" -N -e "SELECT CONCAT('client: ', COUNT(*), ' ', @@socket) FROM shop.item"
+    echo "SELECT name FROM item ORDER BY price DESC LIMIT 1;" | mariadb -uroot -p"$PW" -N shop > /tmp/db-stdin.txt
+    echo "client stdin: $(cat /tmp/db-stdin.txt)"
+    mariadb-dump -uroot -p"$PW" shop item > /tmp/shop.sql
+    echo "dump inserts: $(grep -c 'INSERT INTO' /tmp/shop.sql)"
     cp /mnt/dbweb.php /var/www/html/db.php
     echo DB-WEB-READY
     exit 0

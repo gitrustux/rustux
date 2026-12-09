@@ -189,7 +189,7 @@ time.sleep(3)
 # typed as APP""-DONE so the command's own echo on the screen does not
 # match them.
 n0 = len(log())
-out = console('mount LABEL=APPDISK /mnt && rpg install /mnt/example.rpg; find /apps; rpg list --apps; rpg verify org.rustica.example; mkdir -p /root/.local/share/apps/org.rustica.example; echo APP""-DONE', 180, r'APP-DONE\r?\n')
+out = console('for i in $(seq 240); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done; mount LABEL=APPDISK /mnt && rpg install /mnt/example.rpg; find /apps; rpg list --apps; rpg verify org.rustica.example; mkdir -p /root/.local/share/apps/org.rustica.example; echo APP""-DONE', 420, r'APP-DONE\r?\n')
 check('org.rustica.example 1.0: installed (2 files)' in out, 'rpg install installs the app')
 check('/apps/org.rustica.example/bin/example' in out and '/apps/org.rustica.example/manifest' in out, 'its files are in /apps/org.rustica.example/')
 check(re.search(r'org\.rustica\.example +1\.0 +Example: an example app \(a window\)', out) is not None, 'rpg list --apps shows it')

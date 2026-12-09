@@ -336,9 +336,23 @@ and lo.
 | `SO_ERROR`, `SO_TYPE`, `SO_ACCEPTCONN`, `SO_RCVBUF`/`SO_SNDBUF` (64 KiB) | read |
 | `SO_BROADCAST`, `SO_LINGER`, `SO_REUSEPORT`, `IP_TTL`, ... | accepted, no effect |
 
-Not yet: broadcast and multicast, raw sockets, Unix-domain
-sockets with names, passing sockets to other programs (spawned programs
-get fds 0-2 only, as before).
+**Unix-domain sockets with a path** (2026-12-09, `libc/src/unix.c`):
+`socket(AF_UNIX, SOCK_STREAM)`, `bind` to an absolute path, `listen`,
+`accept` (blocking, non-blocking with `EAGAIN`, and in `poll`/`select`),
+`connect`, `getsockname`/`getpeername`, `shutdown`, `SO_PEERCRED` (the
+other end's process, user and group, from the kernel's message
+credentials, not from what the client says) and descriptors passed with
+`SCM_RIGHTS`. The listener publishes its path as a service of the file
+system (fsd's SERVE, like the system's own services): a `connect` reaches
+it through fsd, which checks the folder's permissions; the two ends then
+talk over a kernel socket pair, as `socketpair` does. The path is there
+while the socket listens; `close` takes the service away (a later
+`connect` gets `ECONNREFUSED`), `unlink` the name. `unixtest` checks it
+(`runtests unix`).
+
+Not yet: broadcast and multicast, raw sockets, Unix-domain datagram
+sockets and abstract names (a path starting with a zero byte), passing
+sockets to other programs (spawned programs get fds 0-2 only, as before).
 
 ## The firewall (step D5)
 

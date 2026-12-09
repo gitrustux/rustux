@@ -127,7 +127,7 @@ sudo cat /etc/mariadb/root-password
 php -r '$p = new PDO("mysql:host=127.0.0.1", "root", "PASSWORD"); ...'
 ```
 
-The `mariadb` package (12.3.4-1): `mariadbd` (MariaDB 12.3.4) as the
+The `mariadb` package (12.3.4-1; the client and the socket since -2): `mariadbd` (MariaDB 12.3.4) as the
 service `mariadb`, run as the user `mysql` (uid 89), on **127.0.0.1:3306**
 only. Installing it makes the data folder `/var/lib/mysql`
 (`/opt/bin/mariadb-setup`: the system tables, by `mariadbd --bootstrap`)
@@ -139,20 +139,33 @@ pool 128 MB (up to 512 MB while running), utf8mb4, the error log
 pages out and stops cleanly (`Shutdown complete`); killed after 60 s, its
 redo log brings it back to the last commit.
 
-**Connect to 127.0.0.1, not `localhost`**: Rustux has no Unix-domain
-sockets with a path yet, so there is no `mysqld.sock`; to MySQL clients
-`localhost` means that socket. PHP's `mysqli` and `pdo_mysql` (the php
-package since 8.5.13-7, through mysqlnd, PHP's own client) connect over
-TCP: `new mysqli('127.0.0.1', USER, PASSWORD, DB)`. A web application's
-own user: `CREATE USER 'app'@'127.0.0.1' IDENTIFIED BY '...'`
-(`skip-name-resolve`: users are matched by address).
+**The socket** (12.3.4-2, UX1): MariaDB also listens on the Unix socket
+`/run/mysqld/mysqld.sock` (`/run/mysqld` is made for it at each start:
+`runtime_dir=mysqld` in its service file). To MySQL clients `localhost`
+means that socket, `127.0.0.1` TCP. PHP's `mysqli` and `pdo_mysql` (the
+php package, through mysqlnd, PHP's own client) use it for `localhost`
+(`mysqli.default_socket` in `/etc/php/php.ini`): `new mysqli('localhost',
+USER, PASSWORD, DB)`, or `mysql:unix_socket=/run/mysqld/mysqld.sock` with
+PDO. Over the socket a user is `'app'@'localhost'`; over TCP
+`'app'@'127.0.0.1'` (`skip-name-resolve`: users are matched by address).
+
+**The client**: `mariadb` (and `mariadb-dump`) in `/opt/bin`:
+
+```
+sudo mariadb -uroot -p"$(sudo cat /etc/mariadb/root-password)"
+mariadb -uapp -p shop -e 'SELECT COUNT(*) FROM item'
+mariadb-dump -uroot -p shop > shop.sql
+```
+
+It connects through the socket (its `[client]` section in `my.cnf`), with
+line editing and history (`~/.mysql_history`). Its library has no TLS of
+its own: connections are this computer's.
 
 Built in: InnoDB, Aria, MyISAM, archive, blackhole, partitioning,
 sequences; TLS by wolfSSL. Not built: RocksDB, ColumnStore, Mroonga,
 Spider, CONNECT, DuckDB (what they need is not on Rustux), Galera,
-plugins as separate files (no `dlopen`), PAM. **Not yet:** the `mariadb`
-command-line client (its library needs a TLS library of its own; for now
-PHP), the Unix socket, `unix_socket` authentication.
+plugins as separate files (no `dlopen`), PAM. **Not yet:** `unix_socket`
+authentication (users by their Rustux account), the client's TLS.
 
 What Rustux's C library gained for it (2026-12-09): `freopen`, `pread`
 and `pwrite` safe between threads (InnoDB's I/O threads share a
@@ -225,9 +238,5 @@ descriptors still do not pass). PHP's error log is made by the package
 ## Not yet
 
 - HTTPS in nginx (an OpenSSL port, or nginx on mbedTLS).
-- MariaDB (and PHP's mysqli and pdo_mysql).
 - OPcache (shared memory), the PCRE JIT (executable memory),
   `IPV6_V6ONLY`, POSIX record locks (SQLite's WAL).
-- `AF_UNIX` sockets with a path (`bind` to a file: MariaDB's, PostgreSQL's
-  and PHP-FPM's local sockets); socketpairs work, descriptors pass over
-  them.

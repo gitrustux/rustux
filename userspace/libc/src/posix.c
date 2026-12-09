@@ -331,6 +331,17 @@ static int poll_once(struct pollfd *fds, nfds_t n, int timeout_ms, uint64_t dead
             if ((fds[i].events & POLLIN) && __epoll_peek(f)) fds[i].revents |= POLLIN;
             else nested = 1;
             break;
+        case RX_FD_UNIX:
+            // A listening Unix-domain socket: readable when a connection
+            // waits; one neither listening nor connected: hung up
+            if (!f->handle) {
+                fds[i].revents |= POLLHUP;
+                break;
+            }
+            items[m].handle = f->handle;
+            items[m].waitfor = RX_PEER_CLOSED | ((fds[i].events & POLLIN) ? RX_CHANNEL_READABLE : 0);
+            SEEN(f, (void *)(uintptr_t)f->handle);
+            break;
         case RX_FD_PIPE:
             items[m].handle = f->handle;
             items[m].waitfor = RX_PEER_CLOSED | ((fds[i].events & POLLIN) ? RX_CHANNEL_READABLE : 0) |
@@ -624,6 +635,22 @@ speed_t cfgetospeed(const struct termios *t) { return t->__c_ospeed; }
 speed_t cfgetispeed(const struct termios *t) { return t->__c_ispeed; }
 int cfsetospeed(struct termios *t, speed_t s) { t->__c_ospeed = s; return 0; }
 int cfsetispeed(struct termios *t, speed_t s) { t->__c_ispeed = s; return 0; }
+
+// (no flow control on the console: output is never held back)
+int tcflow(int fd, int action) {
+    (void)action;
+    return console(fd) ? 0 : -1;
+}
+
+// (console output is written as it comes: nothing to wait for)
+int tcdrain(int fd) {
+    return console(fd) ? 0 : -1;
+}
+
+int tcsendbreak(int fd, int duration) {
+    (void)duration;
+    return console(fd) ? 0 : -1;
+}
 
 int tcflush(int fd, int queue) {
     (void)queue;

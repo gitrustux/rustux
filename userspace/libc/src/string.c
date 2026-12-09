@@ -223,3 +223,12 @@ char *strndup(const char *s, size_t n) {
     d[n] = 0;
     return d;
 }
+
+// The old BSD names (<strings.h>)
+char *index(const char *s, int c) {
+    return strchr(s, c);
+}
+
+char *rindex(const char *s, int c) {
+    return strrchr(s, c);
+}
