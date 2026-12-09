@@ -201,7 +201,15 @@ fn load_config() -> Config {
             "autohide" => c.autohide = v == "yes" || v == "true" || v == "1",
             "start" => c.zones[0] = words(v),
             "centre" | "center" => c.zones[1] = words(v),
-            "end" => c.zones[2] = words(v),
+            "end" => {
+                c.zones[2] = words(v);
+                // Settings wrote its old default, with Lock and Log out,
+                // whenever the panel was changed (fixed 2026-12-09):
+                // that exact list is read as today's default
+                if c.zones[2] == ["updates", "keyboard", "volume", "network", "clock", "lock", "logout", "power"] {
+                    c.zones[2].retain(|w| w != "lock" && w != "logout");
+                }
+            }
             "launchers" => c.launchers = words(v),
             _ => {}
         }

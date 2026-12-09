@@ -604,31 +604,69 @@ fn demux_audio(data: &[u8]) -> Result<Media, String> {
 
 // ---- video decoding ----
 
+/// A decoded picture, I420 packed (strides w and (w+1)/2): turned into
+/// BGRA only when it is shown (2026-12-09: a picture the player skips,
+/// being late, costs no conversion; the conversion in bands on several
+/// threads)
 struct Picture {
     w: usize,
     h: usize,
-    bgra: Vec<u8>,
+    y: Vec<u8>,
+    u: Vec<u8>,
+    v: Vec<u8>,
 }
 
-/// I420 (BT.601, limited range) to BGRA
-fn yuv_to_bgra(w: usize, h: usize, y: &[u8], ys: usize, u: &[u8], us: usize, v: &[u8], vs: usize, out: &mut Vec<u8>) {
-    out.resize(w * h * 4, 0);
-    for row in 0..h {
-        let yr = &y[row * ys..];
-        let ur = &u[(row / 2) * us..];
-        let vr = &v[(row / 2) * vs..];
-        let o = &mut out[row * w * 4..(row + 1) * w * 4];
-        for col in 0..w {
-            let c = (yr[col] as i32 - 16) * 298;
-            let d = ur[col / 2] as i32 - 128;
-            let e = vr[col / 2] as i32 - 128;
-            let r = (c + 409 * e + 128) >> 8;
-            let g = (c - 100 * d - 208 * e + 128) >> 8;
-            let b = (c + 516 * d + 128) >> 8;
-            o[col * 4] = b.clamp(0, 255) as u8;
-            o[col * 4 + 1] = g.clamp(0, 255) as u8;
-            o[col * 4 + 2] = r.clamp(0, 255) as u8;
-            o[col * 4 + 3] = 255;
+impl Picture {
+    fn pack(w: usize, h: usize, y: &[u8], ys: usize, u: &[u8], us: usize, v: &[u8], vs: usize) -> Picture {
+        let (cw, ch) = ((w + 1) / 2, (h + 1) / 2);
+        let plane = |src: &[u8], stride: usize, pw: usize, ph: usize| {
+            let mut out = Vec::with_capacity(pw * ph);
+            for r in 0..ph {
+                out.extend_from_slice(&src[r * stride..r * stride + pw]);
+            }
+            out
+        };
+        Picture { w, h, y: plane(y, ys, w, h), u: plane(u, us, cw, ch), v: plane(v, vs, cw, ch) }
+    }
+
+    /// BT.601, limited range, to BGRA
+    fn bgra(&self) -> Vec<u8> {
+        let (w, h) = (self.w, self.h);
+        let mut out = vec![0u8; w * h * 4];
+        let bands = if h >= 360 { std::thread::available_parallelism().map(|n| n.get().clamp(1, 4)).unwrap_or(2) } else { 1 };
+        // (bands of an even number of rows)
+        let per = ((h + bands - 1) / bands + 1) & !1;
+        if bands == 1 {
+            self.rows(0, &mut out);
+        } else {
+            std::thread::scope(|sc| {
+                for (k, chunk) in out.chunks_mut(per * w * 4).enumerate() {
+                    sc.spawn(move || self.rows(k * per, chunk));
+                }
+            });
+        }
+        out
+    }
+
+    fn rows(&self, row0: usize, out: &mut [u8]) {
+        let (w, cw) = (self.w, (self.w + 1) / 2);
+        for (r, o) in out.chunks_exact_mut(w * 4).enumerate() {
+            let row = row0 + r;
+            let yr = &self.y[row * w..row * w + w];
+            let ur = &self.u[(row / 2) * cw..(row / 2) * cw + cw];
+            let vr = &self.v[(row / 2) * cw..(row / 2) * cw + cw];
+            for ((o2, y2), (&uu, &vv)) in o.chunks_mut(8).zip(yr.chunks(2)).zip(ur.iter().zip(vr.iter())) {
+                let d = uu as i32 - 128;
+                let e = vv as i32 - 128;
+                let (rr, gg, bb) = (409 * e + 128, 128 - 100 * d - 208 * e, 516 * d + 128);
+                for (px, &yy) in o2.chunks_exact_mut(4).zip(y2) {
+                    let c = (yy as i32 - 16) * 298;
+                    px[0] = ((c + bb) >> 8).clamp(0, 255) as u8;
+                    px[1] = ((c + gg) >> 8).clamp(0, 255) as u8;
+                    px[2] = ((c + rr) >> 8).clamp(0, 255) as u8;
+                    px[3] = 255;
+                }
+            }
         }
     }
 }
@@ -687,9 +725,7 @@ impl VDec {
                 let yuv = dec.decode(&annexb).ok()??;
                 let (w, h) = yuv.dimensions();
                 let (ys, us, vs) = yuv.strides();
-                let mut bgra = Vec::new();
-                yuv_to_bgra(w, h, yuv.y(), ys, yuv.u(), us, yuv.v(), vs, &mut bgra);
-                Some(Picture { w, h, bgra })
+                Some(Picture::pack(w, h, yuv.y(), ys, yuv.u(), us, yuv.v(), vs))
             }
             VDec::Av1(d) => d.decode(&p.data),
         }
@@ -706,9 +742,7 @@ impl VDec {
                         .map(|yuv| {
                             let (w, h) = yuv.dimensions();
                             let (ys, us, vs) = yuv.strides();
-                            let mut bgra = Vec::new();
-                            yuv_to_bgra(w, h, yuv.y(), ys, yuv.u(), us, yuv.v(), vs, &mut bgra);
-                            Picture { w, h, bgra }
+                            Picture::pack(w, h, yuv.y(), ys, yuv.u(), us, yuv.v(), vs)
                         })
                         .collect()
                 })
@@ -828,9 +862,7 @@ unsafe fn picture_of(pic: &rav1d::include::dav1d::picture::Dav1dPicture) -> Opti
     let ys_ = std::slice::from_raw_parts(y, ys * h);
     let us_ = std::slice::from_raw_parts(u, cs * ch);
     let vs_ = std::slice::from_raw_parts(v, cs * ch);
-    let mut bgra = Vec::new();
-    yuv_to_bgra(w, h, ys_, ys, us_, cs, vs_, cs, &mut bgra);
-    Some(Picture { w, h, bgra })
+    Some(Picture::pack(w, h, ys_, ys, us_, cs, vs_, cs))
 }
 
 impl Drop for Av1Dec {
@@ -850,7 +882,7 @@ impl Buffer for Frame {
 
 fn show(video: &Option<Arc<Mutex<dyn VideoFrameRenderer>>>, events: &GenericCallback<PlayerEvent>, p: Picture) {
     if let Some(r) = video {
-        if let Some(f) = VideoFrame::new(p.w as i32, p.h as i32, Arc::new(Frame(Arc::new(p.bgra)))) {
+        if let Some(f) = VideoFrame::new(p.w as i32, p.h as i32, Arc::new(Frame(Arc::new(p.bgra())))) {
             r.lock().unwrap().render(f);
             let _ = events.send(PlayerEvent::VideoFrameUpdated);
         }
@@ -1092,6 +1124,7 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
     let mut epoch_seen = u64::MAX;
     let mut started: Option<(Instant, f64)> = None;
     let mut last_report = Instant::now();
+    let mut need_pic = false;
     loop {
         let (playing, seek, epoch, stop) = {
             let mut st = sh.st.lock().unwrap();
@@ -1117,8 +1150,16 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
             // From the key frame before, the picture at t
             pending = None;
             frames = start(position, &mut alive);
-            if let Some(pic) = catch_up(&frames, &mut pending, position, true) {
-                show(&video, &events, pic);
+            // (MSE: a page appends the data for the new place after
+            // 'seeking': the seek is done now, its picture shown when it
+            // comes, below. Waiting here for it held the player up to 5 s
+            // a seek, and YouTube seeks again when it sees no progress)
+            if !store.mse || store.held_until(position) > position {
+                if let Some(pic) = catch_up(&frames, &mut pending, position, true) {
+                    show(&video, &events, pic);
+                }
+            } else {
+                need_pic = true;
             }
             let _ = events.send(PlayerEvent::SeekDone(position));
             sh.st.lock().unwrap().position = position;
@@ -1140,10 +1181,28 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
                 let _ = events.send(PlayerEvent::StateChanged(PlaybackState::Paused));
             }
         }
+        // The picture of a seek whose data came later
+        if need_pic {
+            if let Some(pic) = catch_up(&frames, &mut pending, position, false) {
+                show(&video, &events, pic);
+                need_pic = false;
+            }
+        }
         let Some((t0, p0)) = started else { continue };
         let now = p0 + t0.elapsed().as_secs_f64();
         // (MSE: the time waits where the data has not come yet)
         if store.mse && !store.ended() && now >= store.held_until(position) - 0.02 {
+            // A small gap is stepped over, as other browsers do: after a
+            // seek the audio a page appends often starts a little after the
+            // video, and the time held in both with it (2026-12-09: the time
+            // stood there, YouTube's spinner, until YouTube seeked again)
+            if let Some(next) = store.next_held(position).filter(|n| *n > position && *n - position <= 1.5) {
+                position = next;
+                started = Some((Instant::now(), next));
+                sh.st.lock().unwrap().position = position;
+                let _ = events.send(PlayerEvent::PositionChanged(position));
+                continue;
+            }
             started = Some((Instant::now(), position));
             std::thread::sleep(Duration::from_millis(20));
             continue;
@@ -1283,10 +1342,29 @@ impl Store {
     /// audio at it
     fn start_idx(l: &[Packet], video: bool, t: f64) -> usize {
         if video {
-            l.iter()
-                .rposition(|p| p.key && p.pts <= t + 0.001)
-                .or_else(|| l.iter().position(|p| p.key && p.pts >= t))
-                .unwrap_or(l.len())
+            // The key frame before t, if the packets from it to t are all
+            // there (MSE: after a seek, the data before may end long
+            // before t; decoding from there made the picture come late)
+            if let Some(k) = l.iter().rposition(|p| p.key && p.pts <= t + 0.001) {
+                let mut last = l[k].pts;
+                let mut whole = true;
+                for p in &l[k + 1..] {
+                    if p.pts > t + 0.5 {
+                        break;
+                    }
+                    if p.pts - last > 1.0 {
+                        whole = false;
+                        break;
+                    }
+                    last = last.max(p.pts);
+                }
+                if whole && t - last < 1.0 {
+                    return k;
+                }
+            }
+            // Else a key frame just after it; else what comes next (the
+            // page's append for it)
+            l.iter().position(|p| p.key && p.pts >= t - 0.001 && p.pts <= t + 1.5).unwrap_or(l.len())
         } else {
             l.iter().position(|p| p.pts >= t).unwrap_or(l.len())
         }
@@ -1349,6 +1427,11 @@ impl Store {
     /// MSE: the end of the time held from t on (t itself if none)
     fn held_until(&self, t: f64) -> f64 {
         self.buffered().iter().find(|r| r.0 - 0.25 <= t && t < r.1).map(|r| r.1).unwrap_or(t)
+    }
+
+    /// MSE: where the next time held starts after t
+    fn next_held(&self, t: f64) -> Option<f64> {
+        self.buffered().iter().map(|r| r.0).filter(|s| *s > t).fold(None, |m: Option<f64>, s| Some(m.map_or(s, |m| m.min(s))))
     }
 }
 

@@ -14,6 +14,20 @@ extern "C" {
     fn sync();
     fn clock_gettime(clock: i32, ts: *mut [i64; 2]) -> i32;
     fn lchown(path: *const u8, uid: u32, gid: u32) -> i32;
+    fn statvfs(path: *const u8, s: *mut [u64; 16]) -> i32;
+}
+
+/// Bytes free on the filesystem PATH is on (None: not known). struct
+/// statvfs starts f_bsize, f_frsize, f_blocks, f_bfree, f_bavail on
+/// Rustux's C library and glibc alike, each 8 bytes
+pub fn free_bytes(path: &std::path::Path) -> Option<u64> {
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+    let mut s = [0u64; 16];
+    if unsafe { statvfs(c.as_ptr() as *const u8, &mut s) } != 0 || s[2] == 0 {
+        return None;
+    }
+    let unit = if s[1] != 0 { s[1] } else { s[0] };
+    Some(s[4].saturating_mul(unit))
 }
 
 pub fn is_root() -> bool {

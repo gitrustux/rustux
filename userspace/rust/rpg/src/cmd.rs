@@ -221,6 +221,20 @@ fn carry_out(ctx: &Ctx, plan: Plan, files: Vec<Package>) -> Result<(), String> {
         }
         items.push((p, s.auto, origin));
     }
+    // Room for new system images first (2026-12-09)
+    let new_imgs: Vec<(String, String, u64)> = items
+        .iter()
+        .filter(|(p, _, _)| p.control.get("Section") == Some("images") && p.control.name().starts_with("rustica-system-"))
+        .map(|(p, _, _)| {
+            let bytes = p.data.iter().filter(|(k, _)| k.trim_start_matches('/').starts_with("boot/efi/")).map(|(_, v)| v.len() as u64).sum();
+            (p.control.name().to_string(), p.control.version().to_string(), bytes)
+        })
+        .collect();
+    let first = crate::boot::make_room(&ctx.db, &ctx.db.installed()?, &new_imgs)?;
+    if !first.is_empty() {
+        println!("rpg: the EFI partition is short of room for the new system image: removing {} first (the running image stays)", first.join(", "));
+        ctx.remove(&first, false)?;
+    }
     ctx.install_packages(items)?;
     // Two system images are kept (step E4): the newest and the running one
     let extra = crate::boot::extra_images(&ctx.db, &ctx.db.installed()?);

@@ -365,6 +365,19 @@ Not done: a kernel that hangs instead of panicking is not restarted (that
 needs a watchdog: the firmware's stops at ExitBootServices); a boot that
 reaches its target but is broken otherwise counts as good.
 
+**Room on the EFI partition** (2026-12-09). During an upgrade the new
+image is written before the one beyond two goes, so for a moment there are
+three; at ~190 MB an image, three did not fit on the installer's 512 MiB
+partition ("No space left on device", nothing changed). Before it writes
+a new image rpg now checks the partition's free space: when it is short,
+it removes the images the upgrade would leave behind anyway first, oldest
+first, never the running one (`rpg: the EFI partition is short of room
+for the new system image: removing rustica-system-0.2.14 first`). If even
+that is not enough it stops with the sizes, before changing anything. The
+image is smaller too: an app that comes with the system and whose program
+is over 16 MB (the browser's, 100 MB) is in the image gzipped, unpacked
+by packagesd when it installs it (an image of ~130 MB instead of 190).
+
 ## Updates on the desktop (step E6)
 
 **The installer service**, `packagesd` (`/svc/packages`, root; its unit

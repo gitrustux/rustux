@@ -339,3 +339,85 @@ pub fn list(db: &Db) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Room on the EFI partition for new images (2026-12-09: three images of
+/// ~190 MB, the running one, the previous one and the new one, do not fit
+/// in the installer's 512 MiB, and the upgrade failed with "No space left
+/// on device"). NEW: the image packages about to be installed and the bytes
+/// each puts under /boot/efi. When they do not fit (with 4 MiB to spare),
+/// the installed images the new ones would leave behind anyway go first,
+/// oldest first, never the running one: the names to remove. An error
+/// (nothing changed) when even that is not enough.
+pub fn make_room(db: &Db, installed: &[crate::control::Control], new: &[(String, String, u64)]) -> Result<Vec<String>, String> {
+    let Some(free) = crate::sys::free_bytes(&esp(db)) else { return Ok(Vec::new()) };
+    let run = running(db).and_then(|r| r.rsplit('/').next().map(str::to_ascii_lowercase));
+    let size_of = |v: &str| std::fs::metadata(esp(db).join(format!("EFI/Rustica/rustux-{v}.efi"))).map(|m| m.len()).unwrap_or(0);
+    room_plan(free, run.as_deref(), installed, new, &size_of).map_err(|e| format!("the EFI partition ({}) {e}", esp(db).display()))
+}
+
+/// make_room's choice, from the free bytes, the running image's file name
+/// (lower case) and each installed image's size
+pub fn room_plan(free: u64, run: Option<&str>, installed: &[crate::control::Control], new: &[(String, String, u64)], size_of: &dyn Fn(&str) -> u64) -> Result<Vec<String>, String> {
+    let need: u64 = new.iter().map(|n| n.2).sum::<u64>() + 4 * 1024 * 1024;
+    if new.is_empty() || free >= need {
+        return Ok(Vec::new());
+    }
+    let mib = |b: u64| (b + 512 * 1024) / (1024 * 1024);
+    let mut imgs: Vec<&crate::control::Control> = installed
+        .iter()
+        .filter(|c| c.get("Section") == Some("images") && c.name().starts_with("rustica-system-") && !new.iter().any(|n| n.0 == c.name()))
+        .collect();
+    imgs.sort_by(|a, b| version::compare(a.version(), b.version()));
+    let running_one = |c: &crate::control::Control| run == Some(format!("rustux-{}.efi", c.version()).as_str());
+    // Not known which runs: the newest installed one stays
+    let keep_newest = run.is_none() || !imgs.iter().any(|c| running_one(c));
+    let newest = imgs.last().map(|c| c.name().to_string());
+    let mut got = free;
+    let mut out = Vec::new();
+    for c in &imgs {
+        if got >= need {
+            break;
+        }
+        if running_one(c) || (keep_newest && Some(c.name().to_string()) == newest) {
+            continue;
+        }
+        got += size_of(c.version());
+        out.push(c.name().to_string());
+    }
+    if got < need {
+        return Err(format!(
+            "has {} MiB free{}, and {} needs {} MiB: nothing was changed (rpg boot list; a larger EFI partition: docs/INSTALL.md)",
+            mib(free),
+            if out.is_empty() { String::new() } else { format!(" ({} MiB after removing {})", mib(got), out.join(", ")) },
+            new.iter().map(|n| format!("{} {}", n.0, n.1)).collect::<Vec<_>>().join(", "),
+            mib(need)
+        ));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::room_plan;
+    use crate::control::Control;
+    const M: u64 = 1024 * 1024;
+    fn img(v: &str) -> Control {
+        crate::control::parse_stanzas(&format!("Package: rustica-system-{v}\nVersion: {v}\nArchitecture: x86_64\nSection: images\nMaintainer: t\nDescription: t\n")).unwrap().remove(0)
+    }
+    #[test]
+    fn room() {
+        let inst = vec![img("0.2.11"), img("0.2.14")];
+        let new = vec![("rustica-system-0.2.19".to_string(), "0.2.19".to_string(), 190 * M)];
+        let size = |_: &str| 185 * M;
+        // Room enough: nothing goes
+        assert!(room_plan(300 * M, Some("rustux-0.2.14.efi"), &inst, &new, &size).unwrap().is_empty());
+        // Short: the previous image goes, never the running one
+        assert_eq!(room_plan(140 * M, Some("rustux-0.2.14.efi"), &inst, &new, &size).unwrap(), vec!["rustica-system-0.2.11"]);
+        assert_eq!(room_plan(140 * M, Some("rustux-0.2.11.efi"), &inst, &new, &size).unwrap(), vec!["rustica-system-0.2.14"]);
+        // Not known which runs: the newest stays
+        assert_eq!(room_plan(140 * M, None, &inst, &new, &size).unwrap(), vec!["rustica-system-0.2.11"]);
+        // Not enough even then: an error, nothing to remove
+        let e = room_plan(1 * M, Some("rustux-0.2.14.efi"), &inst, &new, &size).unwrap_err();
+        assert!(e.contains("194 MiB") && e.contains("nothing was changed"), "{e}");
+    }
+}

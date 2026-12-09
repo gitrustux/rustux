@@ -281,6 +281,7 @@ fn main() {
         video_checks(&test, name, mime, clip);
     }
     mse_checks(&test);
+    mse_seek_checks(&test);
     let can = test.eval(&webview, "document.createElement('video').canPlayType('video/webm; codecs=\"vp8\"')");
     check(matches!(&can, Some(JSValue::String(s)) if s.is_empty()), &format!("canPlayType: VP8 not ({can:?})"));
 
@@ -367,6 +368,70 @@ ms.addEventListener('sourceopen', async () => {{
     });
     check(matches!(&title, Some(JSValue::String(s)) if s == "appended 1 0.0-2.0"), &format!("{name}: the segments appended, the time held 0 to 2 s ({title:?})"));
     playback_checks(test, &webview, name);
+}
+
+/// Seeking with MSE as YouTube does (2026-12-09): 8 s (red, green, then
+/// blue from 4 s; 1 s segments), the first 2 s appended; playing, a seek to
+/// 4.4 s, whose segments the page appends at 'seeking': video from 4 s,
+/// audio from 5 s (the time held in both starts after the place sought: a
+/// gap stepped over). The time goes on past 6 s, blue drawn
+fn mse_seek_checks(test: &Test) {
+    let name = "MSE seek";
+    let seg = |b: &[u8]| format!("'{}'", base64(b));
+    let v0 = [seg(include_bytes!("../media/dash8/i-0.mp4")), seg(include_bytes!("../media/dash8/s-0-1.m4s")), seg(include_bytes!("../media/dash8/s-0-2.m4s"))];
+    let a0 = [seg(include_bytes!("../media/dash8/i-1.mp4")), seg(include_bytes!("../media/dash8/s-1-1.m4s")), seg(include_bytes!("../media/dash8/s-1-2.m4s"))];
+    let v1 = [seg(include_bytes!("../media/dash8/s-0-5.m4s")), seg(include_bytes!("../media/dash8/s-0-6.m4s")), seg(include_bytes!("../media/dash8/s-0-7.m4s"))];
+    let a1 = [seg(include_bytes!("../media/dash8/s-1-6.m4s")), seg(include_bytes!("../media/dash8/s-1-7.m4s"))];
+    let page = format!(
+        r#"<!DOCTYPE html><html><head><title>mse</title></head><body style="margin:0;background:#fff">
+<video id="v" width="160" height="120"></video>
+<script>
+const V0 = [{}], A0 = [{}], V1 = [{}], A1 = [{}];
+const bytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+const append = (sb, list) => new Promise(done => {{
+  let i = 0;
+  const next = () => {{ if (i == list.length) {{ sb.removeEventListener('updateend', next); done(); return; }} sb.appendBuffer(bytes(list[i++])); }};
+  sb.addEventListener('updateend', next);
+  next();
+}});
+const v = document.getElementById('v');
+const ms = new MediaSource();
+let vb, ab, log = [];
+v.src = URL.createObjectURL(ms);
+v.addEventListener('seeking', async () => {{ log.push('seeking'); await append(vb, V1); await append(ab, A1); log.push('appended'); }});
+v.addEventListener('seeked', () => log.push('seeked'));
+ms.addEventListener('sourceopen', async () => {{
+  ms.duration = 8;
+  vb = ms.addSourceBuffer('video/mp4; codecs="avc1.64000c"');
+  ab = ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+  await append(vb, V0);
+  await append(ab, A0);
+  document.title = 'ready';
+}});
+</script></body></html>"#,
+        v0.join(","),
+        a0.join(","),
+        v1.join(","),
+        a1.join(",")
+    );
+    let ctx = Rc::new(SwglRenderingContext::new(PhysicalSize::new(320, 200)));
+    let (webview, _d, _ok) = test.load_in(&format!("data:text/html;charset=utf-8,{}", url_escape(&page)), ctx);
+    let ready = test.spin_until(Duration::from_secs(30), || matches!(test.eval(&webview, "document.title"), Some(JSValue::String(s)) if s == "ready"));
+    check(ready, &format!("{name}: the first 2 s appended"));
+    test.eval(&webview, "(v => { v.muted = true; v.play(); 1 })(document.getElementById('v'))");
+    let played = test.spin_until(Duration::from_secs(20), || matches!(test.eval(&webview, "document.getElementById('v').currentTime"), Some(JSValue::Number(n)) if n > 0.5));
+    check(played, &format!("{name}: it plays"));
+    test.eval(&webview, "document.getElementById('v').currentTime = 4.4");
+    let mut at = None;
+    let on = test.spin_until(Duration::from_secs(20), || {
+        at = test.eval(&webview, "document.getElementById('v').currentTime");
+        matches!(at, Some(JSValue::Number(n)) if n > 6.0)
+    });
+    let log = test.eval(&webview, "log.join(' ') + ' / ' + document.getElementById('v').buffered.start(document.getElementById('v').buffered.length - 1).toFixed(1)");
+    check(on, &format!("{name}: after the seek to 4.4 s the time goes on past 6 s ({at:?}; {log:?})"));
+    check(matches!(&log, Some(JSValue::String(s)) if s.starts_with("seeking") && s.contains("seeked")), &format!("{name}: seeking and seeked fired ({log:?})"));
+    let pic = test.screenshot(&webview).map(|i| pixel(&i, 80, 60));
+    check(pic.is_some_and(|p| near(p, (0x10, 0x40, 0xE0)) || (p.2 > 150 && p.0 < 80 && p.1 < 80)), &format!("{name}: the picture after it drawn, blue ({pic:?})"));
 }
 
 /// A <video> with the test clip: its size and length known, its first

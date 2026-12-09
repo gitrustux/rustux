@@ -309,7 +309,19 @@ fn main() {
                 bytes
             );
         }
-        files.push((prog, format!("usr/share/rpg/apps/{}/{}", id, exec)));
+        // A large program goes in gzipped (2026-12-09: the browser's 100 MB
+        // made each image ~190 MB, and three did not fit on a 512 MiB EFI
+        // partition during an upgrade): EXEC.gz, which packagesd unpacks
+        // when it installs the app
+        if fs::metadata(&prog).map(|m| m.len()).unwrap_or(0) > 16 * 1024 * 1024 {
+            let gz = out_dir.join(format!("{}.gz", base));
+            let out = std::process::Command::new("gzip").args(["-9", "-n", "-c", &prog]).output().expect("gzip (for a large app program)");
+            assert!(out.status.success(), "gzip {} failed", prog);
+            fs::write(&gz, &out.stdout).expect("cannot write the gzipped program");
+            files.push((gz.to_string_lossy().into_owned(), format!("usr/share/rpg/apps/{}/{}.gz", id, exec)));
+        } else {
+            files.push((prog, format!("usr/share/rpg/apps/{}/{}", id, exec)));
+        }
     }
 
     // userspace/links: more names for multi-call programs ("NAME PROGRAM"),

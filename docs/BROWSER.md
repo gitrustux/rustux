@@ -322,6 +322,17 @@ has not come yet. Fragmented MP4 with H.264 and AAC only, up to 1080p
 (720p at 60 frames a second): `isTypeSupported()` says no to WebM, VP9,
 AV1 and larger, so sites choose what plays.
 
+Seeking with MSE (2026-12-09): the seek is done at once and its picture
+shown when the page has appended the data for it (waiting for it held the
+player up to 5 s, and YouTube, seeing no progress, seeked again, the
+spinner that stayed); the decoder starts from a key frame before the
+place only if the packets from it are all there, else from the data the
+page appends; and a gap of up to 1.5 s in what is held (after a seek the
+audio a page appends often starts a little after the video) is stepped
+over, as other browsers do. Pictures are turned into BGRA only when they
+are shown, on up to four threads, so a late picture the player skips
+costs nothing.
+
 Not yet: VP9 (libvpx) and AV1 through MSE, WebM through MSE, plain files
 streamed while they download, encrypted media (EME: Netflix and the
 like).

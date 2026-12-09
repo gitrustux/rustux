@@ -1131,6 +1131,17 @@ static void preinstall_one(const char *id) {
         why = "no Exec in its manifest";
         if (pre_exec(work, exec, sizeof exec)) {
             snprintf(prog, sizeof prog, "%s/%s", work, exec);
+            // A large program comes gzipped (EXEC.gz: the boot image's
+            // room on the EFI partition)
+            struct stat st;
+            char gz[720];
+            snprintf(gz, sizeof gz, "%s.gz", prog);
+            if (stat(prog, &st) != 0 && stat(gz, &st) == 0) {
+                why = "unpacking its program";
+                chmod(gz, 0644);
+                char *gunzip[] = { "/bin/gunzip", "-f", gz, 0 };
+                if (run(gunzip, collect, &out) != 0) goto done;
+            }
             chmod(prog, 0755);
             why = "rpg build";
             if (run(build, collect, &out) == 0) {
@@ -1139,6 +1150,7 @@ static void preinstall_one(const char *id) {
             }
         }
     }
+done:
     if (code == 0) {
         pre_note(id);
         syslog(LOG_INFO, "installed %s, which comes with the system", id);

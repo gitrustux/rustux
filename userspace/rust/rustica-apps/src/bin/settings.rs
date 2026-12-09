@@ -140,7 +140,9 @@ impl PanelConf {
             zones: [
                 vec!["menu".into(), "launchers".into(), "windows".into()],
                 vec![],
-                vec!["updates".into(), "keyboard".into(), "volume".into(), "network".into(), "clock".into(), "lock".into(), "logout".into(), "power".into()],
+                // Lock and Log out are in the power menu (as the panel's own
+                // default, 2026-11-26)
+                vec!["updates".into(), "keyboard".into(), "volume".into(), "network".into(), "clock".into(), "power".into()],
             ],
             launchers: vec!["foxden".into(), "files".into(), "terminal".into()],
         };
@@ -156,7 +158,15 @@ impl PanelConf {
                 "autohide" => c.autohide = v == "yes" || v == "true" || v == "1",
                 "start" => c.zones[0] = words(v),
                 "centre" | "center" => c.zones[1] = words(v),
-                "end" => c.zones[2] = words(v),
+                "end" => {
+                    c.zones[2] = words(v);
+                    // Settings wrote its old default, with Lock and Log out,
+                    // whenever the panel was changed (fixed 2026-12-09):
+                    // that exact list is read as today's default
+                    if c.zones[2] == ["updates", "keyboard", "volume", "network", "clock", "lock", "logout", "power"] {
+                        c.zones[2].retain(|w| w != "lock" && w != "logout");
+                    }
+                }
                 "launchers" => c.launchers = words(v),
                 _ => {}
             }
