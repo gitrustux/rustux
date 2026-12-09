@@ -257,7 +257,12 @@ file (writes going back to it) is refused with `ENODEV`.
 clocks), `getopt`/`getopt_long`, `strtod`, `posix_memalign`, `strerror_r`.
 Signals are recorded but never delivered (`sigaction`, `signal`, signal
 sets and masks succeed; `raise` ends the program unless the signal is
-ignored or caught). User ids are all 0 (root) until step 17.
+ignored or caught), except SIGCHLD (below) and **faults** (2026-12-08,
+W6): a handler for SIGSEGV, SIGILL, SIGFPE, SIGBUS or SIGTRAP is called
+on the faulting thread with the registers at the fault (`<ucontext.h>`),
+and the program goes on where the handler leaves them (or `siglongjmp`s);
+`docs/SYSCALL.md` "Exceptions". `mmap`'s anonymous memory may be made
+executable with `mprotect` (a JIT's code), as on Linux. User ids are all 0 (root) until step 17.
 `dl_iterate_phdr` reports the program's own headers; `dlopen`/`dlsym`
 find nothing (no dynamic linking).
 

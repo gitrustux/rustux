@@ -225,6 +225,8 @@ pub struct Process {
     pub runtime_ns: AtomicU64,
     /// Who it acts as (step 17)
     pub creds: SpinMutex<Creds>,
+    /// Where its threads' faults go (exception_entry, W6); 0: they end it
+    pub exc_entry: AtomicU64,
     inner: SpinMutex<ProcInner>,
 }
 
@@ -260,6 +262,7 @@ impl Process {
             io_map: SpinMutex::new(None),
             runtime_ns: AtomicU64::new(0),
             creds: SpinMutex::new(creds),
+            exc_entry: AtomicU64::new(0),
             inner: SpinMutex::new(ProcInner { state: ProcState::Initial, threads: Vec::new(), return_code: 0, start_time: 0 }),
         });
         job.add_process(&p)?;

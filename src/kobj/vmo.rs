@@ -36,8 +36,10 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 pub const PAGE: u64 = 4096;
-/// Largest VMO (keeps the page list small; raise when VMOs get page trees)
-pub const MAX_SIZE: u64 = 1 << 30;
+/// Largest VMO: 64 GiB (W6, 2026-12-08: a JIT reserves 2 GiB for its
+/// code and WebAssembly 8 GiB a memory, guard included; the page list
+/// costs 16 bytes per 2 MiB until used, 512 KiB at most)
+pub const MAX_SIZE: u64 = 1 << 36;
 
 /// Cache policies (Zircon's ZX_CACHE_POLICY_* values)
 pub mod cache {
@@ -116,7 +118,19 @@ impl PageList {
 
     /// Committed pages among [first, last)
     fn count(&self, first: usize, last: usize) -> usize {
-        (first..last.min(self.len)).filter(|&i| self.chunks[i / CHUNK].is_some() && self.get(i) != 0).count()
+        let last = last.min(self.len);
+        let mut n = 0;
+        let mut i = first;
+        while i < last {
+            let ci = i / CHUNK;
+            let end = ((ci + 1) * CHUNK).min(last);
+            // (a chunk never used: none of its pages, skipped at once)
+            if let Some(c) = &self.chunks[ci] {
+                n += (i..end).filter(|&j| c[j % CHUNK] != 0).count();
+            }
+            i = end;
+        }
+        n
     }
 
     fn for_each_committed(&self, mut f: impl FnMut(u64)) {

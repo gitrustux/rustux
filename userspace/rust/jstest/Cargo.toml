@@ -7,7 +7,7 @@ license = "MIT"
 
 [dependencies]
 # (the version Servo 0.8 uses: SpiderMonkey 153.6, one copy in build/mozjs_sys)
-mozjs = { version = "=0.26.13", default-features = false, features = ["libz-rs"] }
+mozjs = { version = "=0.26.13", default-features = false, features = ["libz-rs", "jit"] }
 
 [patch.crates-io]
 # SpiderMonkey's source with Rustux's changes (ports/mozjs: recipe.sh

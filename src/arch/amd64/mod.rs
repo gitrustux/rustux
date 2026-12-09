@@ -57,6 +57,9 @@ pub mod mexec;
 // Exception and fault handlers
 pub mod faults;
 
+// Exceptions a program handles itself (W6)
+pub mod uexc;
+
 // Bootstrap support for SMP
 pub mod bootstrap16;
 

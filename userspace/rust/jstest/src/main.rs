@@ -5,10 +5,11 @@
 // https://opensource.org/licenses/MIT
 
 //! jstest: SpiderMonkey, Servo's JavaScript engine, on Rustux through the
-//! mozjs crate (2026-12-07, W4d). SpiderMonkey 153 without its JIT (the
-//! portable baseline interpreter), as Servo will run it at first. Each
-//! script returns true when the engine got it right; then a little speed
-//! and garbage-collector work, and an error reported as an error.
+//! mozjs crate (2026-12-07, W4d). SpiderMonkey 153 with its JIT (W6,
+//! 2026-12-08: code written into memory made executable). Each script
+//! returns true when the engine got it right; then a little speed and
+//! garbage-collector work, WebAssembly (its traps through the C library's
+//! signals), and an error reported as an error.
 
 use std::ptr;
 use std::time::Instant;
@@ -84,11 +85,34 @@ fn main() {
         check(matches!(v, Some(v) if v.is_boolean() && v.to_boolean()), name);
     }
 
-    // A little work: the portable baseline interpreter's speed
+    // A little work
     let t = Instant::now();
     let v = eval(&mut rt, "function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } fib(25)");
     let ms = t.elapsed().as_millis();
     check(matches!(v, Some(v) if v.is_int32() && v.to_int32() == 75025), &format!("fib(25) = 75025 ({ms} ms)"));
+
+    // The JIT: a hot loop compiled (the interpreter alone took seconds)
+    let t = Instant::now();
+    let v = eval(&mut rt, "let s = 0; for (let i = 0; i < 20000000; i++) { s = (s + i * 3) % 1000003; } s");
+    let ms = t.elapsed().as_millis();
+    check(matches!(v, Some(v) if v.is_int32()) && ms < 4000, &format!("a hot loop of 20 million rounds, compiled ({ms} ms)"));
+
+    // WebAssembly: compiled and run; its traps (an unreachable, a load
+    // past its memory) are signals SpiderMonkey's handler turns into errors
+    let wasm = [
+        ("WebAssembly is there", "typeof WebAssembly === 'object'"),
+        ("a WebAssembly module adds (compiled, instantiated, called)",
+         "const m = new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,7,1,3,97,100,100,0,0,10,9,1,7,0,32,0,32,1,106,11])); new WebAssembly.Instance(m).exports.add(20, 22) === 42"),
+        ("a WebAssembly trap (unreachable) is a RuntimeError",
+         "const m = new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,7,8,1,4,116,114,97,112,0,0,10,5,1,3,0,0,11])); let e = null; try { new WebAssembly.Instance(m).exports.trap(); } catch (x) { e = x; } e instanceof WebAssembly.RuntimeError"),
+        ("a load past a WebAssembly memory is a RuntimeError; inside it reads",
+         "const m = new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0,1,6,1,96,1,127,1,127,3,2,1,0,5,3,1,0,1,7,8,1,4,108,111,97,100,0,0,10,9,1,7,0,32,0,40,2,0,11])); const f = new WebAssembly.Instance(m).exports.load; let e = null; try { f(65536); } catch (x) { e = x; } f(0) === 0 && e instanceof WebAssembly.RuntimeError"),
+    ];
+    for (name, src) in wasm {
+        let v = eval(&mut rt, &format!("{{ {src} }}"));
+        unsafe { JS_ClearPendingException(rt.cx()) };
+        check(matches!(v, Some(v) if v.is_boolean() && v.to_boolean()), name);
+    }
 
     // The garbage collector: a million short-lived objects, then a big one kept
     let t = Instant::now();

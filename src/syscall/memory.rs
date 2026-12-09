@@ -132,7 +132,7 @@ pub fn sys_vmar_map(args: SyscallArgs) -> SyscallRet {
     ret((|| {
         let (vmar, vrights) = vmar_of(vh)?;
         let (vmo, orights) = vmo_of(oh, Rights::MAP)?;
-        if options & !(opts::PERMS | opts::SPECIFIC | opts::MAP_RANGE | opts::FORK_SHARE) != 0 {
+        if options & !(opts::PERMS | opts::SPECIFIC | opts::SPECIFIC_OVERWRITE | opts::MAP_RANGE | opts::FORK_SHARE) != 0 {
             return Err(RxStatus::ERR_INVALID_ARGS);
         }
         let perms = options & opts::PERMS;
@@ -155,7 +155,14 @@ pub fn sys_vmar_map(args: SyscallArgs) -> SyscallRet {
             vmo.commit_range(start, l)?;
         }
         let share = options & opts::FORK_SHARE != 0;
-        let base = vmar.aspace.map_ex(vmar.base, vmar.end(), addr, vmo, vmo_offset, len, perms, max, share)?;
+        let base = match addr {
+            Some(a) if options & opts::SPECIFIC_OVERWRITE != 0 => {
+                let (b, removed) = vmar.aspace.map_overwrite(vmar.base, vmar.end(), a, vmo, vmo_offset, len, perms, max, share)?;
+                drop(removed);
+                b
+            }
+            _ => vmar.aspace.map_ex(vmar.base, vmar.end(), addr, vmo, vmo_offset, len, perms, max, share)?,
+        };
         user::write_u64(out, base)?;
         Ok(0)
     })())

@@ -42,6 +42,10 @@ pub mod opts {
     pub const PERM_WRITE: u32 = 1 << 1;
     pub const PERM_EXECUTE: u32 = 1 << 2;
     pub const SPECIFIC: u32 = 1 << 4;
+    /// With SPECIFIC: what is mapped there already is replaced, in one
+    /// step (mmap's MAP_FIXED; W6: unmapping first left a gap another
+    /// thread's mmap could take)
+    pub const SPECIFIC_OVERWRITE: u32 = 1 << 5;
     /// Commit every page now (fails with ERR_NO_MEMORY instead of a later
     /// page fault): for memory that must be there (Zircon's MAP_RANGE)
     pub const MAP_RANGE: u32 = 1 << 10;
@@ -119,6 +123,45 @@ impl Aspace {
         self.map_ex(lo, hi, addr, vmo, vmo_offset, len, perms, max_perms, false)
     }
 
+    /// map_ex at a fixed address, replacing what is mapped there (the old
+    /// mappings returned, for the caller to drop with no lock held)
+    #[allow(clippy::too_many_arguments)]
+    pub fn map_overwrite(&self, lo: u64, hi: u64, addr: u64, vmo: Arc<Vmo>, vmo_offset: u64, len: u64,
+                         perms: u32, max_perms: u32, fork_share: bool) -> Result<(u64, Vec<Mapping>), RxStatus> {
+        if len == 0 || addr % PAGE != 0 || addr < lo {
+            return Err(RxStatus::ERR_INVALID_ARGS);
+        }
+        let l = len.checked_add(PAGE - 1).ok_or(RxStatus::ERR_OUT_OF_RANGE)? & !(PAGE - 1);
+        let end = addr.checked_add(l).ok_or(RxStatus::ERR_INVALID_ARGS)?;
+        if end > hi {
+            return Err(RxStatus::ERR_INVALID_ARGS);
+        }
+        let mut removed = Vec::new();
+        let r;
+        {
+            let mut inner = self.inner.lock();
+            if inner.dead {
+                return Err(RxStatus::ERR_BAD_STATE);
+            }
+            split_at(&mut inner.maps, addr);
+            split_at(&mut inner.maps, end);
+            let keys: Vec<u64> = inner.maps.range(addr..end).map(|(&k, _)| k).collect();
+            for k in keys {
+                let m = inner.maps.remove(&k).unwrap();
+                for i in 0..m.size / PAGE {
+                    unsafe { kernel_map::unmap_4k(self.pml4, k + i * PAGE) };
+                }
+                removed.push(m);
+            }
+            r = self.map_locked(&mut inner, lo, hi, Some(addr), vmo, vmo_offset, len, perms, max_perms, fork_share);
+        }
+        if !removed.is_empty() {
+            crate::arch::amd64::smp::tlb_shootdown(self.pml4);
+        }
+        // (on a failure the range is left empty, as Linux's mmap leaves it)
+        r.map(|a| (a, removed))
+    }
+
     /// [`map`](Self::map), saying whether a forked child shares the
     /// mapping (`fork_share`) or gets a copy
     #[allow(clippy::too_many_arguments)]
@@ -135,6 +178,20 @@ impl Aspace {
         let mut inner = self.inner.lock();
         if inner.dead {
             return Err(RxStatus::ERR_BAD_STATE);
+        }
+        self.map_locked(&mut inner, lo, hi, addr, vmo, vmo_offset, len, perms, max_perms, fork_share)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn map_locked(&self, inner: &mut Inner, lo: u64, hi: u64, addr: Option<u64>, vmo: Arc<Vmo>, vmo_offset: u64, len: u64,
+                  perms: u32, max_perms: u32, fork_share: bool) -> Result<u64, RxStatus> {
+        if len == 0 || vmo_offset % PAGE != 0 || !perms_valid(perms) {
+            return Err(RxStatus::ERR_INVALID_ARGS);
+        }
+        let len = len.checked_add(PAGE - 1).ok_or(RxStatus::ERR_OUT_OF_RANGE)? & !(PAGE - 1);
+        match vmo_offset.checked_add(len) {
+            Some(end) if end <= vmo.size() => {}
+            _ => return Err(RxStatus::ERR_OUT_OF_RANGE),
         }
         let base = match addr {
             Some(a) => {

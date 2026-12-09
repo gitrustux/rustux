@@ -98,6 +98,7 @@ typedef int64_t rx_status_t;
 #define RX_VM_PERM_WRITE   (1u << 1)
 #define RX_VM_PERM_EXECUTE (1u << 2)
 #define RX_VM_SPECIFIC     (1u << 4)
+#define RX_VM_SPECIFIC_OVERWRITE (1u << 5)   // with SPECIFIC: replaces what is there, in one step (W6)
 // Commit every page now (else each is committed when first touched:
 // demand paging); fails with RX_ERR_NO_MEMORY instead of a later fault
 #define RX_VM_MAP_RANGE    (1u << 10)

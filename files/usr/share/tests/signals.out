@@ -1,0 +1,13 @@
+sigtest: faults as signals
+  ok   a bad read: SIGSEGV with its address; siglongjmp out of the handler
+  ok   a write to read-only memory: SIGSEGV at that address
+  ok   ud2: SIGILL (ILL_ILLOPN)
+  ok   the handler sees the registers; they come back as they were; RIP moved on
+  ok   division by zero: SIGFPE (FPE_INTDIV)
+  ok   int3: SIGTRAP (or SIGSEGV)
+  ok   an SSE register keeps its value across the handler
+  ok   a fault in another thread goes to the handler
+  ok   a forked child keeps its parent's handler
+  ok   2000 faults handled in a row
+  ok   without a handler a fault ends the program
+sigtest: all checks passed

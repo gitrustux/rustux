@@ -6,7 +6,7 @@ description = "Servo on Rustux: a page loaded, laid out, scripted and drawn with
 license = "MIT"
 
 [dependencies]
-servo = { version = "=0.8.0", default-features = false, features = ["baked-in-resources", "bundled_freetype"] }
+servo = { version = "=0.8.0", default-features = false, features = ["baked-in-resources", "bundled_freetype", "js_jit"] }
 # WebRender's software OpenGL (no GPU on Rustux), and what the rendering
 # context's interface names (the versions Servo 0.8 uses)
 swgl = "=0.70.0"

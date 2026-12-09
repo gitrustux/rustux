@@ -14,7 +14,7 @@ path = "src/main.rs"
 rustica-ui = { path = "../rustica-ui" }
 # Servo (2026-12-07, W4e): in this process, WebRender on SWGL (software
 # OpenGL); FreeType the freetype port's (NetSurf's too: one copy)
-servo = { version = "=0.8.0", default-features = false, features = ["baked-in-resources"] }
+servo = { version = "=0.8.0", default-features = false, features = ["baked-in-resources", "js_jit"] }
 swgl = "=0.70.0"
 gleam = "0.15"
 glow = "0.17"

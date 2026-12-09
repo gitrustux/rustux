@@ -560,7 +560,10 @@ The C wrapper `rx_vmar_map()` has the Zircon signature
 Options (Zircon values): `PERM_READ` 1, `PERM_WRITE` 2, `PERM_EXECUTE` 4,
 `SPECIFIC` 16. Without `SPECIFIC` the kernel picks the lowest free address
 and `vmar_offset` must be 0; with it the mapping goes at
-`vmar base + vmar_offset` (`ERR_ALREADY_EXISTS` if something is there).
+`vmar base + vmar_offset` (`ERR_ALREADY_EXISTS` if something is there;
+with `SPECIFIC_OVERWRITE` 32 as well, what is there is unmapped and the
+new mapping put in its place in one step, as mmap's `MAP_FIXED` needs:
+W6). A VMO may be up to 64 GiB.
 `len` is rounded up to pages; `vmo_offset` must be page aligned and the
 range must lie inside the VMO (`ERR_OUT_OF_RANGE`). Write or execute
 without read is `ERR_INVALID_ARGS` (x86 cannot express it).
@@ -809,6 +812,47 @@ the kernel writes). Servers decide what a request may do by it
 | `HANDLE_DUPLICATE` | 0x31 | Duplicate a handle | ✅ |
 | `HANDLE_REPLACE` | 0x32 | Replace a handle with one with fewer rights | ✅ |
 | `JOB_SET_POLICY` | 0x33 | Add policy bits to a job (the app sandbox) | ✅ |
+| `EXCEPTION_ENTRY` | 0x34 | Where this process's faults go (Exceptions, below) | ✅ |
+| `EXCEPTION_RETURN` | 0x35 | Go on after a fault with the registers given | ✅ |
+
+#### Exceptions: EXCEPTION_ENTRY (0x34), EXCEPTION_RETURN (0x35) (2026-12-08, W6)
+
+A program may handle its own faults, as Unix programs do with SIGSEGV and
+SIGILL; a JIT needs it (SpiderMonkey's WebAssembly turns its traps,
+`ud2` and loads past a memory into a guard region, into errors this way).
+
+`exception_entry(uint64_t entry)` sets where the calling process's faults
+go (0: nowhere, the default; a fault ends the process as before, logged
+with its `[FAULT]` line). Inherited by `process_fork`; a new process
+starts with none. The vectors that can go there: divide error (0),
+breakpoint (3, `int3` from user mode), overflow (4), bound (5), invalid
+opcode (6), general protection (13), page fault (14) when demand paging
+does not resolve it (not when memory runs out), x87 (16), alignment (17)
+and SIMD (19). Their entry stubs (`src/arch/amd64/uexc.rs`) keep every
+register.
+
+The kernel writes below the faulting thread's stack, past the 128-byte red
+zone and 16-byte aligned, a frame of 26 `uint64_t`: r15, r14, r13, r12,
+r11, r10, r9, r8, rbp, rdi, rsi, rdx, rcx, rbx, rax, rip, rflags, rsp,
+vector, error code, fault address (CR2 for a page fault, else 0) and five
+spare, then 512 bytes for the FPU/SSE registers (which the handler saves
+itself with `fxsave64` before using them). The thread goes on at `entry`
+with RDI pointing at the frame and RSP 8 below it (as after a call).
+Writing the frame failing (the stack itself is bad) ends the process.
+
+`exception_return(frame)` (RDI) loads r15...rax, rip, rsp and the
+arithmetic and direction flags from the frame (rip and rsp must be user
+addresses) and the thread goes on there; the FPU/SSE registers are what
+they are at the call. A handler may also leave by `longjmp`; there is no
+nesting count, so a handler that faults again and again ends when its
+stack does.
+
+The C library builds signals on this (`libc/src/posix.c`, `arch/x86_64.c`):
+`sigaction` with a handler for SIGSEGV, SIGILL, SIGFPE, SIGBUS or SIGTRAP
+sets the entry; its trampoline saves the FPU registers, gives the handler
+a `siginfo_t` (`si_code`, `si_addr`) and a `ucontext_t` with Linux's
+register layout (`<sys/ucontext.h>`, `REG_RIP`...), and resumes with what
+the handler left there. `sigtest` (11 checks, `signals.sh` in `runtests`).
 
 #### JOB_CREATE (0x30)
 

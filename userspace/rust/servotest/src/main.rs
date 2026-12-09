@@ -233,6 +233,17 @@ fn main() {
     let sum = test.eval(&webview, "(async () => 21)().then(x => x * 2) && [...'abc'].length + 39");
     check(matches!(sum, Some(JSValue::Number(n)) if n == 42.0), "JavaScript through Servo's script thread");
     check(delegate.console.borrow().iter().any(|m| m.contains("script ran: 2,4,6")), "console.log reaches the embedder");
+    // The JIT and WebAssembly (W6): a hot loop compiled; a module run, its
+    // trap a RuntimeError (through the C library's signals)
+    let t = Instant::now();
+    let hot = test.eval(&webview, "(() => { let s = 0; for (let i = 0; i < 20000000; i++) { s = (s + i * 3) % 1000003; } return s; })()");
+    let ms = t.elapsed().as_millis();
+    check(matches!(hot, Some(JSValue::Number(_))) && ms < 10000, &format!("JavaScript's JIT: a hot loop of 20 million rounds ({ms} ms)"));
+    let wasm = test.eval(&webview, "(() => { const add = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,7,1,3,97,100,100,0,0,10,9,1,7,0,32,0,32,1,106,11]))).exports.add; \
+        const trap = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,7,8,1,4,116,114,97,112,0,0,10,5,1,3,0,0,11]))).exports.trap; \
+        let e = null; try { trap(); } catch (x) { e = x; } return add(20, 22) + (e instanceof WebAssembly.RuntimeError ? 1000 : 0); })()");
+    check(matches!(wasm, Some(JSValue::Number(n)) if n == 1042.0), &format!("WebAssembly: a module adds, its trap is a RuntimeError ({wasm:?})"));
+
     // (Wikipedia's lists of languages: items that do not wrap, the list
     // between them does)
     let h = test.eval(&webview, "document.getElementById('hlist').getBoundingClientRect().height");

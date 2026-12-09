@@ -9,12 +9,15 @@
 # [patch.crates-io] mozjs_sys at build/mozjs_sys and build it through
 # cargo, with Rustux's compilers (their rustux-build): SpiderMonkey 153
 # needs clang 19 or newer on the build machine (apt install clang-19), and
-# it is configured without its JIT (the portable baseline interpreter) and
-# without ICU (no Intl).
+# it is configured without ICU (no Intl). The JIT is the programs' choice
+# (mozjs's `jit` feature, Servo's `js_jit`: on since W6). Built for size,
+# -Os instead of SpiderMonkey's -O3 (W6, 2026-12-08: with the JIT the
+# browser passed GitHub's 100 MB a file; the JIT makes up the speed).
 V=153.6.0-1
+STAMP=$V-os
 SHA=199dc451e15dc64f4c879abccb1c9956504dfebdc9f2ab0ecded313d481c949a
 D="$U/build/mozjs_sys"
-if [ -f "$D/.rustux-$V" ] && [ ! ./rustux.patch -nt "$D/.rustux-$V" ]; then
+if [ -f "$D/.rustux-$STAMP" ] && [ ! ./rustux.patch -nt "$D/.rustux-$STAMP" ]; then
     echo "built: build/mozjs_sys ($V, already there)"
     exit 0
 fi
@@ -29,6 +32,9 @@ rm -rf "$D" "$D.new"
 mkdir -p "$D.new"
 tar xzf "$C" -C "$D.new" --strip-components=1
 (cd "$D.new/mozjs" && patch -p1 -s < "$OLDPWD/rustux.patch")
+# (for size: see above)
+grep -q '^CONFIGURE_FLAGS := \\$' "$D.new/makefile.cargo" || { echo "mozjs: makefile.cargo changed" >&2; exit 1; }
+sed -i 's/^CONFIGURE_FLAGS := \\$/CONFIGURE_FLAGS := --enable-optimize=-Os \\/' "$D.new/makefile.cargo"
 mv "$D.new" "$D"
-touch "$D/.rustux-$V"
+touch "$D/.rustux-$STAMP"
 echo "built: build/mozjs_sys ($V, patched)"

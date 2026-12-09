@@ -1,12 +1,12 @@
 Package: jstest
-Version: 153.8.0-3
+Version: 153.8.0-4
 Architecture: x86_64
 Section: devel
 Maintainer: The Rustux Authors
 Homepage: https://spidermonkey.dev
 Description: SpiderMonkey's checks on Rustica (Servo's JavaScript engine)
  jstest, in /opt/bin: SpiderMonkey 153 (MPL-2.0), the engine Servo uses,
- through the mozjs crate, without its JIT (the portable baseline
- interpreter). Runs 25 checks (the language from ES5 to ES2023, JSON,
- regular expressions, typed arrays, BigInt, Proxy, errors) and times a
- little work and the garbage collector. W4's step toward the Servo browser.
+ through the mozjs crate, with its JIT. Runs 34 checks (the language
+ from ES5 to ES2023, JSON, regular expressions, typed arrays, BigInt,
+ Proxy, WebAssembly and its traps, errors) and times a little work, a
+ compiled hot loop and the garbage collector.

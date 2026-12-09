@@ -67,6 +67,20 @@ typedef int sig_atomic_t;
 #define SA_NODEFER 0x40000000
 #define SA_RESETHAND 0x80000000
 
+// si_code for faults (2026-12-08, W6)
+#define SEGV_MAPERR 1
+#define SEGV_ACCERR 2
+#define BUS_ADRALN 1
+#define BUS_ADRERR 2
+#define ILL_ILLOPC 1
+#define ILL_ILLOPN 2
+#define ILL_PRVOPC 5
+#define FPE_INTDIV 1
+#define FPE_INTOVF 2
+#define FPE_FLTDIV 3
+#define FPE_FLTINV 7
+#define TRAP_BRKPT 1
+
 #define SIG_BLOCK 0
 #define SIG_UNBLOCK 1
 #define SIG_SETMASK 2
@@ -120,5 +134,8 @@ int sigsuspend(const sigset_t *mask);
 #ifdef __cplusplus
 }
 #endif
+
+// ucontext_t and the register names, as glibc's signal.h gives them
+#include <sys/ucontext.h>
 
 #endif

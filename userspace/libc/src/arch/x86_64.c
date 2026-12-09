@@ -127,3 +127,26 @@ int feupdateenv(const fenv_t *env) {
     feraiseexcept(e);
     return 0;
 }
+
+#if defined(__x86_64__)
+// Faults as signals (2026-12-08, W6; docs/SYSCALL.md "Exceptions"): the
+// kernel sends a fault to __rx_exc_trampoline with RDI pointing at the
+// registers it saved below the stack (208 bytes, then 512 for the
+// FPU/SSE registers, 16-byte aligned) and RSP just under them. Saved
+// here, then posix.c's __rx_exception calls the program's handler;
+// __rx_exc_resume puts the FPU/SSE registers back and asks the kernel
+// to go on with the (perhaps changed) registers (exception_return, 0x35).
+__asm__(".text\n"
+        ".globl __rx_exc_trampoline\n"
+        "__rx_exc_trampoline:\n"
+        "    fxsave64 208(%rdi)\n"
+        "    sub $8, %rsp\n"
+        "    call __rx_exception\n"
+        "    ud2\n"
+        ".globl __rx_exc_resume\n"
+        "__rx_exc_resume:\n"
+        "    fxrstor64 208(%rdi)\n"
+        "    mov $0x35, %eax\n"
+        "    int $0x80\n"
+        "    ud2\n");
+#endif

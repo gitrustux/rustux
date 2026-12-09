@@ -98,6 +98,14 @@ void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
         errno = ENOMEM;
         return MAP_FAILED;
     }
+    // (executable allowed, as on Linux: a JIT writes code into anonymous
+    // memory and makes it executable with mprotect; 2026-12-08, W6)
+    rx_handle_t xvmo;
+    if (rx_vmo_replace_as_executable(vmo, 0, &xvmo) != RX_OK) {   // (vmo closed either way)
+        errno = ENOMEM;
+        return MAP_FAILED;
+    }
+    vmo = xvmo;
     uint32_t perm = RX_VM_PERM_READ | RX_VM_PERM_WRITE; // mapped writable; mprotect narrows it
     // MAP_SHARED: the same memory in a child made by fork (anonymous
     // shared memory between a server's processes); MAP_PRIVATE: a copy
@@ -109,8 +117,9 @@ void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
             errno = EINVAL;
             return MAP_FAILED;
         }
-        rx_vmar_unmap(rx_vmar_root, (uint64_t)addr, size);
-        perm |= RX_VM_SPECIFIC;
+        // (replaced in one step: unmapping first left a gap another
+        // thread's mmap could take, 2026-12-08)
+        perm |= RX_VM_SPECIFIC | RX_VM_SPECIFIC_OVERWRITE;
         offset = (uint64_t)addr - RX_ROOT_VMAR_BASE;
     }
     r = rx_vmar_map(rx_vmar_root, perm, offset, vmo, 0, size, &out);
@@ -698,12 +707,88 @@ int getentropy(void *buf, size_t len) {
 static struct sigaction actions[NSIG];
 static stack_t altstack = { 0, SS_DISABLE, 0 };
 
+#if defined(__x86_64__)
+// ---- faults as signals (2026-12-08, W6) ----
+// The kernel hands a fault to the process's exception entry, which a
+// handler for SIGSEGV, SIGILL, SIGFPE, SIGBUS or SIGTRAP sets up (until
+// then a fault ends the program, as before). arch/x86_64.c has the entry.
+#include <sys/ucontext.h>
+void __rx_exc_trampoline(void);
+__attribute__((noreturn)) void __rx_exc_resume(uint64_t *f);
+static int exc_entry_set;
+
+static int fault_signal(uint64_t vector, int *code) {
+    switch (vector) {
+    case 0: *code = FPE_INTDIV; return SIGFPE;
+    case 16: case 19: *code = FPE_FLTINV; return SIGFPE;
+    case 3: *code = TRAP_BRKPT; return SIGTRAP;
+    case 6: *code = ILL_ILLOPN; return SIGILL;
+    case 17: *code = BUS_ADRALN; return SIGBUS;
+    case 14: *code = SEGV_MAPERR; return SIGSEGV;
+    default: *code = SEGV_ACCERR; return SIGSEGV;   // 4, 5, 13: a general protection fault
+    }
+}
+
+// The frame (uint64_t each): r15 r14 r13 r12 r11 r10 r9 r8 rbp rdi rsi
+// rdx rcx rbx rax, rip rflags rsp, vector error address
+enum { F_R15, F_R14, F_R13, F_R12, F_R11, F_R10, F_R9, F_R8, F_RBP, F_RDI, F_RSI, F_RDX, F_RCX, F_RBX, F_RAX,
+       F_RIP, F_RFLAGS, F_RSP, F_VECTOR, F_ERROR, F_ADDR };
+static const struct { int f, g; } regmap[] = {
+    { F_R8, REG_R8 }, { F_R9, REG_R9 }, { F_R10, REG_R10 }, { F_R11, REG_R11 }, { F_R12, REG_R12 },
+    { F_R13, REG_R13 }, { F_R14, REG_R14 }, { F_R15, REG_R15 }, { F_RDI, REG_RDI }, { F_RSI, REG_RSI },
+    { F_RBP, REG_RBP }, { F_RBX, REG_RBX }, { F_RDX, REG_RDX }, { F_RAX, REG_RAX }, { F_RCX, REG_RCX },
+    { F_RSP, REG_RSP }, { F_RIP, REG_RIP }, { F_RFLAGS, REG_EFL },
+};
+
+__attribute__((noreturn)) void __rx_exception(uint64_t *f) {
+    int code;
+    int sig = fault_signal(f[F_VECTOR], &code);
+    struct sigaction a = actions[sig];
+    if (a.sa_handler == SIG_DFL || a.sa_handler == SIG_IGN) {
+        // Not handled: the fault again, with nobody to take it (the
+        // kernel ends the program and logs the fault as before)
+        rx_syscall(0x34, 0, 0, 0, 0, 0, 0);
+        exc_entry_set = 0;
+        __rx_exc_resume(f);
+    }
+    ucontext_t uc;
+    memset(&uc, 0, sizeof uc);
+    for (size_t i = 0; i < sizeof regmap / sizeof regmap[0]; i++) uc.uc_mcontext.gregs[regmap[i].g] = (greg_t)f[regmap[i].f];
+    uc.uc_mcontext.gregs[REG_ERR] = (greg_t)f[F_ERROR];
+    uc.uc_mcontext.gregs[REG_TRAPNO] = (greg_t)f[F_VECTOR];
+    uc.uc_mcontext.gregs[REG_CR2] = (greg_t)f[F_ADDR];
+    uc.uc_mcontext.gregs[REG_CSGSFS] = 0x33;
+    uc.uc_mcontext.fpregs = (struct _fpstate *)((char *)f + 208);
+    uc.uc_stack = altstack;
+    siginfo_t si;
+    memset(&si, 0, sizeof si);
+    si.si_signo = sig;
+    si.si_code = code;
+    si.si_addr = (void *)(uintptr_t)(f[F_VECTOR] == 14 ? f[F_ADDR] : f[F_RIP]);
+    if (a.sa_flags & SA_RESETHAND) actions[sig].sa_handler = SIG_DFL;
+    if (a.sa_flags & SA_SIGINFO) a.sa_sigaction(sig, &si, &uc);
+    else a.sa_handler(sig);
+    for (size_t i = 0; i < sizeof regmap / sizeof regmap[0]; i++) f[regmap[i].f] = (uint64_t)uc.uc_mcontext.gregs[regmap[i].g];
+    __rx_exc_resume(f);
+}
+
+static int is_fault_signal(int sig) {
+    return sig == SIGSEGV || sig == SIGILL || sig == SIGFPE || sig == SIGBUS || sig == SIGTRAP;
+}
+#endif
+
 int sigaction(int sig, const struct sigaction *restrict act, struct sigaction *restrict old) {
     if (sig <= 0 || sig >= NSIG) return fail(EINVAL);
     if (old) *old = actions[sig];
     if (act) {
         if (sig == SIGKILL || sig == SIGSTOP) return fail(EINVAL);
         actions[sig] = *act;
+#if defined(__x86_64__)
+        // A handler for a fault: the kernel sends faults here from now on
+        if (is_fault_signal(sig) && act->sa_handler != SIG_DFL && act->sa_handler != SIG_IGN && !exc_entry_set) {
+            if (rx_syscall(0x34, (int64_t)(uintptr_t)__rx_exc_trampoline, 0, 0, 0, 0, 0) == 0) exc_entry_set = 1;
+        }
+#endif
     }
     return 0;
 }

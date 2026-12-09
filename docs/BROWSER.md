@@ -181,8 +181,8 @@ rest kept) and NetSurf kept as a fallback.
 through the mozjs crate (Servo's own bindings), built by cargo with its
 configure and Rustux's compilers (`ports/mozjs`: the crate fetched from
 crates.io and patched into `build/mozjs_sys`; clang 19 on the build
-machine), without its JIT (the portable baseline interpreter) and without
-ICU. `jstest` (`rust/jstest`, the `jstest` package in `/opt/bin`, 8 MB,
+machine), at first without its JIT (the portable baseline interpreter;
+the JIT since W6, below) and without ICU. `jstest` (`rust/jstest`, the `jstest` package in `/opt/bin`, 8 MB,
 kept out of the boot image) runs 25 checks of the language from ES5 to
 ES2023, then fib(25) in about half a second and a million objects through
 the garbage collector in about two (QEMU); the server test installs and
@@ -232,7 +232,8 @@ own). What it took:
   not quads (SWGL has no `GL_ALWAYS` depth test), and gradients not
   dithered (SWGL's shaders lack that variant). No WebGL (it would need
   far more OpenGL than SWGL gives).
-- **SpiderMonkey** (`ports/mozjs`, W4d; `jstest`), without its JIT.
+- **SpiderMonkey** (`ports/mozjs`, W4d; `jstest`), with its JIT since W6
+  (below).
 - **Fonts without fontconfig**: `ports/servo` changes servo-fonts to read
   `/usr/share/fonts` (and `~/.local/share/fonts`) itself
   (`rustux_font_list.rs`); the generic families are the Noto fonts and
@@ -329,6 +330,29 @@ servotest plays a short AV1/Opus WebM and an H.264/AAC MP4
 (`rust/servotest/media`), and the latter cut as DASH segments appended
 through MSE as YouTube does: their size and length, the first picture,
 the time going on and a later picture, the end.
+
+### JavaScript's JIT and WebAssembly (W6, 2026-12-08)
+
+SpiderMonkey ran without its JIT until W6 (its portable baseline
+interpreter): pages' scripts ran some ten times slower than in Firefox,
+and there was no WebAssembly (it needs compiled code). Now Servo is built
+with `js_jit`: the baseline compiler and Ion compile hot code into memory
+the C library's `mmap` allows to become executable (`mprotect`), and
+WebAssembly is on (`typeof WebAssembly`, modules compiled, run and
+streamed). WebAssembly's traps (an `unreachable`, a load past its memory
+into the guard region, a division by zero) are faults SpiderMonkey's
+signal handler turns into `WebAssembly.RuntimeError`: the kernel hands a
+program its faults now (`docs/SYSCALL.md` "Exceptions") and the C library
+makes them signals. A VMO may be 64 GiB (the JIT reserves 2 GiB for code,
+each WebAssembly memory 8 GiB with its guard; only what is used is
+memory). `jstest`: a hot loop of 20 million rounds in about half a second
+(fib(25) 75 ms, was 500), WebAssembly with its traps; servotest checks
+both in a page. A crash found on the way (about one browser start in
+eight, a bad pointer in the garbage collector): mmap's `MAP_FIXED` unmapped
+the range and then mapped it, and another thread's mmap could take the
+gap meanwhile (the JIT and the GC remap memory often); the kernel now
+replaces a mapping in one step (`SPECIFIC_OVERWRITE`). Canvas 2D was already there (Servo's own, drawn in
+software); WebGL waits for the GPU.
 
 Not yet with Servo: the pointer's shape over a page (the hand over
 links) follows only once the page has had a click (Servo takes no

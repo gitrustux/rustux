@@ -367,6 +367,8 @@ pub extern "C" fn syscall_dispatch(args: SyscallArgs) -> SyscallRet {
         0x31 => object::sys_handle_duplicate(args),
         0x32 => task::sys_handle_replace(args),
         0x33 => task::sys_job_set_policy(args),
+        0x34 => task::sys_exception_entry(args),
+        // (0x35, exception_return, is handled in the int 0x80 entry)
 
         // Time (0x40-0x4F)
         0x40 => system::sys_clock_get(args),

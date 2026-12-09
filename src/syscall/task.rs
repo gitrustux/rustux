@@ -127,6 +127,8 @@ pub fn sys_process_fork(args: SyscallArgs) -> SyscallRet {
         let parent_top = crate::process::table::with_process(tid, |e| e.kernel_stack).ok_or(RxStatus::ERR_BAD_STATE)?;
         let creds = *parent.creds.lock();
         let child = launch::new_process(&parent.job, &parent.name, creds)?;
+        // (its fault handler, as the memory it is in, the parent's: W6)
+        child.exc_entry.store(parent.exc_entry.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
         let kill = |c: &Arc<Process>| {
             let _ = c.begin_kill(task::RETCODE_KILLED);
             drop(c.finalize());
@@ -724,3 +726,17 @@ pub fn sys_handle_replace(args: SyscallArgs) -> SyscallRet {
     })())
 }
 
+
+/// exception_entry(entry): where this process's faults go from now on
+/// (0: they end it). The C library sets it up for sigaction (W6,
+/// 2026-12-08; docs/SYSCALL.md "Exceptions")
+pub fn sys_exception_entry(args: SyscallArgs) -> SyscallRet {
+    let entry = args.arg(0) as u64;
+    ret((|| {
+        if entry >= 0x0000_8000_0000_0000 {
+            return Err(RxStatus::ERR_INVALID_ARGS);
+        }
+        current_process()?.exc_entry.store(entry, core::sync::atomic::Ordering::Relaxed);
+        Ok(0)
+    })())
+}

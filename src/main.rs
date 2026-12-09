@@ -498,6 +498,98 @@ const EXCEPTION_NAMES: [&str; 21] = [
 /// Report a CPU exception. User-mode faults kill the current process;
 /// kernel-mode faults halt the machine.
 fn handle_exception(vector: u64, code: Option<u64>, frame: &InterruptFrame) {
+    handle_exception_regs(vector, code, frame, None)
+}
+
+/// The exceptions a program may handle (rustux::arch::amd64::uexc's
+/// stubs): as handle_exception, but a user fault the demand paging does
+/// not resolve goes to the program's handler if it has one
+#[no_mangle]
+extern "sysv64" fn rustux_exception_dispatch(r: &mut rustux::arch::amd64::uexc::ExcRegs) {
+    let frame = InterruptFrame { rip: r.rip, cs: r.cs, rflags: r.rflags, rsp: r.rsp, ss: r.ss };
+    let code = if matches!(r.vector, 8 | 10 | 11 | 12 | 13 | 14 | 17) { Some(r.error) } else { None };
+    handle_exception_regs(r.vector, code, &frame, Some(r));
+}
+
+/// The fault handed to the program (W6): its registers and what happened
+/// written below its stack (past the red zone), the thread sent to the
+/// handler it registered (exception_entry, 0x34) with RDI pointing at
+/// them; exception_return (0x35) resumes. Layout (docs/SYSCALL.md):
+/// r15 ... rax, rip, rflags, rsp, vector, error, address, 5 spare, then
+/// 512 bytes the C library saves the FPU/SSE registers in.
+fn deliver_to_program(vector: u64, code: u64, addr: u64, r: &mut rustux::arch::amd64::uexc::ExcRegs) -> bool {
+    use core::sync::atomic::Ordering;
+    let Some((_, t)) = rustux::process::run::current_thread() else { return false };
+    let entry = t.process.exc_entry.load(Ordering::Relaxed);
+    // (a fault in the handler, again and again, ends when the stack does)
+    if entry == 0 {
+        return false;
+    }
+    const FIXED: usize = 26 * 8;
+    const SIZE: usize = FIXED + 512;
+    let Some(f) = (r.rsp as usize).checked_sub(128 + SIZE) else { return false };
+    let f = f & !15;
+    let mut b = [0u8; FIXED];
+    let v: [u64; 26] = [
+        r.r15, r.r14, r.r13, r.r12, r.r11, r.r10, r.r9, r.r8, r.rbp, r.rdi, r.rsi, r.rdx, r.rcx, r.rbx, r.rax,
+        r.rip, r.rflags, r.rsp, vector, code, addr, 0, 0, 0, 0, 0,
+    ];
+    for (i, x) in v.iter().enumerate() {
+        b[i * 8..i * 8 + 8].copy_from_slice(&x.to_le_bytes());
+    }
+    if rustux::syscall::user::write_bytes(f, &b).is_err() || rustux::syscall::user::check(f, SIZE, true).is_err()
+        || rustux::syscall::user::write_u64(f - 8, 0).is_err()
+    {
+        return false;
+    }
+    r.rip = entry;
+    r.rsp = (f - 8) as u64;
+    r.rdi = f as u64;
+    // (no single-stepping, string ops forward, no alignment checks)
+    r.rflags &= !(0x100 | 0x400 | 0x4_0000);
+    true
+}
+
+/// exception_return (0x35): the registers in the frame at RDI (changed by
+/// the handler, perhaps) become the thread's, where the IRETQ goes back to
+fn exception_return(regs: &mut Int80Regs) {
+    let f = regs.rdi as usize;
+    let Ok(b) = rustux::syscall::user::read_bytes(f, 18 * 8) else {
+        regs.rax = rustux::syscall::err_to_ret(rustux::arch::amd64::mm::RxStatus::ERR_INVALID_ARGS) as u64;
+        return;
+    };
+    let v: alloc_free_u64s::U = alloc_free_u64s::read(&b);
+    let (rip, rflags, rsp) = (v.0[15], v.0[16], v.0[17]);
+    if rip >= 0x0000_8000_0000_0000 || rsp >= 0x0000_8000_0000_0000 {
+        regs.rax = rustux::syscall::err_to_ret(rustux::arch::amd64::mm::RxStatus::ERR_INVALID_ARGS) as u64;
+        return;
+    }
+    let x = &v.0;
+    regs.r15 = x[0]; regs.r14 = x[1]; regs.r13 = x[2]; regs.r12 = x[3]; regs.r11 = x[4]; regs.r10 = x[5];
+    regs.r9 = x[6]; regs.r8 = x[7]; regs.rbp = x[8]; regs.rdi = x[9]; regs.rsi = x[10]; regs.rdx = x[11];
+    regs.rcx = x[12]; regs.rbx = x[13]; regs.rax = x[14];
+    // The IRETQ frame above the saved registers: RIP, CS, RFLAGS, RSP, SS
+    let iret = unsafe { (regs as *mut Int80Regs).add(1) as *mut u64 };
+    unsafe {
+        iret.write(rip);
+        // (the arithmetic flags and direction only; interrupts on)
+        iret.add(2).write((rflags & 0xCD5) | 0x202);
+        iret.add(3).write(rsp);
+    }
+}
+
+mod alloc_free_u64s {
+    pub struct U(pub [u64; 18]);
+    pub fn read(b: &[u8]) -> U {
+        let mut u = [0u64; 18];
+        for (i, x) in u.iter_mut().enumerate() {
+            *x = u64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().unwrap());
+        }
+        U(u)
+    }
+}
+
+fn handle_exception_regs(vector: u64, code: Option<u64>, frame: &InterruptFrame, regs: Option<&mut rustux::arch::amd64::uexc::ExcRegs>) {
     let cr2 = rustux::arch::cpu::fault_address();
     let name = EXCEPTION_NAMES.get(vector as usize).copied().unwrap_or("exception");
     let user = frame.cs & 3 == 3;
@@ -513,6 +605,14 @@ fn handle_exception(vector: u64, code: Option<u64>, frame: &InterruptFrame) {
                     Ok(()) => return,
                     Err(e) => oom = e == rustux::arch::amd64::mm::RxStatus::ERR_NO_MEMORY,
                 }
+            }
+        }
+    }
+    // The program's own handler, if it has one (W6)
+    if user && !oom {
+        if let Some(r) = regs {
+            if deliver_to_program(vector, code.unwrap_or(0), if vector == 14 { cr2 } else { 0 }, r) {
+                return;
             }
         }
     }
@@ -655,6 +755,11 @@ unsafe fn install_exception_handlers() {
     for (vector, handler) in handlers {
         idt::idt_set_gate(vector, handler, 0x08, 0x8E);
     }
+    // Those a program may handle: entries that keep every register (W6)
+    for (vector, handler) in rustux::arch::amd64::uexc::stubs() {
+        // (int3 may be used from user mode: a breakpoint, SIGTRAP)
+        idt::idt_set_gate(vector, handler, 0x08, if vector == 3 { 0xEE } else { 0x8E });
+    }
 }
 
 // Timer handler (Vector 32)
@@ -767,6 +872,12 @@ struct Int80Regs {
 extern "sysv64" fn rustux_int80_dispatch(regs: &mut Int80Regs) {
     use rustux::syscall::{SyscallArgs, syscall_dispatch};
 
+    // exception_return (W6) changes the registers the IRETQ restores
+    if regs.rax as u32 == 0x35 {
+        exception_return(regs);
+        rustux::process::run::exit_if_killed();
+        return;
+    }
     let args = SyscallArgs::new(
         regs.rax as u32,
         [
