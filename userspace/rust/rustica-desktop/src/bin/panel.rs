@@ -371,7 +371,7 @@ fn main() {
     let mut power_proc: Option<std::process::Child> = None;
     // A right click's menu on a button: the process, the app and whether
     // it is pinned
-    let mut pin_proc: Option<(std::process::Child, String, bool)> = None;
+    let mut pin_proc: Option<(std::process::Child, Vec<MenuAct>)> = None;
     let mut icons = Icons::default();
     // The desktop's icons (step F12): started with the session, again if
     // they end with an error (at most 5 times)
@@ -419,26 +419,41 @@ fn main() {
                 }
             }
         }
-        // The right click's menu ended: 1 its item (pin or unpin)
-        if let Some((c, key, pinned)) = pin_proc.as_mut() {
+        // A right click's menu ended: its item's number (1 the first)
+        if let Some((c, acts)) = pin_proc.as_mut() {
             ctl.wake_after = Some(Duration::from_millis(300));
             if let Ok(Some(st)) = c.try_wait() {
-                if st.code() == Some(1) {
-                    let mut list = cfg.launchers.clone();
-                    if *pinned {
-                        list.retain(|l| l != key);
-                        println!("panel: unpin {key}");
-                    } else if !list.contains(key) {
-                        list.push(key.clone());
-                        println!("panel: pin {key}");
-                    }
-                    save_launchers(&list);
-                    cfg.launchers = list;
-                    launchers = cfg.launchers.iter().filter_map(|l| launcher(l)).collect();
-                    // Read again at the next look, without reloading
-                    cfg_mtime = config_mtime();
-                }
+                let chosen = st.code().filter(|&n| n >= 1).and_then(|n| acts.get(n as usize - 1).cloned());
                 pin_proc = None;
+                match chosen {
+                    Some(MenuAct::Pin(key, pinned)) => {
+                        let mut list = cfg.launchers.clone();
+                        if pinned {
+                            list.retain(|l| *l != key);
+                            println!("panel: unpin {key}");
+                        } else if !list.contains(&key) {
+                            list.push(key.clone());
+                            println!("panel: pin {key}");
+                        }
+                        save_launchers(&list);
+                        cfg.launchers = list;
+                        launchers = cfg.launchers.iter().filter_map(|l| launcher(l)).collect();
+                        // Read again at the next look, without reloading
+                        cfg_mtime = config_mtime();
+                    }
+                    Some(MenuAct::Start(cmd)) => start(&cmd),
+                    Some(MenuAct::Close(ids)) => {
+                        for id in ids {
+                            println!("panel: close window {id}");
+                            ctl.requests.push(Request::Close(id));
+                        }
+                    }
+                    Some(MenuAct::Settings) => {
+                        println!("panel: panel settings");
+                        let _ = std::process::Command::new("/bin/settings").arg("panel").spawn();
+                    }
+                    None => {}
+                }
             }
         }
         // The settings changed (Settings > Panel)
@@ -595,17 +610,41 @@ fn main() {
                 }
             });
         }
-        // A right click anywhere else on the panel: its settings
-        if right_pressed && !actions.iter().any(|a| matches!(a, Action::PinMenu { .. })) {
-            println!("panel: panel settings");
-            let _ = std::process::Command::new("/bin/settings").arg("panel").spawn();
+        // A right click anywhere else on the panel: its own menu
+        // (2026-12-09: Panel settings, System Monitor)
+        if right_pressed && !actions.iter().any(|a| matches!(a, Action::ButtonMenu { .. })) {
+            let (mx, my) = ui.input.mouse;
+            actions.push(Action::ButtonMenu { key: String::new(), pinned: false, wins: Vec::new(), x: mx, y: my });
         }
         for a in actions {
             match a {
-                Action::PinMenu { key, pinned, x, y } => {
-                    if let Some((mut c, _, _)) = pin_proc.take() {
+                Action::ButtonMenu { key, pinned, wins: ids, x, y } => {
+                    if let Some((mut c, _)) = pin_proc.take() {
                         let _ = c.kill();
                         let _ = c.wait();
+                    }
+                    // Its items: on a button, the app's (New window, Pin or
+                    // Unpin, Close); on the panel itself, the panel's
+                    let mut items: Vec<(String, MenuAct)> = Vec::new();
+                    if key.is_empty() && ids.is_empty() {
+                        items.push(("Panel settings...".into(), MenuAct::Settings));
+                        if let Some(l) = launcher("org.rustica.sysmon") {
+                            items.push(("System Monitor".into(), MenuAct::Start(l.exec)));
+                        }
+                    } else {
+                        let l = if key.is_empty() { None } else { launcher(&key) };
+                        if let Some(l) = &l {
+                            items.push((if ids.is_empty() { format!("Open {}", l.name) } else { "New window".into() }, MenuAct::Start(l.exec.clone())));
+                            items.push((if pinned { "Unpin from taskbar" } else { "Pin to taskbar" }.into(), MenuAct::Pin(key.clone(), pinned)));
+                        }
+                        match ids.len() {
+                            0 => {}
+                            1 => items.push(("Close window".into(), MenuAct::Close(ids.clone()))),
+                            n => items.push((format!("Close all {n} windows"), MenuAct::Close(ids.clone()))),
+                        }
+                    }
+                    if items.is_empty() {
+                        continue;
                     }
                     // Beside the button, on the desktop's side of the panel
                     let at = match cfg.edge {
@@ -614,10 +653,12 @@ fn main() {
                         EDGE_RIGHT => (-2, y as i32),
                         _ => (x as i32, -2),
                     };
-                    let item = if pinned { "Unpin from taskbar" } else { "Pin to taskbar" };
-                    println!("panel: menu {item} ({key})");
-                    if let Ok(c) = std::process::Command::new("/bin/popmenu").args([at.0.to_string(), at.1.to_string(), item.to_string()]).spawn() {
-                        pin_proc = Some((c, key, pinned));
+                    let names: Vec<String> = items.iter().map(|i| i.0.clone()).collect();
+                    println!("panel: menu {} ({})", names.join(", "), if key.is_empty() { "panel" } else { key.as_str() });
+                    let mut args = vec![at.0.to_string(), at.1.to_string()];
+                    args.extend(names);
+                    if let Ok(c) = std::process::Command::new("/bin/popmenu").args(args).spawn() {
+                        pin_proc = Some((c, items.into_iter().map(|i| i.1).collect()));
                     }
                 }
                 Action::Menu => toggle_launcher(&mut launcher_proc),
@@ -690,8 +731,19 @@ enum Action {
     Volume(i32),
     Lock,
     Logout,
-    /// A right click on a button: its app, whether it is pinned, where
-    PinMenu { key: String, pinned: bool, x: f32, y: f32 },
+    /// A right click on a button: its app ("" none), whether it is
+    /// pinned, its windows, where; on the panel itself, no app and no
+    /// windows
+    ButtonMenu { key: String, pinned: bool, wins: Vec<i32>, x: f32, y: f32 },
+}
+
+/// What an item of a right click's menu does
+#[derive(Clone)]
+enum MenuAct {
+    Start(Vec<String>),
+    Pin(String, bool),
+    Close(Vec<i32>),
+    Settings,
 }
 
 /// The smallest a window's button gets before "+N" takes the rest
@@ -794,7 +846,7 @@ fn applet(ui: &mut Ui, name: &str, s: &State, room: f32, more_next: &mut usize, 
                     }
                 }
                 if r.right_clicked {
-                    actions.push(Action::PinMenu { key: l.key.clone(), pinned: true, x: r.rect.x, y: r.rect.y });
+                    actions.push(Action::ButtonMenu { key: l.key.clone(), pinned: true, wins: ws.iter().map(|w| w.id).collect(), x: r.rect.x, y: r.rect.y });
                 }
             }
         }
@@ -923,8 +975,9 @@ fn window_list(ui: &mut Ui, s: &State, room: f32, more_next: &mut usize, actions
         if r.clicked {
             actions.push(Action::Activate(win.id, win.title.clone()));
         }
-        if r.right_clicked && launcher(&win.app).is_some() {
-            actions.push(Action::PinMenu { key: win.app.clone(), pinned: false, x: r.rect.x, y: r.rect.y });
+        if r.right_clicked {
+            let key = if launcher(&win.app).is_some() { win.app.clone() } else { String::new() };
+            actions.push(Action::ButtonMenu { key, pinned: false, wins: vec![win.id], x: r.rect.x, y: r.rect.y });
         }
     }
     if shown < n {

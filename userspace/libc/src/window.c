@@ -224,11 +224,36 @@ int rx_window_clipboard_set(rx_window_t *win, const char *text) {
     size_t n = strlen(text);
     if (n > RX_WINDOW_MAX_CLIPBOARD) return -E2BIG;
     rx_window_req_t req = { RX_WINDOW_CLIPBOARD_SET, (uint32_t)n, 0, 0, 0, 0, 0 };
+    if (!win) {
+        // Without a window (2026-12-09): a connection of its own
+        rx_window_t tmp;
+        memset(&tmp, 0, sizeof tmp);
+        int r = rx_service_connect("/svc/window", &tmp.ch);
+        if (r < 0) return r;
+        r = send_req(&tmp, &req, text, (uint32_t)n, 0);
+        rx_handle_close(tmp.ch);
+        return r;
+    }
     return send_req(win, &req, text, (uint32_t)n, 0);
 }
 
 int rx_window_clipboard_get(rx_window_t *win, char *buf, size_t size) {
     rx_window_req_t req = { RX_WINDOW_CLIPBOARD_GET, 0, 0, 0, 0, 0, 0 };
+    if (!win) {
+        rx_window_t tmp;
+        memset(&tmp, 0, sizeof tmp);
+        int r = rx_service_connect("/svc/window", &tmp.ch);
+        if (r < 0) return r;
+        r = send_req(&tmp, &req, 0, 0, 0);
+        if (r >= 0) {
+            rx_window_event_t ev;
+            uint32_t n = 0;
+            r = read_one(&tmp, &ev, rx_clock_get_monotonic() + 5000000000ull, buf, size, &n);
+            r = r > 0 && ev.op == (RX_WINDOW_CLIPBOARD_GET | RX_WINDOW_REPLY) ? (int)n : -EPIPE;
+        }
+        rx_handle_close(tmp.ch);
+        return r;
+    }
     int r = send_req(win, &req, 0, 0, 0);
     if (r < 0) return r;
     for (;;) {
@@ -255,6 +280,11 @@ int rx_window_set_role(rx_window_t *win, uint32_t role) {
 
 int rx_window_activate(rx_window_t *win, int id) {
     rx_window_req_t req = { RX_WINDOW_ACTIVATE, 0, id, 0, 0, 0, 0 };
+    return send_req(win, &req, 0, 0, 0);
+}
+
+int rx_window_close_other(rx_window_t *win, int id) {
+    rx_window_req_t req = { RX_WINDOW_ACTIVATE, 0, id, 0, 0, 0, RX_WINDOW_ACTIVATE_CLOSE };
     return send_req(win, &req, 0, 0, 0);
 }
 

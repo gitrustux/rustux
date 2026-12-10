@@ -220,6 +220,8 @@ check(gx is not None, "Settings' window button has its icon, the gear (x %s)" % 
 if gx is not None:
     rclick(gx + 4, 782)
     time.sleep(3)
+    # New window, Pin to taskbar, Close window (2026-12-09): the second
+    key('tab')
     key('tab')
     key('ret')
     time.sleep(3)
@@ -228,6 +230,7 @@ if gx is not None:
     if gx2 is not None:
         rclick(gx2 + 4, 782)
         time.sleep(3)
+        key('tab')
         key('tab')
         key('ret')
         time.sleep(3)
@@ -240,6 +243,7 @@ type_('logs | grep -E "panel: (menu|pin|unpin)"; echo PIN-$((40-0))\n')
 wait(r'PIN-40', 15, n3)
 out = log()[n3:]
 check('panel: pin settings' in out and 'panel: unpin settings' in out, 'the log: pinned, then unpinned')
+check('panel: menu New window, Pin to taskbar, Close window (settings)' in out, "the window button's menu: New window, Pin to taskbar, Close window")
 key('ctrl-alt-f7')
 time.sleep(2)
 

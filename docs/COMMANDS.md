@@ -113,6 +113,7 @@ uses).
 | `rustica-window` | a window from Rust (the `rustica-window` crate's demo) |
 | `desktop` | start the desktop (root; the `desktop` unit: compositor, graphical login, session); `--stop`; `--run` is the unit's program (step F6, `SESSION.md`) |
 | `notify` | `notify TEXT...`: a notification on the desktop (top right, 5 s) |
+| `clip` | the desktop's clipboard: `clip` prints it, `clip TEXT...` or `clip -` (standard input) sets it (2026-12-09) |
 | `greeter`, `panel`, `launcher` | the graphical login, the panel and the application launcher (started by `desktop` and the panel) |
 | `terminal` | the Terminal (step F7, `APPS.md`): the shell (or `-e PROG ARGS`) on a pseudo-terminal in a window; tabs, copy and paste, font size, scrollback |
 | `files` | the file manager (step F7): `files [FOLDER]`; copy, cut, paste, rename, trash, new folders, properties, open with an application; USB sticks mounted under `/media` and ejected |

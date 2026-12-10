@@ -80,6 +80,11 @@ Ctrl+= / Ctrl+- / Ctrl+0 font size; Shift+PgUp/PgDn and the wheel scroll
 back. Every other key goes to the program as the input service's layout
 made it (the same bytes as the console's).
 
+A right click opens Terminal's menu (2026-12-09): Copy (the selection),
+Paste, Select all (the scrollback and the screen), New tab, Close tab,
+Larger text, Smaller text, Normal size. A right click outside the
+selection drops it; inside it keeps it for Copy.
+
 The window is drawn by the terminal itself (rustica-window and the
 toolkit's canvas, not immediate-mode widgets); a thread per tab reads the
 master and wakes the window's event loop (`rx_window_wake`, `WINDOWS.md`).
@@ -143,6 +148,16 @@ and the path (type one and Enter), the side bar and the folder as a table
   step 14) and shows it; Eject under the side bar unmounts the one shown
   (`umount`: written out, safe to pull) and says so. The system's own
   disks are left out.
+
+Several rows (2026-12-09): Ctrl+click and Shift+click choose several;
+their right-click menu ("N items chosen") cuts, copies, copies their
+paths, compresses them into `Archive.tar.gz`, sends links to the
+desktop, moves them to the trash or deletes them, and Delete, Ctrl+C,
+Ctrl+X and dragging take them all. A folder's menu and the empty part's
+offer **Add to Places** (`~/.config/rustica/places`, a path a line,
+listed after Trash). A right click on a place opens its menu: Open, Open
+in Terminal, Remove from Places (the user's own), Properties; a drive's:
+Mount and open, or Open, Eject, Properties; the Trash's: Empty the trash.
 
 Mounting needs root for now (the mount tool starts the filesystem's
 server): in a user's session Files shows mount's error.

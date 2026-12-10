@@ -13,7 +13,8 @@
 //!
 //! Keys: Ctrl+Shift+T new tab, Ctrl+Shift+W close it, Ctrl+PgUp/PgDn
 //! switch; Ctrl+Shift+C copy the selection (made with the mouse),
-//! Ctrl+Shift+V or the middle button paste; Ctrl+= / Ctrl+- / Ctrl+0 font
+//! Ctrl+Shift+V or the middle button paste (and the right-click menu:
+//! Copy, Paste, Select all, tabs, text size); Ctrl+= / Ctrl+- / Ctrl+0 font
 //! size; Shift+PgUp/PgDn and the wheel scroll back. Everything else goes
 //! to the program. A tab closes when its program ends; the window when
 //! the last tab does.
@@ -140,7 +141,24 @@ struct App {
     selecting: bool,
     dirty: bool,
     focused: bool,
+    /// The right-click menu (2026-12-09): where, the row under the
+    /// pointer, which items are dimmed
+    menu: Option<(Rect, Option<usize>, Vec<bool>)>,
 }
+
+/// The right-click menu's items ("-" a separator)
+const MENU: [&str; 10] = [
+    "Copy\tCtrl+Shift+C",
+    "Paste\tCtrl+Shift+V",
+    "Select all",
+    "-",
+    "New tab\tCtrl+Shift+T",
+    "Close tab\tCtrl+Shift+W",
+    "-",
+    "Larger text\tCtrl+=",
+    "Smaller text\tCtrl+-",
+    "Normal size\tCtrl+0",
+];
 
 impl App {
     fn u(&self, v: f32) -> f32 {
@@ -264,6 +282,14 @@ impl App {
     // ---- input ----
 
     fn key(&mut self, usage: u32, mods: u32, text: &str) {
+        if self.menu.is_some() {
+            // The menu has the keys: Esc closes it, the rest is dropped
+            if usage == 0x29 {
+                self.menu = None;
+                self.dirty = true;
+            }
+            return;
+        }
         let ctrl = mods & MOD_CTRL != 0;
         let shift = mods & MOD_SHIFT != 0;
         let n = self.tabs.len();
@@ -335,6 +361,117 @@ impl App {
         }
     }
 
+    /// Select everything: the scrollback and the screen
+    fn select_all(&mut self) {
+        let Some(t) = self.tabs.get(self.cur) else { return };
+        let last = t.term.scrollback.len() + t.term.rows - 1;
+        self.sel = Some(((0, 0), (last, t.term.cols - 1)));
+        self.dirty = true;
+    }
+
+    fn menu_rows(&self) -> Vec<(f32, f32)> {
+        let rh = self.u(28.0);
+        let mut y = self.u(4.0);
+        MENU.iter()
+            .map(|it| {
+                let h = if *it == "-" { (rh / 2.0).round() } else { rh };
+                let r = (y, h);
+                y += h;
+                r
+            })
+            .collect()
+    }
+
+    fn open_menu(&mut self, x: f32, y: f32) {
+        let rows = self.menu_rows();
+        let h = rows.last().map(|r| r.0 + r.1).unwrap_or(0.0) + self.u(4.0);
+        let w = self.u(240.0);
+        let (ww, wh) = (self.win.width() as f32, self.win.height() as f32);
+        let x = x.min(ww - w).max(0.0);
+        let y = if y + h <= wh { y } else { (y - h).max(0.0) };
+        let clip = !self.win.clipboard().unwrap_or_default().is_empty();
+        let dim: Vec<bool> = (0..MENU.len())
+            .map(|i| match i {
+                0 => self.sel.is_none(),
+                1 => !clip,
+                5 => self.tabs.is_empty(),
+                _ => false,
+            })
+            .collect();
+        self.menu = Some((Rect::new(x, y, w, h), None, dim));
+        self.dirty = true;
+    }
+
+    fn menu_choose(&mut self, i: usize) {
+        println!("terminal: menu {}", MENU[i].split('\t').next().unwrap_or(""));
+        match i {
+            0 => self.copy(),
+            1 => self.paste(),
+            2 => self.select_all(),
+            4 => self.new_tab(),
+            5 => self.close_tab(self.cur),
+            7 => self.set_font(self.size + 1.0),
+            8 => self.set_font(self.size - 1.0),
+            9 => self.set_font(14.0),
+            _ => {}
+        }
+    }
+
+    /// The menu has the pointer while it is open: a click on a row chooses
+    /// it, one outside closes it
+    fn menu_pointer(&mut self, x: f32, y: f32, pressed: u32) {
+        let Some((r, hover, dim)) = self.menu.clone() else { return };
+        let rows = self.menu_rows();
+        let over = if r.contains(x, y) {
+            rows.iter().position(|&(ry, rh)| y - r.y >= ry && y - r.y < ry + rh).filter(|&i| MENU[i] != "-" && !dim[i])
+        } else {
+            None
+        };
+        if over != hover {
+            self.menu = Some((r, over, dim));
+            self.dirty = true;
+        }
+        if pressed & 3 != 0 {
+            self.menu = None;
+            self.dirty = true;
+            if pressed & 1 != 0 {
+                if let Some(i) = over {
+                    self.menu_choose(i);
+                }
+            }
+        }
+    }
+
+    fn draw_menu(&mut self) {
+        let Some((r, hover, dim)) = self.menu.clone() else { return };
+        let t = th();
+        let s = self.scale;
+        self.canvas.fill_rounded(Rect::new(r.x + 3.0 * s, r.y + 3.0 * s, r.w, r.h), 6.0 * s, 0x16171F);
+        self.canvas.fill_rounded(r, 6.0 * s, t.surface);
+        self.canvas.stroke_rounded(r, 6.0 * s, 1.0, t.border);
+        let px = 14.0 * s;
+        for (i, (ry, rh)) in self.menu_rows().into_iter().enumerate() {
+            let row = Rect::new(r.x + 4.0 * s, r.y + ry, r.w - 8.0 * s, rh);
+            if MENU[i] == "-" {
+                self.canvas.fill_rect(Rect::new(row.x + 6.0 * s, (row.y + row.h / 2.0).round(), row.w - 12.0 * s, 1.0), t.border);
+                continue;
+            }
+            let (label, keys) = MENU[i].split_once('\t').unwrap_or((MENU[i], ""));
+            let on = hover == Some(i);
+            if on {
+                self.canvas.fill_rounded(row, 4.0 * s, t.accent);
+            }
+            let c = if dim[i] { rustica_ui::ui::mix(t.dim, t.surface, 0.4) } else if on { t.accent_text } else { t.text };
+            let ty = row.y + (row.h - self.face.line(px).2) / 2.0;
+            self.canvas.text(&mut self.face, row.x + 10.0 * s, ty, label, px, c);
+            if !keys.is_empty() {
+                let kw = self.face.width(keys, px * 0.9);
+                let kc = if on { t.accent_text } else { t.dim };
+                self.canvas.text(&mut self.face, row.right() - 10.0 * s - kw, ty + s, keys, px * 0.9, kc);
+            }
+        }
+    }
+
     /// The cell under the pointer: (line from the oldest, column)
     fn cell_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
         let t = self.tabs.get(self.cur)?;
@@ -371,6 +508,23 @@ impl App {
         let pressed = buttons & !self.buttons;
         let released = self.buttons & !buttons;
         self.buttons = buttons;
+        if self.menu.is_some() {
+            self.menu_pointer(x, y, pressed);
+            return;
+        }
+        if pressed & 2 != 0 && y >= self.bar_h() {
+            // A right click outside the selection drops it (as a left
+            // click would); inside it keeps it for Copy
+            if let (Some(c), Some((a, b))) = (self.cell_at(x, y), self.sel) {
+                let (a, b) = if a <= b { (a, b) } else { (b, a) };
+                if c < a || c > b {
+                    self.sel = None;
+                }
+            }
+            self.selecting = false;
+            self.open_menu(x, y);
+            return;
+        }
         if wheel != 0 {
             if let Some(t) = self.tabs.get_mut(self.cur) {
                 if !t.term.alternate() {
@@ -563,6 +717,7 @@ impl App {
             let top = y0 + (area - bar_h) * (first as f32 / sb.max(1) as f32);
             self.canvas.fill_rounded(Rect::new(w as f32 - self.u(6.0), top, self.u(4.0), bar_h), self.u(2.0), th().ansi[8]);
         }
+        self.draw_menu();
     }
 }
 
@@ -692,7 +847,13 @@ fn main() {
     let ch = probe.line(size * scale).2.ceil();
     let w = (cw * 80.0 + 12.0 * scale) as u32;
     let h = (ch * 24.0 + 42.0 * scale) as u32;
-    let win = match Window::new("Terminal", w, h, None) {
+    // RUSTICA_WINDOW_AT=X,Y places it (scripts and tests), as the
+    // toolkit's windows
+    let at = std::env::var("RUSTICA_WINDOW_AT").ok().and_then(|v| {
+        let (x, y) = v.split_once(',')?;
+        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+    });
+    let win = match Window::new("Terminal", w, h, at) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("terminal: no window: {e}");
@@ -717,6 +878,7 @@ fn main() {
         sel: None,
         selecting: false,
         dirty: true,
+        menu: None,
         focused: true,
     };
     app.metrics();

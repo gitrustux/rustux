@@ -320,6 +320,15 @@ through its dialog; `--scale 2` gives a window twice the size.
 
 ## Desktop session test (step F6)
 
+`scripts/run-menus-test.sh` (2026-12-09, `SESSION.md`, `APPS.md`,
+`GUI.md`): the right-click menus, in one QEMU boot with `desktop`:
+Terminal's Select all and Copy (read back with `clip`) and Paste (a
+command pasted and run); a title bar's menu: Always on top, then Close
+(Terminal ends); the panel's own menu; Files' address bar's menu (Select
+all, Copy, Paste, then Ctrl+Z after typing over the selection), two rows
+chosen with Ctrl+click (Copy the paths, Delete trashes both), Add to
+Places on a folder (kept in `~/.config/rustica/places`). 17 checks.
+
 `scripts/run-desktop-test.sh` (`SESSION.md`): one QEMU boot with `desktop`
 on the kernel command line and a USB tablet. The desktop starts at boot
 (root's session from `/etc/autologin`: the panel on the wallpaper);

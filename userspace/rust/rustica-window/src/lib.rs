@@ -81,6 +81,7 @@ extern "C" {
     fn rx_window_destroy(w: *mut RawWindow);
     fn rx_window_set_role(w: *mut RawWindow, role: u32) -> i32;
     fn rx_window_activate(w: *mut RawWindow, id: i32) -> i32;
+    fn rx_window_close_other(w: *mut RawWindow, id: i32) -> i32;
     fn rx_window_set_panel(w: *mut RawWindow, edge: u32, size: i32, autohide: i32) -> i32;
     fn rx_window_drag_start(w: *mut RawWindow, text: *const u8) -> i32;
     fn rx_window_drop_text(buf: *mut u8, size: usize) -> i32;
@@ -441,6 +442,11 @@ impl Window {
     /// (The panel) focus and raise a window, or minimise it if focused
     pub fn activate(&mut self, id: i32) {
         unsafe { rx_window_activate(&mut *self.raw, id) };
+    }
+
+    /// (The panel) ask a window to close, as its close button does
+    pub fn close_other(&mut self, id: i32) {
+        unsafe { rx_window_close_other(&mut *self.raw, id) };
     }
 
     /// Lock the screen

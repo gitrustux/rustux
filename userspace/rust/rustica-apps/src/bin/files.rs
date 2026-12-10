@@ -102,6 +102,37 @@ enum Ctx {
     Sort(u8),
     Reverse,
     Hidden,
+    // The places' menu (2026-12-09)
+    Go(PathBuf),
+    TerminalAt(PathBuf),
+    AddPlace(PathBuf),
+    RemovePlace(PathBuf),
+    Mount(String),
+    Eject(String),
+}
+
+/// The folders the user added to Places (2026-12-09): a path a line
+fn places_file() -> PathBuf {
+    sys::home().join(".config/rustica/places")
+}
+
+fn user_places() -> Vec<PathBuf> {
+    std::fs::read_to_string(places_file())
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with('/'))
+        .map(PathBuf::from)
+        .collect()
+}
+
+fn save_user_places(list: &[PathBuf]) {
+    let f = places_file();
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let text: String = list.iter().map(|p| format!("{}\n", p.display())).collect();
+    let _ = std::fs::write(f, text);
 }
 
 /// A change done as root, after the administrator's password
@@ -190,6 +221,8 @@ struct Files {
     admin_kept: bool,
     /// The rename field's selection to set (the name without its extension)
     select_stem: bool,
+    /// The rows chosen (several with Ctrl+ and Shift+click; 2026-12-09)
+    chosen: Vec<usize>,
 }
 
 fn trash_dir() -> PathBuf {
@@ -363,6 +396,7 @@ impl Files {
             admin_keep: false,
             admin_kept: false,
             select_stem: false,
+            chosen: Vec::new(),
         };
         f.load();
         f
@@ -457,6 +491,25 @@ impl Files {
         self.selected.and_then(|i| self.entries.get(i))
     }
 
+    /// The entries chosen: all the rows chosen, else the selected one
+    fn chosen(&self) -> Vec<Entry> {
+        let v: Vec<Entry> = self.chosen.iter().filter_map(|&i| self.entries.get(i).cloned()).collect();
+        if v.len() > 1 {
+            v
+        } else {
+            self.sel().cloned().into_iter().collect()
+        }
+    }
+
+    fn chosen_paths(&self) -> Vec<PathBuf> {
+        self.chosen().into_iter().map(|e| e.path).collect()
+    }
+
+    /// "a.txt" or "3 items"
+    fn what(es: &[Entry]) -> String {
+        if es.len() == 1 { es[0].name.clone() } else { format!("{} items", es.len()) }
+    }
+
     fn open(&mut self, i: usize) {
         let Some(e) = self.entries.get(i).cloned() else { return };
         if e.dir {
@@ -489,12 +542,15 @@ impl Files {
     }
 
     fn copy(&mut self, cut: bool) {
-        if let Some(e) = self.sel() {
-            let p = e.path.clone();
-            self.status = format!("{} {}", if cut { "Cut" } else { "Copied" }, e.name);
-            say(&format!("{} {}", if cut { "cut" } else { "copy" }, p.display()));
-            self.clip = Some((vec![p], cut));
+        let es = self.chosen();
+        if es.is_empty() {
+            return;
         }
+        self.status = format!("{} {}", if cut { "Cut" } else { "Copied" }, Self::what(&es));
+        for e in &es {
+            say(&format!("{} {}", if cut { "cut" } else { "copy" }, e.path.display()));
+        }
+        self.clip = Some((es.into_iter().map(|e| e.path).collect(), cut));
     }
 
     /// Paths dropped on this window: moved into `target` (the trash: put
@@ -744,6 +800,10 @@ impl Files {
             ("Computer".to_string(), PathBuf::from("/"), Icon::Drive),
             ("Trash".to_string(), trash_dir().join("files"), Icon::Trash),
         ];
+        for p in user_places() {
+            let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
+            places.push((name, p, Icon::Folder));
+        }
         for d in &self.drives {
             // The system's own disks stay out of the list (they are under /)
             if let Some(m) = &d.mount {
@@ -987,6 +1047,7 @@ impl Files {
         let mut table_keys = Vec::new();
         let mut activated = None;
         let mut context = None;
+        let mut place_ctx = None;
         let sel_before = self.selected;
         ui.row(|ui| {
             ui.column(ui.u(180.0).min(w * 0.3), |ui| {
@@ -994,7 +1055,11 @@ impl Files {
                 let cur = self.places.iter().position(|p| p.1 == self.cwd);
                 self.place_sel = cur;
                 let h = (ui.remaining_height() - ui.line_h() * 4.0) / ui.scale;
-                if ui.list("places", &names, &mut self.place_sel, h.max(60.0)) {
+                let place_list = ui.list("places", &names, &mut self.place_sel, h.max(60.0));
+                if let Some(i) = ui.list_context("places") {
+                    place_ctx = Some(i);
+                }
+                if place_list {
                     if let Some(i) = self.place_sel {
                         let p = self.places[i].1.clone();
                         if let Some(d) = self.drive_for(&p).filter(|d| d.mount.is_none()) {
@@ -1019,7 +1084,9 @@ impl Files {
                     Column { title: "Modified", width: 150.0, right: false },
                 ];
                 let h = (ui.remaining_height() - ui.line_h() * 2.5) / ui.scale;
+                ui.set_multi("table");
                 let r = ui.table("table", &cols, &self.rows, &mut self.selected, h.max(60.0));
+                self.chosen = ui.table_selection("table");
                 table_keys = r.keys;
                 activated = r.activated;
                 table_hover = r.hover;
@@ -1034,7 +1101,9 @@ impl Files {
         }
         // The right-click menu: on a row, or on the folder's empty part
         let mouse = ui.input.mouse;
-        if let Some(i) = context {
+        if let Some(i) = place_ctx {
+            self.open_place_ctx(ui, i, mouse);
+        } else if let Some(i) = context {
             self.open_ctx(ui, Some(i), mouse, in_trash);
         } else if ui.input.right_pressed && table_over && table_hover.is_none() {
             self.selected = None;
@@ -1073,9 +1142,16 @@ impl Files {
             if let Some((i, (x0, y0))) = self.press {
                 let (x, y) = ui.input.mouse;
                 if (x - x0).abs() > 8.0 * ui.scale || (y - y0).abs() > 8.0 * ui.scale {
-                    if let Some(e) = self.entries.get(i) {
-                        say(&format!("drag {}", e.path.display()));
-                        ctl.requests.push(rustica_ui::Request::StartDrag(e.path.display().to_string()));
+                    // The rows chosen when it is one of them, else that row
+                    let paths: Vec<PathBuf> = if self.chosen.contains(&i) {
+                        self.chosen_paths()
+                    } else {
+                        self.entries.get(i).map(|e| vec![e.path.clone()]).unwrap_or_default()
+                    };
+                    if !paths.is_empty() {
+                        let text: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+                        say(&format!("drag {}", text.join(" ")));
+                        ctl.requests.push(rustica_ui::Request::StartDrag(text.join("\n")));
                         self.dragging = true;
                     }
                 }
@@ -1172,7 +1248,29 @@ impl Files {
     fn open_ctx(&mut self, ui: &mut Ui, i: Option<usize>, at: (f32, f32), in_trash: bool) {
         let mut items: Vec<(String, Option<Ctx>)> = Vec::new();
         let paste = if self.clip.is_some() { Some(Ctx::Paste) } else { None };
+        let several = i.is_some() && self.chosen.len() > 1 && self.chosen.contains(&i.unwrap());
         match i.and_then(|i| self.entries.get(i).cloned()) {
+            Some(_) if several => {
+                let n = self.chosen.len();
+                items.push((format!("{n} items chosen"), None));
+                items.push(("-".into(), None));
+                if in_trash {
+                    items.push(("Restore".into(), Some(Ctx::Restore)));
+                    items.push(("Delete for good\tShift+Del".into(), Some(Ctx::Delete)));
+                } else {
+                    items.push(("Cut\tCtrl+X".into(), Some(Ctx::Cut)));
+                    items.push(("Copy\tCtrl+C".into(), Some(Ctx::Copy)));
+                    items.push(("Copy the paths".into(), Some(Ctx::CopyPath)));
+                    items.push(("-".into(), None));
+                    items.push(("Compress to Archive.tar.gz".into(), Some(Ctx::Compress)));
+                    if self.cwd != sys::home().join("Desktop") {
+                        items.push(("Send to the desktop (links)".into(), Some(Ctx::ToDesktop)));
+                    }
+                    items.push(("-".into(), None));
+                    items.push(("Move to the trash\tDel".into(), Some(Ctx::Trash)));
+                    items.push(("Delete for good\tShift+Del".into(), Some(Ctx::Delete)));
+                }
+            }
             Some(e) if in_trash => {
                 items.push(("Restore".into(), Some(Ctx::Restore)));
                 items.push(("Delete for good\tShift+Del".into(), Some(Ctx::Delete)));
@@ -1197,6 +1295,9 @@ impl Files {
                     items.push(("Paste into the folder".into(), self.clip.as_ref().map(|_| Ctx::PasteInto(e.path.clone()))));
                 }
                 items.push(("Copy the path".into(), Some(Ctx::CopyPath)));
+                if e.dir && !user_places().contains(&e.path) {
+                    items.push(("Add to Places".into(), Some(Ctx::AddPlace(e.path.clone()))));
+                }
                 items.push(("-".into(), None));
                 items.push(("Rename\u{2026}\tF2".into(), Some(Ctx::Rename)));
                 items.push(("Duplicate".into(), Some(Ctx::Duplicate)));
@@ -1234,6 +1335,9 @@ impl Files {
                 items.push((format!("{} Show hidden files\tCtrl+H", if self.hidden { "\u{2713}" } else { "   " }), Some(Ctx::Hidden)));
                 items.push(("-".into(), None));
                 items.push(("Open in Terminal".into(), Some(Ctx::OpenTerminal)));
+                if !user_places().contains(&self.cwd) && !self.places.iter().any(|p| p.1 == self.cwd) {
+                    items.push(("Add this folder to Places".into(), Some(Ctx::AddPlace(self.cwd.clone()))));
+                }
                 items.push(("Properties".into(), Some(Ctx::Properties(self.cwd.clone()))));
             }
         }
@@ -1241,6 +1345,45 @@ impl Files {
         self.ctx = items.into_iter().map(|i| i.1).collect();
         ui.open_popup("ctx", at.0, at.1, &labels);
         say(if i.is_some() { "context menu item" } else { "context menu folder" });
+    }
+
+    /// The menu of place i in the list on the left (2026-12-09): a folder,
+    /// a drive (mounted or not), a place the user added
+    fn open_place_ctx(&mut self, ui: &mut Ui, i: usize, at: (f32, f32)) {
+        let Some((_, p, _)) = self.places.get(i).cloned() else { return };
+        let mut items: Vec<(String, Option<Ctx>)> = Vec::new();
+        match self.drive_for(&p) {
+            Some(d) if d.mount.is_none() => {
+                items.push(("Mount and open".into(), Some(Ctx::Mount(d.dev.clone()))));
+            }
+            Some(d) => {
+                items.push(("Open".into(), Some(Ctx::Go(p.clone()))));
+                items.push(("Open in Terminal".into(), Some(Ctx::TerminalAt(p.clone()))));
+                items.push(("-".into(), None));
+                items.push(("Eject".into(), Some(Ctx::Eject(d.dev.clone()))));
+                items.push(("Properties".into(), Some(Ctx::Properties(p.clone()))));
+            }
+            None => {
+                items.push(("Open".into(), Some(Ctx::Go(p.clone()))));
+                if !is_trash(&p) {
+                    items.push(("Open in Terminal".into(), Some(Ctx::TerminalAt(p.clone()))));
+                }
+                if user_places().contains(&p) {
+                    items.push(("-".into(), None));
+                    items.push(("Remove from Places".into(), Some(Ctx::RemovePlace(p.clone()))));
+                }
+                if is_trash(&p) {
+                    items.push(("-".into(), None));
+                    items.push(("Empty the trash".into(), Some(Ctx::EmptyTrash)));
+                } else {
+                    items.push(("Properties".into(), Some(Ctx::Properties(p.clone()))));
+                }
+            }
+        }
+        let labels: Vec<String> = items.iter().map(|(l, a)| if a.is_none() && l != "-" { format!("\u{2}{l}") } else { l.clone() }).collect();
+        self.ctx = items.into_iter().map(|i| i.1).collect();
+        ui.open_popup("ctx", at.0, at.1, &labels);
+        say(&format!("context menu place {}", p.display()));
     }
 
     fn ctx_act(&mut self, a: Ctx, ui: &mut Ui, in_trash: bool) {
@@ -1274,10 +1417,12 @@ impl Files {
                 self.load();
             }
             Ctx::CopyPath => {
-                if let Some(e) = sel {
-                    ui.clipboard_set(&e.path.display().to_string());
-                    self.status = format!("Copied the path of {}", e.name);
-                    say(&format!("copy path {}", e.path.display()));
+                let es = self.chosen();
+                if !es.is_empty() {
+                    let text: Vec<String> = es.iter().map(|e| e.path.display().to_string()).collect();
+                    ui.clipboard_set(&text.join("\n"));
+                    self.status = format!("Copied the path of {}", Self::what(&es));
+                    say(&format!("copy path {}", text.join(" ")));
                 }
             }
             Ctx::Rename => {
@@ -1311,13 +1456,14 @@ impl Files {
                 }
             }
             Ctx::ToDesktop => {
-                if let Some(e) = sel {
-                    let d = sys::home().join("Desktop");
-                    let _ = std::fs::create_dir_all(&d);
+                let es = self.chosen();
+                let d = sys::home().join("Desktop");
+                let _ = std::fs::create_dir_all(&d);
+                for e in &es {
                     let to = free_name(&d, &e.name);
                     match std::os::unix::fs::symlink(&e.path, &to) {
                         Ok(()) => {
-                            self.status = format!("{} is on the desktop", e.name);
+                            self.status = format!("{} {} on the desktop", Self::what(&es), if es.len() == 1 { "is" } else { "are" });
                             say(&format!("to desktop {}", e.path.display()));
                         }
                         Err(err) => self.status = format!("{}: {err}", e.name),
@@ -1325,17 +1471,20 @@ impl Files {
                 }
             }
             Ctx::Compress => {
-                if let Some(e) = sel {
-                    let out = free_name(&self.cwd, &format!("{}.tar.gz", e.name));
+                let es = self.chosen();
+                if !es.is_empty() {
+                    let base = if es.len() == 1 { es[0].name.clone() } else { "Archive".into() };
+                    let out = free_name(&self.cwd, &format!("{base}.tar.gz"));
                     let r = std::process::Command::new("/bin/tar")
                         .current_dir(&self.cwd)
                         .arg("czf")
                         .arg(&out)
-                        .arg(&e.name)
+                        .args(es.iter().map(|e| e.name.clone()))
                         .output();
                     match r {
                         Ok(o) if o.status.success() => {
-                            say(&format!("compress {} -> {}", e.path.display(), out.display()));
+                            let names: Vec<String> = es.iter().map(|e| e.path.display().to_string()).collect();
+                            say(&format!("compress {} -> {}", names.join(" "), out.display()));
                             self.status = format!("Made {}", out.file_name().unwrap().to_string_lossy());
                         }
                         Ok(o) => self.status = format!("tar: {}", String::from_utf8_lossy(&o.stderr).trim()),
@@ -1364,22 +1513,60 @@ impl Files {
                 }
             }
             Ctx::Trash => {
-                if let Some(e) = sel {
-                    if in_trash {
-                        self.dialog = Some(Dialog::Delete(vec![e.path]));
-                    } else {
-                        self.trash(e.path);
+                let ps = self.chosen_paths();
+                if in_trash {
+                    if !ps.is_empty() {
+                        self.dialog = Some(Dialog::Delete(ps));
+                    }
+                } else {
+                    for p in ps {
+                        self.trash(p);
                     }
                 }
             }
             Ctx::Delete => {
-                if let Some(e) = sel {
-                    self.dialog = Some(Dialog::Delete(vec![e.path]));
+                let ps = self.chosen_paths();
+                if !ps.is_empty() {
+                    self.dialog = Some(Dialog::Delete(ps));
                 }
             }
             Ctx::Restore => {
-                if let Some(e) = sel {
-                    self.restore(e.path);
+                for p in self.chosen_paths() {
+                    self.restore(p);
+                }
+            }
+            Ctx::Go(p) => self.go(p),
+            Ctx::TerminalAt(p) => match sys::launch("/bin/terminal", &[], Some(&p)) {
+                Ok(()) => say(&format!("terminal in {}", p.display())),
+                Err(e) => self.status = format!("terminal: {e}"),
+            },
+            Ctx::AddPlace(p) => {
+                let mut list = user_places();
+                if !list.contains(&p) {
+                    list.push(p.clone());
+                    save_user_places(&list);
+                    say(&format!("add place {}", p.display()));
+                    self.status = format!("Added {} to Places", p.display());
+                }
+                let d = self.drives.clone();
+                self.set_drives(d);
+            }
+            Ctx::RemovePlace(p) => {
+                let mut list = user_places();
+                list.retain(|x| *x != p);
+                save_user_places(&list);
+                say(&format!("remove place {}", p.display()));
+                let d = self.drives.clone();
+                self.set_drives(d);
+            }
+            Ctx::Mount(dev) => {
+                if let Some(d) = self.drives.iter().find(|d| d.dev == dev).cloned() {
+                    self.mount(&d);
+                }
+            }
+            Ctx::Eject(dev) => {
+                if let Some(d) = self.drives.iter().find(|d| d.dev == dev).cloned() {
+                    self.eject(&d);
                 }
             }
             Ctx::EmptyTrash => self.dialog = Some(Dialog::EmptyTrash),
@@ -1548,13 +1735,15 @@ impl Files {
             }
             0x3E => self.load(),                                  // F5
             0x4C => {
-                // Delete, Shift+Delete
-                if let Some(e) = self.sel() {
-                    let p = e.path.clone();
+                // Delete, Shift+Delete: every row chosen
+                let ps = self.chosen_paths();
+                if !ps.is_empty() {
                     if k.shift() || in_trash {
-                        self.dialog = Some(Dialog::Delete(vec![p]));
+                        self.dialog = Some(Dialog::Delete(ps));
                     } else {
-                        self.trash(p);
+                        for p in ps {
+                            self.trash(p);
+                        }
                     }
                 }
             }

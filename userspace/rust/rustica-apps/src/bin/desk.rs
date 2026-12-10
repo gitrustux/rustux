@@ -706,6 +706,7 @@ fn main() {
                         "-".into(),
                         "Open in Terminal".into(),
                         "Change background...".into(),
+                        "Display settings...".into(),
                         "Desktop settings...".into(),
                     ],
                 };
@@ -852,6 +853,9 @@ fn main() {
                 }
                 "Change background..." => {
                     let _ = sys::launch("/bin/settings", &["appearance"], None);
+                }
+                "Display settings..." => {
+                    let _ = sys::launch("/bin/settings", &["display"], None);
                 }
                 "Desktop settings..." => {
                     let _ = sys::launch("/bin/settings", &["desktop"], None);

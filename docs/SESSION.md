@@ -56,10 +56,13 @@ Ctrl+Alt+F1 throughout.
   one in brackets; when they do not fit they share the room left, their
   titles shortened, and past 90 pixels each a "+N" button stands for the
   rest, so the end of the panel never leaves the screen). A right click
-  on a window's button offers **Pin to taskbar**, on a launcher **Unpin
-  from taskbar** (`popmenu`; the choice goes into the user's
-  `panel.conf`); a right click elsewhere on the panel opens Settings >
-  Panel. The icons: an app's manifest (`Icon:`), or a `.app` file's
+  on a window's button or a launcher (`popmenu`, 2026-12-09) offers **New
+  window** (or Open NAME), **Pin to taskbar** or **Unpin from taskbar**
+  (the choice goes into the user's `panel.conf`) and **Close window** (or
+  Close all N windows: the compositor asks them to close, as their close
+  buttons do; `RX_WINDOW_ACTIVATE` with `RX_WINDOW_ACTIVATE_CLOSE`); a
+  right click elsewhere on the panel offers **Panel settings...** and
+  **System Monitor**. The icons: an app's manifest (`Icon:`), or a `.app` file's
   `icon=` (the system's programs: `/usr/share/icons/rustica/`, drawn by
   `scripts/make-system-icons.py`); the window says its app (`SET_APP`,
   `WINDOWS.md`), Updates (when there are some), the keyboard layout
@@ -219,7 +222,12 @@ picture of the user's.
   `~/.config/rustica/wallpaper-N.qoi`. Files > Set as wallpaper runs
   `settings --wallpaper FILE`, which does the same without a window.
 - A right click on the wallpaper opens the desktop's menu (Change
-  background... opens Settings > Appearance).
+  background... opens Settings > Appearance; Display settings...,
+  Desktop settings...).
+- A right click on a window's title bar (or its buttons) opens the
+  window's menu (the compositor's, 2026-12-09): **Minimize**, **Maximize**
+  or **Restore**, **Always on top** (the window stays above the others,
+  below the panel; marked when on) and **Close**.
 - The console: `theme --console NAME` (OSC 4, 10 and 11 sequences, which
   the kernel console understands); as root it is kept in
   `/etc/console-theme`, which login sets at every start. `theme list`

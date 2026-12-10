@@ -89,6 +89,8 @@ pub enum Request {
     StartDrag(String),
     /// (The panel) activate a window
     Activate(i32),
+    /// (The panel) ask a window to close
+    Close(i32),
     Lock,
     Notify(String),
     Fullscreen(bool),
@@ -177,6 +179,7 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
                 Request::SetPanel { edge, size, autohide } => w.set_panel(edge, size, autohide),
                 Request::StartDrag(t) => w.drag_start(&t),
                 Request::Activate(id) => w.activate(id),
+                Request::Close(id) => w.close_other(id),
                 Request::Lock => w.lock(),
                 Request::Notify(t) => w.notify(&t),
                 Request::Fullscreen(on) => w.set_fullscreen(on),

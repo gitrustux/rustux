@@ -453,6 +453,8 @@ pub mod keys {
     pub const C: u32 = 0x06;
     pub const V: u32 = 0x19;
     pub const X: u32 = 0x1B;
+    pub const Y: u32 = 0x1C;
+    pub const Z: u32 = 0x1D;
 }
 
 /// Key::mods and Input::mods bits (the left and right keys)
@@ -615,7 +617,17 @@ struct TextState {
     cursor: usize, // chars
     anchor: usize,
     scroll: f32,
+    /// Undo and redo (2026-12-09): the text and cursor before each change
+    /// (typing within a second is one change), at most UNDO_MAX
+    undo: Vec<(String, usize)>,
+    redo: Vec<(String, usize)>,
+    last_typed: Option<std::time::Instant>,
 }
+
+const UNDO_MAX: usize = 100;
+
+/// The right-click menu of text fields (2026-12-09): its items, in order
+const TEXT_MENU: [&str; 7] = ["Undo\tCtrl+Z", "Cut\tCtrl+X", "Copy\tCtrl+C", "Paste\tCtrl+V", "Delete\tDel", "-", "Select all\tCtrl+A"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Dir {
@@ -690,6 +702,12 @@ pub struct Ui {
     popup_pressed: bool,
     /// The pointer when the pop-up last looked (only a move picks a row)
     popup_mouse: (f32, f32),
+    /// Tables that take several rows (set_multi), their rows chosen and
+    /// the row a Shift+click extends from (2026-12-09)
+    multi_on: HashSet<Id>,
+    multi: HashMap<Id, (std::collections::BTreeSet<usize>, usize)>,
+    /// A list's row right-clicked this frame (list_context)
+    list_ctx: Option<(Id, usize)>,
     modal: bool,      // a dialog is up: other widgets get no input
     modal_now: bool,
     consumed: HashSet<usize>, // keys used this frame
@@ -747,6 +765,9 @@ impl Ui {
             popup_id: None,
             popup_pressed: false,
             popup_mouse: (-1.0, -1.0),
+            multi_on: HashSet::new(),
+            multi: HashMap::new(),
+            list_ctx: None,
             modal: false,
             modal_now: false,
             consumed: HashSet::new(),
@@ -799,6 +820,7 @@ impl Ui {
             self.canvas.clear(self.theme.background);
         }
         self.focus_order.clear();
+        self.list_ctx = None;
         self.consumed.clear();
         self.modal = self.modal_now;
         self.modal_now = false;
@@ -1394,6 +1416,22 @@ impl Ui {
         st.cursor = st.cursor.min(len);
         st.anchor = st.anchor.min(len);
         for k in keys {
+            // Undo and redo
+            if k.ctrl() && (k.usage == keys::Z || k.usage == keys::Y) {
+                let redo = k.usage == keys::Y || k.shift();
+                let (from, to) = if redo { (&mut st.redo, &mut st.undo) } else { (&mut st.undo, &mut st.redo) };
+                if let Some((t, c)) = from.pop() {
+                    to.push((text.clone(), st.cursor));
+                    *text = t;
+                    st.cursor = c.min(text.chars().count());
+                    st.anchor = st.cursor;
+                    st.last_typed = None;
+                    changed = true;
+                }
+                continue;
+            }
+            let before = text.clone();
+            let before_cursor = st.cursor;
             let n = text.chars().count();
             let (a, b) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
             let delete_sel = |text: &mut String, st: &mut TextState| {
@@ -1521,8 +1559,71 @@ impl Ui {
                     st.anchor = m;
                 }
             }
+            if *text != before {
+                // Typing continues the change before it (within a second)
+                let typing = k.printable().is_some() && !k.text.contains(' ');
+                let now = std::time::Instant::now();
+                let joined = typing && st.last_typed.map(|t| now.duration_since(t).as_millis() < 1000).unwrap_or(false);
+                if !joined {
+                    st.undo.push((before, before_cursor));
+                    if st.undo.len() > UNDO_MAX {
+                        st.undo.remove(0);
+                    }
+                }
+                st.last_typed = if typing { Some(now) } else { None };
+                st.redo.clear();
+            }
         }
         (changed, submitted)
+    }
+
+    /// The right-click menu of text field id at r (2026-12-09): opened by a
+    /// right click on it (the field takes the focus; a click outside the
+    /// selection moves the cursor there), and what is chosen as the
+    /// keys that do it. Masked fields (passwords) offer no Cut or Copy.
+    fn text_menu(&mut self, name: &str, id: Id, r: Rect, st: &TextState, text: &str, mask: bool) -> Vec<Key> {
+        let menu = format!("{}\u{1}menu", name);
+        if self.input.right_pressed && self.hover(r) && self.popup_id.is_none() {
+            self.focus = Some(id);
+            self.keyboard_focus = false;
+            let sel = st.cursor != st.anchor;
+            let clip = !self.platform.clipboard_get().is_empty();
+            let items: Vec<String> = TEXT_MENU
+                .iter()
+                .enumerate()
+                .map(|(i, it)| {
+                    let on = match i {
+                        0 => !st.undo.is_empty(),
+                        1 | 2 => sel && !mask,
+                        3 => clip,
+                        4 => sel,
+                        6 => !text.is_empty(),
+                        _ => true,
+                    };
+                    if on || *it == "-" { it.to_string() } else { format!("\u{2}{}", it) }
+                })
+                .collect();
+            let (mx, my) = self.input.mouse;
+            self.open_popup(&menu, mx, my, &items);
+            self.input.right_pressed = false;
+            return Vec::new();
+        }
+        let key = |usage: u32, mods: u32| Key { usage, mods, text: String::new() };
+        match self.popup(&menu) {
+            Some(0) => vec![key(keys::Z, MOD_CTRL)],
+            Some(1) => vec![key(keys::X, MOD_CTRL)],
+            Some(2) => vec![key(keys::C, MOD_CTRL)],
+            Some(3) => vec![key(keys::V, MOD_CTRL)],
+            Some(4) => vec![key(keys::DELETE, 0)],
+            Some(6) => vec![key(keys::A, MOD_CTRL)],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether a right click at the pointer would land on the selection of
+    /// text state st (whose cursor position under the pointer is at)
+    fn keep_selection(st: &TextState, at: usize) -> bool {
+        st.cursor != st.anchor && at >= st.cursor.min(st.anchor) && at <= st.cursor.max(st.anchor)
     }
 
     /// A one-line text field of width w: (changed, Enter pressed)
@@ -1567,7 +1668,23 @@ impl Ui {
                 st.anchor = i;
             }
         }
+        if self.input.right_pressed && self.hover(r) && self.popup_id.is_none() {
+            let disp = shown(text);
+            let adv = self.face.advances(&disp, px);
+            let mut x = r.x + pad - st.scroll;
+            let mut i = 0;
+            while i < adv.len() && x + adv[i] / 2.0 < self.input.mouse.0 {
+                x += adv[i];
+                i += 1;
+            }
+            if !Self::keep_selection(&st, i) {
+                st.cursor = i;
+                st.anchor = i;
+            }
+        }
+        let menu_keys = self.text_menu(name, id, r, &st, text, mask);
         let mut keys = self.keys_for(id);
+        keys.extend(menu_keys);
         if mask {
             keys.retain(|k| !(k.ctrl() && (k.usage == crate::ui::keys::C || k.usage == crate::ui::keys::X)));
         }
@@ -1630,11 +1747,28 @@ impl Ui {
                 st.anchor = c;
             }
         }
+        if self.input.right_pressed && self.hover(r) && self.popup_id.is_none() {
+            let li = (((self.input.mouse.1 - r.y - pad + st.scroll) / lh).floor().max(0.0) as usize).min(lines.len() - 1);
+            let adv = self.face.advances(&lines[li], px);
+            let mut x = r.x + pad;
+            let mut col = 0;
+            while col < adv.len() && x + adv[col] / 2.0 < self.input.mouse.0 {
+                x += adv[col];
+                col += 1;
+            }
+            let c: usize = lines[..li].iter().map(|l| l.chars().count() + 1).sum::<usize>() + col;
+            if !Self::keep_selection(&st, c) {
+                st.cursor = c;
+                st.anchor = c;
+            }
+        }
+        let menu_keys = self.text_menu(name, id, r, &st, text, false);
         if self.hover(r) && self.input.wheel != 0.0 {
             st.scroll = (st.scroll - self.input.wheel * lh * 3.0).max(0.0);
             self.input.wheel = 0.0;
         }
-        let keys = self.keys_for(id);
+        let mut keys = self.keys_for(id);
+        keys.extend(menu_keys);
         let had_keys = !keys.is_empty();
         let (changed, _) = self.edit(&mut st, text, &keys, true);
         let lines: Vec<String> = text.split('\n').map(|s| s.to_string()).collect();
@@ -1756,6 +1890,15 @@ impl Ui {
                 *selected = Some(i);
             }
         }
+        // A right click on a row: list_context(name) says which (the
+        // selection stays; 2026-12-09)
+        if self.input.right_pressed && self.hover(inner) {
+            let i = ((self.input.mouse.1 - r.y + scroll) / rh) as usize;
+            if i < items.len() {
+                self.list_ctx = Some((id, i));
+                self.focus = Some(id);
+            }
+        }
         if moved {
             if let Some(s) = *selected {
                 let y = s as f32 * rh;
@@ -1790,6 +1933,33 @@ impl Ui {
         self.focus_ring(r, focused);
         self.scrolls.insert(id, scroll);
         *selected != before
+    }
+
+    /// The row of list name right-clicked this frame, once
+    pub fn list_context(&mut self, name: &str) -> Option<usize> {
+        let id = self.id(name);
+        match self.list_ctx {
+            Some((l, i)) if l == id => {
+                self.list_ctx = None;
+                Some(i)
+            }
+            _ => None,
+        }
+    }
+
+    /// Table name takes several rows (call before table, every frame):
+    /// Ctrl+click adds or takes away a row, Shift+click and Shift+arrows a
+    /// range, Ctrl+A all; table_selection says which (2026-12-09)
+    pub fn set_multi(&mut self, name: &str) {
+        let id = self.id(name);
+        self.multi_on.insert(id);
+    }
+
+    /// The rows chosen in table name, in order (with set_multi: all of
+    /// them; otherwise its one selected row)
+    pub fn table_selection(&self, name: &str) -> Vec<usize> {
+        let id = self.id(name);
+        self.multi.get(&id).map(|m| m.0.iter().copied().collect()).unwrap_or_default()
     }
 
     /// The height left below the current position (down to the padding)
@@ -1994,9 +2164,35 @@ impl Ui {
             }
         }
         let mut moved = false;
+        let multi = self.multi_on.contains(&id);
+        // The rows chosen: the selected one at least; none when nothing is
+        // selected (the caller cleared it), one when the caller chose a row
+        // outside them
+        let (mut set, mut anchor) = self.multi.remove(&id).unwrap_or_default();
+        set.retain(|&i| i < rows.len());
+        match *selected {
+            None => set.clear(),
+            Some(s) if !set.contains(&s) => {
+                set.clear();
+                set.insert(s);
+                anchor = s;
+            }
+            _ => {}
+        }
+        let mut shift_moved = false;
         for k in self.keys_for(id) {
             let n = rows.len();
             let cur = selected.unwrap_or(0);
+            if multi && k.ctrl() && k.usage == keys::A && n > 0 {
+                set = (0..n).collect();
+                if selected.is_none() {
+                    *selected = Some(0);
+                }
+                continue;
+            }
+            if multi && k.shift() && matches!(k.usage, keys::DOWN | keys::UP | keys::PAGE_DOWN | keys::PAGE_UP | keys::HOME | keys::END) {
+                shift_moved = true;
+            }
             let new = match k.usage {
                 keys::DOWN if n > 0 => Some(if selected.is_none() { 0 } else { (cur + 1).min(n - 1) }),
                 keys::UP if n > 0 => Some(cur.saturating_sub(1)),
@@ -2023,16 +2219,42 @@ impl Ui {
             let i = ((ui.input.mouse.1 - body.y + scroll) / rh) as usize;
             (i < rows.len()).then_some(i)
         };
+        let ctrl = self.input.mods & MOD_CTRL != 0;
+        let shift = self.input.mods & MOD_SHIFT != 0;
         if (self.input.pressed || self.input.right_pressed) && self.hover(inner) {
             let i = hit(self);
             if self.input.right_pressed {
                 self.focus = Some(id);
                 if let Some(i) = i {
+                    // On a chosen row the choice stays (the menu is for all)
+                    if !set.contains(&i) {
+                        set.clear();
+                        set.insert(i);
+                        anchor = i;
+                    }
                     *selected = Some(i);
                     out.context = Some(i);
                 }
+            } else if multi && ctrl && i.is_some() {
+                let i = i.unwrap();
+                if !set.remove(&i) {
+                    set.insert(i);
+                }
+                anchor = i;
+                *selected = if set.contains(&i) { Some(i) } else { set.iter().next().copied() };
+                self.last_click = None;
+            } else if multi && shift && i.is_some() {
+                let i = i.unwrap();
+                set = (anchor.min(i)..=anchor.max(i)).collect();
+                *selected = Some(i);
+                self.last_click = None;
             } else {
                 *selected = i;
+                set.clear();
+                if let Some(i) = i {
+                    set.insert(i);
+                    anchor = i;
+                }
                 if let Some(i) = i {
                     let now = std::time::Instant::now();
                     if let Some((lid, li, t)) = self.last_click {
@@ -2046,6 +2268,13 @@ impl Ui {
         }
         if moved {
             if let Some(s) = *selected {
+                if shift_moved {
+                    set = (anchor.min(s)..=anchor.max(s)).collect();
+                } else {
+                    set.clear();
+                    set.insert(s);
+                    anchor = s;
+                }
                 let y = s as f32 * rh;
                 if y < scroll {
                     scroll = y;
@@ -2053,6 +2282,12 @@ impl Ui {
                 if y + rh > scroll + body.h {
                     scroll = y + rh - body.h;
                 }
+            }
+        }
+        if !multi {
+            set.clear();
+            if let Some(s) = *selected {
+                set.insert(s);
             }
         }
         scroll = scroll.clamp(0.0, (content - body.h).max(0.0));
@@ -2085,7 +2320,7 @@ impl Ui {
             if y > body.bottom() {
                 break;
             }
-            if Some(i) == *selected {
+            if Some(i) == *selected || set.contains(&i) {
                 self.canvas.fill_rect(Rect::new(r.x + 2.0, y.round(), inner.w - 4.0, rh), if focused { th.selection } else { th.surface_hover });
             }
             for (ci, (cell, &(x, w))) in rows[i].cells.iter().zip(xs.iter()).enumerate() {
@@ -2110,6 +2345,7 @@ impl Ui {
         self.focus_ring(r, focused);
         self.scrolls.insert(id, scroll);
         out.changed = *selected != before;
+        self.multi.insert(id, (set, anchor));
         out
     }
 
@@ -2791,7 +3027,7 @@ impl Ui {
             let c = if primary { th.accent_text } else { th.text };
             self.draw_text(false, r.x + (r.w - tw) / 2.0, r.y + 6.0 * s, buttons[i], px, c);
         }
-        self.texts.insert(focus_id, TextState { cursor: sel, anchor: 0, scroll: 0.0 });
+        self.texts.insert(focus_id, TextState { cursor: sel, anchor: 0, ..Default::default() });
         if chosen.is_some() {
             self.texts.remove(&focus_id);
             self.redraw = true;

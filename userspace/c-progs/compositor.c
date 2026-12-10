@@ -140,6 +140,7 @@ typedef struct {
     int panel;                  // the panel: no frame, docked at an edge, on top, never focused
     int tiled;                  // SNAP_*: filling a half or a quarter of the work area
     int desktop;                // the desktop's icons (step F12): the work area, no frame, below every window, blended over the wallpaper
+    int ontop;                  // Always on top (the title bar's menu, 2026-12-09): above other windows, below the panel
     // Its pop-up (RX_WINDOW_POPUP_SHOW, 2026-12-04): above every window,
     // anywhere on the screen; asked at (pop_rx, pop_ry) from the content's
     // top left, shown at (pop_x, pop_y) (moved onto the screen)
@@ -1170,37 +1171,92 @@ static void set_session_user(const char *name) {
 
 #define MENU_W 220
 #define MENU_ROW 28
-static const char *menu_items[] = { "Change wallpaper...", "Appearance settings..." };
-#define MENU_N 2
+#define MENU_MAX 8
+// Two menus share this (2026-12-09): the desktop's (a right click on the
+// wallpaper, when no desktop window has it) and a window's (a right click
+// on its title bar: Minimize, Maximize or Restore, Always on top, Close).
+// An item starting with \1 is on (a mark at its right), \2 dimmed.
+enum { MENU_DESKTOP, MENU_WINDOW };
+static const char *menu_items[MENU_MAX];
+static int menu_n, menu_kind, menu_win = -1;
 static int menu_open, menu_x, menu_y, menu_hover = -1;
 
 static void draw_menu(const rx_display_rect_t *r) {
     if (!menu_open) return;
-    int h = MENU_N * MENU_ROW + 8;
+    int h = menu_n * MENU_ROW + 8;
     fill(menu_x, menu_y, MENU_W, h, C_BORDER_OFF, r);
     fill(menu_x + 1, menu_y + 1, MENU_W - 2, h - 2, th->surface, r);
-    for (int i = 0; i < MENU_N; i++) {
+    for (int i = 0; i < menu_n; i++) {
         int y = menu_y + 4 + i * MENU_ROW;
-        if (i == menu_hover) {
+        const char *t = menu_items[i];
+        int on = t[0] == '\1', dim = t[0] == '\2';
+        if (on || dim) t++;
+        if (i == menu_hover && !dim) {
             fill(menu_x + 4, y, MENU_W - 8, MENU_ROW, th->hover, r);
             fill(menu_x + 4, y, 3, MENU_ROW, C_BORDER, r);
         }
-        text(menu_x + 16, y + (MENU_ROW - 16) / 2, menu_items[i], MENU_W - 28, C_TEXT, r);
+        text(menu_x + 16, y + (MENU_ROW - 16) / 2, t, MENU_W - 48, dim ? C_BORDER_OFF : C_TEXT, r);
+        if (on) fill(menu_x + MENU_W - 26, y + MENU_ROW / 2 - 5, 10, 10, C_BORDER, r);
     }
 }
 
 static void damage_menu(void) {
-    add_damage(menu_x, menu_y, MENU_W, MENU_N * MENU_ROW + 8);
+    add_damage(menu_x, menu_y, MENU_W, menu_n * MENU_ROW + 8);
 }
 
 static int menu_item_at(int x, int y) {
     if (x < menu_x + 4 || x >= menu_x + MENU_W - 4 || y < menu_y + 4) return -1;
     int i = (y - menu_y - 4) / MENU_ROW;
-    return i < MENU_N ? i : -1;
+    if (i >= menu_n || menu_items[i][0] == '\2') return -1;
+    return i;
 }
 
-// What the menu's choice does is the panel's to do (it runs as the user)
+static void menu_show(int kind, int win, int cx, int cy) {
+    menu_kind = kind;
+    menu_win = win;
+    menu_open = 1;
+    menu_hover = -1;
+    int h = menu_n * MENU_ROW + 8;
+    menu_x = cx + MENU_W <= (int)W ? cx : (int)W - MENU_W;
+    menu_y = cy + h <= (int)H ? cy : cy - h;
+    if (menu_y < 0) menu_y = 0;
+    damage_menu();
+    vlog("%s menu at %d,%d\n", kind == MENU_WINDOW ? "window" : "desktop", menu_x, menu_y);
+}
+
+static void request_close(int k);
+static void minimize(int k);
+static void restack(void);
+
+static void window_menu(int k, int cx, int cy) {
+    window_t *w = &wins[k];
+    menu_n = 0;
+    menu_items[menu_n++] = "Minimize";
+    menu_items[menu_n++] = w->fullscreen ? "\2Maximize" : w->maximized ? "Restore" : "Maximize";
+    menu_items[menu_n++] = w->ontop ? "\1Always on top" : "Always on top";
+    menu_items[menu_n++] = "Close";
+    menu_show(MENU_WINDOW, k, cx, cy);
+}
+
+// What the menu's choice does: the desktop's is the panel's to do (it
+// runs as the user); a window's here
 static void menu_choose(int i) {
+    if (menu_kind == MENU_WINDOW) {
+        int k = menu_win;
+        if (k < 0 || !wins[k].used) return;
+        vlog("window menu \"%s\": %s\n", wins[k].title, menu_items[i] + (menu_items[i][0] < 3));
+        switch (i) {
+        case 0: minimize(k); break;
+        case 1: toggle_maximize(k); break;
+        case 2:
+            wins[k].ontop = !wins[k].ontop;
+            restack();
+            damage_window(&wins[k]);
+            break;
+        case 3: request_close(k); break;
+        }
+        return;
+    }
     vlog("desktop menu: %s\n", menu_items[i]);
     for (int k = 0; k < MAX_WINDOWS; k++)
         if (wins[k].used && wins[k].panel) send_simple(&wins[k], RX_WINDOW_EV_DESKTOP, (uint32_t)i + 1);
@@ -1230,22 +1286,21 @@ static void raise(int k) {
     for (; i < norder - 1; i++) order[i] = order[i + 1];
     order[norder - 1] = k;
     damage_window(&wins[k]);
-    // Panels stay on top
-    for (int j = 0, n = norder; j < n; j++) {
-        int p = order[j];
-        if (!wins[p].panel || p == k) continue;
-        for (int m = j; m < norder - 1; m++) order[m] = order[m + 1];
-        order[norder - 1] = p;
-        j--;
-        n--;
-    }
-    // The desktop stays at the bottom
-    for (int j = 1; j < norder; j++) {
-        int p = order[j];
-        if (!wins[p].desktop) continue;
-        for (int m = j; m > 0; m--) order[m] = order[m - 1];
-        order[0] = p;
-    }
+    restack();
+}
+
+// The layers, kept in order (stable): the desktop at the bottom, then
+// windows, then those always on top, then the panel
+static int layer(int k) {
+    return wins[k].desktop ? 0 : wins[k].panel ? 3 : wins[k].ontop ? 2 : 1;
+}
+
+static void restack(void) {
+    int tmp[MAX_WINDOWS], n = 0;
+    for (int l = 0; l <= 3; l++)
+        for (int j = 0; j < norder; j++)
+            if (layer(order[j]) == l) tmp[n++] = order[j];
+    memcpy(order, tmp, sizeof(int) * (size_t)n);
 }
 
 // The topmost window that is not minimised (nor a panel or the desktop), or -1
@@ -1932,7 +1987,10 @@ static int client_messages(int k) {
         case RX_WINDOW_ACTIVATE:
             if (w->panel && r.x >= 0 && r.x < MAX_WINDOWS && wins[r.x].used && !wins[r.x].panel) {
                 window_t *t = &wins[r.x];
-                if (t->minimized) {
+                if (r.flags & RX_WINDOW_ACTIVATE_CLOSE) {
+                    vlog("panel: close \"%s\"\n", t->title);
+                    request_close(r.x);
+                } else if (t->minimized) {
                     t->minimized = 0;
                     send_state(t);
                     raise(r.x);
@@ -1983,6 +2041,28 @@ static int pending_message(int i) {
     if (nb >= sizeof r && r.op == RX_WINDOW_NOTIFY) {
         // A notification without a window (the notify command)
         notify(buf + sizeof r, nb - (uint32_t)sizeof r);
+        if (nh) rx_handle_close(h);
+        rx_handle_close(ch);
+        return 0;
+    }
+    if (nb >= sizeof r && (r.op == RX_WINDOW_CLIPBOARD_SET || r.op == RX_WINDOW_CLIPBOARD_GET) && session_user[0]) {
+        // The clipboard without a window (the clip command, 2026-12-09)
+        if (r.op == RX_WINDOW_CLIPBOARD_SET) {
+            size_t plen = nb - sizeof r;
+            clipboard_len = plen < RX_WINDOW_MAX_CLIPBOARD ? plen : RX_WINDOW_MAX_CLIPBOARD;
+            memcpy(clipboard, buf + sizeof r, clipboard_len);
+            clipboard[clipboard_len] = 0;
+            vlog("clipboard: %zu bytes from the clip command\n", clipboard_len);
+        } else {
+            static char out[sizeof(rx_window_event_t) + RX_WINDOW_MAX_CLIPBOARD];
+            rx_window_event_t ev;
+            memset(&ev, 0, sizeof ev);
+            ev.op = RX_WINDOW_CLIPBOARD_GET | RX_WINDOW_REPLY;
+            ev.n = (uint32_t)clipboard_len;
+            memcpy(out, &ev, sizeof ev);
+            memcpy(out + sizeof ev, clipboard, clipboard_len);
+            rx_channel_write(ch, 0, out, (uint32_t)(sizeof ev + clipboard_len), 0, 0);
+        }
         if (nh) rx_handle_close(h);
         rx_handle_close(ch);
         return 0;
@@ -2359,13 +2439,18 @@ static void pointer_event(const rx_input_event_t *e) {
     }
     int k, edges = 0, where = hit(cx, cy, &k, &edges);
     if ((pressed & 2) && where == HIT_NONE && session_user[0]) {
-        menu_open = 1;
-        menu_hover = -1;
-        menu_x = cx + MENU_W <= (int)PW ? cx : (int)PW - MENU_W;
-        menu_y = cy + MENU_N * MENU_ROW + 8 <= (int)PH ? cy : cy - (MENU_N * MENU_ROW + 8);
-        if (menu_y < 0) menu_y = 0;
-        damage_menu();
-        vlog("desktop menu at %d,%d\n", menu_x, menu_y);
+        menu_n = 0;
+        menu_items[menu_n++] = "Change wallpaper...";
+        menu_items[menu_n++] = "Appearance settings...";
+        menu_show(MENU_DESKTOP, -1, cx, cy);
+        return;
+    }
+    // A window's title bar (its buttons too): the window's menu
+    if ((pressed & 2) && k >= 0 && !wins[k].panel && !wins[k].desktop &&
+        (where == HIT_TITLE || where == HIT_CLOSE || where == HIT_MAX || where == HIT_MIN)) {
+        raise(k);
+        set_focus(k);
+        window_menu(k, cx, cy);
         return;
     }
     if (pressed) {

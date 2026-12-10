@@ -66,7 +66,9 @@ typedef struct {
 #define RX_WINDOW_SET_FULLSCREEN 7u  // flags 1 or 0
 // The desktop session (step F6)
 #define RX_WINDOW_SET_ROLE       8u  // flags RX_WINDOW_ROLE_PANEL: docked at the bottom, on top, never focused
-#define RX_WINDOW_ACTIVATE       9u  // (the panel) x = a window's id: focus and raise it, or minimise it if focused
+#define RX_WINDOW_ACTIVATE       9u  // (the panel) x = a window's id: focus and raise it, or minimise it if focused;
+                                     // flags RX_WINDOW_ACTIVATE_CLOSE: ask it to close instead (2026-12-09)
+#define RX_WINDOW_ACTIVATE_CLOSE 1u
 #define RX_WINDOW_NOTIFY         10u // + text: a notification (also as a connection's first message, without a window)
 #define RX_WINDOW_LOCK           11u // lock the screen (the session's user's password unlocks it)
 #define RX_WINDOW_SET_PANEL      12u // (the panel) flags = edge (RX_WINDOW_EDGE_*), x = thickness, y = 1 auto-hide
@@ -200,10 +202,13 @@ int rx_window_set_app(rx_window_t *win, const char *app);
 int rx_window_clipboard_set(rx_window_t *win, const char *text);
 // The clipboard's text into buf (0-terminated): its length or a negative errno
 int rx_window_clipboard_get(rx_window_t *win, char *buf, size_t size);
+// (win 0 for either: without a window, as the clip command; 2026-12-09)
 void rx_window_destroy(rx_window_t *win);
 // The desktop session (step F6)
 int rx_window_set_role(rx_window_t *win, uint32_t role);
 int rx_window_activate(rx_window_t *win, int id);
+// (The panel) ask a window to close, as its close button does
+int rx_window_close_other(rx_window_t *win, int id);
 // Start dragging text (file paths, a line each) while the left button is held
 int rx_window_drag_start(rx_window_t *win, const char *text);
 // The text of the last RX_WINDOW_EV_DROP or RX_WINDOW_EV_APPEARANCE read

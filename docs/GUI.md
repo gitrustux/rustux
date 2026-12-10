@@ -123,6 +123,17 @@ iced is the fallback to build next (MIT, tiny-skia renderer).
   `buttons_pressed` (the middle, back and forward buttons), and in
   drop-downs `LABEL\tKEYS` (the keys in a column at the right),
   `\u{2}LABEL` (dimmed, not chosen) and separators half a row high.
+- **Right-click menus of their own** (2026-12-09): every `text_field`,
+  `password_field` and `text_area` has one: Undo, Cut, Copy, Paste,
+  Delete, Select all (dimmed when they do nothing; a password field
+  offers no Cut or Copy); a right click outside the selection moves the
+  cursor there first. **Undo and redo** in every text field: Ctrl+Z, and
+  Ctrl+Y or Ctrl+Shift+Z (typing within a second is one step; 100 steps).
+  **Tables that take several rows**: `set_multi(name)` before `table`,
+  then Ctrl+click adds or removes a row, Shift+click and Shift+arrows a
+  range, Ctrl+A all; `table_selection(name)` lists them; a right click on
+  a chosen row keeps the choice. `list_context(name)`: the row of a list
+  right-clicked this frame.
 - **Running** (`app.rs`): `rustica_ui::run(title, w, h, position, frame)`
   opens the window, turns the compositor's events into input, calls the
   frame function, copies the canvas into the window's buffer and commits.
