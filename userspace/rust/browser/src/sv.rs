@@ -800,10 +800,14 @@ pub fn cache_clear() {
 struct Dl {
     name: String,
     path: String,
+    url: String,
     done: Arc<AtomicU64>,
     total: Arc<AtomicU64>,
+    /// 0 running, 1 done, 2 failed, 3 cancelled, 4 paused
     state: Arc<AtomicI32>,
     cancel: Arc<AtomicBool>,
+    /// Pause asked (2026-12-09): the transfer stops, the part kept
+    pause: Arc<AtomicBool>,
     error: Arc<Mutex<String>>,
 }
 
@@ -826,19 +830,26 @@ const CURLOPT_FOLLOWLOCATION: c_int = 52;
 const CURLOPT_WRITEFUNCTION: c_int = 20011;
 const CURLOPT_XFERINFOFUNCTION: c_int = 20219;
 const CURLOPT_XFERINFODATA: c_int = 10057;
+const CURLOPT_RESUME_FROM_LARGE: c_int = 30116;
+/// The server did not send the range asked for (it starts from the
+/// beginning): the download starts again
+const CURLE_RANGE_ERROR: c_int = 33;
 
 struct Job {
     file: std::fs::File,
     done: Arc<AtomicU64>,
     total: Arc<AtomicU64>,
     cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    /// Where it resumed (the total is this plus what the server says)
+    from: u64,
 }
 
 extern "C" fn write_cb(p: *const u8, size: usize, n: usize, job: *mut Job) -> usize {
     use std::io::Write;
     let job = unsafe { &mut *job };
     let data = unsafe { std::slice::from_raw_parts(p, size * n) };
-    if job.cancel.load(Ordering::Relaxed) || job.file.write_all(data).is_err() {
+    if job.cancel.load(Ordering::Relaxed) || job.pause.load(Ordering::Relaxed) || job.file.write_all(data).is_err() {
         return 0;
     }
     job.done.fetch_add(data.len() as u64, Ordering::Relaxed);
@@ -848,9 +859,9 @@ extern "C" fn write_cb(p: *const u8, size: usize, n: usize, job: *mut Job) -> us
 extern "C" fn progress_cb(job: *mut Job, dltotal: i64, _dlnow: i64, _ultotal: i64, _ulnow: i64) -> c_int {
     let job = unsafe { &*job };
     if dltotal > 0 {
-        job.total.store(dltotal as u64, Ordering::Relaxed);
+        job.total.store(job.from + dltotal as u64, Ordering::Relaxed);
     }
-    job.cancel.load(Ordering::Relaxed) as c_int
+    (job.cancel.load(Ordering::Relaxed) || job.pause.load(Ordering::Relaxed)) as c_int
 }
 
 fn downloads_dir() -> std::path::PathBuf {
@@ -875,24 +886,50 @@ pub fn start_download(url: &str) -> bool {
         path = dir.join(format!("{stem} ({k}){ext}"));
         k += 1;
     }
-    let Ok(file) = std::fs::File::create(&path) else { return false };
+    if std::fs::File::create(&path).is_err() {
+        return false;
+    }
     let d = Dl {
         name: path.file_name().unwrap().to_string_lossy().into_owned(),
         path: path.to_string_lossy().into_owned(),
+        url: url.to_string(),
         done: Arc::new(AtomicU64::new(0)),
         total: Arc::new(AtomicU64::new(0)),
         state: Arc::new(AtomicI32::new(0)),
         cancel: Arc::new(AtomicBool::new(false)),
+        pause: Arc::new(AtomicBool::new(false)),
         error: Arc::new(Mutex::new(String::new())),
     };
     crate::say(&format!("download {} to {}", url, d.path));
-    let mut job = Box::new(Job { file, done: d.done.clone(), total: d.total.clone(), cancel: d.cancel.clone() });
-    let (state, error, cancel, path_s) = (d.state.clone(), d.error.clone(), d.cancel.clone(), d.path.clone());
-    let url_c = CString::new(url).unwrap();
+    run_download(&d, 0);
     DOWNLOADS.lock().unwrap().push(d);
+    true
+}
+
+/// The transfer of d on a thread of its own, from byte `from` of the file
+/// (0: the whole of it; more: resumed, with a range)
+fn run_download(d: &Dl, from: u64) {
+    let file = match std::fs::OpenOptions::new().write(true).open(&d.path) {
+        Ok(mut f) => {
+            use std::io::Seek;
+            let _ = f.set_len(from);
+            let _ = f.seek(std::io::SeekFrom::Start(from));
+            f
+        }
+        Err(e) => {
+            *d.error.lock().unwrap() = e.to_string();
+            d.state.store(2, Ordering::Relaxed);
+            return;
+        }
+    };
+    d.done.store(from, Ordering::Relaxed);
+    d.state.store(0, Ordering::Relaxed);
+    let mut job = Box::new(Job { file, done: d.done.clone(), total: d.total.clone(), cancel: d.cancel.clone(), pause: d.pause.clone(), from });
+    let (state, error, cancel, pause, path_s, url) = (d.state.clone(), d.error.clone(), d.cancel.clone(), d.pause.clone(), d.path.clone(), d.url.clone());
+    let url_c = CString::new(url.as_str()).unwrap();
     std::thread::spawn(move || {
         let ua = CString::new("Mozilla/5.0 (X11; Linux x86_64) Rustica").unwrap();
-        let r = unsafe {
+        let perform = |job: &mut Job, from: u64| unsafe {
             let h = curl_easy_init();
             if h.is_null() {
                 -1
@@ -902,19 +939,38 @@ pub fn start_download(url: &str) -> bool {
                 curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1 as c_long);
                 curl_easy_setopt(h, CURLOPT_FAILONERROR, 1 as c_long);
                 curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, write_cb as *const c_void);
-                curl_easy_setopt(h, CURLOPT_WRITEDATA, &mut *job as *mut Job);
+                curl_easy_setopt(h, CURLOPT_WRITEDATA, job as *mut Job);
                 curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0 as c_long);
                 curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, progress_cb as *const c_void);
-                curl_easy_setopt(h, CURLOPT_XFERINFODATA, &mut *job as *mut Job);
+                curl_easy_setopt(h, CURLOPT_XFERINFODATA, job as *mut Job);
+                if from > 0 {
+                    curl_easy_setopt(h, CURLOPT_RESUME_FROM_LARGE, from as i64);
+                }
                 let r = curl_easy_perform(h);
                 curl_easy_cleanup(h);
                 r
             }
         };
+        let mut r = perform(&mut job, from);
+        if r == CURLE_RANGE_ERROR && from > 0 {
+            // The server sends the whole file: from the beginning again
+            use std::io::Seek;
+            crate::say(&format!("download {url}: no range from the server, starting again"));
+            let _ = job.file.set_len(0);
+            let _ = job.file.seek(std::io::SeekFrom::Start(0));
+            job.from = 0;
+            job.done.store(0, Ordering::Relaxed);
+            r = perform(&mut job, 0);
+        }
         drop(job);
+        let name = path_s.rsplit('/').next().unwrap_or("").to_string();
         if cancel.load(Ordering::Relaxed) {
             let _ = std::fs::remove_file(&path_s);
             state.store(3, Ordering::Relaxed);
+        } else if pause.swap(false, Ordering::Relaxed) {
+            state.store(4, Ordering::Relaxed);
+            let size = std::fs::metadata(&path_s).map(|m| m.len()).unwrap_or(0);
+            crate::say(&format!("download paused {name} {size}"));
         } else if r == 0 {
             state.store(1, Ordering::Relaxed);
         } else {
@@ -926,14 +982,43 @@ pub fn start_download(url: &str) -> bool {
             *error.lock().unwrap() = msg;
             state.store(2, Ordering::Relaxed);
         }
-        let name = path_s.rsplit('/').next().unwrap_or("").to_string();
-        let size = std::fs::metadata(&path_s).map(|m| m.len()).unwrap_or(0);
-        crate::say(&format!("downloaded {name} {size} {}", if state.load(Ordering::Relaxed) == 1 { "ok" } else { "failed" }));
+        let st = state.load(Ordering::Relaxed);
+        if st != 4 {
+            let size = std::fs::metadata(&path_s).map(|m| m.len()).unwrap_or(0);
+            crate::say(&format!("downloaded {name} {size} {}", if st == 1 { "ok" } else { "failed" }));
+        }
         if let Some(w) = *WAKER.lock().unwrap() {
             w.wake();
         }
     });
-    true
+}
+
+/// Pause download i (running): its part is kept for Resume
+pub fn download_pause(i: usize) -> bool {
+    match DOWNLOADS.lock().unwrap().get(i) {
+        Some(d) if d.state.load(Ordering::Relaxed) == 0 => {
+            d.pause.store(true, Ordering::Relaxed);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Resume download i (paused, or failed: a dropped connection) from where
+/// it stopped
+pub fn download_resume(i: usize) -> bool {
+    let list = DOWNLOADS.lock().unwrap();
+    match list.get(i) {
+        Some(d) if matches!(d.state.load(Ordering::Relaxed), 2 | 4) => {
+            let from = std::fs::metadata(&d.path).map(|m| m.len()).unwrap_or(0);
+            crate::say(&format!("download resumed {} from {from}", d.name));
+            d.pause.store(false, Ordering::Relaxed);
+            *d.error.lock().unwrap() = String::new();
+            run_download(d, from);
+            true
+        }
+        _ => false,
+    }
 }
 
 fn percent_decode(s: &str) -> String {
@@ -974,6 +1059,12 @@ pub fn download_cancel(i: usize) -> bool {
     match DOWNLOADS.lock().unwrap().get(i) {
         Some(d) if d.state.load(Ordering::Relaxed) == 0 => {
             d.cancel.store(true, Ordering::Relaxed);
+            true
+        }
+        // Paused: nothing runs, its part goes now
+        Some(d) if d.state.load(Ordering::Relaxed) == 4 => {
+            let _ = std::fs::remove_file(&d.path);
+            d.state.store(3, Ordering::Relaxed);
             true
         }
         _ => false,
@@ -1048,8 +1139,16 @@ const FEATURES_JS: &str = r#"(function(x, y) {
   const img = e && e.closest('img');
   const ed = !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' ||
     (e.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|file|image|color|range|hidden)$/i.test(e.type)));
+  // The focused field, through web components' shadow roots (YouTube's
+  // search box): text selected in it is not the document's selection
+  let f = document.activeElement;
+  while (f && f.shadowRoot && f.shadowRoot.activeElement) f = f.shadowRoot.activeElement;
+  const fed = !!f && (f.tagName === 'TEXTAREA' || f.isContentEditable ||
+    (f.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|file|image|color|range|hidden)$/i.test(f.type)));
+  const near = fed && !!e && (e === f || e.contains(f) || f.contains(e));
+  const fsel = fed && typeof f.selectionStart === 'number' && f.selectionEnd > f.selectionStart && f.type !== 'password';
   const sel = String(getSelection() || '');
-  return [a ? a.href : '', a ? a.textContent : '', img ? (img.currentSrc || img.src) : '', ed, sel.length > 0];
+  return [a ? a.href : '', a ? a.textContent : '', img ? (img.currentSrc || img.src) : '', ed || near, sel.length > 0 || (near && fsel)];
 })"#;
 
 // ---- tabs ----

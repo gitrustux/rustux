@@ -376,7 +376,7 @@ pub struct Download {
     pub path: String,
     pub done: u64,
     pub total: u64,
-    /// 0 running, 1 done, 2 failed, 3 cancelled
+    /// 0 running, 1 done, 2 failed, 3 cancelled, 4 paused (Servo's)
     pub state: i32,
     pub error: String,
 }

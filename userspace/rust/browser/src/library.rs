@@ -433,11 +433,13 @@ impl Browser {
                 0 => format!("{} so far", bytes(d.done)),
                 1 => format!("Done \u{2014} {}", bytes(d.done)),
                 3 => "Cancelled".to_string(),
+                4 if d.total > 0 => format!("Paused \u{2014} {} of {}", bytes(d.done), bytes(d.total)),
+                4 => format!("Paused \u{2014} {}", bytes(d.done)),
                 _ => format!("Failed: {}", d.error),
             };
             let sc = if d.state == 2 { th.danger } else { th.dim };
             ui.small_text_at(x, rr.y + ui.row_h() + ui.u(8.0), &status, sc);
-            if d.state == 0 {
+            if d.state == 0 || d.state == 4 {
                 let bar = Rect::new(x + ui.u(200.0), rr.y + ui.row_h() + ui.u(14.0), (rr.w * 0.3).max(ui.u(80.0)), ui.u(5.0));
                 ui.canvas.fill_rounded(bar, ui.u(2.5), th.border);
                 let frac = if d.total > 0 { (d.done as f32 / d.total as f32).clamp(0.0, 1.0) } else { 0.3 };
@@ -448,14 +450,24 @@ impl Browser {
             }
             let bh = ui.row_h() - ui.u(4.0);
             let by = rr.y + (rr.h - bh) / 2.0;
+            // Pause and Resume: Servo's downloads (curl's ranges)
+            let pausable = ns::can_pause_downloads();
             let labels: Vec<&str> = match d.state {
+                0 if pausable => vec!["Pause", "Cancel"],
                 0 => vec!["Cancel"],
                 1 => vec!["Open", "Show in folder", "Remove"],
+                4 => vec!["Resume", "Cancel"],
+                2 if pausable => vec!["Retry", "Remove"],
                 _ => vec!["Remove"],
             };
             let (hit, _) = buttons_left_of(ui, &format!("dl{k}"), &labels, rr.right() - ui.u(10.0), by, bh);
             match (d.state, hit) {
+                (0, Some(0)) if pausable => todo.push(Act::PauseDownload(k)),
+                (0, Some(1)) if pausable => todo.push(Act::CancelDownload(k)),
                 (0, Some(0)) => todo.push(Act::CancelDownload(k)),
+                (4, Some(0)) => todo.push(Act::ResumeDownload(k)),
+                (4, Some(1)) => todo.push(Act::CancelDownload(k)),
+                (2, Some(0)) if pausable => todo.push(Act::ResumeDownload(k)),
                 (1, Some(0)) => todo.push(Act::Launch(d.path.clone())),
                 (1, Some(1)) => todo.push(Act::Reveal(d.path.clone())),
                 (_, Some(_)) => hide.push(k),

@@ -112,6 +112,8 @@ enum Act {
     Library(usize),
     CloseLibrary,
     CancelDownload(usize),
+    PauseDownload(usize),
+    ResumeDownload(usize),
     /// A file opened with its app, or shown in Files (appctl's portal)
     Launch(String),
     Reveal(String),
@@ -701,6 +703,12 @@ impl Browser {
             Act::CloseLibrary => self.close_library(ui),
             Act::CancelDownload(i) => {
                 ns::download_cancel(i);
+            }
+            Act::PauseDownload(i) => {
+                ns::download_pause(i);
+            }
+            Act::ResumeDownload(i) => {
+                ns::download_resume(i);
             }
             Act::Launch(path) => self.launch(&path, false),
             Act::Reveal(path) => self.launch(&path, true),

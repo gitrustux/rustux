@@ -100,6 +100,19 @@ pub fn download_cancel(i: usize) -> bool {
     both!(sv::download_cancel(i), netsurf::download_cancel(i))
 }
 
+/// Pause and resume (Servo's downloads; NetSurf's cannot)
+pub fn download_pause(i: usize) -> bool {
+    both!(sv::download_pause(i), false)
+}
+
+pub fn download_resume(i: usize) -> bool {
+    both!(sv::download_resume(i), false)
+}
+
+pub fn can_pause_downloads() -> bool {
+    is_servo()
+}
+
 pub fn message() -> Option<String> {
     both!(sv::message(), netsurf::message())
 }

@@ -1125,6 +1125,9 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
     let mut started: Option<(Instant, f64)> = None;
     let mut last_report = Instant::now();
     let mut need_pic = false;
+    // (the log, 2026-12-09: stalls and what is drawn, to see YouTube's)
+    let mut waiting_since: Option<Instant> = None;
+    let mut stats = Stats::default();
     loop {
         let (playing, seek, epoch, stop) = {
             let mut st = sh.st.lock().unwrap();
@@ -1147,6 +1150,10 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
         let end = duration.filter(|d| d.is_finite()).unwrap_or(f64::INFINITY);
         if let Some(t) = seek {
             position = t.min(end);
+            if store.mse {
+                crate::say(&format!("media: seek to {position:.2}: held {}", ranges_text(&store.buffered())));
+            }
+            stats = Stats::default();
             // From the key frame before, the picture at t
             pending = None;
             frames = start(position, &mut alive);
@@ -1190,6 +1197,10 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
         }
         let Some((t0, p0)) = started else { continue };
         let now = p0 + t0.elapsed().as_secs_f64();
+        if let Some(w) = waiting_since.filter(|_| !(store.mse && !store.ended() && now >= store.held_until(position) - 0.02)) {
+            crate::say(&format!("media: data came after {} ms; playing from {position:.2}", w.elapsed().as_millis()));
+            waiting_since = None;
+        }
         // (MSE: the time waits where the data has not come yet)
         if store.mse && !store.ended() && now >= store.held_until(position) - 0.02 {
             // A small gap is stepped over, as other browsers do: after a
@@ -1203,14 +1214,33 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
                 let _ = events.send(PlayerEvent::PositionChanged(position));
                 continue;
             }
+            if waiting_since.is_none() {
+                waiting_since = Some(Instant::now());
+                crate::say(&format!("media: waiting at {position:.2} for data: held {}", ranges_text(&store.buffered())));
+            }
             started = Some((Instant::now(), position));
             std::thread::sleep(Duration::from_millis(20));
             continue;
         }
         position = now;
         // The newest picture due
-        if let Some(pic) = catch_up(&frames, &mut pending, position, false) {
+        let before = Instant::now();
+        if let Some(pic) = catch_up_counted(&frames, &mut pending, position, &mut stats) {
             show(&video, &events, pic);
+            stats.shown += 1;
+            stats.show_ms += before.elapsed().as_secs_f64() * 1000.0;
+        }
+        if stats.since.elapsed() >= Duration::from_secs(5) {
+            let secs = stats.since.elapsed().as_secs_f64();
+            if stats.shown + stats.skipped > 0 {
+                crate::say(&format!(
+                    "media: last {secs:.0} s at {position:.1}: {} pictures shown, {} skipped (late), {:.1} ms a picture to show",
+                    stats.shown,
+                    stats.skipped,
+                    if stats.shown > 0 { stats.show_ms / stats.shown as f64 } else { 0.0 }
+                ));
+            }
+            stats = Stats::default();
         }
         if last_report.elapsed() > Duration::from_millis(250) {
             last_report = Instant::now();
@@ -1234,6 +1264,47 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
         let wait = pending.as_ref().map(|p| (p.0 - position).clamp(0.002, 0.01)).unwrap_or(0.005);
         std::thread::sleep(Duration::from_secs_f64(wait));
     }
+}
+
+/// What the log says every 5 s of playing
+struct Stats {
+    since: Instant,
+    shown: u32,
+    skipped: u32,
+    show_ms: f64,
+}
+
+impl Default for Stats {
+    fn default() -> Self {
+        Stats { since: Instant::now(), shown: 0, skipped: 0, show_ms: 0.0 }
+    }
+}
+
+/// catch_up, counting the pictures passed over because they came late
+fn catch_up_counted(frames: &Option<Receiver<(f64, Picture)>>, pending: &mut Option<(f64, Picture)>, at: f64, stats: &mut Stats) -> Option<Picture> {
+    let Some(rx) = frames else { return None };
+    let mut newest = None;
+    loop {
+        if pending.is_none() {
+            match rx.try_recv() {
+                Ok(p) => *pending = Some(p),
+                Err(_) => break,
+            }
+        }
+        match pending.take() {
+            Some((t, pic)) if t <= at + 0.001 => {
+                if newest.is_some() {
+                    stats.skipped += 1;
+                }
+                newest = Some(pic);
+            }
+            other => {
+                *pending = other;
+                break;
+            }
+        }
+    }
+    newest
 }
 
 /// The newest picture whose time has come (`at`), from the decoder; the
@@ -1435,6 +1506,15 @@ impl Store {
     }
 }
 
+/// Time ranges for the log ("0.0-12.4 30.0-41.2"; 2026-12-09)
+fn ranges_text(r: &[(f64, f64)]) -> String {
+    if r.is_empty() {
+        return "none".into();
+    }
+    let parts: Vec<String> = r.iter().map(|(a, b)| format!("{a:.1}-{b:.1}")).collect();
+    parts.join(" ")
+}
+
 /// A track's packets as time ranges (gaps under 0.25 s closed)
 fn ranges_of(l: &[Packet]) -> Vec<(f64, f64)> {
     let mut iv: Vec<(f64, f64)> = l.iter().map(|p| (p.pts, p.pts + if p.dur > 0.0 { p.dur } else { 0.04 })).collect();
@@ -1571,6 +1651,7 @@ pub fn mse_message(msg: &str) -> Option<String> {
             };
             let st = s.store.st.lock().unwrap();
             let r = if b.video { st.vranges.clone() } else { st.aranges.clone() };
+            crate::say(&format!("media: append {} {} KB at offset {off:.2}: held {}", if b.video { "video" } else { "audio" }, data.len() / 1024, ranges_text(&r)));
             Some(reply(idx, seq, &r, &err))
         }
         "remove" => {
@@ -1597,6 +1678,7 @@ pub fn mse_message(msg: &str) -> Option<String> {
             let r = if video { st.vranges.clone() } else { st.aranges.clone() };
             drop(st);
             s.store.wake();
+            crate::say(&format!("media: remove {} {a:.1}-{z:.1}: held {}", if video { "video" } else { "audio" }, ranges_text(&r)));
             Some(reply(idx, seq, &r, ""))
         }
         "abort" => {

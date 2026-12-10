@@ -202,7 +202,8 @@ pixels around it).
 
 Not in WF3: the certificate's details (NetSurf's `about:certificate`
 decodes certificates with OpenSSL; Rustica's curl uses mbedTLS, so the
-chain is not collected), and pausing and resuming downloads.
+chain is not collected). Pausing and resuming downloads came with Servo
+(2026-12-09, "Downloads" below).
 
 Settings (`browser.conf` in the app's config folder): `home=` (`start`,
 `blank` or an address), `search=` (an engine's name), `bookmarks_bar=`,
@@ -333,6 +334,13 @@ over, as other browsers do. Pictures are turned into BGRA only when they
 are shown, on up to four threads, so a late picture the player skips
 costs nothing.
 
+**The media log** (2026-12-09, for YouTube's stalls): `logs | grep media`
+shows each piece a page appends or removes (`media: append video 512 KB
+at offset 0.00: held 0.0-12.4`), each seek and what was held then, when
+playing stops for data (`media: waiting at 31.20 for data: held ...`) and
+how long until it came, and every 5 s of playing the pictures shown,
+those skipped because they came late, and how long one takes to show.
+
 Not yet: VP9 (libvpx) and AV1 through MSE, WebM through MSE, plain files
 streamed while they download, encrypted media (EME: Netflix and the
 like).
@@ -371,7 +379,7 @@ notice of the pointer's moves before; not understood yet), `prompt()`
 (answered "no"), pages following the
 desktop's dark theme (`prefers-color-scheme`: Servo 0.8 then draws a
 page's unstyled text pale on pages with white backgrounds), encrypted
-video (EME), WebGL, pausing downloads, the site menu's
+video (EME), WebGL, the site menu's
 certificate details. Pages draw in software, so big or animated pages
 are slower than on a GPU.
 
@@ -527,6 +535,24 @@ is complete (`NAME (2).EXT` and so on if the name is taken). The status
 says it started; a notification says when it is done or failed; the
 library's Downloads (Ctrl+J) lists them (WF2).
 
+**Pause and resume** (2026-12-09, Servo's downloads, which libcurl makes on
+a thread each): Pause stops the transfer and keeps what came; Resume asks
+the server for the rest (an HTTP range, `CURLOPT_RESUME_FROM_LARGE`), and a
+server that sends the whole file instead starts it again from the
+beginning; a download that failed (a dropped connection) has Retry, which
+resumes the same way; Cancel on a paused one deletes its part. NetSurf's
+downloads (the other engine) can only be cancelled.
+
+## Web fonts, WebSockets and storage (with Servo; checked 2026-12-09)
+
+Servo loads **WOFF2** and WOFF web fonts (`@font-face`; WOFF2 through the
+`wuff` decoder), and **WebSockets** work (`ws:` and `wss:`, text and binary,
+long messages, closing). A site's **local storage** (`localStorage`) is
+kept on disk in the profile (`servo/` in the app's data folder) and is
+there after the browser is started again (Servo writes it as it shuts
+down; a private window keeps none). `run-browser-extras-test.sh` checks
+all three, the downloads' Pause and Resume, and a video playing.
+
 ## HTTPS
 
 libcurl with mbedTLS (TLS 1.2 and 1.3); the certificates it trusts are
@@ -574,7 +600,7 @@ from the search engine), and the polyfills give `window.self`, `parent`,
   (above) is the engine for today's sites. Video plays with Servo
   (above), YouTube's through Media Source Extensions; none in NetSurf.
 - The certificate's details in the site's menu (needs the chain from
-  curl's mbedTLS), pausing and resuming downloads, blocking third-party
+  curl's mbedTLS), blocking third-party
   cookies, asking where to save each download.
 - SVG and WebP images in NetSurf.
 

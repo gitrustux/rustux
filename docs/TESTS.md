@@ -320,6 +320,13 @@ through its dialog; `--scale 2` gives a window twice the size.
 
 ## Desktop session test (step F6)
 
+`scripts/run-browser-extras-test.sh` (2026-12-09, `BROWSER.md`): Servo
+in the browser against servers on the host: a WOFF2 web font drawn, a
+WebSocket echo (text, binary, a long message, close), local storage kept
+across a restart, a slow download paused and resumed (the rest asked for
+with a range; the file's sha256), an H.264 video playing in a loop. 12
+checks.
+
 `scripts/run-menus-test.sh` (2026-12-09, `SESSION.md`, `APPS.md`,
 `GUI.md`): the right-click menus, in one QEMU boot with `desktop`:
 Terminal's Select all and Copy (read back with `clip`) and Paste (a
