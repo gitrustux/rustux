@@ -2,7 +2,7 @@
 name = "foxden-apps"
 version = "0.1.0"
 edition = "2021"
-description = "Rustica's first apps from the apps repository (FoxDen step FD3, docs/FOXDEN.md): Calculator, System Monitor, Text Editor, Image Viewer, Clock, Notes, Screenshot and Music"
+description = "Rustica's first apps from the apps repository (FoxDen step FD3, docs/FOXDEN.md): Calculator, System Monitor, Text Editor, Image Viewer, Clock, Notes, Screenshot, Music, Document Viewer and Welcome"
 license = "MIT"
 
 [[bin]]
@@ -37,9 +37,20 @@ path = "src/bin/screenshot.rs"
 name = "music"
 path = "src/bin/music.rs"
 
+[[bin]]
+name = "docview"
+path = "src/bin/docview.rs"
+
+[[bin]]
+name = "welcome"
+path = "src/bin/welcome.rs"
+
 [dependencies]
 rustica-ui = { path = "../rustica-ui" }
 # The Music player (AP2): the browser's decoders
+# The Document Viewer (AP3): hayro, PDF pages drawn in Rust on the CPU,
+# with its stand-ins for the 14 standard fonts
+hayro = { version = "0.7", features = ["embed-fonts"] }
 symphonia = { version = "0.5", default-features = false, features = ["aac", "mp3", "flac", "vorbis", "pcm", "isomp4", "ogg", "wav"] }
 
 [profile.release]

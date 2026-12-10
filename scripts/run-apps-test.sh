@@ -40,7 +40,7 @@ dd if=/dev/zero of="$W/boot.img" bs=1M count=256 status=none
 mformat -i "$W/boot.img" -F ::
 mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT
 mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
-echo desktop > "$W/cmdline.txt"
+echo desktop nowelcome > "$W/cmdline.txt"
 # The USB stick: FAT, label STICK, a file on it
 dd if=/dev/zero of="$W/stick.img" bs=1M count=32 status=none
 mformat -i "$W/stick.img" -v STICK ::

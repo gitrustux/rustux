@@ -1,0 +1,9 @@
+Id: org.rustica.documents
+Name: Document Viewer
+Summary: read PDF documents, page by page
+Exec: bin/docview
+Icon: icon.png
+Categories: Office Viewer
+Types: pdf
+Screenshots: screenshot.png
+Platform: 1

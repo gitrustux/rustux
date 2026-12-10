@@ -63,7 +63,7 @@ dd if=/dev/zero of="$W/boot.img" bs=1M count=256 status=none
 mformat -i "$W/boot.img" -F ::
 mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT
 mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
-echo desktop > "$W/cmdline.txt"
+echo desktop nowelcome > "$W/cmdline.txt"
 mcopy -i "$W/boot.img" "$W/cmdline.txt" ::/EFI/BOOT/cmdline.txt
 
 # The web: a page, a file to download, the test CA; and over HTTPS a

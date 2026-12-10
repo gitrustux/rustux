@@ -461,7 +461,10 @@ ECDSA user keys, environment from the client (`AcceptEnv`).
 - `curl` (`man curl`, Rust: ureq on rustls with ring, Mozilla's root
   certificates built in through webpki-roots): HTTP and HTTPS, `-o -O -L
   -I -i -f -s -S -v -k -H -d -X -A -u -m -w --cacert --connect-timeout`,
-  gzip; curl's exit statuses. The clock must be right for certificates
+  gzip; FTP and FTPS (2026-12-10, AP3: suppaftp; passive mode, listing
+  with `-l` or a URL ending in `/`, `-T` uploads, `--ssl-reqd` for
+  explicit TLS, `ftps://` implicit); curl's exit statuses.
+- `termscp` (`man termscp`): an FTP and FTPS client in the terminal. The clock must be right for certificates
   (the UEFI clock, `timedatectl`).
 - `ping` takes names too, and IPv6 addresses (`-6`, `-4`; `ping6`).
 - `ip -6 addr`, `ip -6 route`, `ip -6 route add default via ADDRESS`;

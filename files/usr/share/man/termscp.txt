@@ -1,0 +1,40 @@
+termscp - a file transfer client in the terminal (FTP and FTPS)
+
+USAGE
+    termscp [OPTIONS] [ADDRESS] [LOCAL-FOLDER]
+
+    Two panes, this computer's files and the server's; copy between them,
+    rename, delete, make folders, open, look for files; bookmarks of the
+    servers you use. Run it in Terminal. With no address it starts at its
+    sign-in form.
+
+    ADDRESS is ftp://[USER@]HOST[:PORT][:FOLDER]; ftps:// for FTP over
+    TLS. On Rustica, termscp speaks FTP and FTPS only: SFTP and SCP come
+    with the port of the SSH library (libssh2), and S3, Kubernetes, SMB
+    and WebDAV are not there.
+
+    -P PASSWORD   the password (otherwise termscp asks)
+    -b NAME       sign in with the bookmark NAME
+    -q            no log file          -D   a detailed log file
+    -T MS         how often the screen is redrawn (10 by default)
+    -v            the version
+    termscp config    its settings (theme, keys, file explorer)
+    termscp theme FILE    use a theme
+
+    Keys: Tab (or Left, Right) switches pane, Enter opens a folder,
+    Backspace goes back, U up; Space copies the file to the other side,
+    M selects, Ctrl+A selects all; R/F6 renames, Del/F8/E deletes, D/F7
+    makes a folder, N a new file, F finds, / filters, G goes to a path,
+    I shows a file's details; H/F1 the help; Esc disconnects, Q/F10 quits.
+
+    Its configuration and bookmarks are in ~/.config/termscp, its log in
+    ~/.cache/termscp; bookmarks' passwords are kept there encrypted
+    (Rustica has no keyring yet).
+    termscp does not update itself: rpg updates it with the system.
+
+EXAMPLES
+    termscp ftp://anonymous@ftp.example.org/pub
+    termscp -P secret ftps://me@files.example.org
+
+SEE ALSO
+    curl, terminal

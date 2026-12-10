@@ -257,6 +257,33 @@ Applications in their sandbox:
   line: `archives --list FILE`, `--extract FILE [--to DIR]`, `--compress
   OUT FILE...`. Not yet: `.tar.bz2`, `.7z`, `.rar`, passwords.
 
+## The Document Viewer, Welcome, FTP (2026-12-10, AP3)
+
+- **Document Viewer** (`org.rustica.documents`, FoxDen, comes with the
+  system; no permissions: it reads what it is given and what Open… is
+  given through the portal): PDF documents a page at a time, drawn by
+  hayro (Rust, with the standard fonts built in) and kept six pages at a
+  time; Fit width, Whole page, zoom; Page Up and Down, the wheel, a page
+  number; Ctrl+O. Files opens PDFs in it (`Types: pdf`). Chosen over
+  MuPDF (C, AGPL) for being Rust and MIT/Apache. Not yet: text selection,
+  search, forms, printing.
+- **Welcome** (`org.rustica.welcome`, FoxDen, comes with the system):
+  pages from `/usr/share/rustica/help/*.md` (a tour, what's new, the
+  desktop, Files, apps and FoxDen, updates, the keyboard, when something
+  goes wrong). The panel starts it once, the first time a user signs in
+  after it is installed (it writes `~/.config/apps/org.rustica.welcome/seen`);
+  not with `nowelcome` on the kernel command line (the tests use it). The
+  menu has it as Welcome.
+- **FTP**: `curl` speaks FTP and FTPS (suppaftp on rustls: listing,
+  download, `-T` upload, explicit `--ssl-reqd` and implicit `ftps://`;
+  `man curl`), and **termscp** (`/bin/termscp`, termscp 0.19.1 ported:
+  `userspace/rust/termscp/RUSTICA.md`, `man termscp`) browses a server in
+  Terminal, two panes, bookmarks. FTP and FTPS only for now; SFTP and SCP
+  come with libssh2. An FTP app of Rustica's own (rustica-ui) is planned.
+- The libc answers Linux's `TCGETS2`/`TCSETS2` ioctls: rustix asks with
+  them first, so crossterm's raw mode (termscp, any Rust terminal UI)
+  failed on Rustica's terminals before.
+
 ## Tests
 
 - `runtests terminal` (QEMU, every build): pseudo-terminals (`ptytest`).

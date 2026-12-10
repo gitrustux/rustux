@@ -1,0 +1,9 @@
+Package: org.rustica.welcome
+Version: 1.0.0
+Architecture: x86_64
+Kind: app
+Maintainer: The Rustux Authors <gitrustux@rustux>
+Homepage: https://rustux.com
+License: MIT
+Description: Welcome
+ Rustica's Welcome: a short tour of the desktop for new users, what's new in each release, and help pages; it opens by itself the first time you sign in.

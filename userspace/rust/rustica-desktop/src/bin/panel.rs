@@ -365,6 +365,14 @@ fn main() {
     let mut sound: Option<rustica_ui::sound::Status> = None;
     let mut sound_at: Option<Instant> = None;
     let mut net_at: Option<Instant> = None;
+    // Welcome, once, at a user's first login (AP3): started when the app
+    // is there (put in at the first start, so looked for a few minutes)
+    // and has not been seen
+    let welcome_seen = format!("{}/.config/apps/org.rustica.welcome/seen", std::env::var("HOME").unwrap_or_default());
+    // (not with `nowelcome` on the kernel command line: the tests)
+    let nowelcome = std::fs::read_to_string("/run/cmdline").unwrap_or_default().split_whitespace().any(|w| w == "nowelcome");
+    let mut welcome_until = if nowelcome { None } else { Some(Instant::now() + Duration::from_secs(600)) };
+    let mut welcome_at: Option<Instant> = None;
     // The updates found, looked at again every 30 seconds
     let mut ups = 0usize;
     let mut ups_at: Option<Instant> = None;
@@ -509,6 +517,18 @@ fn main() {
         let connecting = matches!(link, rustica_ui::net::Link::Connecting(_));
         if connecting {
             ctl.wake_after = Some(ctl.wake_after.map_or(Duration::from_millis(500), |w| w.min(Duration::from_millis(500))));
+        }
+        if let Some(until) = welcome_until {
+            if welcome_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+                welcome_at = Some(Instant::now());
+                if std::path::Path::new(&welcome_seen).exists() || Instant::now() > until {
+                    welcome_until = None;
+                } else if std::path::Path::new("/apps/org.rustica.welcome/manifest").exists() {
+                    println!("panel: first login, Welcome");
+                    let _ = std::process::Command::new("/bin/appctl").args(["run", "org.rustica.welcome", "--first-run"]).spawn();
+                    welcome_until = None;
+                }
+            }
         }
         if net_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(if connecting { 1 } else { 3 })) {
             let ifs = rustica_ui::net::interfaces();

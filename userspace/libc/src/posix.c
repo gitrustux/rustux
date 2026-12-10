@@ -718,6 +718,30 @@ int ioctl(int fd, unsigned long req, ...) {
         return 0;
     }
     case TCGETS: return tcgetattr(fd, arg);
+    case TCGETS2: case TCSETS2: case TCSETSW2: case TCSETSF2: {
+        // Linux's termios2, from and to ours (2026-12-10: rustix asks with
+        // these first and falls back to TCGETS only on ENOTTY, so crossterm's
+        // raw mode, and termscp, failed on a terminal)
+        struct k_termios2 {
+            tcflag_t c_iflag, c_oflag, c_cflag, c_lflag;
+            cc_t c_line, c_cc[19];
+            speed_t c_ispeed, c_ospeed;
+        } *k = arg;
+        struct termios t;
+        if (tcgetattr(fd, &t) != 0) return -1;
+        if (req == TCGETS2) {
+            memset(k, 0, sizeof *k);
+            k->c_iflag = t.c_iflag; k->c_oflag = t.c_oflag; k->c_cflag = t.c_cflag; k->c_lflag = t.c_lflag;
+            k->c_line = t.c_line;
+            memcpy(k->c_cc, t.c_cc, sizeof k->c_cc);
+            k->c_ispeed = cfgetispeed(&t); k->c_ospeed = cfgetospeed(&t);
+            return 0;
+        }
+        t.c_iflag = k->c_iflag; t.c_oflag = k->c_oflag; t.c_cflag = k->c_cflag; t.c_lflag = k->c_lflag;
+        t.c_line = k->c_line;
+        memcpy(t.c_cc, k->c_cc, sizeof k->c_cc);
+        return tcsetattr(fd, TCSANOW, &t);
+    }
     case TCSETS: case TCSETSW: case TCSETSF: return tcsetattr(fd, TCSANOW, arg);
     case TIOCGWINSZ:
         if (!console(fd)) return -1;

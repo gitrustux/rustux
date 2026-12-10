@@ -7,7 +7,12 @@
 //! curl: HTTP and HTTPS from the command line (network step D3,
 //! docs/NETWORK.md, man curl), the familiar options of curl's. On ureq
 //! and rustls (ring), with Mozilla's root certificates built in
-//! (webpki-roots); names through the C library's resolver (DNS).
+//! (webpki-roots); names through the C library's resolver (DNS). FTP and
+//! FTPS since 2026-12-10 (AP3; suppaftp): `ftp://` downloads, lists a
+//! folder (a URL ending in `/`; `-l` names only) and uploads (`-T FILE`);
+//! `--ssl-reqd` asks for TLS on it (explicit FTPS), `ftps://` is TLS from
+//! the start (implicit, port 990); passive mode; anonymous unless a user
+//! is in the URL or given with `-u`.
 
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -37,6 +42,9 @@ struct Opts {
     write_out: Option<String>,
     user: Option<String>,
     max_redirs: u32,
+    upload: Option<String>,
+    list_only: bool,
+    ssl_reqd: bool,
 }
 
 fn usage() -> ! {
@@ -51,7 +59,8 @@ fn usage() -> ! {
          \x20 -X, --request METHOD   -A, --user-agent UA  -u, --user USER:PASSWORD\n\
          \x20 -m, --max-time SECONDS --connect-timeout SECONDS  --cacert FILE (PEM)\n\
          \x20 -w, --write-out FORMAT (%{{http_code}}, %{{size_download}}, %{{url_effective}}, %{{content_type}}, %{{time_total}})\n\
-         \x20 --max-redirs N  -V, --version"
+         \x20 --max-redirs N  -V, --version\n\
+         \x20 FTP: -T, --upload-file FILE  -l, --list-only  --ssl-reqd (FTPS on ftp://; ftps:// is implicit TLS)"
     );
     std::process::exit(2)
 }
@@ -79,6 +88,9 @@ fn parse() -> Opts {
         write_out: None,
         user: None,
         max_redirs: 50,
+        upload: None,
+        list_only: false,
+        ssl_reqd: false,
     };
     let mut args = std::env::args().skip(1).peekable();
     let val = |name: &str, args: &mut std::iter::Peekable<std::iter::Skip<std::env::Args>>| -> String {
@@ -131,6 +143,9 @@ fn parse() -> Opts {
             "-w" | "--write-out" => o.write_out = Some(val(&a, &mut args)),
             "-u" | "--user" => o.user = Some(val(&a, &mut args)),
             "--max-redirs" => o.max_redirs = val(&a, &mut args).parse().unwrap_or(50),
+            "-T" | "--upload-file" => o.upload = Some(val(&a, &mut args)),
+            "--list-only" => o.list_only = true,
+            "--ssl-reqd" | "--ftp-ssl" | "--ssl" => o.ssl_reqd = true,
             "--remote-name" => o.remote_name = true,
             "--silent" => o.silent = true,
             "--show-error" => o.show_error = true,
@@ -169,8 +184,9 @@ fn short_flag(o: &mut Opts, c: char) {
         'v' => o.verbose = true,
         'k' => o.insecure = true,
         'O' => o.remote_name = true,
+        'l' => o.list_only = true,
         'V' => {
-            println!("{VERSION}\nProtocols: http https\nFeatures: gzip SSL");
+            println!("{VERSION}\nProtocols: ftp ftps http https\nFeatures: gzip SSL");
             std::process::exit(0)
         }
         _ => {
@@ -423,7 +439,7 @@ fn main() {
             std::process::exit(77)
         }
     };
-    let mut b = ureq::AgentBuilder::new().tls_config(cfg).user_agent(&o.agent).redirects(if o.follow { o.max_redirs } else { 0 });
+    let mut b = ureq::AgentBuilder::new().tls_config(cfg.clone()).user_agent(&o.agent).redirects(if o.follow { o.max_redirs } else { 0 });
     if let Some(t) = o.max_time {
         b = b.timeout(Duration::from_secs_f64(t.max(0.001)));
     }
@@ -431,7 +447,9 @@ fn main() {
     let agent = b.build();
     let mut code = 0;
     for u in &o.urls {
-        if let Err(f) = fetch(&o, u, &agent) {
+        let low = u.to_ascii_lowercase();
+        let r = if low.starts_with("ftp://") || low.starts_with("ftps://") { ftp::run(&o, u, &cfg) } else { fetch(&o, u, &agent) };
+        if let Err(f) = r {
             if !o.silent || o.show_error {
                 eprintln!("curl: ({}) {}", f.code, f.msg);
             }
@@ -439,4 +457,172 @@ fn main() {
         }
     }
     std::process::exit(code)
+}
+
+// ---- FTP and FTPS (2026-12-10, AP3) ----
+
+mod ftp {
+    use super::{err, remote_file, Fail, Opts};
+    use std::io::{Read, Write};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use suppaftp::types::FileType;
+    use suppaftp::{FtpError, RustlsConnector, RustlsFtpStream};
+
+    struct Url {
+        implicit: bool,
+        host: String,
+        port: u16,
+        user: Option<String>,
+        pass: Option<String>,
+        path: String,
+    }
+
+    /// %XX in a URL's part
+    fn unescape(s: &str) -> String {
+        let b = s.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'%' && i + 2 < b.len() {
+                if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                    out.push(v);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(b[i]);
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    fn parse(url: &str) -> Result<Url, Fail> {
+        let (scheme, rest) = url.split_once("://").ok_or_else(|| err(3, "URL rejected: no scheme"))?;
+        let implicit = scheme.eq_ignore_ascii_case("ftps");
+        let (auth, path) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, "/"),
+        };
+        let (cred, hostport) = match auth.rsplit_once('@') {
+            Some((c, h)) => (Some(c), h),
+            None => (None, auth),
+        };
+        let (user, pass) = match cred {
+            Some(c) => match c.split_once(':') {
+                Some((u, p)) => (Some(unescape(u)), Some(unescape(p))),
+                None => (Some(unescape(c)), None),
+            },
+            None => (None, None),
+        };
+        let (host, port) = match hostport.rsplit_once(':') {
+            Some((h, p)) if !h.contains(']') || h.ends_with(']') => (h.to_string(), p.parse().map_err(|_| err(3, "URL rejected: bad port"))?),
+            _ => (hostport.to_string(), if implicit { 990 } else { 21 }),
+        };
+        if host.is_empty() {
+            return Err(err(3, "URL rejected: no host"));
+        }
+        Ok(Url { implicit, host: host.trim_matches(['[', ']']).to_string(), port, user, pass, path: unescape(path) })
+    }
+
+    fn ftp_err(e: FtpError, what: &str) -> Fail {
+        let m = e.to_string();
+        // rustls' errors come back inside suppaftp's ConnectionError: a
+        // certificate refused is curl's 60, any other TLS failure 35
+        let tls_fail = what == "tls" || m.contains("peer certificate") || m.contains("TLS") || m.contains("tls");
+        if tls_fail && m.contains("certificate") {
+            return err(60, format!("SSL certificate problem: {m}"));
+        }
+        match e {
+            FtpError::ConnectionError(_) if tls_fail => err(35, format!("TLS connect error: {m}")),
+            FtpError::ConnectionError(_) => err(7, format!("Failed to connect: {m}")),
+            FtpError::SecureError(_) => err(35, format!("TLS connect error: {m}")),
+            _ if what == "login" => err(67, format!("Access denied: {m}")),
+            _ if what == "get" => err(78, format!("The remote file was not found: {m}")),
+            _ if what == "put" => err(25, format!("Upload failed: {m}")),
+            _ => err(8, format!("FTP: {m}")),
+        }
+    }
+
+    pub fn run(o: &Opts, url: &str, tls: &Arc<rustls::ClientConfig>) -> Result<(), Fail> {
+        let u = parse(url)?;
+        let addr = format!("{}:{}", u.host, u.port);
+        let say = |m: &str| {
+            if o.verbose {
+                eprintln!("* {m}");
+            }
+        };
+        say(&format!("Connecting to {addr}{}", if u.implicit { " (implicit FTPS)" } else { "" }));
+        let connector = RustlsConnector::from(tls.clone());
+        let mut ftp = if u.implicit {
+            RustlsFtpStream::connect_secure_implicit(&addr, connector, &u.host).map_err(|e| ftp_err(e, "connect"))?
+        } else {
+            let s = match o.connect_timeout {
+                Some(t) => {
+                    use std::net::ToSocketAddrs;
+                    let sa = addr.to_socket_addrs().map_err(|_| err(6, format!("Could not resolve host: {}", u.host)))?.next().ok_or_else(|| err(6, format!("Could not resolve host: {}", u.host)))?;
+                    RustlsFtpStream::connect_timeout(sa, Duration::from_secs_f64(t.max(0.001)))
+                }
+                None => RustlsFtpStream::connect(&addr),
+            }
+            .map_err(|e| ftp_err(e, "connect"))?;
+            if o.ssl_reqd {
+                say("AUTH TLS");
+                s.into_secure(connector, &u.host).map_err(|e| ftp_err(e, "tls"))?
+            } else {
+                s
+            }
+        };
+        // The user: the URL's, else -u's, else anonymous
+        let (user, pass) = match (&u.user, &o.user) {
+            (Some(us), _) => (us.clone(), u.pass.clone().unwrap_or_default()),
+            (None, Some(up)) => match up.split_once(':') {
+                Some((a, b)) => (a.to_string(), b.to_string()),
+                None => (up.clone(), String::new()),
+            },
+            _ => ("anonymous".to_string(), "rustica@".to_string()),
+        };
+        say(&format!("USER {user}"));
+        ftp.login(&user, &pass).map_err(|e| ftp_err(e, "login"))?;
+        ftp.transfer_type(FileType::Binary).map_err(|e| ftp_err(e, "type"))?;
+        let out = |data: &[u8]| -> Result<(), Fail> {
+            let name = if o.remote_name { Some(remote_file(url)) } else { o.output.clone() };
+            match name {
+                Some(n) if n != "-" => std::fs::write(&n, data).map_err(|e| err(23, format!("Failure writing output to destination: {n}: {e}"))),
+                _ => {
+                    let mut so = std::io::stdout();
+                    so.write_all(data).and_then(|_| so.flush()).map_err(|e| err(23, format!("Failure writing output: {e}")))
+                }
+            }
+        };
+        if let Some(file) = &o.upload {
+            // -T: to the URL's path, or into its folder by the file's name
+            let mut data = Vec::new();
+            std::fs::File::open(file).and_then(|mut f| f.read_to_end(&mut data)).map_err(|e| err(26, format!("Failed to open/read local data from file: {file}: {e}")))?;
+            let target = if u.path.ends_with('/') {
+                format!("{}{}", u.path, std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+            } else {
+                u.path.clone()
+            };
+            say(&format!("STOR {target}"));
+            ftp.put_file(&target, &mut std::io::Cursor::new(data)).map_err(|e| ftp_err(e, "put"))?;
+        } else if u.path.ends_with('/') {
+            let dir = u.path.clone();
+            let lines = if o.list_only { ftp.nlst(Some(&dir)) } else { ftp.list(Some(&dir)) }.map_err(|e| ftp_err(e, "list"))?;
+            let mut text = String::new();
+            for l in lines {
+                // (NLST gives paths; curl shows the names)
+                let l = if o.list_only { l.rsplit('/').next().unwrap_or(&l).to_string() } else { l };
+                text.push_str(&l);
+                text.push('\n');
+            }
+            out(text.as_bytes())?;
+        } else {
+            say(&format!("RETR {}", u.path));
+            let data = ftp.retr_as_buffer(&u.path).map_err(|e| ftp_err(e, "get"))?.into_inner();
+            out(&data)?;
+        }
+        let _ = ftp.quit();
+        Ok(())
+    }
 }

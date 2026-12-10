@@ -28,6 +28,13 @@ struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
 #define TCSETS     0x5402
 #define TCSETSW    0x5403
 #define TCSETSF    0x5404
+// Linux's termios2 forms (struct termios2 in <asm/termbits.h>: the kernel's
+// termios with 19 control characters, then the speeds); rustix, and so
+// crossterm, asks with these first (2026-12-10, termscp)
+#define TCGETS2    0x802C542A
+#define TCSETS2    0x402C542B
+#define TCSETSW2   0x402C542C
+#define TCSETSF2   0x402C542D
 #define TIOCGWINSZ 0x5413
 #define TIOCSWINSZ 0x5414
 #define FIONREAD   0x541B

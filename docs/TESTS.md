@@ -355,6 +355,16 @@ three songs served from the host (an MP3 and a FLAC with tags, a WAV
 without) in `~/Music`, plays with Space and goes on with Ctrl+Right. Songs
 made by the host's ffmpeg. `AP2_SHOTS=DIR` keeps screendumps. 14 checks.
 
+`scripts/run-ap3-test.sh` (2026-12-10, `APPS.md`): the apps of AP3, booted
+without `nowelcome`: Welcome opens by itself and remembers it; the
+Document Viewer opens a three-page PDF made on the host and goes to page
+2 with Page Down; curl against a pyftpdlib server on the host lists a
+folder, downloads 300 KB (the same as over HTTP), uploads with `-T`,
+gets 67 for a wrong password, fetches over explicit FTPS with the test
+CA (`--cacert`) and refuses it without (60); termscp, in Terminal, signs
+in and lists the folder (seen in the server's log). Needs pyftpdlib and
+pyOpenSSL. `AP3_SHOTS=DIR` keeps screendumps. 15 checks.
+
 `scripts/run-desktop-test.sh` (`SESSION.md`): one QEMU boot with `desktop`
 on the kernel command line and a USB tablet. The desktop starts at boot
 (root's session from `/etc/autologin`: the panel on the wallpaper);

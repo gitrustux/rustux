@@ -1,0 +1,8 @@
+Id: org.rustica.welcome
+Name: Welcome
+Summary: a tour of Rustica, what's new, and help
+Exec: bin/welcome
+Icon: icon.png
+Categories: Utility Documentation
+Screenshots: screenshot.png
+Platform: 1

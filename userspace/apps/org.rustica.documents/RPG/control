@@ -1,0 +1,9 @@
+Package: org.rustica.documents
+Version: 1.0.0
+Architecture: x86_64
+Kind: app
+Maintainer: The Rustux Authors <gitrustux@rustux>
+Homepage: https://rustux.com
+License: MIT
+Description: Document Viewer
+ Rustica's Document Viewer: PDF documents a page at a time, fit to the width or the whole page, zoom, and paging with the keys or the wheel.
