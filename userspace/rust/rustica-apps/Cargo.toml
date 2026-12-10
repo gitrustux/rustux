@@ -36,8 +36,18 @@ path = "src/bin/settings.rs"
 name = "logviewer"
 path = "src/bin/logviewer.rs"
 
+[[bin]]
+name = "archives"
+path = "src/bin/archives.rs"
+
 [dependencies]
 rustica-ui = { path = "../rustica-ui" }
+# The Archive Manager (AP2, 2026-12-10): all in Rust
+tar = { version = "0.4", default-features = false }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+lzma-rs = "0.3"
+ruzstd = "0.8"
 
 [profile.release]
 panic = "abort"

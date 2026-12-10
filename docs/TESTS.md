@@ -346,6 +346,15 @@ a note typed in Notes is in its folder; the Clock starts with a world
 clock and an alarm due the next minute, which rings; the Log Viewer reads
 this boot's log as root. `AP1_SHOTS=DIR` keeps screendumps. 10 checks.
 
+`scripts/run-ap2-test.sh` (2026-12-10, `APPS.md`): the apps of AP2, with
+an HD Audio device: the Archive Manager makes each kind (zip, tar, tar.gz,
+tar.xz, tar.zst) and extracts it back the same (`cmp`), extracts a zip and
+a tar.gz made by Python on the host (beside them: all in one folder),
+refuses a zip with `../`, lists one and opens its window; Music finds
+three songs served from the host (an MP3 and a FLAC with tags, a WAV
+without) in `~/Music`, plays with Space and goes on with Ctrl+Right. Songs
+made by the host's ffmpeg. `AP2_SHOTS=DIR` keeps screendumps. 14 checks.
+
 `scripts/run-desktop-test.sh` (`SESSION.md`): one QEMU boot with `desktop`
 on the kernel command line and a USB tablet. The desktop starts at boot
 (root's session from `/etc/autologin`: the panel on the wallpaper);

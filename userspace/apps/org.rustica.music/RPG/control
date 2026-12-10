@@ -1,0 +1,9 @@
+Package: org.rustica.music
+Version: 1.0.0
+Architecture: x86_64
+Kind: app
+Maintainer: The Rustux Authors <gitrustux@rustux>
+Homepage: https://rustux.com
+License: MIT
+Description: Music
+ Rustica's Music player: the songs in your Music folder (MP3, AAC/M4A, FLAC, Ogg Vorbis, WAV) by title, artist and album, searched; play, pause, seek, shuffle and repeat.

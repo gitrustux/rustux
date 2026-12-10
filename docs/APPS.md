@@ -236,6 +236,27 @@ Applications in their sandbox:
   asked for the administrator's password (sudo, remembered until logout or
   the lock, as Files does).
 
+## Music and the Archive Manager (2026-12-10, AP2)
+
+- **Music** (`org.rustica.music`, FoxDen, comes with the system; `audio`
+  and `files:music`): the songs in `~/Music` (MP3, AAC/M4A, FLAC, Ogg
+  Vorbis, WAV, in folders as deep as eight) by title, artist and album
+  from their tags (ID3 and the streams' own), sorted by artist, album and
+  track, searched; double-click or Enter plays the list from there;
+  Space pauses, Ctrl+Right and Ctrl+Left the next and the one before;
+  seek, its own volume, shuffle, repeat (all, one). Decoded by Symphonia,
+  as the browser's audio is; Files opens such songs in it (`Types:`).
+- **Archive Manager** (`/bin/archives`, a system program beside Files: it
+  reads and writes wherever the user does): `.zip`, `.tar`, `.tar.gz`
+  `.tgz`, `.tar.xz` `.txz`, `.tar.zst` `.tzst` (all in Rust: zip, tar,
+  flate2, lzma-rs, ruzstd); a window to look through one, test it and
+  extract all of it or the files chosen (beside it: into a folder of its
+  name, unless all of it is in one folder already). Names that would
+  land outside that folder (`..`, `/`) are refused. Files' **Extract
+  here** and **Compress to NAME.zip / NAME.tar.gz** go through its command
+  line: `archives --list FILE`, `--extract FILE [--to DIR]`, `--compress
+  OUT FILE...`. Not yet: `.tar.bz2`, `.7z`, `.rar`, passwords.
+
 ## Tests
 
 - `runtests terminal` (QEMU, every build): pseudo-terminals (`ptytest`).

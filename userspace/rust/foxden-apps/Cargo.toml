@@ -2,7 +2,7 @@
 name = "foxden-apps"
 version = "0.1.0"
 edition = "2021"
-description = "Rustica's first apps from the apps repository (FoxDen step FD3, docs/FOXDEN.md): Calculator, System Monitor, Text Editor, Image Viewer, Clock, Notes and Screenshot"
+description = "Rustica's first apps from the apps repository (FoxDen step FD3, docs/FOXDEN.md): Calculator, System Monitor, Text Editor, Image Viewer, Clock, Notes, Screenshot and Music"
 license = "MIT"
 
 [[bin]]
@@ -33,8 +33,14 @@ path = "src/bin/notes.rs"
 name = "screenshot"
 path = "src/bin/screenshot.rs"
 
+[[bin]]
+name = "music"
+path = "src/bin/music.rs"
+
 [dependencies]
 rustica-ui = { path = "../rustica-ui" }
+# The Music player (AP2): the browser's decoders
+symphonia = { version = "0.5", default-features = false, features = ["aac", "mp3", "flac", "vorbis", "pcm", "isomp4", "ogg", "wav"] }
 
 [profile.release]
 panic = "abort"

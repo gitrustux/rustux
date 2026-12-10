@@ -89,6 +89,8 @@ enum Ctx {
     Duplicate,
     MakeLink,
     Compress,
+    /// Compress to a .zip (2026-12-10, AP2: through the Archive Manager)
+    CompressZip,
     Extract,
     Trash,
     Delete,
@@ -1262,6 +1264,7 @@ impl Files {
                     items.push(("Copy\tCtrl+C".into(), Some(Ctx::Copy)));
                     items.push(("Copy the paths".into(), Some(Ctx::CopyPath)));
                     items.push(("-".into(), None));
+                    items.push(("Compress to Archive.zip".into(), Some(Ctx::CompressZip)));
                     items.push(("Compress to Archive.tar.gz".into(), Some(Ctx::Compress)));
                     if self.cwd != sys::home().join("Desktop") {
                         items.push(("Send to the desktop (links)".into(), Some(Ctx::ToDesktop)));
@@ -1303,9 +1306,10 @@ impl Files {
                 items.push(("Duplicate".into(), Some(Ctx::Duplicate)));
                 items.push(("Make a link".into(), Some(Ctx::MakeLink)));
                 let n = e.name.to_lowercase();
-                if n.ends_with(".tar.gz") || n.ends_with(".tgz") || n.ends_with(".tar") {
+                if [".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst"].iter().any(|x| n.ends_with(x)) {
                     items.push(("Extract here".into(), Some(Ctx::Extract)));
                 } else {
+                    items.push((format!("Compress to {}.zip", e.name), Some(Ctx::CompressZip)));
                     items.push((format!("Compress to {}.tar.gz", e.name), Some(Ctx::Compress)));
                 }
                 items.push(("-".into(), None));
@@ -1470,44 +1474,38 @@ impl Files {
                     }
                 }
             }
-            Ctx::Compress => {
+            Ctx::Compress | Ctx::CompressZip => {
+                // Through the Archive Manager's command line (AP2)
                 let es = self.chosen();
                 if !es.is_empty() {
+                    let ext = if matches!(a, Ctx::CompressZip) { "zip" } else { "tar.gz" };
                     let base = if es.len() == 1 { es[0].name.clone() } else { "Archive".into() };
-                    let out = free_name(&self.cwd, &format!("{base}.tar.gz"));
-                    let r = std::process::Command::new("/bin/tar")
-                        .current_dir(&self.cwd)
-                        .arg("czf")
-                        .arg(&out)
-                        .args(es.iter().map(|e| e.name.clone()))
-                        .output();
+                    let out = free_name(&self.cwd, &format!("{base}.{ext}"));
+                    let r = std::process::Command::new("/bin/archives").arg("--compress").arg(&out).args(es.iter().map(|e| e.path.clone())).output();
                     match r {
                         Ok(o) if o.status.success() => {
                             let names: Vec<String> = es.iter().map(|e| e.path.display().to_string()).collect();
                             say(&format!("compress {} -> {}", names.join(" "), out.display()));
                             self.status = format!("Made {}", out.file_name().unwrap().to_string_lossy());
                         }
-                        Ok(o) => self.status = format!("tar: {}", String::from_utf8_lossy(&o.stderr).trim()),
-                        Err(err) => self.status = format!("tar: {err}"),
+                        Ok(o) => self.status = String::from_utf8_lossy(&o.stderr).trim().to_string(),
+                        Err(err) => self.status = format!("archives: {err}"),
                     }
                     self.load();
                 }
             }
             Ctx::Extract => {
                 if let Some(e) = sel {
-                    let n = e.name.to_lowercase();
-                    let stem = if n.ends_with(".tar.gz") { &e.name[..e.name.len() - 7] } else { e.name.rsplit_once('.').map(|x| x.0).unwrap_or(&e.name) };
-                    let dir = free_name(&self.cwd, stem);
-                    let _ = std::fs::create_dir(&dir);
-                    let flag = if n.ends_with(".tar") { "xf" } else { "xzf" };
-                    let r = std::process::Command::new("/bin/tar").arg(flag).arg(&e.path).arg("-C").arg(&dir).output();
+                    let r = std::process::Command::new("/bin/archives").arg("--extract").arg(&e.path).output();
                     match r {
                         Ok(o) if o.status.success() => {
-                            say(&format!("extract {} -> {}", e.path.display(), dir.display()));
-                            self.status = format!("Extracted into {}", dir.file_name().unwrap().to_string_lossy());
+                            let line = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                            let dir = line.rsplit_once(" into ").map(|x| x.1.to_string()).unwrap_or_default();
+                            say(&format!("extract {} -> {dir}", e.path.display()));
+                            self.status = format!("Extracted into {}", Path::new(&dir).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(dir.clone()));
                         }
-                        Ok(o) => self.status = format!("tar: {}", String::from_utf8_lossy(&o.stderr).trim()),
-                        Err(err) => self.status = format!("tar: {err}"),
+                        Ok(o) => self.status = String::from_utf8_lossy(&o.stderr).trim().to_string(),
+                        Err(err) => self.status = format!("archives: {err}"),
                     }
                     self.load();
                 }

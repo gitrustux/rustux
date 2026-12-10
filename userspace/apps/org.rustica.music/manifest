@@ -1,0 +1,10 @@
+Id: org.rustica.music
+Name: Music
+Summary: play the songs in your Music folder
+Exec: bin/music
+Icon: icon.png
+Categories: Audio Multimedia
+Types: mp3 m4a aac flac ogg oga wav
+Permissions: audio files:music
+Screenshots: screenshot.png
+Platform: 1
