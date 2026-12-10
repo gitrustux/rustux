@@ -44,8 +44,8 @@
 use crate::process::table::{ProcessState, PROCESS_TABLE};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-/// Process ids are below this (the process table size)
-const MAX_PIDS: usize = 256;
+/// Process ids are below this (the process table's most)
+const MAX_PIDS: usize = crate::process::table::MAX_PROCESSES;
 
 #[allow(clippy::declare_interior_mutable_const)]
 const WAKE_INIT: AtomicBool = AtomicBool::new(false);
@@ -175,9 +175,11 @@ pub fn block_current(deadline: u64) {
 /// become Ready.
 fn pick_next(table: &mut crate::process::table::ProcessTable, cur: Option<u32>) -> Option<u32> {
     let mut now: Option<u64> = None;
-    let start = cur.unwrap_or_else(|| PICK_FROM.fetch_add(1, Ordering::Relaxed) % MAX_PIDS as u32);
-    for k in 1..=MAX_PIDS as u32 {
-        let pid = (start + k) % MAX_PIDS as u32;
+    // (only the ids the table has now: it grows with the tasks)
+    let n = table.len().clamp(1, MAX_PIDS) as u32;
+    let start = cur.unwrap_or_else(|| PICK_FROM.fetch_add(1, Ordering::Relaxed) % n);
+    for k in 1..=n {
+        let pid = (start + k) % n;
         if Some(pid) != cur && ON_CPU[pid as usize].load(Ordering::Acquire) {
             continue;
         }

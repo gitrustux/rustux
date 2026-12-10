@@ -150,8 +150,12 @@ impl Default for SavedState {
 /// Process Descriptor (Phase 5B)
 /// ============================================================================
 
-/// Maximum number of processes in the system
-const MAX_PROCESSES: usize = 256;
+/// Most threads and processes at once (2026-12-10: 4096; it was 256, which
+/// a modern browser on a 16-thread processor with the desktop around it
+/// used up: Servo could not start a page's script thread). The table
+/// starts at TABLE_STEP entries and grows by it when every id is in use.
+pub const MAX_PROCESSES: usize = 4096;
+const TABLE_STEP: usize = 256;
 
 /// Process descriptor (Phase 5B)
 ///
@@ -260,8 +264,12 @@ impl Process {
 /// This table tracks all processes in the system and provides
 /// methods for lookup, insertion, and management.
 pub struct ProcessTable {
-    /// Process array (indexed by PID)
-    processes: [Option<Process>; MAX_PROCESSES],
+    /// Process array (indexed by PID; grows by TABLE_STEP up to
+    /// MAX_PROCESSES). Each entry is an allocation of its own that never
+    /// moves when the table grows: the context switch writes a thread's
+    /// saved stack pointer through a pointer to its entry after letting the
+    /// table's lock go
+    processes: alloc::vec::Vec<Option<alloc::boxed::Box<Process>>>,
 
     // (The thread running on each CPU is kept in percpu)
 
@@ -272,46 +280,72 @@ pub struct ProcessTable {
 impl ProcessTable {
     /// Create a new process table
     pub const fn new() -> Self {
-        const NONE: Option<Process> = None;
         Self {
-            processes: [NONE; MAX_PROCESSES],
+            processes: alloc::vec::Vec::new(),
             next_pid: 1, // PID 0 is kernel
         }
     }
 
+    /// The ids in use are below this (the table's length now)
+    pub fn len(&self) -> usize {
+        self.processes.len()
+    }
+
+    /// Make room for TABLE_STEP more ids; false at MAX_PROCESSES
+    fn grow(&mut self) -> bool {
+        let n = self.processes.len();
+        if n >= MAX_PROCESSES {
+            return false;
+        }
+        let to = (n + TABLE_STEP).min(MAX_PROCESSES);
+        self.processes.resize_with(to, || None);
+        true
+    }
+
     /// Get the current process (the thread running on this CPU)
     pub fn current(&self) -> Option<&Process> {
-        self.current_pid().and_then(|pid| self.processes.get(pid as usize)?.as_ref())
+        self.current_pid().and_then(|pid| self.processes.get(pid as usize)?.as_deref())
     }
 
     /// Get the current process (mutable)
     pub fn current_mut(&mut self) -> Option<&mut Process> {
         let pid = self.current_pid()?;
-        self.processes.get_mut(pid as usize)?.as_mut()
+        self.processes.get_mut(pid as usize)?.as_deref_mut()
     }
 
     /// Get a process by PID
     pub fn get(&self, pid: u32) -> Option<&Process> {
-        self.processes.get(pid as usize)?.as_ref()
+        self.processes.get(pid as usize)?.as_deref()
     }
 
     /// Get a process by PID (mutable)
     pub fn get_mut(&mut self, pid: u32) -> Option<&mut Process> {
-        self.processes.get_mut(pid as usize)?.as_mut()
+        self.processes.get_mut(pid as usize)?.as_deref_mut()
     }
 
     /// Allocate a new PID
     pub fn alloc_pid(&mut self) -> Option<u32> {
         // Next free id after the last one handed out (ids are reused only
-        // after a full lap, so stale ids stay unused for a while)
-        for _ in 1..MAX_PROCESSES {
-            let pid = self.next_pid;
-            self.next_pid = if self.next_pid + 1 >= MAX_PROCESSES as u32 { 1 } else { self.next_pid + 1 };
-            if pid != 0 && self.processes[pid as usize].is_none() {
-                return Some(pid);
-            }
+        // after a full lap of the table, so stale ids stay unused for a
+        // while); the table grows when every id in it is in use
+        if self.processes.is_empty() && !self.grow() {
+            return None;
         }
-        None
+        loop {
+            let len = self.processes.len() as u32;
+            for _ in 1..len {
+                let pid = if self.next_pid >= len { 1 } else { self.next_pid };
+                self.next_pid = if pid + 1 >= len { 1 } else { pid + 1 };
+                if pid != 0 && self.processes[pid as usize].is_none() {
+                    return Some(pid);
+                }
+            }
+            let first_new = self.processes.len() as u32;
+            if !self.grow() {
+                return None;
+            }
+            self.next_pid = first_new;
+        }
     }
 
     /// Remove exited entries (other than the current one, whose kernel
@@ -323,7 +357,7 @@ impl ProcessTable {
             // A zombie may still be on the stack of the CPU switching away
             // from it until that CPU has switched
             if !crate::process::run::on_cpu(pid as u32) && matches!(slot, Some(p) if p.state == ProcessState::Zombie) {
-                out.push(slot.take().unwrap());
+                out.push(*slot.take().unwrap());
             }
         }
         out
@@ -339,10 +373,13 @@ impl ProcessTable {
         if (pid as usize) >= MAX_PROCESSES {
             panic!("PID out of range: {}", pid);
         }
+        while self.processes.len() <= pid as usize {
+            self.grow();
+        }
         if self.processes[pid as usize].is_some() {
             panic!("PID already in use: {}", pid);
         }
-        self.processes[pid as usize] = Some(process);
+        self.processes[pid as usize] = Some(alloc::boxed::Box::new(process));
     }
 
     /// Set the thread running on this CPU
@@ -366,13 +403,14 @@ impl ProcessTable {
             crate::arch::amd64::percpu::this().set_current(None);
         }
 
-        self.processes[pid as usize].take()
+        self.processes.get_mut(pid as usize)?.take().map(|b| *b)
     }
 
     /// Find the next runnable process
     pub fn find_next_runnable(&self, current_pid: Option<u32>) -> Option<u32> {
         // Start from the process after current (or 0 if none)
-        let start = current_pid.map_or(0, |p| (p + 1) % MAX_PROCESSES as u32);
+        let len = self.processes.len().max(1) as u32;
+        let start = current_pid.map_or(0, |p| (p + 1) % len);
 
         // Search for a runnable process
         let mut pid = start;
@@ -383,7 +421,7 @@ impl ProcessTable {
                 }
             }
 
-            pid = (pid + 1) % MAX_PROCESSES as u32;
+            pid = (pid + 1) % len;
 
             if pid == start {
                 // Wrapped around, no runnable process

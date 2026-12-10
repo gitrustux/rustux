@@ -35,6 +35,20 @@ static void *tls_worker(void *arg) {
     return (void *)ok;
 }
 
+// Threads that wait together until told to end (600 at once)
+static pthread_mutex_t hold_m = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t hold_cv = PTHREAD_COND_INITIALIZER;
+static int held_alive, hold_go;
+
+static void *held_worker(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&hold_m);
+    held_alive++;
+    while (!hold_go) pthread_cond_wait(&hold_cv, &hold_m);
+    pthread_mutex_unlock(&hold_m);
+    return 0;
+}
+
 static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
 static long counter;
 
@@ -172,6 +186,32 @@ int main(void) {
         ok = pthread_create(&t[0], 0, detached_worker, 0) == 0 && pthread_join(t[0], 0) == 0;
     }
     check("200 threads created and joined", ok);
+
+    // More threads alive at once than the system once had room for (256
+    // threads and processes in all, before 2026-12-10)
+    enum { MANY = 600 };
+    static pthread_t many[MANY];
+    pthread_attr_t small;
+    pthread_attr_init(&small);
+    pthread_attr_setstacksize(&small, 64 * 1024);
+    int made = 0;
+    while (made < MANY && pthread_create(&many[made], &small, held_worker, 0) == 0) made++;
+    int alive = 0;
+    for (int i = 0; i < 5000; i++) {
+        pthread_mutex_lock(&hold_m);
+        alive = held_alive;
+        pthread_mutex_unlock(&hold_m);
+        if (alive >= made) break;
+        usleep(1000);
+    }
+    pthread_mutex_lock(&hold_m);
+    hold_go = 1;
+    pthread_cond_broadcast(&hold_cv);
+    pthread_mutex_unlock(&hold_m);
+    int joined = 0;
+    for (int i = 0; i < made; i++) joined += pthread_join(many[i], 0) == 0;
+    printf("  (%d threads made, %d alive at once, %d joined)\n", made, alive, joined);
+    check("600 threads alive at once, then joined", made == MANY && alive == MANY && joined == MANY);
 
     printf("threadtest: %d passed, %d failed\n", passed, failed);
     return failed;

@@ -65,6 +65,17 @@ another CPU holding the lock just makes it wait.
   syscall stub and in the timer handler (when it interrupted user mode), so
   they survive kernel SSE use, switches and moving to another CPU. New
   threads start with a clean FPU state.
+- **How many** (2026-12-10): threads and processes share one id space, at
+  most 4096 at once (it was 256: a browser on a 16-thread processor, its
+  video players and the desktop around it used them up, and Servo could
+  not start a page's script thread). The table starts at 256 entries and
+  grows by 256 when every id is in use; each entry is an allocation of its
+  own that never moves (the switch writes the saved stack pointer through
+  a pointer to it after letting the lock go), and the scheduler scans only
+  the table's current length. Running out is said in the kernel log
+  (`[TASKS] out of thread ids`); the program sees `ERR_NO_MEMORY`
+  (`EAGAIN` from `pthread_create`). `threadtest` keeps 600 threads alive
+  at once (`runtests threads`).
 - USB keyboards are polled on CPU 0's tick only; IRQ 1 goes to CPU 0.
 - `smptest` checks parallel speed-up, SSE state across migrations, the
   shootdown (it fails if shootdowns are disabled) and cross-CPU wake-ups.

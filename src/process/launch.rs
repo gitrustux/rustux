@@ -128,6 +128,8 @@ pub fn start_thread(thread: &Arc<Thread>, first: bool, entry: u64, sp: u64, arg1
     let Some(tid) = table.alloc_pid() else {
         drop(table);
         free_stack();
+        // (said in the kernel log: a program only sees ERR_NO_MEMORY)
+        crate::klog::write(b"[TASKS] out of thread ids: every one of the system's 4096 is in use\n");
         return Err(RxStatus::ERR_NO_MEMORY);
     };
     if let Err(e) = process.add_thread(tid, first).and_then(|_| thread.set_running(tid)) {
@@ -160,6 +162,8 @@ pub fn start_forked(thread: &Arc<Thread>, parent_top: u64, rax: u64) -> Result<u
     let Some(tid) = table.alloc_pid() else {
         drop(table);
         free_stack();
+        // (said in the kernel log: a program only sees ERR_NO_MEMORY)
+        crate::klog::write(b"[TASKS] out of thread ids: every one of the system's 4096 is in use\n");
         return Err(RxStatus::ERR_NO_MEMORY);
     };
     if let Err(e) = process.add_thread(tid, true).and_then(|_| thread.set_running(tid)) {
