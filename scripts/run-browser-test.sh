@@ -832,6 +832,13 @@ n = console('cp /tmp/resolv.keep /etc/resolv.conf; echo RS-$((40+8))')
 wait(r'RS-48', 30, n)
 time.sleep(2)
 
+def browser_ended(logf):
+    """Wait for the browser writing to logf to end (2026-12-10: since DG2 a
+    browser started while another still shuts down keeps no storage on
+    disk, so each section waits for the last browser to go)"""
+    n = console('for i in $(seq 60); do grep -q ended %s && break; sleep 1; done; echo GONE-$((40+2))' % logf, 3)
+    wait(r'GONE-42', 90, n)
+
 # 9. JavaScript (2026-11-30, W2a: NetSurf's Duktape, on by default; the box
 # tree rebuilt when a script changes the document after it was laid out)
 console('browser http://10.0.2.2:%s/js.html > /tmp/ns5.log 2>&1 &' % HP)
@@ -851,6 +858,7 @@ red = wait_colour(0xC02040, 30000, 30)
 check(red >= 30000, 'a click handler runs (%d pixels of #c02040)' % red)
 mon('sendkey alt-f4')
 time.sleep(2)
+browser_ended('/tmp/ns5.log')
 
 # 10. The clipboard (2026-12-02, W2b: NetSurf's copy and paste go through
 # the compositor's clipboard, so they reach other windows and come back).
@@ -879,6 +887,7 @@ if at:
     check(ok >= 30000, 'and the browser pastes it into a text field (%d pixels of #1a9a6a)' % ok)
 mon('sendkey alt-f4')
 time.sleep(2)
+browser_ended('/tmp/ns6.log')
 
 # 11. A file upload (2026-12-02, W2b: a form's file field asks the system's
 # file chooser; the browser, sandboxed, gets the file the user picks, and
@@ -900,6 +909,7 @@ if at:
     check(up >= 30000, 'the form sends the file: the server got note.txt and its text (%d pixels of #5a2d82)' % up)
 mon('sendkey alt-f4')
 time.sleep(2)
+browser_ended('/tmp/ns7.log')
 
 # 12. Cookies kept (W2b): a cookie that lasts is still sent after the
 # browser is closed and started again (its jar in the app's data folder)
@@ -971,7 +981,7 @@ check(filled >= 30000, 'started again, the browser fills in the saved user name 
 mon('sendkey alt-f4')
 time.sleep(2)
 
-n = console('cat /tmp/ns.log /tmp/ns2.log /tmp/ns5.log /tmp/ns6.log /tmp/ns7.log | head -60; echo END-$((40+2))', 3)
+n = console("cat /tmp/ns.log /tmp/ns2.log /tmp/ns5.log /tmp/ns6.log /tmp/ns7.log | grep -v 'servo WARN' | grep -v 'servo ERROR' | head -60; grep 'upload:' /tmp/ns7.log; echo END-$((40+2))", 3)
 wait(r'END-42', 30, n)
 out = log()[n:]
 check('appctl: org.rustica.browser: the user chose /root/Documents/note.txt (open)' in log()[n0:] and
