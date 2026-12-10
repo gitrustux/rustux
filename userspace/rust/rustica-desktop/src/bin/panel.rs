@@ -128,8 +128,17 @@ fn layout() -> String {
     if l.is_empty() { "us".to_string() } else { l }
 }
 
+/// The network icon's blink while connecting: on for half a second, off
+/// for the next
+fn blink_on() -> bool {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() / 500 % 2 == 0).unwrap_or(true)
+}
+
 /// RX_WINDOW_DESKTOP_LAUNCHER: the compositor saw the Super key alone
 const LAUNCHER_KEY: u32 = 100;
+/// RX_WINDOW_DESKTOP_SCREENSHOT: the compositor saw Print Screen (AP1)
+const SCREENSHOT_KEY: u32 = 101;
 
 /// The fox button and the Super key: open the menu, or close it if it is
 /// open
@@ -479,6 +488,11 @@ fn main() {
                 } else {
                     wins.push(Win { id, title, app, focused, minimized });
                 }
+            } else if let Event::Desktop(SCREENSHOT_KEY) = e {
+                // Print Screen: the whole screen saved at once by the
+                // Screenshot app (AP1)
+                println!("panel: Print Screen, a screenshot");
+                let _ = std::process::Command::new("/bin/appctl").args(["run", "org.rustica.screenshot", "--now"]).spawn();
             } else if let Event::Desktop(LAUNCHER_KEY) = e {
                 // The Super key alone
                 toggle_launcher(&mut launcher_proc);
@@ -490,7 +504,13 @@ fn main() {
                 let _ = std::process::Command::new("/bin/settings").arg("appearance").spawn();
             }
         }
-        if net_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(3)) {
+        // While connecting: the icon blinks (a frame each half second) and
+        // the network is asked every second
+        let connecting = matches!(link, rustica_ui::net::Link::Connecting(_));
+        if connecting {
+            ctl.wake_after = Some(ctl.wake_after.map_or(Duration::from_millis(500), |w| w.min(Duration::from_millis(500))));
+        }
+        if net_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(if connecting { 1 } else { 3 })) {
             let ifs = rustica_ui::net::interfaces();
             let s = format!("Net: {}", rustica_ui::net::summary(ifs.as_deref()));
             link = rustica_ui::net::link(ifs.as_deref());
@@ -899,6 +919,11 @@ fn applet(ui: &mut Ui, name: &str, s: &State, room: f32, more_next: &mut usize, 
                 rustica_ui::net::Link::Wireless(n) => rustica_ui::Icon::Wireless(n),
                 rustica_ui::net::Link::Wired(on) => rustica_ui::Icon::Wired(on),
                 rustica_ui::net::Link::Off => rustica_ui::Icon::Wired(false),
+                // Connecting: lit and gray in turn, half a second each
+                rustica_ui::net::Link::Connecting(wifi) => {
+                    let on = blink_on();
+                    if wifi { rustica_ui::Icon::Wireless(if on { 4 } else { 0 }) } else { rustica_ui::Icon::Wired(on) }
+                }
             };
             ui.icon(icon, r.rect.x + (r.rect.w - isz) / 2.0, r.rect.y + (r.rect.h - isz) / 2.0, isz);
             if r.clicked {

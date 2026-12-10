@@ -1,0 +1,9 @@
+Package: org.rustica.notes
+Version: 1.0.0
+Architecture: x86_64
+Kind: app
+Maintainer: The Rustux Authors <gitrustux@rustux>
+Homepage: https://rustux.com
+License: MIT
+Description: Notes
+ Rustica's Notes: quick notes kept in its own folder as you type, a list by date, searching.

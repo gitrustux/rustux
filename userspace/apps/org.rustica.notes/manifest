@@ -1,0 +1,8 @@
+Id: org.rustica.notes
+Name: Notes
+Summary: quick notes, kept as you type, found by searching
+Exec: bin/notes
+Icon: icon.png
+Categories: Utility Office
+Screenshots: screenshot.png
+Platform: 1

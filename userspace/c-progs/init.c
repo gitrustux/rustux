@@ -453,9 +453,13 @@ int main(int argc, char **argv) {
     printf("Init process (PID 1) starting...\n");
     rx_handle_t bootfs = rx_take_startup_handle(RX_PA_VMO_BOOTFS);
     if (bootfs) start_fsd(bootfs);
-    adjust_clock();
     start_devmgr();
     mount_root(argc, argv);
+    // (after the root is mounted: an installed system's /etc/adjtime, not
+    // the boot image's, which never says LOCAL; before, the clock of a PC
+    // that keeps local time for Windows stayed hours off until timesyncd,
+    // and the log's early lines with it: 2026-12-10, AP1)
+    adjust_clock();
     start_input();
     publish_system();
     boot_argc = argc;

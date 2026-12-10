@@ -1,0 +1,9 @@
+Package: org.rustica.screenshot
+Version: 1.0.0
+Architecture: x86_64
+Kind: app
+Maintainer: The Rustux Authors <gitrustux@rustux>
+Homepage: https://rustux.com
+License: MIT
+Description: Screenshot
+ Rustica's Screenshot: the whole screen, a window or an area, after a delay if wanted, saved in Pictures/Screenshots. Print Screen takes one at once.

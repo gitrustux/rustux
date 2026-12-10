@@ -125,7 +125,7 @@ int main(int argc, char **argv) {
     uint64_t n = 0, avail = 0;
     rx_status_t s = rx_object_get_info(found, RX_INFO_PROCESS_THREAD_STATES, r, sizeof r, &n, &avail);
     if (s != RX_OK) {
-        fprintf(stderr, "threads: cannot read the threads (%d)%s\n", s, s == RX_ERR_NOT_SUPPORTED ? ": the kernel is older than this command" : "");
+        fprintf(stderr, "threads: cannot read the threads (%ld)%s\n", (long)s, s == RX_ERR_NOT_SUPPORTED ? ": the kernel is older than this command" : "");
         return 1;
     }
     for (uint64_t i = 0; i < n; i++) r[i].name[31] = 0;

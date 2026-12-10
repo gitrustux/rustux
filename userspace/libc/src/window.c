@@ -319,6 +319,55 @@ int rx_window_notify(rx_window_t *win, const char *text) {
     return r;
 }
 
+// ---- screenshots (2026-12-10, AP1) ----
+
+int rx_window_screenshot(uint32_t mode, uint32_t delay_ms, const char *hide_app, uint32_t **pixels, uint32_t *w, uint32_t *h) {
+    size_t n = hide_app ? strlen(hide_app) : 0;
+    if (n > 63) n = 63;
+    rx_window_req_t req = { RX_WINDOW_SCREENSHOT, (uint32_t)n, (int32_t)delay_ms, 0, 0, 0, mode };
+    rx_window_t tmp;
+    memset(&tmp, 0, sizeof tmp);
+    int r = rx_service_connect("/svc/window", &tmp.ch);
+    if (r < 0) return r;
+    r = send_req(&tmp, &req, hide_app, (uint32_t)n, 0);
+    rx_window_event_t ev;
+    rx_handle_t vmo = 0;
+    while (r >= 0) {
+        uint32_t nb = 0, nh = 0;
+        rx_status_t s = rx_channel_read(tmp.ch, 0, &ev, &vmo, sizeof ev, 1, &nb, &nh);
+        if (s == RX_ERR_SHOULD_WAIT) {
+            uint32_t pend = 0;
+            rx_object_wait_one(tmp.ch, RX_CHANNEL_READABLE | RX_PEER_CLOSED, RX_TIME_INFINITE, &pend);
+            continue;
+        }
+        if (s != RX_OK || nb < sizeof ev || ev.op != (RX_WINDOW_SCREENSHOT | RX_WINDOW_REPLY)) {
+            if (s == RX_OK && nh) rx_handle_close(vmo);
+            r = -EPIPE;
+            break;
+        }
+        if (ev.status < 0) r = ev.status;
+        else if (!ev.w || !ev.h || !nh) r = 1;
+        else {
+            size_t bytes = (size_t)ev.w * ev.h * 4;
+            uint32_t *p = malloc(bytes);
+            if (!p) r = -ENOMEM;
+            else if (rx_vmo_read(vmo, p, 0, bytes) != RX_OK) {
+                free(p);
+                r = -EIO;
+            } else {
+                *pixels = p;
+                *w = ev.w;
+                *h = ev.h;
+                r = 0;
+            }
+        }
+        if (nh) rx_handle_close(vmo);
+        break;
+    }
+    rx_handle_close(tmp.ch);
+    return r;
+}
+
 // ---- pop-ups (2026-12-04) ----
 
 int rx_window_popup_show(rx_window_t *win, rx_window_popup_t *p, int x, int y, uint32_t w, uint32_t h) {

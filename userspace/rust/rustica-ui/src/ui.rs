@@ -1047,6 +1047,20 @@ impl Ui {
         self.draw_text(bold, x, y, text, px, c)
     }
 
+    /// Text of a size of its own (px before the scale) at x, y (the top of
+    /// its line, as text_at): its width (2026-12-10, the Clock's digits)
+    pub fn sized_text_at(&mut self, x: f32, y: f32, text: &str, px: f32, c: Color, bold: bool) -> f32 {
+        let px = px * self.scale;
+        self.draw_text(bold, x, y, text, px, c)
+    }
+
+    /// The width text of that size would take
+    pub fn sized_text_width(&mut self, text: &str, px: f32, bold: bool) -> f32 {
+        let px = px * self.scale;
+        let f = if bold { &mut self.bold } else { &mut self.face };
+        f.width(text, px)
+    }
+
     /// Smaller text (0.85 of the font) at x, y: its width
     pub fn small_text_at(&mut self, x: f32, y: f32, text: &str, c: Color) -> f32 {
         let px = self.font_px() * 0.85;
@@ -2017,7 +2031,9 @@ impl Ui {
                 self.canvas.fill_rect(r(7.25, 1.0, 1.5, 7.0), c);
             }
             Icon::Wired(on) => {
-                let c = if on { th.text } else { th.dim };
+                // (not connected: clearly gray, halfway from the dim text
+                // to the background; 2026-12-10)
+                let c = if on { th.text } else { mix(th.dim, th.background, 0.5) };
                 let w = 1.4;
                 // The trunk, and a box on each of its three branches
                 self.canvas.fill_rect(r(7.3, 1.5, w, 13.0), c);
@@ -2086,7 +2102,7 @@ impl Ui {
             }
             Icon::Wireless(level) => {
                 let lit = th.text;
-                let off = th.dim;
+                let off = mix(th.dim, th.background, 0.5);
                 // A dot at the bottom and three bands around it, 80 degrees wide
                 let (cx, cy) = (x + 8.0 * s, y + 14.2 * s);
                 let mut pb = tiny_skia::PathBuilder::new();

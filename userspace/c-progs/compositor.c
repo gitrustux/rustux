@@ -156,6 +156,20 @@ typedef struct {
 static window_t wins[MAX_WINDOWS];
 static int order[MAX_WINDOWS], norder;  // z-order, bottom first (indexes into wins)
 static int focus = -1;
+
+// A screenshot being taken (2026-12-10, AP1): one at a time, for a
+// windowless connection (RX_WINDOW_SCREENSHOT). phase: 0 none, 1 waiting
+// out its delay, 2 waiting for a window's click, 3 waiting for an area's
+// drag, 4 dragging it
+static struct {
+    rx_handle_t ch;
+    uint32_t mode;
+    int phase;
+    uint64_t due;
+    char hide[64];      // an app's ID: its windows left out
+    int x0, y0;         // the drag's start
+} shot;
+static int shot_capturing; // compose() leaves out what is not in a screenshot
 static int verbose;
 
 static rx_display_t d;
@@ -953,6 +967,74 @@ static void damage_snap(int z) {
     add_damage(x, y, w, h);
 }
 
+// The area being dragged for a screenshot: its outline, two pixels wide
+static void shot_area(int *x, int *y, int *w, int *h) {
+    *x = shot.x0 < cx ? shot.x0 : cx;
+    *y = shot.y0 < cy ? shot.y0 : cy;
+    *w = abs(cx - shot.x0) + 1;
+    *h = abs(cy - shot.y0) + 1;
+}
+
+static void draw_shot_area(const rx_display_rect_t *r) {
+    int x, y, w, h;
+    shot_area(&x, &y, &w, &h);
+    uint32_t c = 0xFFFFFF;
+    fill(x - 2, y - 2, w + 4, 2, c, r);
+    fill(x - 2, y + h, w + 4, 2, c, r);
+    fill(x - 2, y, 2, h, c, r);
+    fill(x + w, y, 2, h, c, r);
+}
+
+static void compose(void);
+static void notify(const char *t, uint32_t n);
+
+// The screenshot's answer: the pixels of (x, y, w, h) as the screen shows
+// them without the asking app's windows, the pointer and notifications; w
+// 0: cancelled
+static void shot_reply(int x, int y, int w, int h) {
+    rx_window_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.op = RX_WINDOW_SCREENSHOT | RX_WINDOW_REPLY;
+    rx_handle_t vmo = 0;
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > (int)W) w = (int)W - x;
+    if (y + h > (int)H) h = (int)H - y;
+    if (w > 0 && h > 0) {
+        shot_capturing = 1;
+        add_damage(0, 0, (int)W, (int)H);
+        compose();
+        if (rx_vmo_create((uint64_t)w * h * 4, 0, &vmo) == RX_OK) {
+            for (int yy = 0; yy < h; yy++)
+                rx_vmo_write(vmo, fbp + (uint64_t)(y + yy) * W + x, (uint64_t)yy * w * 4, (uint64_t)w * 4);
+            ev.w = (uint32_t)w;
+            ev.h = (uint32_t)h;
+        } else {
+            vmo = 0;
+            ev.status = -ENOMEM;
+        }
+        shot_capturing = 0;
+    }
+    add_damage(0, 0, (int)W, (int)H);
+    vlog("screenshot: %ux%u%s\n", ev.w, ev.h, ev.w ? "" : " (cancelled)");
+    rx_channel_write(shot.ch, 0, &ev, sizeof ev, vmo ? &vmo : 0, vmo ? 1 : 0);
+    rx_handle_close(shot.ch);
+    memset(&shot, 0, sizeof shot);
+}
+
+// Its delay over: the whole screen at once, or a window or an area chosen
+static void shot_start(void) {
+    if (shot.mode == RX_WINDOW_SHOT_WINDOW) {
+        shot.phase = 2;
+        notify("Click a window to take its picture (Esc cancels)", 49);
+    } else if (shot.mode == RX_WINDOW_SHOT_AREA) {
+        shot.phase = 3;
+        notify("Drag over the area to take (Esc cancels)", 40);
+    } else {
+        shot_reply(0, 0, (int)W, (int)H);
+    }
+}
+
 static void compose(void) {
     if (!ndamage) return;
     for (int i = 0; i < ndamage; i++) {
@@ -978,15 +1060,17 @@ static void compose(void) {
             for (int k = 0; k < norder; k++) {
                 const window_t *w = &wins[order[k]];
                 if (w->minimized || !w->pix || (w->panel && !panel_shown)) continue;
+                if (shot_capturing && shot.hide[0] && !strcmp(w->app, shot.hide)) continue;
                 draw_window(w, order[k] == focus, r);
             }
             draw_popups(r);
             draw_snap(r);
-            draw_toasts(r);
+            if (!shot_capturing) draw_toasts(r);
             draw_dnd(r);
             draw_menu(r);
+            if (shot.phase == 4) draw_shot_area(r);
         }
-        draw_cursor(r);
+        if (!shot_capturing) draw_cursor(r);
     }
     int n = ndamage;
     ndamage = 0;
@@ -2067,6 +2151,30 @@ static int pending_message(int i) {
         rx_handle_close(ch);
         return 0;
     }
+    if (nb >= sizeof r && r.op == RX_WINDOW_SCREENSHOT && session_user[0]) {
+        // A screenshot (AP1): answered when taken; one at a time
+        if (nh) rx_handle_close(h);
+        if (shot.phase || locked) {
+            rx_window_event_t ev;
+            memset(&ev, 0, sizeof ev);
+            ev.op = RX_WINDOW_SCREENSHOT | RX_WINDOW_REPLY;
+            ev.status = -EBUSY;
+            rx_channel_write(ch, 0, &ev, sizeof ev, 0, 0);
+            rx_handle_close(ch);
+            return 0;
+        }
+        memset(&shot, 0, sizeof shot);
+        shot.ch = ch;
+        shot.mode = r.flags <= RX_WINDOW_SHOT_AREA ? r.flags : RX_WINDOW_SHOT_SCREEN;
+        size_t al = nb - sizeof r < sizeof shot.hide - 1 ? nb - sizeof r : sizeof shot.hide - 1;
+        memcpy(shot.hide, buf + sizeof r, al);
+        shot.hide[al] = 0;
+        uint32_t delay = r.x > 0 && r.x < 60000 ? (uint32_t)r.x : 0;
+        shot.due = rx_clock_get_monotonic() + (uint64_t)delay * 1000000ull;
+        shot.phase = 1;
+        vlog("screenshot asked: mode %u, delay %u ms%s%s\n", shot.mode, delay, shot.hide[0] ? ", leaving out " : "", shot.hide);
+        return 0;
+    }
     int k = -EINVAL;
     if (nb >= sizeof r && r.op == RX_WINDOW_CREATE && nh) {
         k = new_window(ch, &r, buf + sizeof r, nb - (uint32_t)sizeof r, h);
@@ -2246,6 +2354,33 @@ static void pointer_event(const rx_input_event_t *e) {
         move_cursor((int)((uint64_t)e->x * (PW - 1) / 32767), (int)((uint64_t)e->y * (PH - 1) / 32767));
     else
         move_cursor(cx + e->x, cy + e->y);
+    if (shot.phase >= 2) {
+        // A screenshot's window or area being chosen: the clicks are its
+        int down = (e->code & 1) && !(buttons & 1), up = !(e->code & 1) && (buttons & 1);
+        buttons = e->code;
+        if (shot.phase == 4 && (cx != ox || cy != oy)) add_damage(0, 0, (int)W, (int)H); // the outline redrawn
+        if (shot.phase == 2 && down) {
+            int which = -1, edges = 0;
+            hit(cx, cy, &which, &edges);
+            if (which >= 0 && !wins[which].panel && !wins[which].desktop) {
+                int fx, fy, fw, fh;
+                frame_rect(&wins[which], &fx, &fy, &fw, &fh);
+                shot_reply(fx, fy, fw, fh);
+            } else {
+                shot_reply(0, 0, (int)W, (int)H); // the desktop: the whole screen
+            }
+        } else if (shot.phase == 3 && down) {
+            shot.x0 = cx;
+            shot.y0 = cy;
+            shot.phase = 4;
+        } else if (shot.phase == 4 && up) {
+            int x, y, w, h;
+            shot_area(&x, &y, &w, &h);
+            if (w < 4 || h < 4) shot_reply(0, 0, (int)W, (int)H); // a click: the whole screen
+            else shot_reply(x, y, w, h);
+        }
+        return;
+    }
     int moved = cx != ox || cy != oy;
     if (panel_autohide && panel_size && moved && drag == DRAG_NONE) {
         int near;
@@ -2576,6 +2711,18 @@ static void key_event(const rx_input_event_t *e) {
     } else if (pressed) {
         super_alone = 0; // Super+L and the like
     }
+    // A screenshot's choosing: Esc cancels it (AP1)
+    if (shot.phase >= 1 && pressed && e->code == 0x29) {
+        shot_reply(0, 0, 0, 0);
+        return;
+    }
+    // Print Screen: the panel starts the Screenshot app (AP1)
+    if (pressed && e->code == 0x46 && !(e->flags & RX_INPUT_REPEAT)) {
+        vlog("print screen\n");
+        for (int k = 0; k < MAX_WINDOWS; k++)
+            if (wins[k].used && wins[k].panel) send_simple(&wins[k], RX_WINDOW_EV_DESKTOP, RX_WINDOW_DESKTOP_SCREENSHOT);
+        return;
+    }
     if (pressed && (e->code == 0x7F || e->code == 0x80 || e->code == 0x81)) {
         if (e->code != 0x7F || !(e->flags & RX_INPUT_REPEAT)) volume_key(e->code);
         return;
@@ -2727,6 +2874,7 @@ int main(int argc, char **argv) {
         if (control) { i_ctl = n; items[n++] = (rx_wait_item_t){ control, RX_CHANNEL_READABLE | RX_PEER_CLOSED, 0 }; }
         for (int i = 0; i < ntoasts; i++)
             if (toasts[i].until < deadline) deadline = toasts[i].until;
+        if (shot.phase == 1 && shot.due < deadline) deadline = shot.due;
         // Without the input service, look for it again now and then
         // The screensaver's time
         uint64_t idle_ns = (uint64_t)idle_minutes * 60000000000ull;
@@ -2800,6 +2948,7 @@ int main(int argc, char **argv) {
             if (idle_lock) lock_screen();
             add_damage(0, 0, (int)W, (int)H);
         }
+        if (shot.phase == 1 && now >= shot.due) shot_start();
         expire_toasts(now);
         for (int k = 0; k < MAX_WINDOWS; k++)
             if (wins[k].used && wins[k].close_deadline && now >= wins[k].close_deadline)

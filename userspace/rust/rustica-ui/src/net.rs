@@ -107,6 +107,9 @@ pub enum Link {
     Wired(bool),
     /// Wi-Fi: the bars lit, 0 (not connected) to 4
     Wireless(u8),
+    /// Connecting (2026-12-10, AP1): a link but no address yet (waiting
+    /// for DHCP): the panel blinks its icon, as Windows does; true: Wi-Fi
+    Connecting(bool),
 }
 
 /// A wireless card: its name (wl..., as Linux names them)
@@ -122,6 +125,9 @@ pub fn link(ifs: Option<&[Iface]>) -> Link {
     if let Some(i) = ifs.iter().find(connected) {
         // No signal strength is reported yet (no Wi-Fi driver): all bars
         return if is_wireless(i) { Link::Wireless(4) } else { Link::Wired(true) };
+    }
+    if let Some(i) = ifs.iter().find(|i| i.state == "up") {
+        return Link::Connecting(is_wireless(i));
     }
     if ifs.iter().any(is_wireless) {
         return Link::Wireless(0);

@@ -1,0 +1,9 @@
+Id: org.rustica.screenshot
+Name: Screenshot
+Summary: the whole screen, a window or an area, saved as a picture
+Exec: bin/screenshot
+Icon: icon.png
+Categories: Utility Graphics
+Permissions: files:pictures
+Screenshots: screenshot.png
+Platform: 1

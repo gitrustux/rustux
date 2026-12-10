@@ -338,6 +338,14 @@ all, Copy, Paste, then Ctrl+Z after typing over the selection), two rows
 chosen with Ctrl+click (Copy the paths, Delete trashes both), Add to
 Places on a folder (kept in `~/.config/rustica/places`). 17 checks.
 
+`scripts/run-ap1-test.sh` (2026-12-10, `APPS.md`): the apps of AP1, in
+one QEMU boot with `desktop`: the Clock, Notes and Screenshot put in at the
+first start; Screenshot `--now` saves a PNG in `~/Pictures/Screenshots`,
+Print Screen another (the compositor tells the panel, which starts it);
+a note typed in Notes is in its folder; the Clock starts with a world
+clock and an alarm due the next minute, which rings; the Log Viewer reads
+this boot's log as root. `AP1_SHOTS=DIR` keeps screendumps. 10 checks.
+
 `scripts/run-desktop-test.sh` (`SESSION.md`): one QEMU boot with `desktop`
 on the kernel command line and a USB tablet. The desktop starts at boot
 (root's session from `/etc/autologin`: the panel on the wallpaper);

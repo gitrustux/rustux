@@ -32,6 +32,10 @@ path = "src/bin/desk.rs"
 name = "settings"
 path = "src/bin/settings.rs"
 
+[[bin]]
+name = "logviewer"
+path = "src/bin/logviewer.rs"
+
 [dependencies]
 rustica-ui = { path = "../rustica-ui" }
 

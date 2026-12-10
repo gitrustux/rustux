@@ -206,6 +206,36 @@ Applications in their sandbox:
   picture (from the menu), asks with the file chooser (version 1.0.2,
   2026-11-25: before, started alone it ended at once).
 
+## Clock, Notes, Screenshot and the Log Viewer (2026-12-10, AP1)
+
+- **Clock** (`org.rustica.clock`, FoxDen, comes with the system;
+  `audio`): the time and date large, world clocks (a city found by
+  typing; from `/usr/share/zoneinfo/zones`), alarms (a time, the days it
+  repeats or once, a name; they ring while the Clock is open, minimized
+  or not, with a notification; Stop, Snooze 5 minutes), a timer (minutes,
+  m:ss or h:mm:ss, or 1-60 minutes at a click) and a stopwatch with laps.
+  Its world clocks and alarms are in `~/.config/apps/org.rustica.clock/clock.conf`.
+- **Notes** (`org.rustica.notes`; no permissions): notes kept as they are
+  typed (a second after the typing stops), a list by date, searching
+  (Ctrl+F), Ctrl+N a new one; each a text file in
+  `~/.local/share/apps/org.rustica.notes/notes`, its first line its title.
+- **Screenshot** (`org.rustica.screenshot`; `files:pictures`): the whole
+  screen, a window (clicked) or an area (dragged), after a delay of up to
+  10 s; saved as `~/Pictures/Screenshots/Screenshot DATE TIME.png`, shown,
+  opened, shown in Files, its path copied, deleted. The compositor takes
+  the picture (`RX_WINDOW_SCREENSHOT` in `<rustux/window.h>`): the app gets the pixels
+  and nothing else of the screen, its own window left out. **Print
+  Screen** takes the whole screen at once (`screenshot --now`).
+- **Log Viewer** (`/bin/logviewer`, in the menu under System): the system
+  log (`logs`) as a table: this boot, the one before or all; everything,
+  warnings or errors; a source and words to search; kept up to date every
+  2 s; Copy the line, **Copy for a bug report** (the newest lines shown
+  that fit the clipboard, with the system's version), Save to a file
+  (`~/Documents/system-log-DATE.txt`). A system program, not a FoxDen app:
+  the log is root's and group adm's, which no sandbox is given; others are
+  asked for the administrator's password (sudo, remembered until logout or
+  the lock, as Files does).
+
 ## Tests
 
 - `runtests terminal` (QEMU, every build): pseudo-terminals (`ptytest`).

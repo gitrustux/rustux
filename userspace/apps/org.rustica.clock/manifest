@@ -1,0 +1,9 @@
+Id: org.rustica.clock
+Name: Clock
+Summary: the time, world clocks, alarms, a timer and a stopwatch
+Exec: bin/clock
+Icon: icon.png
+Categories: Utility
+Permissions: audio
+Screenshots: screenshot.png
+Platform: 1

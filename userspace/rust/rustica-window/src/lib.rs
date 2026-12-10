@@ -170,6 +170,36 @@ pub const EDGE_TOP: u32 = 1;
 pub const EDGE_LEFT: u32 = 2;
 pub const EDGE_RIGHT: u32 = 3;
 
+/// What a screenshot takes (AP1)
+pub const SHOT_SCREEN: u32 = 0;
+/// The window clicked next
+pub const SHOT_WINDOW: u32 = 1;
+/// The area dragged next
+pub const SHOT_AREA: u32 = 2;
+
+extern "C" {
+    fn rx_window_screenshot(mode: u32, delay_ms: u32, hide_app: *const u8, pixels: *mut *mut u32, w: *mut u32, h: *mut u32) -> i32;
+    fn free(p: *mut u32);
+}
+
+/// A screenshot taken by the compositor (2026-12-10, AP1), after a delay:
+/// the whole screen, the window clicked or the area dragged next, without
+/// `hide_app`'s windows. Ok(None): cancelled (Esc). Pixels 0x00RRGGBB.
+pub fn screenshot(mode: u32, delay_ms: u32, hide_app: Option<&str>) -> std::io::Result<Option<(u32, u32, Vec<u32>)>> {
+    let app = CString::new(hide_app.unwrap_or("")).unwrap_or_default();
+    let (mut p, mut w, mut h) = (std::ptr::null_mut(), 0u32, 0u32);
+    let r = unsafe { rx_window_screenshot(mode, delay_ms, app.as_ptr() as *const u8, &mut p, &mut w, &mut h) };
+    if r < 0 {
+        return Err(errno(r));
+    }
+    if r == 1 || p.is_null() {
+        return Ok(None);
+    }
+    let v = unsafe { std::slice::from_raw_parts(p, w as usize * h as usize) }.to_vec();
+    unsafe { free(p) };
+    Ok(Some((w, h, v)))
+}
+
 /// A notification on the desktop without a window
 pub fn notify(text: &str) -> std::io::Result<()> {
     let t = CString::new(text).unwrap_or_default();

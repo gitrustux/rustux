@@ -89,6 +89,17 @@ typedef struct {
 #define RX_WINDOW_POPUP_SHOW     16u
 #define RX_WINDOW_POPUP_COMMIT   17u // its buffer shown again (whole)
 #define RX_WINDOW_POPUP_HIDE     18u
+// A screenshot (2026-12-10, AP1), as a connection's first message, without
+// a window: flags = RX_WINDOW_SHOT_*, x = a delay in ms first, + text: an
+// app's ID whose windows are left out of it (the Screenshot app's own).
+// The compositor takes it (WINDOW: the window clicked next; AREA: the
+// rectangle dragged next; Esc cancels) and replies RX_WINDOW_SCREENSHOT |
+// REPLY with w, h (0: cancelled) and a VMO of w x h pixels (0x00RRGGBB, a
+// row is w pixels) attached
+#define RX_WINDOW_SCREENSHOT     19u
+#define RX_WINDOW_SHOT_SCREEN    0u
+#define RX_WINDOW_SHOT_WINDOW    1u
+#define RX_WINDOW_SHOT_AREA      2u
 #define RX_WINDOW_AT_END         (-2) // CREATE's x or y: against the work area's right or bottom edge
 #define RX_WINDOW_ROLE_PANEL     1u
 #define RX_WINDOW_ROLE_DESKTOP   2u  // the desktop's icons: the work area, below every window; the buffer's top byte is premultiplied alpha
@@ -144,7 +155,8 @@ typedef struct {
 // lost, the window moved or minimised): it is hidden; the client closes
 // its menu (2026-12-04)
 #define RX_WINDOW_EV_POPUP_DISMISS 113u
-#define RX_WINDOW_DESKTOP_LAUNCHER 100u // EV_DESKTOP flags: the Super key alone (open or close the launcher)
+#define RX_WINDOW_DESKTOP_LAUNCHER 100u
+#define RX_WINDOW_DESKTOP_SCREENSHOT 101u // EV_DESKTOP flags: Print Screen (the panel starts the Screenshot app) // EV_DESKTOP flags: the Super key alone (open or close the launcher)
 
 // Pointer event flags
 #define RX_WINDOW_PTR_MOTION  0x01u
@@ -219,6 +231,9 @@ int rx_window_set_panel(rx_window_t *win, uint32_t edge, int size, int autohide)
 int rx_window_lock(rx_window_t *win);
 // A notification, with or without a window (win 0: a connection of its own)
 int rx_window_notify(rx_window_t *win, const char *text);
+// A screenshot (RX_WINDOW_SCREENSHOT): 0 with *pixels (malloc'd: free it),
+// *w, *h; 1 cancelled; a negative errno
+int rx_window_screenshot(uint32_t mode, uint32_t delay_ms, const char *hide_app, uint32_t **pixels, uint32_t *w, uint32_t *h);
 // A pop-up surface (RX_WINDOW_POPUP_SHOW): its own buffer
 typedef struct {
     rx_handle_t vmo;
