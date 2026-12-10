@@ -303,7 +303,12 @@ pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
     if !private {
         let d = store::data_dir().join("servo");
         let _ = std::fs::create_dir_all(&d);
-        opts.config_dir = Some(d);
+        if storage_in_use(&d) {
+            crate::say("storage: another browser has the sites' storage; this one keeps none on disk");
+        } else {
+            stale_locks(&d);
+            opts.config_dir = Some(d);
+        }
     }
     // CSS masks parsed, drawn as backgrounds (ports/servo: stylo)
     stylo_static_prefs::set_pref!("layout.css.masking.enabled", true);
@@ -342,6 +347,51 @@ pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
     Ok(())
 }
 
+/// The dot-file locks the browser's SQLite used before 2026-12-10 (DG2):
+/// a "NAME.lock" directory beside a database, left by a browser that
+/// crashed or was killed, after which every use of that database waited
+/// 5 s and failed. The browser now uses the usual locks, so any left are
+/// stale: removed (empty directories only).
+fn stale_locks(dir: &std::path::Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if !e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        if p.extension().map(|x| x == "lock").unwrap_or(false) {
+            if std::fs::remove_dir(&p).is_ok() {
+                crate::say(&format!("storage: removed a stale lock, {}", p.display()));
+            }
+            continue;
+        }
+        stale_locks(&p);
+    }
+}
+
+/// Whether another browser has this storage (its "in-use" file touched in
+/// the last 30 s); if not, this one takes it and touches the file every
+/// 10 s. Two browsers writing the same databases would damage them: the
+/// usual locks are not shared between processes yet (fcntl's are
+/// accepted, not kept), so the second keeps no storage on disk.
+fn storage_in_use(dir: &std::path::Path) -> bool {
+    let f = dir.join("in-use");
+    let me = std::process::id().to_string();
+    if let Ok(m) = std::fs::metadata(&f) {
+        let fresh = m.modified().ok().and_then(|t| t.elapsed().ok()).map(|e| e.as_secs() < 30).unwrap_or(false);
+        let theirs = std::fs::read_to_string(&f).map(|s| s.trim() != me).unwrap_or(true);
+        if fresh && theirs {
+            return true;
+        }
+    }
+    let _ = std::fs::write(&f, &me);
+    let _ = std::thread::Builder::new().name("storage-in-use".into()).spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        let _ = std::fs::write(&f, &me);
+    });
+    false
+}
+
 /// Servo shut down as it should be: the cookies and the sites' storage
 /// written to the profile (its Drop does it, once nothing else holds it)
 pub fn finish() {
@@ -362,6 +412,11 @@ pub fn finish() {
     crate::say("shutting Servo down");
     drop(servo);
     crate::say(&format!("Servo shut down ({} ms)", t.elapsed().as_millis()));
+    // (the storage free for the next browser: storage_in_use)
+    let f = store::data_dir().join("servo").join("in-use");
+    if std::fs::read_to_string(&f).map(|s| s.trim() == std::process::id().to_string()).unwrap_or(false) {
+        let _ = std::fs::remove_file(f);
+    }
 }
 
 /// Run what is due: milliseconds until more is

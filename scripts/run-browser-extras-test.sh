@@ -410,7 +410,17 @@ check(a >= 30000, 'local storage: the page sets an item (%d pixels of amber)' % 
 n = len(log())
 mon('sendkey alt-f4')
 check(wait(r'org\.rustica\.browser ended', 90, n) is not None, 'the browser closes (its storage written)')
+# A lock as an older browser left its databases after a crash (DG2: a
+# "NAME.lock" directory; every use then waited 5 s and failed): removed
+# when it starts, the item still there
+n = console("ls -R /root/.local/share/apps/org.rustica.browser/servo | head -20; for f in /root/.local/share/apps/org.rustica.browser/servo/webstorage/*/webstorage.sqlite; do mkdir $f.lock && echo LOCKED-$((40+2)); done", 3)
+wait(r'LOCKED-42', 20, n)
+locked = 'LOCKED-42' in log()[n:]
 n = console('browser http://10.0.2.2:%s/store.html &' % HP, 2)
+if not locked:
+    print('\n'.join('    ' + l for l in log()[n - 2000:].splitlines()[-24:]))
+check(locked and wait(r'removed a stale lock', 60, n) is not None and 'another browser has' not in log()[n:],
+      'storage: a stale lock left by a crashed browser is removed when it starts (and the storage is its own)')
 desktop()
 v = wait_colour(0x6040C0, 30000, 60)
 snap('store')

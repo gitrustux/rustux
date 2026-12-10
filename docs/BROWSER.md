@@ -608,6 +608,28 @@ from the search engine), and the polyfills give `window.self`, `parent`,
   `Constellation`, `ScriptThread`, `tokio-runtime-N`, `ImageCache` and
   so on): which are waiting, on what and for how long.
 
+## Sites' storage and SQLite (2026-12-10, DG2)
+
+Servo keeps the sites' storage (localStorage, IndexedDB and the rest) in
+SQLite databases under `~/.local/share/apps/org.rustica.browser/servo`. SQLite is built
+without its write-ahead log (its index is shared file memory, which the C
+library gives as a private copy: `rust/browser/rustux-build`).
+
+Until DG2 it locked with dot files: a `NAME.lock` directory beside a
+database. A browser that crashed or was killed left them, and every use of
+that database then waited 5 s and failed ("database is locked" in the
+log); the storage thread, serving every site, waited meanwhile, and pages
+using storage (YouTube's, Wikipedia's) crawled. Now:
+
+- SQLite uses the usual unix locks, which end with the process; the
+  browser removes stale `.lock` directories when it starts
+  (`storage: removed a stale lock` in the log).
+- Those locks are not yet kept between processes (the C library accepts
+  `fcntl` locks without keeping them), so two browsers must not share the
+  databases: the running one touches `servo/in-use` every 10 s, and a
+  second one started meanwhile keeps no storage on disk (`storage: another
+  browser has the sites' storage` in the log).
+
 ## Not yet
 
 - **Modern JavaScript** in NetSurf: Duktape is ES5.1 (above); Servo

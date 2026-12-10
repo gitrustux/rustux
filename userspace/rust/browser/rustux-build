@@ -14,7 +14,15 @@ export LIBCLANG_PATH=/usr/lib/llvm-19/lib
 export MOZJS_FROM_SOURCE=1
 export CC_x86_64_unknown_linux_musl="$TARGET_CC" CXX_x86_64_unknown_linux_musl="$TARGET_CXX"
 unset CFLAGS_x86_64_unknown_linux_musl
-export LIBSQLITE3_FLAGS="-DSQLITE_DEFAULT_UNIX_VFS=\"unix-dotfile\" -DSQLITE_OMIT_WAL -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_MAX_MMAP_SIZE=0 -DHAVE_MREMAP=0"
+# SQLite (Servo's storage): no write-ahead log (its index is shared file
+# memory, which the C library gives as a private copy). Locks: the usual
+# unix ones since 2026-12-10 (DG2), which end with the process; the
+# dot-file locks before (a "NAME.lock" directory) stayed after a crash or a
+# killed browser, and every use of that database then waited 5 s and failed
+# ("database is locked"), the storage thread serving every site meanwhile.
+# Two browsers on the same storage: the second keeps none on disk
+# (sv.rs, storage_in_use).
+export LIBSQLITE3_FLAGS="-DSQLITE_OMIT_WAL -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_MAX_MMAP_SIZE=0 -DHAVE_MREMAP=0"
 # FreeType: the freetype port's, found by pkg-config (NetSurf links it too)
 export PKG_CONFIG_PATH="$U/build/sysroot/lib/pkgconfig" PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_SYSROOT_DIR=
 # Panics unwind (2026-12-07): Servo catches a panic in a page's script or
