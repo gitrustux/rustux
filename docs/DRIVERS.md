@@ -90,8 +90,32 @@ is one (its VMO as `PA_USER1`, the claim as `PA_USER2`, the geometry as
 arguments after the address, as `/bin/display` gets them), and devmgr
 then does not start `/bin/display`, unless that driver keeps failing
 (`DISPLAY.md`). The driver is started with the device's address as its
-argument (`edu 00:03.0`), copies of devmgr's standard output and error,
-the namespace, and one handle, `PA_USER0`: the device channel.
+argument (`edu 00:03.0`), standard output and error into a pipe to devmgr
+(FoxLabs AI0, 2026-12-10: devmgr forwards every line to the kernel log, so
+`dmesg` and `logs -k` have them as before, and keeps the last 20; the
+environment has `RX_STDOUT_LINES=1`, so the C library sends stdout a line
+at a time), the namespace, and one handle, `PA_USER0`: the device channel.
+
+**More drivers files** (FoxLabs AI0): after `/etc/drivers` devmgr reads
+`/etc/drivers.d/*.conf` and then each driver package's
+`/drivers/ID/drivers.conf` (`Kind: driver` packages, installed by rpg),
+each in name order, same format. For a device the first matching line of
+`/etc/drivers` wins; a later file's line wins only if it says `override`
+(a third word, beside `display`), or if nothing earlier names the
+device. A program outside `/bin` must be root's and not writable by
+others, or it is not used. Packages are on the root disk, mounted after
+devmgr starts: the `drivers` unit runs `devctl rescan` once the
+filesystems are mounted, and rpg does after installing a driver package
+(an `override` of a driver already running takes over with `devctl
+restore ADDRESS` or at the next start).
+
+**The status line** (FoxLabs AI0): a driver prints one line saying its
+state whenever it changes: `status: WORDS` (after its own `name ADDRESS: `
+prefix, as `rtl8125 07:00.0: status: ready link=1000M`). The first word
+is `ready`, `starting` or `error`; the rest is the driver's (`link=1000M`,
+`no-link`, `codec=...`, `stuck (tx)`). devmgr keeps the last one (devctl,
+lspci -k, hwinfo) and makes an event of each change. e1000e, igc,
+rtl8125, virtio-net, hda and edu print one.
 
 ## The device channel
 
@@ -161,6 +185,19 @@ the pages in the device's translation tables, so drivers need no change.
 | `LIST_BLOCK` 2 | — | `u32 count`, `rx_block_info_t[count]` |
 | `CONNECT_BLOCK` 3 | name; a handle: the server end of a new connection | — (ENOENT: no such device) |
 | `PUBLISH_BLOCK` 4 | `rx_block_info_t`; a handle: a channel for connection requests | `rx_block_info_t` with the name given: `#` in the name becomes the first free number (`ram#` → `ram0`), `@` the first free letter (`vd@` → `vda`); a name without either is used as it is (`vda1`), `EEXIST` if taken |
+
+| `DRIVER_STATE` 5 | — | `u32 count`, `rx_drv_state_t[count]`: every PCI device, each USB device with a driver, the display: its driver, program, the file that named it, state (none, running, gave up, unbound, stopped), restarts, endings, last exit code, start time, status line |
+| `EVENTS` 6 | `u64 after` | `u32 count`, up to 256 `rx_hw_event_t` after that sequence number, oldest first (devmgr keeps 500): drivers started, ended, restarted, given up, bound and unbound by hand, status changes, USB devices appearing and going |
+| `DRIVER_LINES` 7 | where | the driver's last 20 lines |
+| `UNBIND` 8 | where | — root's: the driver stopped, the device left idle (MSI and bus mastering off) until `BIND` or `RESTORE`; `EBUSY` for the display's and the kernel's devices |
+| `BIND` 9 | where, `\0`, program | — root's: that program started as the device's driver (the running one stopped first); `EACCES` if the program is not root's or others may change it |
+| `RESTORE` 10 | where | — root's: the drivers files read again and the configured driver started (also after it gave up) |
+| `RESCAN` 11 | — | `u32` drivers started: the drivers files read again, drivers started for devices with none running (not those unbound or bound by hand) |
+| `LIST_USB` 12 | — | `u32 count`, `rx_usb_dev_t[count]`: every USB device the kernel enumerated (`usb_devices`, syscall 0x9D) |
+
+"where" is a PCI address (`00:1f.3`), `usb:ID` (a USB storage device's
+id) or `display`. Looking is anyone's (`devctl`, `lsusb`, `hwinfo`);
+changing is root's. FoxLabs' plan (`LABS.md` AI0) and `docs/LAB.md`.
 
 A published block device is removed when its server's channel closes
 (the server ended). Connections are passed to the server as

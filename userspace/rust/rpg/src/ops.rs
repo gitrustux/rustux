@@ -616,6 +616,16 @@ impl Ctx {
                 println!("  {k}: changed here, so kept (no longer in the package)");
             }
         }
+        // A driver package (FoxLabs AI0): devmgr reads the drivers files
+        // again and starts it for a device that has no driver running (one
+        // that replaces a running driver, "override", takes over at the
+        // next start or with devctl restore)
+        if c.kind() == "driver" && self.db.path("/drivers") == std::path::Path::new("/drivers") {
+            match std::process::Command::new("/bin/devctl").arg("rescan").output() {
+                Ok(o) if o.status.success() => print!("  devmgr: {}", String::from_utf8_lossy(&o.stdout)),
+                _ => println!("  (devmgr did not read the drivers files again: devctl rescan, or restart)"),
+            }
+        }
         Ok(())
     }
 

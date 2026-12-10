@@ -42,6 +42,9 @@ void __stdio_init(void) {
     }
     stdin->mode = _IOLBF;
     stdout->mode = isatty(1) ? _IOLBF : _IOFBF;
+    // Line by line into a pipe when asked (2026-12-10: devmgr reads its
+    // drivers' output through one, for each driver's last lines and status)
+    if (getenv("RX_STDOUT_LINES")) stdout->mode = _IOLBF;
     stderr->mode = _IONBF;
 }
 

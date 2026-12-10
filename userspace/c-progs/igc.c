@@ -383,6 +383,9 @@ static void check_link(void) {
         const char *speed = (st & STATUS_2500) && i225 ? "2500" : ((st >> 6) & 3) == 2 ? "1000" : ((st >> 6) & 3) == 1 ? "100" : "10";
         if (up) printf("igc %s: link up, %s Mb/s %s duplex\n", where, speed, (st & 1) ? "full" : "half");
         else printf("igc %s: link down\n", where);
+        // the status line devmgr keeps (FoxLabs AI0)
+        if (up) printf("igc %s: status: ready link=%sM\n", where, speed);
+        else printf("igc %s: status: ready no-link\n", where);
         send_netd(RX_NETDEV_LINK, (uint32_t)up, 0, 0);
     }
 }

@@ -229,6 +229,7 @@ static void check_link(void) {
     if (up != link_up) {
         link_up = up;
         printf("virtio-net %s: link %s\n", where, up ? "up" : "down");
+        printf("virtio-net %s: status: ready %s\n", where, up ? "link" : "no-link");  // the line devmgr keeps (FoxLabs AI0)
         send_netd(RX_NETDEV_LINK, up, 0, 0);
     }
 }
@@ -311,6 +312,7 @@ int main(int argc, char **argv) {
     for (uint16_t i = 0; i < txq.size; i++) tx_free[ntx_free++] = i;
     printf("virtio-net %s: %02x:%02x:%02x:%02x:%02x:%02x, link %s%s\n", where, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
            link_up ? "up" : "down", polling ? " (polling)" : "");
+    printf("virtio-net %s: status: ready %s\n", where, link_up ? "link" : "no-link");
 
     pthread_t t;
     if (pthread_create(&t, 0, irq_thread, 0) != 0) return fail("no thread");

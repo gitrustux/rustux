@@ -223,6 +223,7 @@ int main(int argc, char **argv) {
     rx_handle_t svc, theirs;
     rx_channel_create(0, &svc, &theirs);
     if (rx_service_publish("/svc/edu", theirs) < 0) fprintf(stderr, "edu %s: cannot publish /svc/edu\n", where);
+    printf("edu %s: status: ready\n", where);   // the line devmgr keeps (FoxLabs AI0)
 
     // Serve /svc/edu: every message on a client connection runs the checks
     rx_handle_t clients[16];

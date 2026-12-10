@@ -449,6 +449,9 @@ static void check_link(void) {
         const char *speed = st & PHY_5000 ? "5000" : st & PHY_2500 ? "2500" : st & PHY_1000 ? "1000" : st & PHY_100 ? "100" : "10";
         if (up) printf("rtl8125 %s: link up, %s Mb/s %s duplex\n", where, speed, (st & PHY_FULL) ? "full" : "half");
         else printf("rtl8125 %s: link down\n", where);
+        // the status line devmgr keeps (FoxLabs AI0)
+        if (up) printf("rtl8125 %s: status: ready link=%sM\n", where, speed);
+        else printf("rtl8125 %s: status: ready no-link\n", where);
         send_netd(RX_NETDEV_LINK, (uint32_t)up, 0, 0);
     }
 }
@@ -537,6 +540,7 @@ static void aspm_off(void) {
 // If not, it logs the state and ends the driver; devmgr starts it again
 // (what restarting it by hand did: the card worked again at once)
 static void stuck(const char *why) {
+    printf("rtl8125 %s: status: error stuck (%s)\n", where, why);
     printf("rtl8125 %s: the card is stuck (%s): restarting the driver. rx %llu frames, next %u (%08x %08x), tx %llu frames, "
            "next %u, oldest %u (%08x), ChipCmd %02x IntrStatus %08x IntrMask %08x RxConfig %08x PHYstatus %04x LinkControl %04x E040 %04x C0AC %04x\n",
            where, why, (unsigned long long)rx_frames, rx_next, rxr[rx_next].opts1, rxr[(rx_next + 1) % NRX].opts1,

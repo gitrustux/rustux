@@ -1,0 +1,77 @@
+# Rustica's hardware database (FoxLabs AI1, docs/LAB.md). Tab-separated:
+#   ID  NAME  FAMILY  SUPPORT  WORKS  MISSING  TESTED-ON
+# ID: VVVV:DDDD (PCI), VVVV:*:CC[:SS] (a vendor's devices of a class), class=CC[:SS[:PI]],
+#     usb=VVVV:PPPP, usbclass=CC[:SS[:PP]], driver=NAME (what a driver supports in general).
+# The most specific line wins: an exact ID, then the vendor and class, then driver=, then the class.
+# SUPPORT: full, partial, none, untested. Hex IDs in lower case.
+driver=e1000e	Intel Gigabit Ethernet (82574, I217, I218, I219)	network	full	link, DHCP, IPv4, IPv6, the network test	Wake-on-LAN, offloads, jumbo frames	QEMU e1000e
+driver=igc	Intel 2.5 GbE (I225, I226, Killer E3000/E3100) and the 82576	network	partial	link, DHCP, traffic (QEMU igb)	the laptop's E3100 port is faulty (Windows fails too); offloads	QEMU igb; laptop E3100 (link only)
+driver=rtl8125	Realtek 2.5/5 GbE (RTL8125, RTL8126)	network	full	link, DHCP, browsing; a watchdog restarts a stuck card	the PHY firmware Linux loads; offloads; 2.5/5 GbE not seen (gigabit switch)	desktop PC RTL8126
+driver=virtio-net	virtio network card	network	full	everything netd uses		QEMU, Proxmox
+driver=virtio-blk	virtio disk	storage	full	read, write, flush		QEMU
+driver=nvme	NVMe disk	storage	partial	read; write after the installer unlocks it	several namespaces, power states	laptop SanDisk/WD 15b7:5006, QEMU
+driver=hda	Intel HD Audio controller	audio	partial	speakers, headphones, line out, jack switching, volume	microphones, HDMI/DisplayPort sound, codec quirks	laptop ALC298, desktop PC ALC897, QEMU
+driver=virtio-gpu	virtio GPU	display	full	modes, resizing with the host, hardware cursor, several heads	3D (virgl)	QEMU
+driver=edu	QEMU edu test device	test	full	MSI, DMA		QEMU
+driver=usb-storage	USB mass storage (bulk-only)	storage	partial	read, write, unplug	UAS, several LUNs, a USB 3 stick behind a USB 3 hub	QEMU, laptop
+8086:3100	Intel Killer E3100 2.5 GbE	network	partial	the driver binds and resets the PHY	the laptop's port gives no DHCP answer (faulty port: Windows fails the same way)	laptop
+8086:06f0	Intel Wi-Fi 6 AX201 (Comet Lake CNVi, Killer 1650 class)	wifi	none		a driver (iwlwifi class: firmware, WPA): not written	laptop
+8086:9bc4	Intel UHD Graphics (Comet Lake)	gpu	partial	the firmware's framebuffer (one screen, no acceleration)	a driver (mode setting, i915 class)	laptop
+8086:06ed	Intel Comet Lake USB 3.1 xHCI	usb	full	keyboards, mice, hubs, storage (the kernel's xHCI driver)	USB 3 hubs' USB 3 side, isochronous (audio, webcams)	laptop
+8086:15e9	Intel Thunderbolt 3 USB controller	usb	partial	the kernel starts every xHCI controller	Thunderbolt itself (tunnels, docks)	laptop
+8086:06d3	Intel Comet Lake SATA AHCI	storage	none		an AHCI driver	laptop
+8086:06c8	Intel Comet Lake HD Audio	audio	partial	the ALC298 codec: speakers, headphones	the digital microphone, HDMI sound	laptop
+10ec:5260	Realtek RTS5260 card reader	storage	none		a driver	laptop
+15b7:5006	SanDisk / WD NVMe SSD	storage	partial	read; the installer may write		laptop
+10de:1ada	NVIDIA USB-C xHCI (on the GPU)	usb	partial	the kernel starts every xHCI controller		laptop
+10de:*:03	NVIDIA GPU	gpu	none	the firmware's framebuffer when it drives the screen	a driver: mode setting and acceleration (NVIDIA's open kernel modules and GSP firmware as reference; NVK for Vulkan)	laptop (discrete GPU)
+10ec:8126	Realtek RTL8126 5 GbE	network	full	link at 1000M, DHCP, browsing; stuck transmit fixed (_stepUI4f)	the PHY firmware (rtl8126a-3.fw); 5 GbE not tested	desktop PC
+17cb:1107	Qualcomm FastConnect 7800 Wi-Fi 7 (ath12k class)	wifi	none		a driver (firmware, WPA): not written	desktop PC
+1002:7550	AMD Radeon RX 9070 XT (RDNA 4)	gpu	partial	the firmware's framebuffer: one monitor, no acceleration	the display engine (DCN 4: mode setting, the second monitor), then acceleration (amdgpu class, RADV for Vulkan)	desktop PC
+1002:*:03	AMD Radeon GPU	gpu	partial	the firmware's framebuffer	a driver (amdgpu class)	
+1002:ab40	AMD Radeon HDMI/DisplayPort audio	audio	none		HDMI/DisplayPort sound (the hda driver leaves it: no analog outputs)	desktop PC
+8086:*:03	Intel GPU	gpu	partial	the firmware's framebuffer	a driver (i915/xe class)	
+1234:11e8	QEMU edu test device	test	full	MSI, DMA (edutest)		QEMU
+1234:1111	QEMU standard VGA (bochs)	gpu	partial	the firmware's framebuffer	a bochs display driver (modes)	QEMU
+1b36:000d	QEMU xHCI	usb	full	keyboards, tablets, hubs, storage		QEMU
+8086:2668	Intel ICH6 HD Audio (QEMU intel-hda)	audio	full	playback (hda-duplex), the sound test	recording	QEMU
+8086:293e	Intel ICH9 HD Audio (QEMU ich9-intel-hda)	audio	full	playback	recording	QEMU
+8086:10c9	Intel 82576 (QEMU igb)	network	full	link, DHCP, traffic		QEMU
+8086:10d3	Intel 82574L (QEMU e1000e)	network	full	everything netd uses		QEMU
+8086:100e	Intel 82540EM (QEMU e1000)	network	none		an e1000 driver (QEMU's default card: use virtio-net or e1000e)	QEMU
+10ec:8139	Realtek RTL8139	network	none		a driver	QEMU
+8086:2922	Intel ICH9 SATA AHCI (QEMU q35)	storage	none		an AHCI driver	QEMU
+8086:2918	Intel ICH9 LPC bridge (QEMU q35)	bridge	full	nothing to drive		
+8086:29c0	Intel Q35 host bridge (QEMU)	bridge	full	nothing to drive		
+8086:2930	Intel ICH9 SMBus (QEMU q35)	system	none		an SMBus driver (not needed)	
+class=06	Bridge	bridge	full	nothing to drive		
+class=08	System peripheral	system	untested			
+class=0c:05	SMBus controller	system	none		an SMBus driver (sensors)	
+class=0c:03	USB controller	usb	full	xHCI: the kernel's driver	EHCI and OHCI (older controllers)	
+class=02:80	Network controller (Wi-Fi)	wifi	none		Wi-Fi drivers (firmware, WPA)	
+class=02:00	Ethernet controller	network	none		a driver for this chip	
+class=03	Display controller	gpu	partial	the firmware's framebuffer	a GPU driver	
+class=04:03	HD Audio controller	audio	partial	the hda driver: analog outputs	HDMI sound, microphones	
+class=01:08	NVMe controller	storage	partial	read; write after the installer		
+class=01:06	SATA controller	storage	none		an AHCI driver	
+class=0d	Wireless controller (Bluetooth)	bluetooth	none		a Bluetooth stack	
+class=11	Signal processing controller	system	untested			
+class=10	Encryption controller	system	none			
+class=13	Non-essential instrumentation	system	full	nothing to drive		
+class=05	Memory controller	system	full	nothing to drive		
+class=12	Processing accelerator	system	none			
+usbclass=09	USB hub	usb	partial	USB 2 hubs, four deep	USB 3 hubs' USB 3 side	
+usbclass=03:01:01	USB keyboard	input	full	the kernel's HID driver	media keys	
+usbclass=03:01:02	USB mouse	input	full	the kernel's HID driver		
+usbclass=03	USB HID device	input	partial	keyboards, mice, tablets	game controllers, other HID	
+usbclass=08:06:50	USB mass storage (bulk-only)	storage	partial	usb-storage	UAS	
+usbclass=01	USB audio	audio	none		isochronous transfers, the USB Audio Class	
+usbclass=0e	USB video (webcam)	video	none		isochronous transfers, UVC	
+usbclass=e0	USB Bluetooth	bluetooth	none		a Bluetooth stack	
+usbclass=02	USB communications (modem, network)	network	none		CDC drivers	
+usbclass=0b	USB smart card reader	security	none		CCID	
+usb=046d:c53f	Logitech LIGHTSPEED receiver	input	full	keyboard and mouse		laptop (through the KVM)
+usb=04f2:1469	Chicony keyboard	input	full			laptop (through the KVM)
+usb=2109:2817	VIA Labs VL817 hub (the KVM's)	usb	partial	its USB 2 side	its USB 3 side	laptop
+usb=1038:1122	SteelSeries lighting controller	other	none	enumerated	a driver (not needed)	laptop
+usb=0627:0001	QEMU USB tablet or keyboard	input	full			QEMU

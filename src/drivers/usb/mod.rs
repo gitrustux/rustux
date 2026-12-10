@@ -163,6 +163,14 @@ pub fn storage_list() -> alloc::vec::Vec<StorageInfo> {
     device::storage_list()
 }
 
+/// Every USB device the kernel enumerated (FoxLabs AI0)
+pub use device::SeenDev;
+
+pub fn devices() -> alloc::vec::Vec<SeenDev> {
+    let _usb = USB_LOCK.lock();
+    device::seen_list()
+}
+
 pub fn storage_exists(id: u32) -> bool {
     let _usb = USB_LOCK.lock();
     device::storage_exists(id)

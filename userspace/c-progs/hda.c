@@ -682,6 +682,7 @@ int main(int argc, char **argv) {
     uint32_t used = 0;
     if (rx_drv_interrupt(dev, RX_DEV_IRQ_MSI, 0, &irq, &used) < 0) polling = 1;
     printf("hda %s: %s ready, 48000 Hz 16-bit stereo%s\n", where, name, polling ? " (polling)" : "");
+    printf("hda %s: status: ready codec=%s%s\n", where, name, polling ? " polling" : "");  // the line devmgr keeps (FoxLabs AI0)
 
     pthread_t t;
     if (pthread_create(&t, 0, irq_thread, 0) != 0) return fail("no thread");

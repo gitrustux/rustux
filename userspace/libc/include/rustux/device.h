@@ -128,6 +128,78 @@ typedef struct {
 // goes away when that channel's other end is closed.
 #define RX_DM_OP_PUBLISH_BLOCK 4
 
+// ---- drivers' state, events, binding (2026-12-10, FoxLabs AI0; docs/LAB.md) ----
+//
+// A device is named by its "where": a PCI address ("00:1f.3"), a USB
+// device ("usb:3", rx_usb_list's id) or "display" (the boot framebuffer's
+// /bin/display). Looking is anyone's; changing is root's.
+
+#define RX_DRV_NONE     0   // no driver configured
+#define RX_DRV_RUNNING  1
+#define RX_DRV_GAVE_UP  2   // ended 5 times in a row within 5 s each: not restarted
+#define RX_DRV_UNBOUND  3   // stopped by hand (devctl unbind)
+#define RX_DRV_STOPPED  4   // ended, restart pending or could not start
+
+#define RX_DRV_FLAG_BY_HAND   1u   // bound by hand (devctl bind)
+#define RX_DRV_FLAG_OVERRIDE  2u   // from a later drivers file with "override"
+#define RX_DRV_FLAG_DISPLAY   4u   // serves the screen
+#define RX_DRV_FLAG_KERNEL    8u   // the kernel's own device (left alone)
+#define RX_DRV_FLAG_PACKAGE  16u   // from /drivers/ID (a driver package)
+
+typedef struct {
+    char where[24];
+    char driver[32];        // its name ("" if none)
+    char program[96];       // the program's path
+    char source[48];        // the file that named it ("/etc/drivers", "/etc/drivers.d/x.conf", "/drivers/x/drivers.conf", "bound by hand")
+    uint64_t koid;          // its process (0 if not running)
+    int64_t started;        // UTC ns of its last start (0 if never)
+    int64_t last_code;      // how it last ended
+    uint32_t state;         // RX_DRV_*
+    uint32_t flags;         // RX_DRV_FLAG_*
+    uint32_t restarts;
+    uint32_t endings;       // times it ended (any reason)
+    uint16_t vendor, device;    // PCI or USB IDs (0 for display)
+    uint8_t class_code, subclass, prog_if, bus;   // bus: 0 PCI, 1 USB, 2 display
+    char status[96];        // its last "status: ..." line, without "status: "
+} rx_drv_state_t;
+
+// Reply: u32 count, then count rx_drv_state_t (every PCI device, every
+// USB device with a driver, the display)
+#define RX_DM_OP_DRIVER_STATE  5
+
+typedef struct {
+    uint64_t seq;           // from 1, never reused while devmgr runs
+    int64_t time;           // UTC ns
+    char where[24];
+    char driver[32];
+    char text[120];
+} rx_hw_event_t;
+
+// Request: u64 after (0: from the oldest kept). Reply: u32 count, then up
+// to 256 rx_hw_event_t with seq > after, oldest first (ask again with the
+// last seq for more). devmgr keeps the last 500.
+#define RX_DM_OP_EVENTS        6
+// Request: where. Reply: the driver's last 20 lines, '\n'-separated
+#define RX_DM_OP_DRIVER_LINES  7
+// Request: where. Stop its driver and leave the device idle (MSI and bus
+// mastering off) until bind or restore. Root's. Not for the display or
+// the kernel's devices (EBUSY).
+#define RX_DM_OP_UNBIND        8
+// Request: where, '\0', program path. Start that program for the device
+// (its driver stopped first). The program must be root's and not
+// writable by others. Root's.
+#define RX_DM_OP_BIND          9
+// Request: where. Back to the configured driver (the drivers files read
+// again), restarted even if it had given up. Root's.
+#define RX_DM_OP_RESTORE      10
+// Read the drivers files again and start drivers for devices that have
+// none running (not those unbound by hand). Reply: u32 drivers started.
+// Root's. (A driver package installed: rpg asks this.)
+#define RX_DM_OP_RESCAN       11
+// Reply: u32 count, then count rx_usb_dev_t (<rustux/syscalls.h>):
+// every USB device the kernel enumerated
+#define RX_DM_OP_LIST_USB     12
+
 #include <rustux/syscalls.h>
 #include <stddef.h>
 

@@ -1,0 +1,48 @@
+devctl - the devices' drivers: their state, binding and unbinding
+
+USAGE
+    devctl [status] [WHERE] [--json]
+    devctl lines WHERE
+    devctl events [-n N] [--json]
+    devctl unbind WHERE                 (root)
+    devctl bind WHERE PROGRAM           (root)
+    devctl restore WHERE                (root)
+    devctl rescan                       (root)
+
+    devmgr starts a driver for each device the drivers files name
+    (/etc/drivers, /etc/drivers.d/*.conf, /drivers/ID/drivers.conf of
+    driver packages) and restarts one that ends, giving up after five
+    quick endings in a row. devctl shows and changes what it does.
+
+    WHERE is a PCI address (00:1f.3, as lspci shows), usb:ID for a USB
+    storage device (lsusb), or display (the firmware's framebuffer).
+
+    status      each device's driver: state (running, stopped, gave up,
+                unbound, none), restarts, when it started, its status
+                line; with WHERE also its program, the file that named
+                it and how it last ended
+    lines       its driver's last 20 lines (also in dmesg and logs -k)
+    events      the hardware events devmgr keeps (the last 500): drivers
+                started, ended, restarted, given up, bound, unbound;
+                status lines changing; USB devices appearing and going
+    unbind      stop the driver and leave the device idle (no interrupts,
+                no DMA) until bind or restore
+    bind        run PROGRAM as the device's driver instead (a test build);
+                it must be root's and not writable by others
+    restore     back to the configured driver, also after it gave up
+    rescan      read the drivers files again and start drivers for
+                devices that have none (after a driver package is
+                installed; the drivers unit does it at boot)
+
+    The display's driver and the kernel's own devices (the screen, xHCI)
+    cannot be unbound. Unbinding a disk's controller takes its disks
+    away: do not unbind the one the system runs from.
+
+EXAMPLES
+    devctl
+    devctl lines 07:00.0
+    sudo devctl bind 07:00.0 /tmp/rtl8125-test
+    sudo devctl restore 07:00.0
+
+SEE ALSO
+    lspci, lsusb, hwinfo, dmesg

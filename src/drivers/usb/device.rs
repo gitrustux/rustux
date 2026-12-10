@@ -151,6 +151,73 @@ struct Keyboard {
     prev: [u8; 7],
 }
 
+// ============================================================
+// Every device enumerated (2026-12-10, FoxLabs AI0: lsusb, hwinfo):
+// hubs, keyboards, pointers, storage, and those nobody drives
+// ============================================================
+
+#[derive(Clone, Copy, Default)]
+pub struct SeenDev {
+    pub ctrl: u8,
+    pub slot: u8,
+    pub root_port: u8,
+    pub depth: u8,
+    pub route: u32,
+    pub speed: u8,
+    /// SEEN_* below
+    pub kind: u8,
+    pub vid: u16,
+    pub pid: u16,
+    pub class: u8,
+    pub subclass: u8,
+    pub protocol: u8,
+    /// The first interface's class, subclass, protocol
+    pub iclass: u8,
+    pub isubclass: u8,
+    pub iprotocol: u8,
+    /// Its usb_list id when it is mass storage (0 otherwise)
+    pub storage_id: u32,
+}
+
+pub const SEEN_HUB: u8 = 1;
+pub const SEEN_KEYBOARD: u8 = 2;
+pub const SEEN_POINTER: u8 = 3;
+pub const SEEN_STORAGE: u8 = 4;
+/// Enumerated, then left alone (not a kind the kernel drives)
+pub const SEEN_OTHER: u8 = 5;
+/// Its setup failed (ids may be 0 if it failed before the descriptor)
+pub const SEEN_FAILED: u8 = 6;
+
+const MAX_SEEN: usize = 64;
+const NO_SEEN: Option<SeenDev> = None;
+static SEEN: super::UsbGlobal<[Option<SeenDev>; MAX_SEEN]> = super::UsbGlobal::new([NO_SEEN; MAX_SEEN]);
+/// What setup_device read of the device it is setting up (for attach)
+static LAST_DESC: super::UsbGlobal<SeenDev> = super::UsbGlobal::new(SeenDev {
+    ctrl: 0, slot: 0, root_port: 0, depth: 0, route: 0, speed: 0, kind: 0, vid: 0, pid: 0,
+    class: 0, subclass: 0, protocol: 0, iclass: 0, isubclass: 0, iprotocol: 0, storage_id: 0,
+});
+
+unsafe fn seen_add(d: SeenDev) {
+    let t = SEEN.get();
+    if let Some(e) = t.iter_mut().find(|e| e.is_none()) {
+        *e = Some(d);
+    }
+}
+
+/// Forget what was behind a root port of the current controller
+unsafe fn seen_forget_port(port: u8) {
+    let ctrl = xhci::current() as u8;
+    for e in SEEN.get().iter_mut() {
+        if e.map_or(false, |d| d.ctrl == ctrl && d.root_port == port) {
+            *e = None;
+        }
+    }
+}
+
+pub fn seen_list() -> alloc::vec::Vec<SeenDev> {
+    unsafe { SEEN.get().iter().flatten().copied().collect() }
+}
+
 const NO_KEYBOARD: Option<Keyboard> = None;
 static KEYBOARDS: super::UsbGlobal<[Option<Keyboard>; MAX_KEYBOARDS]> = super::UsbGlobal::new([NO_KEYBOARD; MAX_KEYBOARDS]);
 
@@ -538,6 +605,7 @@ unsafe fn setup_storage(slot: u8, m: &mut SlotMem, loc: &Location, config_value:
         interface: bot.interface,
         product,
     };
+    LAST_DESC.get().storage_id = id;
     storage()[free] = Some(Storage { info, ctrl: xhci::current() as u8, slot, dci_in, dci_out, ep1_in, ep1_out, ep_in: bot.ep_in, ep_out: bot.ep_out, ring_in, ring_out, buf });
     indent(loc.depth);
     log("mass storage ");
@@ -674,6 +742,7 @@ unsafe fn root_port_changed(port: usize) {
 
 /// Disable every kept slot behind root port `port`; returns how many
 unsafe fn release_root_port(port: u8) -> usize {
+    seen_forget_port(port);
     let mut n = 0;
     let ctrl = xhci::current() as u8;
     for slot in 1..=MAX_SLOTS {
@@ -793,6 +862,7 @@ unsafe fn enumerate_root_port(port: usize) {
     log(speed_name(speed));
     log("-speed device\n");
     let loc = Location { root_port: port as u8, route: 0, depth: 0, speed, tt_slot: 0, tt_port: 0, two_step: false };
+    seen_forget_port(port as u8);
     if attach(loc).is_ok() {
         return;
     }
@@ -823,7 +893,35 @@ unsafe fn enumerate_root_port(port: usize) {
 unsafe fn attach(loc: Location) -> Result<Kind> {
     let c = xhci::controller().ok_or(UsbError::NoController)?;
     let slot = c.enable_slot()?;
-    match setup_device(slot, &loc) {
+    *LAST_DESC.get() = SeenDev::default();
+    let r = setup_device(slot, &loc);
+    // (a device retried in two steps is listed once: the try that failed
+    // is replaced by the retry's outcome)
+    {
+        let ctrl = xhci::current() as u8;
+        for e in SEEN.get().iter_mut() {
+            if e.map_or(false, |d| d.ctrl == ctrl && d.root_port == loc.root_port && d.route == loc.route && d.kind == SEEN_FAILED) {
+                *e = None;
+            }
+        }
+        let mut d = *LAST_DESC.get();
+        d.ctrl = ctrl;
+        d.slot = if matches!(r, Ok(Kind::Hub) | Ok(Kind::Keyboard) | Ok(Kind::Pointer) | Ok(Kind::Storage)) { slot } else { 0 };
+        d.root_port = loc.root_port;
+        d.depth = loc.depth;
+        d.route = loc.route;
+        d.speed = loc.speed as u8;
+        d.kind = match r {
+            Ok(Kind::Hub) => SEEN_HUB,
+            Ok(Kind::Keyboard) => SEEN_KEYBOARD,
+            Ok(Kind::Pointer) => SEEN_POINTER,
+            Ok(Kind::Storage) => SEEN_STORAGE,
+            Ok(Kind::Other) => SEEN_OTHER,
+            Err(_) => SEEN_FAILED,
+        };
+        seen_add(d);
+    }
+    match r {
         Ok(Kind::Other) => {
             release_slot(slot);
             Ok(Kind::Other)
@@ -951,6 +1049,14 @@ unsafe fn setup_device(slot: u8, loc: &Location) -> Result<Kind> {
     let d = m.buf(18);
     let (vid, pid, class, protocol) = ((d[9] as u16) << 8 | d[8] as u16, (d[11] as u16) << 8 | d[10] as u16, d[4], d[6]);
     let product_index = d[15];
+    {
+        let l = LAST_DESC.get();
+        l.vid = vid;
+        l.pid = pid;
+        l.class = class;
+        l.subclass = d[5];
+        l.protocol = protocol;
+    }
     indent(loc.depth);
     log("device ");
     log_hex(vid as u64, 4);
@@ -969,6 +1075,23 @@ unsafe fn setup_device(slot: u8, loc: &Location) -> Result<Kind> {
     cfg_copy[..n].copy_from_slice(m.buf(n));
     let cfg = &cfg_copy[..n];
     let config_value = if cfg.len() > 5 { cfg[5] } else { 1 };
+    {
+        let mut i = 0;
+        while i + 2 <= cfg.len() {
+            let len = cfg[i] as usize;
+            if len < 2 || i + len > cfg.len() {
+                break;
+            }
+            if cfg[i + 1] == DT_INTERFACE && len >= 9 {
+                let l = LAST_DESC.get();
+                l.iclass = cfg[i + 5];
+                l.isubclass = cfg[i + 6];
+                l.iprotocol = cfg[i + 7];
+                break;
+            }
+            i += len;
+        }
+    }
 
     // ---- Hub ----
     if class == CLASS_HUB || has_interface_class(cfg, CLASS_HUB) {
@@ -982,7 +1105,11 @@ unsafe fn setup_device(slot: u8, loc: &Location) -> Result<Kind> {
             log("hub nested too deep, skipping\n");
             return Ok(Kind::Other);
         }
-        setup_hub(slot, m, loc, config_value, protocol)?;
+        // (its children's setup notes their own descriptors: keep the hub's)
+        let mine = *LAST_DESC.get();
+        let r = setup_hub(slot, m, loc, config_value, protocol);
+        *LAST_DESC.get() = mine;
+        r?;
         return Ok(Kind::Hub);
     }
 

@@ -1,0 +1,11 @@
+# Driver packages (FoxLabs AI0, docs/LAB.md): devmgr starts before the root
+# disk holds /drivers, so once the filesystems are mounted it reads the
+# drivers files again (/etc/drivers.d, /drivers/ID/drivers.conf) and starts
+# what they name for devices that have no driver yet. Comes with the
+# system image.
+description=Driver packages (devctl rescan)
+type=oneshot
+exec=/bin/devctl rescan
+after=mounts
+enabled=yes
+target=multi-user rescue install

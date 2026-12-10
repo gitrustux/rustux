@@ -458,6 +458,30 @@ typedef struct {
 static inline int64_t rx_usb_list(rx_handle_t resource, rx_usb_info_t *buf, uint64_t count) {
     return RX_SYS(0x94, resource, buf, count, 0);
 }
+// Every USB device the kernel enumerated (2026-12-10, FoxLabs AI0): hubs,
+// keyboards, pointers, storage, and those nobody drives. Root resource.
+typedef struct {
+    uint8_t controller, slot;   // slot 0: not configured (left alone, or failed)
+    uint8_t root_port, depth;   // depth: hubs above it
+    uint32_t route;             // hub ports below the root port, 4 bits each
+    uint8_t speed;              // 1 full, 2 low, 3 high, 4 super, 5 super+
+    uint8_t kind;               // RX_USB_KIND_*
+    uint16_t vid, pid;
+    uint8_t class_code, subclass, protocol;     // the device descriptor's
+    uint8_t iclass, isubclass, iprotocol;       // the first interface's
+    uint32_t storage_id;        // rx_usb_list's id for mass storage, else 0
+    uint8_t pad[8];
+} rx_usb_dev_t;
+#define RX_USB_KIND_HUB      1
+#define RX_USB_KIND_KEYBOARD 2
+#define RX_USB_KIND_POINTER  3
+#define RX_USB_KIND_STORAGE  4
+#define RX_USB_KIND_OTHER    5   // enumerated, left alone
+#define RX_USB_KIND_FAILED   6   // its setup failed
+// Fills up to `count` records; returns how many devices there are
+static inline int64_t rx_usb_devices(rx_handle_t resource, rx_usb_dev_t *buf, uint64_t count) {
+    return RX_SYS(0x9D, resource, buf, count, 0);
+}
 static inline rx_status_t rx_usb_open(rx_handle_t resource, uint32_t id, rx_handle_t *out) {
     return RX_SYS(0x95, resource, id, out, 0);
 }

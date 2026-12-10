@@ -365,6 +365,20 @@ CA (`--cacert`) and refuses it without (60); termscp, in Terminal, signs
 in and lists the folder (seen in the server's log). Needs pyftpdlib and
 pyOpenSSL. `AP3_SHOTS=DIR` keeps screendumps. 15 checks.
 
+`scripts/run-lb1-test.sh` (2026-12-10, `docs/LAB.md`): FoxLabs AI0 and
+AI1, on the console with virtio-net, e1000e, edu, HD Audio and an xHCI
+controller holding a hub (a USB mouse behind it: a USB keyboard would
+take QEMU's typed keys), a tablet and a stick. `devctl` shows each
+driver running with its status line and last lines; `lsusb -t` the hub,
+the mouse behind it, the tablet, the stick with usb-storage; edu killed
+three times makes three restarts and three events, five quick endings
+make it give up (devctl, `lspci -k`, `hwinfo --unsupported`, an event);
+`devctl restore` brings it back; e1000e unbound, bound to a copy (a copy
+others may change refused), restored; a non-root user refused; a driver
+package's `drivers.conf` with `override` taken by `devctl restore` and
+given back; the `drivers` unit ran; `hwinfo` with support levels from
+the hardware database, `--device`, `--json`. 31 checks.
+
 `scripts/run-desktop-test.sh` (`SESSION.md`): one QEMU boot with `desktop`
 on the kernel command line and a USB tablet. The desktop starts at boot
 (root's session from `/etc/autologin`: the panel on the wallpaper);

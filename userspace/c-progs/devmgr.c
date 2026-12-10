@@ -23,23 +23,134 @@
 //   (rx_usb_list), starts the driver /etc/drivers names for them
 //   ("usb=08:06:50 ...") with a USB handle, and stops the driver of an
 //   unplugged one.
+// - FoxLabs AI0 (2026-12-10, docs/LAB.md): each driver's output comes
+//   through a pipe (forwarded to the kernel log as before), so devmgr keeps
+//   its last 20 lines and its "status: ..." line; a log of the last 500
+//   hardware events; drivers from /etc/drivers.d/*.conf and driver
+//   packages (/drivers/ID/drivers.conf); unbind, bind, restore and rescan
+//   (devctl); every USB device listed (lsusb).
 //
 // init starts it with the root resource; nobody else holds that.
 
+#include <dirent.h>
 #include <errno.h>
 #include <rustux/block.h>
 #include <rustux/device.h>
 #include <rustux/process.h>
 #include <rustux/service.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define MAX_PCI     256
 #define MAX_CLIENTS 64
 #define MAX_BLOCK   128
 
 static rx_handle_t resource;
+
+// ---- drivers' output and hardware events (FoxLabs AI0) ----
+
+#define TAIL_LINES 20
+#define LINE_LEN   160
+
+struct drvout {
+    rx_handle_t sock;           // our end of the driver's stdout and stderr
+    char part[LINE_LEN];        // a line still being written
+    size_t plen;
+    char tail[TAIL_LINES][LINE_LEN];
+    int ntail, tpos;
+    char status[96];
+    int64_t started;            // UTC ns
+    int64_t last_code;
+    uint32_t endings;
+};
+
+static rx_handle_t ring_log;    // into the kernel log, as drivers' own handles wrote
+
+#define MAX_EVENTS 500
+static rx_hw_event_t events[MAX_EVENTS];
+static uint64_t ev_seq;
+
+static void event(const char *where, const char *drv, const char *fmt, ...) {
+    rx_hw_event_t *e = &events[ev_seq % MAX_EVENTS];
+    memset(e, 0, sizeof *e);
+    e->seq = ++ev_seq;
+    e->time = rx_clock_get_utc();
+    snprintf(e->where, sizeof e->where, "%s", where ? where : "");
+    snprintf(e->driver, sizeof e->driver, "%s", drv ? drv : "");
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(e->text, sizeof e->text, fmt, ap);
+    va_end(ap);
+}
+
+static void out_line(struct drvout *o, const char *where, const char *drv, const char *line) {
+    if (ring_log) {
+        char buf[LINE_LEN + 2];
+        int n = snprintf(buf, sizeof buf, "%s\n", line);
+        rx_debuglog_write(ring_log, 0, buf, (uint64_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1));
+    } else {
+        printf("%s\n", line);
+    }
+    snprintf(o->tail[o->tpos], LINE_LEN, "%s", line);
+    o->tpos = (o->tpos + 1) % TAIL_LINES;
+    if (o->ntail < TAIL_LINES) o->ntail++;
+    // The status line convention: "status: WORDS" (after the driver's
+    // own "name: " prefix, if it prints one)
+    const char *st = strstr(line, "status: ");
+    if (st && (st == line || st[-1] == ' ')) {
+        st += 8;
+        if (strncmp(o->status, st, sizeof o->status - 1)) {
+            snprintf(o->status, sizeof o->status, "%s", st);
+            event(where, drv, "status: %s", o->status);
+        }
+    }
+}
+
+// Read what the driver wrote (all of it); at the end of its output, the
+// line it left unfinished and the pipe closed
+static void out_read(struct drvout *o, const char *where, const char *drv) {
+    char buf[2048];
+    for (;;) {
+        uint64_t got = 0;
+        rx_status_t st = o->sock ? rx_socket_read(o->sock, 0, buf, sizeof buf, &got) : RX_ERR_PEER_CLOSED;
+        if (st == RX_OK && got) {
+            for (uint64_t i = 0; i < got; i++) {
+                char c = buf[i];
+                if (c == '\n' || o->plen >= LINE_LEN - 1) {
+                    o->part[o->plen] = 0;
+                    if (o->plen) out_line(o, where, drv, o->part);
+                    o->plen = 0;
+                    if (c == '\n') continue;
+                }
+                if (c != '\r') o->part[o->plen++] = c;
+            }
+            continue;
+        }
+        if (st == RX_ERR_SHOULD_WAIT) return;
+        if (o->plen) {
+            o->part[o->plen] = 0;
+            out_line(o, where, drv, o->part);
+            o->plen = 0;
+        }
+        if (o->sock) rx_handle_close(o->sock);
+        o->sock = 0;
+        return;
+    }
+}
+
+static void out_text(const struct drvout *o, char *buf, size_t cap, size_t *len) {
+    size_t n = 0;
+    for (int k = 0; k < o->ntail; k++) {
+        const char *l = o->tail[(o->tpos - o->ntail + k + TAIL_LINES) % TAIL_LINES];
+        int w = snprintf(buf + n, cap - n, "%s\n", l);
+        if (w < 0 || (size_t)w >= cap - n) break;
+        n += (size_t)w;
+    }
+    *len = n;
+}
 
 // ---- configuration space ----
 
@@ -59,6 +170,11 @@ struct pci {
     int quick_fails;
     int given_up;
     int display;            // the driver serves the screen ("display" in /etc/drivers)
+    char source[48];        // the file that named its driver
+    int override, package;  // from a later file with "override"; from /drivers/ID
+    int by_hand, unbound;   // devctl bind; devctl unbind
+    int pending;            // when its process ends: 1 stay idle, 2 start prog (bind, restore)
+    struct drvout out;
 };
 
 static struct pci devs[MAX_PCI];
@@ -327,42 +443,145 @@ static int word(char **s, char *out, size_t cap) {
     return n > 0;
 }
 
+// The drivers files (FoxLabs AI0): /etc/drivers (the image's), then
+// /etc/drivers.d/*.conf and /drivers/ID/drivers.conf (driver packages),
+// each in name order, same format. For a device, the first matching line
+// of /etc/drivers wins; a later file's line wins only where it says
+// "override", or where nothing earlier names the device. A program that
+// is not root's, or that others may change, is refused (outside /bin).
+struct conf_line {
+    char pat[64], prog[128], src[48];
+    int display, override, package;
+};
+#define MAX_CONF 256
+static struct conf_line conf[MAX_CONF];
+static int nconf;
+
 // USB drivers: "usb=CC:SS:PP PROGRAM" lines (class, subclass, protocol)
 struct usb_rule {
     unsigned long v[3];
     int n;
     char prog[128];
 };
-static struct usb_rule usb_rules[8];
+static struct usb_rule usb_rules[32];
 static int nusb_rules;
 
-static void read_drivers(void) {
-    FILE *f = fopen("/etc/drivers", "r");
+static int prog_ok(const char *path) {
+    if (!strncmp(path, "/bin/", 5)) return 1;   // the boot image's, read-only
+    struct stat st;
+    if (stat(path, &st) < 0 || !S_ISREG(st.st_mode)) return 0;
+    return st.st_uid == 0 && !(st.st_mode & 022);
+}
+
+static void conf_file(const char *path, int package) {
+    FILE *f = fopen(path, "r");
     if (!f) return;
     char line[256];
     while (fgets(line, sizeof line, f)) {
-        char pat[64], prog[128], flag[16] = "", *s = line;
+        char pat[64], prog[128], flag[16], *s = line;
         if (line[0] == '#' || !word(&s, pat, sizeof pat) || !word(&s, prog, sizeof prog)) continue;
-        word(&s, flag, sizeof flag);
+        int display = 0, override = 0;
+        while (word(&s, flag, sizeof flag)) {
+            if (!strcmp(flag, "display")) display = 1;
+            else if (!strcmp(flag, "override")) override = 1;
+        }
+        if (strcmp(path, "/etc/drivers") && !prog_ok(prog)) {
+            printf("devmgr: %s: %s is not root's or others may change it; not used\n", path, prog);
+            continue;
+        }
         if (!strncmp(pat, "usb=", 4)) {
-            if (nusb_rules < 8) {
-                struct usb_rule *u = &usb_rules[nusb_rules];
-                u->n = hex_list(pat + 4, u->v, 3);
-                snprintf(u->prog, sizeof u->prog, "%s", prog);
-                if (u->n > 0) nusb_rules++;
+            struct usb_rule u = { .n = hex_list(pat + 4, u.v, 3) };
+            snprintf(u.prog, sizeof u.prog, "%s", prog);
+            if (u.n <= 0) continue;
+            // override: in front of the rules before it
+            if (override && nusb_rules < 32) {
+                memmove(&usb_rules[1], &usb_rules[0], sizeof usb_rules[0] * (size_t)nusb_rules);
+                usb_rules[0] = u;
+                nusb_rules++;
+            } else if (nusb_rules < 32) {
+                usb_rules[nusb_rules++] = u;
             }
             continue;
         }
-        for (int k = 0; k < ndevs; k++) {
-            struct pci *p = &devs[k];
-            if (p->prog[0] || (p->info.flags & RX_PCI_FLAG_KERNEL) || !matches(pat, &p->info)) continue;
-            snprintf(p->prog, sizeof p->prog, "%s", prog);
-            p->display = !strcmp(flag, "display");
-            const char *base = strrchr(prog, '/');
-            snprintf(p->info.driver, sizeof p->info.driver, "%s", base ? base + 1 : prog);
-        }
+        if (nconf >= MAX_CONF) continue;
+        struct conf_line *c = &conf[nconf++];
+        snprintf(c->pat, sizeof c->pat, "%s", pat);
+        snprintf(c->prog, sizeof c->prog, "%s", prog);
+        snprintf(c->src, sizeof c->src, "%s", path);
+        c->display = display;
+        c->override = override;
+        c->package = package;
     }
     fclose(f);
+}
+
+static int cmp_names(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+// Each entry of dir (in name order): for drivers.d the *.conf files, for
+// /drivers each package folder's drivers.conf
+static void conf_dir(const char *dir, int package) {
+    DIR *d = opendir(dir);
+    if (!d) return;
+    char *names[128];
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) && n < 128) {
+        if (e->d_name[0] == '.') continue;
+        size_t l = strlen(e->d_name);
+        if (!package && (l < 6 || strcmp(e->d_name + l - 5, ".conf"))) continue;
+        names[n++] = strdup(e->d_name);
+    }
+    closedir(d);
+    qsort(names, (size_t)n, sizeof names[0], cmp_names);
+    for (int k = 0; k < n; k++) {
+        char path[256];
+        if (package) snprintf(path, sizeof path, "%s/%s/drivers.conf", dir, names[k]);
+        else snprintf(path, sizeof path, "%s/%s", dir, names[k]);
+        conf_file(path, package);
+        free(names[k]);
+    }
+}
+
+static void conf_read(void) {
+    nconf = 0;
+    nusb_rules = 0;
+    conf_file("/etc/drivers", 0);
+    conf_dir("/etc/drivers.d", 0);
+    conf_dir("/drivers", 1);
+}
+
+static const struct conf_line *conf_for(const rx_pci_info_t *i) {
+    const struct conf_line *best = 0;
+    for (int k = 0; k < nconf; k++) {
+        const struct conf_line *c = &conf[k];
+        if (!matches(c->pat, i)) continue;
+        if (!best) best = c;
+        else if (c->override && strcmp(c->src, best->src)) best = c;
+    }
+    return best;
+}
+
+// The device's configured driver (none if nothing names it)
+static void apply_conf(struct pci *p) {
+    p->prog[0] = 0;
+    p->info.driver[0] = 0;
+    p->source[0] = 0;
+    p->display = p->override = p->package = 0;
+    if (p->info.flags & RX_PCI_FLAG_KERNEL) return;
+    const struct conf_line *c = conf_for(&p->info);
+    if (!c) return;
+    snprintf(p->prog, sizeof p->prog, "%s", c->prog);
+    snprintf(p->source, sizeof p->source, "%s", c->src);
+    p->display = c->display;
+    p->override = c->override;
+    p->package = c->package;
+    const char *base = strrchr(c->prog, '/');
+    snprintf(p->info.driver, sizeof p->info.driver, "%s", base ? base + 1 : c->prog);
+}
+
+static void read_drivers(void) {
+    conf_read();
+    for (int k = 0; k < ndevs; k++) apply_conf(&devs[k]);
 }
 
 // ---- drivers ----
@@ -375,15 +594,31 @@ static void bdf_name(const rx_pci_info_t *i, char *buf, size_t n) {
 
 static void start_display(void);
 
-// A driver's standard input, output and error (2026-11-26): our stdin,
-// and for output a debug log handle that writes into the kernel log as
-// well as on the console, so drivers' messages are in dmesg and the
-// system log (logs -k) and not only on the text console. Added to hs;
-// returns the new count.
-static int driver_stdio(rx_spawn_handle_t *hs, int n) {
+// A driver's standard input, output and error: our stdin, and for output
+// a pipe to us (FoxLabs AI0, 2026-12-10; it was a debug log handle into
+// the kernel log since 2026-11-26): devmgr forwards every line to the
+// kernel log (so dmesg and logs -k have them, as before) and keeps the
+// last 20 and the status line. Falls back to a debug log handle. Added to
+// hs; returns the new count.
+static char *driver_env[] = { "RX_STDOUT_LINES=1", "PATH=/bin", 0 };
+
+static int driver_stdio(rx_spawn_handle_t *hs, int n, struct drvout *o) {
     int kind = 0;
     rx_handle_t in = rx_fd_export(0, &kind);
     if (in) hs[n++] = (rx_spawn_handle_t){ RX_FD_INFO(0, kind), in };
+    rx_handle_t ours, theirs, theirs2;
+    if (o && rx_socket_create(0, &ours, &theirs) == RX_OK) {
+        if (rx_handle_duplicate(theirs, RX_RIGHT_SAME_RIGHTS, &theirs2) == RX_OK) {
+            if (o->sock) rx_handle_close(o->sock);  // (drained when the last one ended)
+            o->sock = ours;
+            o->plen = 0;
+            hs[n++] = (rx_spawn_handle_t){ RX_FD_INFO(1, RX_FD_PIPE), theirs };
+            hs[n++] = (rx_spawn_handle_t){ RX_FD_INFO(2, RX_FD_PIPE), theirs2 };
+            return n;
+        }
+        rx_handle_close(ours);
+        rx_handle_close(theirs);
+    }
     for (int fd = 1; fd <= 2; fd++) {
         rx_handle_t lg;
         if (rx_debuglog_create(resource, RX_LOG_FLAG_RING, &lg) == RX_OK) {
@@ -402,7 +637,7 @@ static void start_driver(struct pci *p) {
     char bdf[16];
     bdf_name(&p->info, bdf, sizeof bdf);
     char *argv[10] = { p->info.driver, bdf, 0 };
-    rx_spawn_handle_t hs[6] = { { RX_PA_USER0, theirs } };
+    rx_spawn_handle_t hs[8] = { { RX_PA_USER0, theirs } };
     int nh = 1;
     // A display driver (step F8) gets the UEFI framebuffer, if there is
     // one, as /bin/display would: the text console's
@@ -424,14 +659,18 @@ static void start_driver(struct pci *p) {
             hs[nh++] = (rx_spawn_handle_t){ RX_PA_USER2, claim };
         }
     }
-    nh = driver_stdio(hs, nh);
+    nh = driver_stdio(hs, nh, &p->out);
     rx_handle_t proc;
-    if (rx_spawn(p->prog, argv, 0, RX_SPAWN_CLONE_NS, hs, (uint32_t)nh, &proc) != RX_OK) {
+    if (rx_spawn(p->prog, argv, driver_env, RX_SPAWN_CLONE_NS, hs, (uint32_t)nh, &proc) != RX_OK) {
         printf("devmgr: cannot start %s for %s\n", p->prog, bdf);
+        event(bdf, p->info.driver, "cannot start %s", p->prog);
         rx_handle_close(ours);
         p->given_up = 1;
         return;
     }
+    p->out.started = rx_clock_get_utc();
+    p->out.status[0] = 0;
+    event(bdf, p->info.driver, "started %s", p->prog);
     p->chan = ours;
     p->proc = proc;
     p->started = now_ns();
@@ -448,23 +687,39 @@ static void quiesce(struct pci *p) {
 }
 
 static void driver_ended(struct pci *p) {
+    char bdf[16];
+    bdf_name(&p->info, bdf, sizeof bdf);
+    out_read(&p->out, bdf, p->info.driver);    // its last words
     int64_t code = rx_wait_process(p->proc);
+    rx_handle_close(p->proc);
     p->proc = 0;
     p->info.driver_koid = 0;
     if (p->chan) rx_handle_close(p->chan);
     p->chan = 0;
     quiesce(p);
-    char bdf[16];
-    bdf_name(&p->info, bdf, sizeof bdf);
+    p->out.last_code = code;
+    p->out.endings++;
+    if (p->pending == 1) {
+        p->pending = 0;
+        event(bdf, p->info.driver, "unbound (stopped by hand)");
+        return;
+    }
+    if (p->pending == 2) {
+        p->pending = 0;
+        if (p->prog[0]) start_driver(p);
+        return;
+    }
     if (now_ns() - p->started < 5000000000ull) p->quick_fails++;
     else p->quick_fails = 0;
     if (p->quick_fails >= 5) {
         printf("devmgr: %s for %s keeps failing (code %lld); not restarting it\n", p->info.driver, bdf, (long long)code);
+        event(bdf, p->info.driver, "gave up: ended 5 times in a row (code %lld)", (long long)code);
         p->given_up = 1;
         if (p->display) start_display(); // back to the UEFI framebuffer
         return;
     }
     printf("devmgr: %s for %s ended (code %lld); restarting it\n", p->info.driver, bdf, (long long)code);
+    event(bdf, p->info.driver, "ended (code %lld); restarting", (long long)code);
     p->info.restarts++;
     start_driver(p);
 }
@@ -479,7 +734,15 @@ struct usbdev {
     rx_handle_t proc;
     uint64_t started;
     int quick_fails, given_up, present;
+    uint32_t restarts;
+    struct drvout out;
 };
+
+static void usb_where(const struct usbdev *u, char *buf, size_t n) { snprintf(buf, n, "usb:%u", u->info.id); }
+static const char *base_name(const char *path) {
+    const char *b = strrchr(path, '/');
+    return b ? b + 1 : path;
+}
 static struct usbdev usbs[MAX_USB];
 static int nusbs;
 
@@ -487,19 +750,23 @@ static void start_usb_driver(struct usbdev *u) {
     rx_handle_t h;
     if (rx_usb_open(resource, u->info.id, &h) != RX_OK) return;  // gone already
     char where[24], ifc[8];
-    snprintf(where, sizeof where, "usb:%u", u->info.id);
+    usb_where(u, where, sizeof where);
     snprintf(ifc, sizeof ifc, "%u", u->info.interface);
     const char *base = strrchr(u->prog, '/');
     char *argv[] = { (char *)(base ? base + 1 : u->prog), where, ifc, 0 };
-    rx_spawn_handle_t hs[4] = { { RX_PA_USER0, h } };
-    int nh = driver_stdio(hs, 1);
-    if (rx_spawn(u->prog, argv, 0, RX_SPAWN_CLONE_NS, hs, (uint32_t)nh, &u->proc) != RX_OK) {
+    rx_spawn_handle_t hs[6] = { { RX_PA_USER0, h } };
+    int nh = driver_stdio(hs, 1, &u->out);
+    if (rx_spawn(u->prog, argv, driver_env, RX_SPAWN_CLONE_NS, hs, (uint32_t)nh, &u->proc) != RX_OK) {
         printf("devmgr: cannot start %s for USB device %04x:%04x\n", u->prog, u->info.vid, u->info.pid);
+        event(where, base_name(u->prog), "cannot start %s", u->prog);
         u->given_up = 1;
         u->proc = 0;
         return;
     }
     u->started = now_ns();
+    u->out.started = rx_clock_get_utc();
+    u->out.status[0] = 0;
+    event(where, base_name(u->prog), "started %s for %04x:%04x", u->prog, u->info.vid, u->info.pid);
 }
 
 // New devices get their driver; the driver of a vanished one is stopped
@@ -541,20 +808,30 @@ static void usb_scan(void) {
     }
     // Forget devices that are gone and have no driver running
     for (int k = nusbs - 1; k >= 0; k--) {
-        if (!usbs[k].present && !usbs[k].proc) usbs[k] = usbs[--nusbs];
+        if (!usbs[k].present && !usbs[k].proc) {
+            if (usbs[k].out.sock) rx_handle_close(usbs[k].out.sock);
+            usbs[k] = usbs[--nusbs];
+        }
     }
 }
 
 static void usb_driver_ended(struct usbdev *u) {
+    char where[24];
+    usb_where(u, where, sizeof where);
+    out_read(&u->out, where, base_name(u->prog));
     int64_t code = rx_wait_process(u->proc);
     rx_handle_close(u->proc);
     u->proc = 0;
+    u->out.last_code = code;
+    u->out.endings++;
     // Still plugged in? (an unplugged device's driver exits normally)
     rx_usb_info_t list[MAX_USB];
     int64_t n = rx_usb_list(resource, list, MAX_USB);
     int present = 0;
     for (int64_t i = 0; i < n && i < MAX_USB; i++) present |= list[i].id == u->info.id;
     if (!present) {
+        event(where, base_name(u->prog), "ended (code %lld): the device was unplugged", (long long)code);
+        if (u->out.sock) rx_handle_close(u->out.sock);
         *u = usbs[--nusbs];
         return;
     }
@@ -563,9 +840,12 @@ static void usb_driver_ended(struct usbdev *u) {
     if (u->quick_fails >= 5) {
         printf("devmgr: %s for USB device %04x:%04x keeps failing (code %lld); not restarting it\n", u->prog,
                u->info.vid, u->info.pid, (long long)code);
+        event(where, base_name(u->prog), "gave up: ended 5 times in a row (code %lld)", (long long)code);
         u->given_up = 1;
         return;
     }
+    event(where, base_name(u->prog), "ended (code %lld); restarting", (long long)code);
+    u->restarts++;
     start_usb_driver(u);
 }
 
@@ -810,6 +1090,213 @@ static void drop_block(int k) {
     blocks[k] = blocks[--nblocks];
 }
 
+// ---- state, binding (FoxLabs AI0) ----
+
+// The display service's process (DESKTOP.md step F2; below)
+static struct {
+    rx_handle_t proc;
+    uint64_t started;
+    int quick_fails, given_up, none;
+    uint32_t restarts;
+    struct drvout out;
+} disp;
+static int display_driver(void);
+
+static void state_common(rx_drv_state_t *d, const struct drvout *o) {
+    d->started = o->started;
+    d->last_code = o->last_code;
+    d->endings = o->endings;
+    snprintf(d->status, sizeof d->status, "%s", o->status);
+}
+
+static void state_pci(struct pci *p, rx_drv_state_t *d) {
+    memset(d, 0, sizeof *d);
+    bdf_name(&p->info, d->where, sizeof d->where);
+    snprintf(d->driver, sizeof d->driver, "%s", p->info.driver);
+    snprintf(d->program, sizeof d->program, "%s", p->prog);
+    snprintf(d->source, sizeof d->source, "%s", p->by_hand ? "bound by hand" : p->source);
+    d->koid = p->info.driver_koid;
+    state_common(d, &p->out);
+    d->state = p->proc ? RX_DRV_RUNNING : p->unbound ? RX_DRV_UNBOUND : p->given_up ? RX_DRV_GAVE_UP
+             : p->prog[0] ? RX_DRV_STOPPED : RX_DRV_NONE;
+    d->flags = (p->by_hand ? RX_DRV_FLAG_BY_HAND : 0) | (p->override ? RX_DRV_FLAG_OVERRIDE : 0) |
+               (p->display ? RX_DRV_FLAG_DISPLAY : 0) | (p->package ? RX_DRV_FLAG_PACKAGE : 0) |
+               ((p->info.flags & RX_PCI_FLAG_KERNEL) ? RX_DRV_FLAG_KERNEL : 0);
+    d->restarts = p->info.restarts;
+    d->vendor = p->info.vendor;
+    d->device = p->info.device;
+    d->class_code = p->info.class_code;
+    d->subclass = p->info.subclass;
+    d->prog_if = p->info.prog_if;
+    d->bus = 0;
+}
+
+static void state_usb(struct usbdev *u, rx_drv_state_t *d) {
+    memset(d, 0, sizeof *d);
+    usb_where(u, d->where, sizeof d->where);
+    snprintf(d->driver, sizeof d->driver, "%s", base_name(u->prog));
+    snprintf(d->program, sizeof d->program, "%s", u->prog);
+    snprintf(d->source, sizeof d->source, "%s", "drivers files (usb=)");
+    state_common(d, &u->out);
+    d->state = u->proc ? RX_DRV_RUNNING : u->given_up ? RX_DRV_GAVE_UP : RX_DRV_STOPPED;
+    d->restarts = u->restarts;
+    d->vendor = u->info.vid;
+    d->device = u->info.pid;
+    d->class_code = u->info.class_code;
+    d->subclass = u->info.subclass;
+    d->prog_if = u->info.protocol;
+    d->bus = 1;
+}
+
+static void state_display(rx_drv_state_t *d) {
+    memset(d, 0, sizeof *d);
+    snprintf(d->where, sizeof d->where, "display");
+    snprintf(d->driver, sizeof d->driver, "display");
+    snprintf(d->program, sizeof d->program, "/bin/display");
+    snprintf(d->source, sizeof d->source, "the firmware's framebuffer (GOP)");
+    state_common(d, &disp.out);
+    d->state = disp.proc ? RX_DRV_RUNNING : disp.given_up ? RX_DRV_GAVE_UP
+             : display_driver() ? RX_DRV_NONE : RX_DRV_STOPPED;
+    d->flags = RX_DRV_FLAG_DISPLAY;
+    d->restarts = disp.restarts;
+    d->bus = 2;
+}
+
+static struct pci *find_pci(const char *where) {
+    for (int k = 0; k < ndevs; k++) {
+        char bdf[16];
+        bdf_name(&devs[k].info, bdf, sizeof bdf);
+        if (!strcmp(bdf, where)) return &devs[k];
+    }
+    return 0;
+}
+
+static struct drvout *find_out(const char *where) {
+    if (!strcmp(where, "display")) return &disp.out;
+    struct pci *p = find_pci(where);
+    if (p) return &p->out;
+    for (int k = 0; k < nusbs; k++) {
+        char w[24];
+        usb_where(&usbs[k], w, sizeof w);
+        if (!strcmp(w, where)) return &usbs[k].out;
+    }
+    return 0;
+}
+
+// devctl unbind, bind, restore (root's; checked by the caller)
+static int bind_op(uint32_t op, const char *where, const char *prog) {
+    struct pci *p = find_pci(where);
+    if (!p) return strncmp(where, "usb:", 4) && strcmp(where, "display") ? -ENOENT : -ENOTSUP;
+    if ((p->info.flags & RX_PCI_FLAG_KERNEL) || p->display) return -EBUSY;
+    if (p->pending) return -EAGAIN;  // a change is under way
+    if (op == RX_DM_OP_BIND) {
+        if (prog[0] != '/' || !prog_ok(prog)) return -EACCES;
+        snprintf(p->prog, sizeof p->prog, "%s", prog);
+        snprintf(p->info.driver, sizeof p->info.driver, "%s", base_name(prog));
+        p->by_hand = 1;
+        event(where, p->info.driver, "bound by hand to %s", prog);
+    } else if (op == RX_DM_OP_RESTORE) {
+        conf_read();
+        apply_conf(p);
+        p->by_hand = 0;
+        event(where, p->info.driver, "restored: %s", p->prog[0] ? p->prog : "no driver configured");
+    } else {
+        p->unbound = 1;
+        if (!p->proc) {
+            quiesce(p);
+            event(where, p->info.driver, "unbound (stopped by hand)");
+            return 0;
+        }
+        p->pending = 1;
+        rx_task_kill(p->proc);
+        return 0;
+    }
+    p->unbound = 0;
+    p->given_up = 0;
+    p->quick_fails = 0;
+    if (p->proc) {
+        p->pending = 2;     // driver_ended starts the new one
+        rx_task_kill(p->proc);
+    } else if (p->prog[0]) {
+        start_driver(p);
+    }
+    return 0;
+}
+
+// The drivers files read again; drivers started for devices without one
+static int rescan(void) {
+    conf_read();
+    int started = 0;
+    for (int k = 0; k < ndevs; k++) {
+        struct pci *p = &devs[k];
+        if (p->proc || p->unbound || p->by_hand || p->pending || (p->info.flags & RX_PCI_FLAG_KERNEL)) continue;
+        char before[128];
+        snprintf(before, sizeof before, "%s", p->prog);
+        apply_conf(p);
+        if (!p->prog[0] || (p->given_up && !strcmp(before, p->prog))) continue;
+        p->given_up = 0;
+        p->quick_fails = 0;
+        start_driver(p);
+        if (p->proc) started++;
+    }
+    char where[] = "rescan";
+    event(where, "", "drivers files read again: %d drivers started", started);
+    return started;
+}
+
+// USB devices coming and going (all of them, driven or not)
+static rx_usb_dev_t usb_seen[64];
+static int nusb_seen;
+
+static const char *usb_kind_name(uint8_t k) {
+    switch (k) {
+    case RX_USB_KIND_HUB: return "hub";
+    case RX_USB_KIND_KEYBOARD: return "keyboard";
+    case RX_USB_KIND_POINTER: return "mouse or tablet";
+    case RX_USB_KIND_STORAGE: return "storage";
+    case RX_USB_KIND_FAILED: return "its setup failed";
+    default: return "no driver";
+    }
+}
+
+static int same_usb(const rx_usb_dev_t *a, const rx_usb_dev_t *b) {
+    return a->controller == b->controller && a->root_port == b->root_port && a->route == b->route &&
+           a->vid == b->vid && a->pid == b->pid;
+}
+
+// "usb@1-4.2" (controller, root port, hub ports), as lsusb and hwinfo say
+static void usb_path_name(const rx_usb_dev_t *d, char *buf, size_t n) {
+    size_t o = (size_t)snprintf(buf, n, "usb@%u-%u", d->controller, d->root_port);
+    for (int i = 0; i < d->depth && i < 5 && o < n; i++) o += (size_t)snprintf(buf + o, n - o, ".%u", (d->route >> (4 * i)) & 0xF);
+}
+
+static void usb_events(int quiet) {
+    rx_usb_dev_t now[64];
+    int64_t n = rx_usb_devices(resource, now, 64);
+    if (n < 0) return;
+    if (n > 64) n = 64;
+    for (int64_t i = 0; i < n && !quiet; i++) {
+        int was = 0;
+        for (int k = 0; k < nusb_seen; k++) was |= same_usb(&now[i], &usb_seen[k]);
+        if (!was) {
+            char w[24];
+            usb_path_name(&now[i], w, sizeof w);
+            event(w, "", "USB device %04x:%04x appeared (%s)", now[i].vid, now[i].pid, usb_kind_name(now[i].kind));
+        }
+    }
+    for (int k = 0; k < nusb_seen && !quiet; k++) {
+        int is = 0;
+        for (int64_t i = 0; i < n; i++) is |= same_usb(&now[i], &usb_seen[k]);
+        if (!is) {
+            char w[24];
+            usb_path_name(&usb_seen[k], w, sizeof w);
+            event(w, "", "USB device %04x:%04x went away", usb_seen[k].vid, usb_seen[k].pid);
+        }
+    }
+    memcpy(usb_seen, now, sizeof now[0] * (size_t)n);
+    nusb_seen = (int)n;
+}
+
 // ---- /svc/devmgr clients ----
 
 static rx_handle_t clients[MAX_CLIENTS];
@@ -898,6 +1385,96 @@ static void client_request(int c) {
         reply(ch, hdr.txid, st, &res, sizeof res, 0);
         break;
     }
+    case RX_DM_OP_DRIVER_STATE: {
+        uint32_t n = 0;
+        size_t off = 4;
+        rx_drv_state_t d;
+        for (int k = 0; k < ndevs && off + sizeof d <= sizeof out; k++) {
+            state_pci(&devs[k], &d);
+            memcpy(out + off, &d, sizeof d);
+            off += sizeof d;
+            n++;
+        }
+        for (int k = 0; k < nusbs && off + sizeof d <= sizeof out; k++) {
+            if (!usbs[k].prog[0]) continue;
+            state_usb(&usbs[k], &d);
+            memcpy(out + off, &d, sizeof d);
+            off += sizeof d;
+            n++;
+        }
+        if (!disp.none && off + sizeof d <= sizeof out) {
+            state_display(&d);
+            memcpy(out + off, &d, sizeof d);
+            off += sizeof d;
+            n++;
+        }
+        memcpy(out, &n, 4);
+        reply(ch, hdr.txid, 0, out, off, 0);
+        break;
+    }
+    case RX_DM_OP_EVENTS: {
+        uint64_t after = 0;
+        if (blen >= 8) memcpy(&after, body, 8);
+        uint64_t first = ev_seq > MAX_EVENTS ? ev_seq - MAX_EVENTS + 1 : 1;
+        if (after + 1 > first) first = after + 1;
+        uint32_t n = 0;
+        for (uint64_t q = first; q <= ev_seq && n < 256; q++, n++)
+            memcpy(out + 4 + n * sizeof(rx_hw_event_t), &events[(q - 1) % MAX_EVENTS], sizeof(rx_hw_event_t));
+        memcpy(out, &n, 4);
+        reply(ch, hdr.txid, 0, out, 4 + n * sizeof(rx_hw_event_t), 0);
+        break;
+    }
+    case RX_DM_OP_DRIVER_LINES: {
+        char where[32] = { 0 };
+        memcpy(where, body, blen < 31 ? blen : 31);
+        struct drvout *o = find_out(where);
+        if (!o) {
+            reply(ch, hdr.txid, -ENOENT, 0, 0, 0);
+            break;
+        }
+        size_t len = 0;
+        out_text(o, out, sizeof out, &len);
+        reply(ch, hdr.txid, 0, out, len, 0);
+        break;
+    }
+    case RX_DM_OP_UNBIND:
+    case RX_DM_OP_BIND:
+    case RX_DM_OP_RESTORE: {
+        if (h) rx_handle_close(h);
+        if (who.euid != 0) {
+            reply(ch, hdr.txid, -EPERM, 0, 0, 0);
+            break;
+        }
+        char where[32] = { 0 }, prog[128] = { 0 };
+        size_t wl = strnlen(body, blen < 31 ? blen : 31);
+        memcpy(where, body, wl);
+        if (hdr.op == RX_DM_OP_BIND && wl + 1 < blen) {
+            size_t pl = blen - wl - 1;
+            memcpy(prog, body + wl + 1, pl < 127 ? pl : 127);
+        }
+        reply(ch, hdr.txid, bind_op(hdr.op, where, prog), 0, 0, 0);
+        break;
+    }
+    case RX_DM_OP_RESCAN: {
+        if (h) rx_handle_close(h);
+        if (who.euid != 0) {
+            reply(ch, hdr.txid, -EPERM, 0, 0, 0);
+            break;
+        }
+        uint32_t started = (uint32_t)rescan();
+        reply(ch, hdr.txid, 0, &started, 4, 0);
+        break;
+    }
+    case RX_DM_OP_LIST_USB: {
+        if (h) rx_handle_close(h);
+        int64_t n = rx_usb_devices(resource, (rx_usb_dev_t *)(out + 4), (sizeof out - 4) / sizeof(rx_usb_dev_t));
+        if (n < 0) n = 0;
+        if ((size_t)n > (sizeof out - 4) / sizeof(rx_usb_dev_t)) n = (int64_t)((sizeof out - 4) / sizeof(rx_usb_dev_t));
+        uint32_t c = (uint32_t)n;
+        memcpy(out, &c, 4);
+        reply(ch, hdr.txid, 0, out, 4 + c * sizeof(rx_usb_dev_t), 0);
+        break;
+    }
     default:
         if (h) rx_handle_close(h);
         reply(ch, hdr.txid, -ENOSYS, 0, 0, 0);
@@ -929,11 +1506,6 @@ static void ram_check(void) {
 
 // devmgr claims the boot framebuffer from the kernel and hands it to
 // /bin/display, restarting it when it ends (like a driver)
-static struct {
-    rx_handle_t proc;
-    uint64_t started;
-    int quick_fails, given_up, none;
-} disp;
 
 // A display driver (virtio-gpu) that runs, or has not given up
 static int display_driver(void) {
@@ -965,29 +1537,38 @@ static void start_display(void) {
     snprintf(b, sizeof b, "%x", info.blue);
     snprintf(off, sizeof off, "%u", (unsigned)(info.phys & 0xFFF));
     char *argv[] = { "display", w, h, st, r, g, b, off, 0 };
-    rx_spawn_handle_t hs[5] = { { RX_PA_USER0, vmo }, { RX_PA_USER1, claim } };
-    int nh = driver_stdio(hs, 2);
-    if (rx_spawn("/bin/display", argv, 0, RX_SPAWN_CLONE_NS, hs, (uint32_t)nh, &disp.proc) != RX_OK) {
+    rx_spawn_handle_t hs[7] = { { RX_PA_USER0, vmo }, { RX_PA_USER1, claim } };
+    int nh = driver_stdio(hs, 2, &disp.out);
+    if (rx_spawn("/bin/display", argv, driver_env, RX_SPAWN_CLONE_NS, hs, (uint32_t)nh, &disp.proc) != RX_OK) {
         printf("devmgr: cannot start /bin/display\n");
+        event("display", "display", "cannot start /bin/display");
         disp.proc = 0;
         disp.given_up = 1;
         return;
     }
     disp.started = now_ns();
+    disp.out.started = rx_clock_get_utc();
+    event("display", "display", "started /bin/display (%ux%u, the firmware's framebuffer)", info.width, info.height);
 }
 
 static void display_ended(void) {
+    out_read(&disp.out, "display", "display");
     int64_t code = rx_wait_process(disp.proc);
     rx_handle_close(disp.proc);
     disp.proc = 0;
+    disp.out.last_code = code;
+    disp.out.endings++;
     if (now_ns() - disp.started < 5000000000ull) disp.quick_fails++;
     else disp.quick_fails = 0;
     if (disp.quick_fails >= 5) {
         printf("devmgr: display keeps failing (code %lld); not restarting it\n", (long long)code);
+        event("display", "display", "gave up: ended 5 times in a row (code %lld)", (long long)code);
         disp.given_up = 1;
         return;
     }
     printf("devmgr: display ended (code %lld); restarting it\n", (long long)code);
+    event("display", "display", "ended (code %lld); restarting", (long long)code);
+    disp.restarts++;
     start_display();
 }
 
@@ -1005,8 +1586,10 @@ int main(void) {
         fprintf(stderr, "devmgr: no access to PCI configuration space\n");
         return 1;
     }
+    rx_debuglog_create(resource, RX_LOG_FLAG_RING, &ring_log);
     scan_bus(use_ecam ? ecam_start : 0, 0);
     read_drivers();
+    event("devmgr", "", "%d PCI functions found", ndevs);
     ram_check();
 
     rx_handle_t svc, svc_theirs;
@@ -1021,9 +1604,10 @@ int main(void) {
     }
 
     usb_scan();
+    usb_events(0);
     start_display();
-    static rx_wait_item_t items[2 + MAX_CLIENTS + MAX_BLOCK + 2 * MAX_PCI + MAX_USB];
-    static int who[2 + MAX_CLIENTS + MAX_BLOCK + 2 * MAX_PCI + MAX_USB]; // what each item is
+    static rx_wait_item_t items[2 + MAX_CLIENTS + MAX_BLOCK + 3 * MAX_PCI + 2 * MAX_USB + 2];
+    static int who[2 + MAX_CLIENTS + MAX_BLOCK + 3 * MAX_PCI + 2 * MAX_USB + 2]; // what each item is
     uint64_t next_usb_scan = now_ns() + 1000000000ull;
     for (;;) {
         int n = 0;
@@ -1057,10 +1641,30 @@ int main(void) {
             items[n] = (rx_wait_item_t){ disp.proc, RX_PROCESS_TERMINATED, 0 };
             who[n++] = 0x60000;
         }
-        // USB devices come and go: look every second (if a driver is set up for them)
-        rx_status_t ws = rx_object_wait_many(items, (uint64_t)n, nusb_rules ? next_usb_scan : RX_TIME_INFINITE);
-        if (nusb_rules && now_ns() >= next_usb_scan) {
+        // Drivers' output last in the list: handled first (from the end),
+        // so lines come before their driver's ending
+        for (int k = 0; k < ndevs; k++) {
+            if (devs[k].out.sock) {
+                items[n] = (rx_wait_item_t){ devs[k].out.sock, RX_CHANNEL_READABLE | RX_PEER_CLOSED, 0 };
+                who[n++] = 0x70000 | k;
+            }
+        }
+        for (int k = 0; k < nusbs; k++) {
+            if (usbs[k].out.sock) {
+                items[n] = (rx_wait_item_t){ usbs[k].out.sock, RX_CHANNEL_READABLE | RX_PEER_CLOSED, 0 };
+                who[n++] = 0x80000 | k;
+            }
+        }
+        if (disp.out.sock) {
+            items[n] = (rx_wait_item_t){ disp.out.sock, RX_CHANNEL_READABLE | RX_PEER_CLOSED, 0 };
+            who[n++] = 0x90000;
+        }
+        // USB devices come and go: look every second (drivers for them,
+        // and the hardware events)
+        rx_status_t ws = rx_object_wait_many(items, (uint64_t)n, next_usb_scan);
+        if (now_ns() >= next_usb_scan) {
             usb_scan();
+            usb_events(0);
             next_usb_scan = now_ns() + 1000000000ull;
             continue;   // the USB table may have changed under the items
         }
@@ -1092,6 +1696,20 @@ int main(void) {
                 if (idx < nusbs && usbs[idx].proc) usb_driver_ended(&usbs[idx]);
             } else if (kind == 6) {
                 if (disp.proc) display_ended();
+            } else if (kind == 7) {
+                if (devs[idx].out.sock) {
+                    char bdf[16];
+                    bdf_name(&devs[idx].info, bdf, sizeof bdf);
+                    out_read(&devs[idx].out, bdf, devs[idx].info.driver);
+                }
+            } else if (kind == 8) {
+                if (idx < nusbs && usbs[idx].out.sock) {
+                    char w[24];
+                    usb_where(&usbs[idx], w, sizeof w);
+                    out_read(&usbs[idx].out, w, base_name(usbs[idx].prog));
+                }
+            } else if (kind == 9) {
+                if (disp.out.sock) out_read(&disp.out, "display", "display");
             }
         }
     }

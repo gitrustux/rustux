@@ -1130,6 +1130,7 @@ local time (as Windows does), correcting by the offset of the zone in
 | `EFI_VARIABLE` | 0x9A | Read, write and list the firmware's UEFI variables (step 19) | ✅ |
 | `DISPLAY_CLAIM` | 0x9B | The boot framebuffer and the claim on the screen (step F2) | ✅ |
 | `DISPLAY_CONSOLE` | 0x9C | Show the text console or the claim holder's graphics; redirect the console into a driver's memory (F8) | ✅ |
+| `USB_DEVICES` | 0x9D | Every USB device the kernel enumerated: hubs, keyboards, pointers, storage, and those it left alone (FoxLabs AI0) | ✅ |
 
 `system_get_version(char *buf, size_t len)` writes
 `Rustux <version> (git <hash>, built <date>) x86_64` with a NUL and
@@ -1204,6 +1205,16 @@ for a device that no longer answers even after a Bulk-Only Reset: its
 root port is reset and everything behind it enumerated again, as after
 unplugging it. The device comes back with a new id (this handle and the
 driver holding it are done; devmgr starts a new driver).
+
+`usb_devices(resource, rx_usb_dev_t *buf, count)` (FoxLabs AI0,
+2026-12-10) — root resource. Every USB device the kernel's xHCI driver
+enumerated, driven or not: controller, slot (0 when the kernel left it or
+its setup failed), root port, hub depth and route, speed, kind (hub,
+keyboard, pointer, storage, other, failed), the device descriptor's IDs
+and class and the first interface's class, the storage id for
+`usb_open`. Returns how many there are. devmgr serves it as `LIST_USB`
+(`lsusb`); devices behind a root port are forgotten when it is
+disconnected.
 
 `usb_bulk` matches a completion by the TRB it names, so an old event of
 the endpoint (the "stopped" event after an earlier time-out, a

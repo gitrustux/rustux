@@ -273,6 +273,7 @@ static void check_link(void) {
     if (up != link_up) {
         link_up = up;
         printf("e1000e %s: link %s\n", where, up ? "up" : "down");
+        printf("e1000e %s: status: ready %s\n", where, up ? "link" : "no-link");  // the line devmgr keeps (FoxLabs AI0)
         send_netd(RX_NETDEV_LINK, (uint32_t)up, 0, 0);
     }
 }
@@ -318,6 +319,7 @@ int main(int argc, char **argv) {
     link_up = (rd(STATUS) & STATUS_LU) != 0;
     printf("e1000e %s: %04x, %02x:%02x:%02x:%02x:%02x:%02x, link %s%s\n", where, device_id, mac[0], mac[1], mac[2], mac[3], mac[4],
            mac[5], link_up ? "up" : "down", polling ? " (polling)" : "");
+    printf("e1000e %s: status: ready %s\n", where, link_up ? "link" : "no-link");
 
     pthread_t t;
     if (pthread_create(&t, 0, irq_thread, 0) != 0) return fail("no thread");

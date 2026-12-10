@@ -1,0 +1,28 @@
+hwinfo - the hardware inventory and what Rustica supports of it
+
+USAGE
+    hwinfo [--json]
+    hwinfo --unsupported
+    hwinfo --device WHERE
+    hwinfo --events [-n N]
+
+    Every device (PCI, USB, the display) with its driver, the driver's
+    state and status line, and the support level from the hardware
+    database (/usr/share/hwdb/rustica.tsv): full, partial, none or
+    untested, with what works and what is missing; the processor (CPUID),
+    memory, disks, network cards and sound. It reads only and sends
+    nothing anywhere.
+
+    --unsupported   only what has no driver, only part of one, or a driver
+                    that gave up
+    --device WHERE  one device (a PCI address, usb:ID, usb@C-PORT,
+                    display): everything known, with its driver's last
+                    lines
+    --events        the hardware events (as devctl events)
+    --json          for programs (FoxLabs reads this)
+
+    Not yet: the firmware's vendor and the SMBIOS names (the board, the
+    system), the ACPI devices (no AML interpreter yet).
+
+SEE ALSO
+    devctl, lspci, lsusb, dmesg

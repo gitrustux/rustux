@@ -166,6 +166,12 @@ int main(int argc, char **argv) {
     }
     uint32_t n;
     memcpy(&n, buf, 4);
+    // Each driver's state, ending count and status line (FoxLabs AI0)
+    static char sbuf[65536];
+    size_t sgot = 0;
+    uint32_t ns = 0;
+    if (rx_dev_call(dm, RX_DM_OP_DRIVER_STATE, 0, 0, 0, sbuf, sizeof sbuf, &sgot, 0) == 0 && sgot >= 4) memcpy(&ns, sbuf, 4);
+    if (4 + (size_t)ns * sizeof(rx_drv_state_t) > sgot) ns = 0;
     if (json) putchar('[');
     int first = 1;
     for (uint32_t k = 0; k < n && 4 + (k + 1) * sizeof(rx_pci_info_t) <= got; k++) {
@@ -175,6 +181,16 @@ int main(int argc, char **argv) {
         char where[24];
         snprintf(where, sizeof where, "%s%02x:%02x.%x", domain || json ? "0000:" : "", d.bus, d.dev, d.func);
         const char *vn = vendor_name(d.vendor), *cn = class_name(d.class_code, d.subclass);
+        rx_drv_state_t st = { 0 };
+        {
+            char w[16];
+            snprintf(w, sizeof w, "%02x:%02x.%x", d.bus, d.dev, d.func);
+            for (uint32_t j = 0; j < ns; j++) {
+                rx_drv_state_t t;
+                memcpy(&t, sbuf + 4 + j * sizeof t, sizeof t);
+                if (!strcmp(t.where, w)) st = t;
+            }
+        }
         if (json) {
             printf("%s\n  {\"slot\":\"%s\",\"class\":\"%02x%02x\",\"prog_if\":\"%02x\",\"class_name\":", first ? "" : ",", where,
                    d.class_code, d.subclass, d.prog_if);
@@ -185,6 +201,10 @@ int main(int argc, char **argv) {
                    d.device, d.revision, d.subsystem_vendor, d.subsystem);
             printf("\"driver\":");
             json_str(d.driver[0] ? d.driver : 0);
+            printf(",\"driver_state\":\"%s\",\"driver_endings\":%u,\"driver_last_code\":%lld,\"driver_status\":",
+                   st.state == RX_DRV_RUNNING ? "running" : st.state == RX_DRV_GAVE_UP ? "gave up" : st.state == RX_DRV_UNBOUND ? "unbound"
+                   : st.state == RX_DRV_STOPPED ? "stopped" : "none", st.endings, (long long)st.last_code);
+            json_str(st.status);
             printf(",\"driver_pid\":%llu,\"restarts\":%u,\"kernel\":%s,\"msi\":%s,\"msix_vectors\":%u,\"pcie\":%s,\"bars\":[",
                    (unsigned long long)d.driver_koid, d.restarts, d.flags & RX_PCI_FLAG_KERNEL ? "true" : "false",
                    d.msi ? "true" : "false", d.msix ? d.msix_count : 0, d.pcie ? "true" : "false");
@@ -255,7 +275,15 @@ int main(int argc, char **argv) {
             if (d.flags & RX_PCI_FLAG_KERNEL) printf("\tKernel driver in use: kernel (left to the kernel)\n");
             else if (d.driver[0] && d.driver_koid) printf("\tDriver in use: %s (process %llu%s)\n", d.driver,
                                                          (unsigned long long)d.driver_koid, d.restarts ? ", restarted" : "");
+            else if (st.state == RX_DRV_GAVE_UP) printf("\tDriver: %s (gave up after ending 5 times in a row; last code %lld)\n",
+                                                       d.driver, (long long)st.last_code);
+            else if (st.state == RX_DRV_UNBOUND) printf("\tDriver: %s (unbound by hand: devctl restore %02x:%02x.%x)\n", d.driver,
+                                                       d.bus, d.dev, d.func);
             else if (d.driver[0]) printf("\tDriver: %s (not running)\n", d.driver);
+            if (st.restarts || st.endings) printf("\tRestarts: %u (ended %u times, last code %lld)\n", st.restarts, st.endings,
+                                                  (long long)st.last_code);
+            if (st.status[0]) printf("\tStatus: %s\n", st.status);
+            if (st.source[0] && strcmp(st.source, "/etc/drivers")) printf("\tFrom: %s\n", st.source);
         }
         if (verbose) putchar('\n');
     }

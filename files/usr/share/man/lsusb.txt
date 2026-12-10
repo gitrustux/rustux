@@ -1,0 +1,19 @@
+lsusb - the USB devices
+
+USAGE
+    lsusb [-t] [--json]
+
+    Every USB device the kernel's xHCI driver enumerated, driven or not:
+    the controller (Bus), the port (the root port, then the hub ports:
+    5.2 is port 2 of a hub on root port 5), the IDs, the name from the
+    hardware database, the kind and the driver: the kernel's own (hubs,
+    keyboards, mice, tablets), usb-storage for sticks, or none.
+
+    -t          as a tree, devices behind hubs indented, with speeds
+    --json      for programs
+
+    The kernel reads no string descriptors for this list, so names come
+    from /usr/share/hwdb/rustica.tsv or the device's class.
+
+SEE ALSO
+    lspci, devctl, hwinfo

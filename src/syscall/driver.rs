@@ -418,6 +418,43 @@ pub fn sys_usb_list(args: SyscallArgs) -> SyscallRet {
     })())
 }
 
+/// usb_devices(resource, *buf, count) — every USB device the kernel
+/// enumerated (2026-12-10, FoxLabs AI0: lsusb, hwinfo): up to `count`
+/// 32-byte rx_usb_dev_t records; returns how many there are
+pub fn sys_usb_devices(args: SyscallArgs) -> SyscallRet {
+    let (res, buf, count) = (args.arg_u32(0), args.arg(1), args.arg(2));
+    ret((|| {
+        require_resource(res)?;
+        let list = crate::drivers::usb::devices();
+        let n = list.len().min(count);
+        if n > 0 {
+            user::check(buf, n * 32, true)?;
+            let mut out = alloc::vec![0u8; n * 32];
+            for (k, d) in list.iter().take(n).enumerate() {
+                let o = &mut out[k * 32..(k + 1) * 32];
+                o[0] = d.ctrl;
+                o[1] = d.slot;
+                o[2] = d.root_port;
+                o[3] = d.depth;
+                o[4..8].copy_from_slice(&d.route.to_le_bytes());
+                o[8] = d.speed;
+                o[9] = d.kind;
+                o[10..12].copy_from_slice(&d.vid.to_le_bytes());
+                o[12..14].copy_from_slice(&d.pid.to_le_bytes());
+                o[14] = d.class;
+                o[15] = d.subclass;
+                o[16] = d.protocol;
+                o[17] = d.iclass;
+                o[18] = d.isubclass;
+                o[19] = d.iprotocol;
+                o[20..24].copy_from_slice(&d.storage_id.to_le_bytes());
+            }
+            user::write_bytes(buf, &out)?;
+        }
+        Ok(list.len())
+    })())
+}
+
 /// usb_open(resource, id, *out) — a handle to USB device `id`
 pub fn sys_usb_open(args: SyscallArgs) -> SyscallRet {
     let (res, id, out) = (args.arg_u32(0), args.arg_u32(1), args.arg(2));

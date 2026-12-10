@@ -1,0 +1,224 @@
+#!/bin/bash
+# FoxLabs AI0/AI1's test (2026-12-10, docs/LAB.md, docs/TESTS.md): driver
+# plumbing and the hardware inventory. Boots Rustux in QEMU (the console,
+# no desktop) with virtio-net, e1000e, the edu test device, HD Audio and an
+# xHCI controller holding a hub (a mouse behind it: a USB keyboard
+# would take QEMU's typed keys from the PS/2 one), a tablet and a USB
+# stick, then checks:
+#   devctl: each driver's state and status line; its last lines
+#   lsusb -t: the hub, the mouse behind it, the tablet, the stick with
+#     usb-storage
+#   a driver killed three times: three restarts, three events; five
+#     quick endings: it gives up (an event, lspci -k, hwinfo's note)
+#   devctl unbind, bind (a copy of the driver), restore; a program others
+#     may change refused; a non-root user refused
+#   a driver package's drivers.conf (/drivers/ID) with "override": taken
+#     by devctl restore, given back when removed
+#   hwinfo: support levels from the hardware database, --unsupported,
+#     --device, --json parses
+# Exit status 0 if all is well.
+#
+#   scripts/run-lb1-test.sh [KERNEL.efi]
+set -u
+cd "$(dirname "$0")/.."
+EFI=${1:-target/x86_64-unknown-uefi/release/rustux.efi}
+[ -f "$EFI" ] || { echo "no $EFI (build it first)"; exit 2; }
+OVMF=""
+for p in /usr/share/ovmf/OVMF.fd /usr/share/qemu/OVMF.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE.fd; do
+    [ -f "$p" ] && OVMF=$p && break
+done
+[ -n "$OVMF" ] || { echo "OVMF firmware not found"; exit 2; }
+for t in qemu-system-x86_64 mformat mmd mcopy python3; do
+    command -v $t >/dev/null || { echo "$t is needed"; exit 2; }
+done
+W=$(mktemp -d)
+trap 'kill $Q 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $W" || rm -rf "$W"' EXIT
+dd if=/dev/zero of="$W/boot.img" bs=1M count=256 status=none
+mformat -i "$W/boot.img" -F ::
+mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT
+mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
+dd if=/dev/zero of="$W/stick.img" bs=1M count=16 status=none
+qemu-system-x86_64 -machine q35 -m 1G -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
+    -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
+    -nic user,model=virtio-net-pci -device e1000e,netdev=n1 -netdev user,id=n1 -device edu \
+    -device intel-hda -device hda-duplex,audiodev=snd -audiodev none,id=snd \
+    -device qemu-xhci,id=x -device usb-hub,bus=x.0,port=1,id=hub -device usb-mouse,bus=x.0,port=1.2 \
+    -device usb-tablet,bus=x.0,port=2 -drive if=none,id=st,file="$W/stick.img",format=raw -device usb-storage,bus=x.0,port=3,drive=st \
+    >/dev/null 2>&1 &
+Q=$!
+python3 - "$W" <<'PY'
+import json, re, socket, sys, time
+W = sys.argv[1]
+fails = 0
+
+last = ['']
+def check(ok, what):
+    global fails
+    print(('  ok   ' if ok else '  FAIL ') + what)
+    if not ok:
+        fails += 1
+        print('    saw: ' + last[0][-900:].replace('\n', '\n    '))
+
+def log():
+    try:
+        return open(W + '/console.log', 'rb').read().decode('latin1')
+    except OSError:
+        return ''
+
+def mon(c):
+    for _ in range(100):
+        try:
+            s = socket.socket(socket.AF_UNIX)
+            s.connect(W + '/mon')
+            break
+        except OSError:
+            time.sleep(0.1)
+    s.recv(4096)
+    s.sendall((c + '\n').encode())
+    time.sleep(0.04)
+    s.close()
+
+NAMES = {' ': 'spc', '\n': 'ret', '-': 'minus', '/': 'slash', '.': 'dot', ';': 'semicolon', '>': 'shift-dot', '<': 'shift-comma',
+         '&': 'shift-7', '=': 'equal', '|': 'shift-backslash', '_': 'shift-minus', '"': 'shift-apostrophe', "'": 'apostrophe',
+         ':': 'shift-semicolon', ',': 'comma', '$': 'shift-4', '*': 'shift-8', '(': 'shift-9', ')': 'shift-0', '+': 'shift-equal',
+         '#': 'shift-3', '!': 'shift-1', '?': 'shift-slash', '@': 'shift-2', '%': 'shift-5', '[': 'bracket_left',
+         ']': 'bracket_right', '{': 'shift-bracket_left', '}': 'shift-bracket_right', '\\': 'backslash', '~': 'shift-grave_accent'}
+
+def type_(t):
+    for ch in t:
+        mon('sendkey ' + ('shift-' + ch.lower() if ch.isupper() else ch if ch.isalnum() else NAMES[ch]))
+
+seq = [0]
+def sh(cmd, t=30):
+    """A command at the console; its output (up to the end marker)"""
+    seq[0] += 1
+    mark = 'DONE%d' % seq[0]
+    n = len(log())
+    type_(cmd + '; echo ' + mark[:4] + '""' + mark[4:] + '\n')
+    end = time.time() + t
+    while time.time() < end:
+        m = re.search(r'\n' + mark + r'\r?\n', log()[n:])
+        if m:
+            last[0] = log()[n:][:m.start()]
+            return last[0]
+        time.sleep(0.3)
+    last[0] = log()[n:]
+    return last[0]
+
+end = time.time() + 180
+while time.time() < end and not re.search(r'rustux.*:.*/root.* > ', log()):
+    time.sleep(0.5)
+time.sleep(5)
+# Keys typed while the boot still settles can be lost: until a line comes
+# back whole (Ctrl+C first, in case a lost quote left the shell waiting)
+for _ in range(10):
+    mon('sendkey ctrl-c')
+    time.sleep(0.5)
+    n = len(log())
+    type_('echo READY""42\n')
+    time.sleep(3)
+    if 'READY42' in log()[n:]:
+        break
+
+# 1. Each driver's state and status line
+out = sh('devctl')
+check(re.search(r'virtio-net\s+running', out) is not None and re.search(r'e1000e\s+running', out) is not None and
+      re.search(r'edu\s+running', out) is not None and re.search(r'hda\s+running', out) is not None,
+      'devctl: virtio-net, e1000e, edu and hda running')
+check(re.search(r'edu\s+running\s+0\s+\S+ \S+\s+ready', out) is not None and re.search(r'ready (link|no-link)', out) is not None and
+      'ready codec=' in out, 'their status lines (edu "ready", the network cards\' link, hda\'s codec)')
+EDU = re.search(r'\n(\S+)\s+edu\s', out)
+E1K = re.search(r'\n(\S+)\s+e1000e\s', out)
+EDU = EDU.group(1) if EDU else '00:00.0'
+E1K = E1K.group(1) if E1K else '00:00.0'
+out = sh('devctl lines %s' % E1K)
+check('e1000e %s:' % E1K in out and 'status: ready' in out, 'devctl lines: the driver\'s last lines')
+print(out[-600:])
+
+# 2. Every USB device
+out = sh('lsusb -t')
+print(out[-1200:])
+# (QEMU's xHCI: ports 1-4 USB 3, 5-8 USB 2; the hub's keyboard is on its port 2)
+check(re.search(r'^/: Bus \d+ Port (\d+): ID 0409:55aa, USB hub.*kernel \(hub\)', out, re.M) is not None, 'lsusb -t: the hub (0409:55aa)')
+check(re.search(r'^\s{4,}/: Bus \d+ Port \d+\.2: ID 0627:0001.*HID pointer', out, re.M) is not None, 'lsusb -t: the mouse behind the hub (port N.2)')
+check(re.search(r'^/: Bus \d+ Port \d+: ID 0627:0001.*HID pointer', out, re.M) is not None, 'lsusb -t: the tablet')
+check(re.search(r'Port \d+: ID [0-9a-f]{4}:[0-9a-f]{4}.*usb-storage \(usb:\d+, running\)', out) is not None, 'lsusb -t: the stick, with usb-storage')
+out = sh('lsusb --json')
+try:
+    js = json.loads(out[out.index('['):out.rindex(']') + 1])
+    check(len(js) == 4 and all('kind' in d for d in js), 'lsusb --json: four devices')
+except Exception as e:
+    check(False, 'lsusb --json parses (%s)' % e)
+
+# 3. A driver killed three times: three restarts, three events
+for _ in range(3):
+    sh('kill $(ps | grep " edu" | grep -v grep | cut -c1-7)')
+    time.sleep(6)   # past devmgr's 5 s "quick" window
+out = sh('devctl %s' % EDU)
+check(re.search(r'edu\s+running\s+3\s', out) is not None, 'a driver killed three times: 3 restarts')
+out = sh('devctl events')
+check(len(re.findall(r'%s\s+edu\s+ended \(code -?\d+\); restarting' % re.escape(EDU), out)) == 3, 'three "ended; restarting" events')
+check(re.search(r'USB device 0627:0001 appeared', out) is not None, 'USB devices appear in the events')
+
+# 4. Five quick endings: it gives up
+sh('for i in 1 2 3 4 5 6; do kill $(ps | grep " edu" | grep -v grep | cut -c1-7) 2>/dev/null; sleep 0.5; done', 30)
+time.sleep(2)
+out = sh('devctl %s; lspci -k -s %s; hwinfo --unsupported' % (EDU, EDU))
+check(re.search(r'edu\s+gave up', out) is not None and 'gave up after ending 5 times' in out, 'five quick endings: it gave up (devctl, lspci -k)')
+check('its driver gave up' in out, 'hwinfo --unsupported shows it')
+out = sh('devctl events -n 5')
+check('gave up: ended 5 times in a row' in out, 'and an event says so')
+
+# 5. Unbind, bind a copy, restore
+out = sh('devctl restore %s; sleep 1; devctl %s' % (EDU, EDU))
+check(re.search(r'edu\s+running', out) is not None, 'devctl restore: a driver that gave up runs again')
+out = sh('devctl unbind %s; sleep 1; devctl %s' % (E1K, E1K))
+check(re.search(r'e1000e\s+unbound', out) is not None, 'devctl unbind: the driver stops, the device stays idle')
+out = sh('cp /bin/e1000e /tmp/e1000e-test; chmod 777 /tmp/e1000e-test; devctl bind %s /tmp/e1000e-test; echo RC=$?' % E1K)
+check('not writable by others' in out and 'RC=1' in out, 'devctl bind refuses a program others may change')
+out = sh('chmod 755 /tmp/e1000e-test; devctl bind %s /tmp/e1000e-test; sleep 2; devctl %s' % (E1K, E1K))
+check(re.search(r'e1000e-test\s+running', out) is not None and 'bound by hand' in out, 'devctl bind: a test build drives it')
+out = sh('devctl lines %s' % E1K)
+check('status: ready' in out, 'and it works (its status line)')
+out = sh('devctl restore %s; sleep 2; devctl %s' % (E1K, E1K))
+check(re.search(r'e1000e\s+running', out) is not None and 'program: /bin/e1000e' in out, 'devctl restore: back to /bin/e1000e')
+out = sh('su nobody -c "devctl unbind %s"; echo RC=$?' % E1K)
+check('only root' in out or 'RC=1' in out, 'a user who is not root cannot unbind')
+
+# 6. A driver package (as rpg installs one): /drivers/ID/drivers.conf
+out = sh('mkdir -p /drivers/test.edu; cp /bin/edu /drivers/test.edu/edu2; chmod 755 /drivers/test.edu/edu2; '
+         'echo "1234:11e8 /drivers/test.edu/edu2 override" > /drivers/test.edu/drivers.conf; devctl rescan')
+check('0 drivers started' in out, 'devctl rescan leaves a running driver alone')
+out = sh('devctl restore %s; sleep 2; devctl %s' % (EDU, EDU))
+check(re.search(r'edu2\s+running', out) is not None and '/drivers/test.edu/drivers.conf (override) (a driver package)' in out,
+      'devctl restore: the package\'s driver (override) takes the device')
+out = sh('rm -r /drivers/test.edu; devctl restore %s; sleep 2; devctl %s' % (EDU, EDU))
+check(re.search(r'edu\s+running', out) is not None and 'program: /bin/edu' in out, 'the package gone: back to /bin/edu')
+out = sh('svc status drivers')
+check(re.search(r'exited|inactive', out) is not None, 'the drivers unit ran at boot (devctl rescan)')
+
+# 7. hwinfo
+out = sh('hwinfo', 40)
+print(out[-2500:])
+check(re.search(r'%s\s+full\s+Intel 82574L \(QEMU e1000e\)\s+e1000e\s+running' % re.escape(E1K), out) is not None,
+      'hwinfo: e1000e full, from the hardware database')
+check(re.search(r'\s+none\s+Intel ICH9 SATA AHCI', out) is not None, 'hwinfo: the AHCI controller has no driver')
+check(re.search(r'display\s+partial', out) is not None, 'hwinfo: the display is partial (the firmware\'s framebuffer)')
+check('Processor' in out and 'Memory' in out and 'Disks' in out, 'hwinfo: processor, memory, disks')
+out = sh('hwinfo --device %s' % E1K)
+check('support   full' in out and 'its driver\'s last lines' in out, 'hwinfo --device: support and the driver\'s lines')
+out = sh('hwinfo --json > /tmp/hw.json; wc -c /tmp/hw.json; cat /tmp/hw.json', 40)
+try:
+    js = json.loads(out[out.index('{'):out.rindex('}') + 1])
+    check(len(js['devices']) >= 10 and js['system']['cpu']['cpus'] == 2, 'hwinfo --json parses (%d devices)' % len(js['devices']))
+except Exception as e:
+    check(False, 'hwinfo --json parses (%s)' % e)
+
+if fails:
+    print('run-lb1-test: %d checks failed' % fails)
+    print(log()[-4000:])
+    sys.exit(1)
+PY
+r=$?
+[ $r = 0 ] && echo "run-lb1-test: all checks passed" || echo "run-lb1-test: some checks failed"
+exit $r
