@@ -486,6 +486,8 @@ int pthread_setname_np(pthread_t th, const char *name) {
     struct __pthread *t = (struct __pthread *)th;
     if (strlen(name) >= sizeof t->name) return ERANGE;
     strcpy(t->name, name);
+    // (the kernel keeps a copy, for `threads`: 2026-12-10, DG1)
+    if (t->handle) rx_object_set_property(t->handle, 3, name, strlen(name));
     return 0;
 }
 

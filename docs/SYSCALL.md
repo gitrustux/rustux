@@ -362,8 +362,9 @@ Topics (Zircon numbers; structs in `<rustux/syscalls.h>`):
 | `INTERRUPT_MSI` 0x1000 | MSI interrupt | `INSPECT` | `{ u64 address; u32 data; u32 vector; }`: what to program into the device (`ERR_BAD_STATE` for an ISA interrupt) |
 | `BTI` 0x1001 | BTI | `INSPECT` | `{ u64 minimum_contiguity; u64 aspace_size; u64 pmo_count; u64 quarantine_count; }`: 4096, all addresses, ranges pinned now, 0 |
 | `PROCESS_PARENT` 0x1002 | process | `INSPECT` | `u64`: the koid of the process that made it (`process_create`, `process_fork`), 0 for the kernel's; kept by `process_exec` (SV2b: `getppid`) |
+| `PROCESS_THREAD_STATES` 0x1003 | process | `INSPECT` | records of 80 bytes, one a thread, as many as fit: `{ u64 koid; u32 tid; u32 state (0 on a CPU, 1 ready, 2 blocked, 3 other); u32 syscall (its number + 1, 0 none); u32 type waited on (object_wait_one's object type, 0 other); u64 ns in that syscall; u64 ns to its deadline (u64 max none); u64 cpu_ns; char name[32]; }` (2026-12-10, DG1: the `threads` command) |
 
-For the koid lists, as many koids as fit in `size` are written; `actual`
+For the koid lists (and `PROCESS_THREAD_STATES`), as many koids as fit in `size` are written; `actual`
 gets how many, `avail` how many exist. For the others both are 1. A buffer
 smaller than the struct gives `ERR_BUFFER_TOO_SMALL`.
 
@@ -382,7 +383,7 @@ if no such child. `ps` and `kill` walk the job tree with it.
 
 `object_get_property(rx_handle_t h, uint32_t property, void *buf, size_t len)`
 — needs `GET_PROPERTY`. `PROP_NAME` (3): a process's name (a thread
-gives its process's), NUL-terminated, at most 31 bytes. `PROP_TTY_SIZE`
+gives its own if it was given one, else its process's), NUL-terminated, at most 31 bytes. `PROP_TTY_SIZE`
 (5) of a channel, with `READ` (channels have no property rights): the
 terminal size, `uint16_t` columns then rows (0, 0 if never set), the same
 on both ends (DESKTOP.md step F7, `APPS.md`).
@@ -393,7 +394,8 @@ on both ends (DESKTOP.md step F7, `APPS.md`).
 — `PROP_TTY_SIZE` (5) on a channel, with `WRITE`: `value` is `uint16_t`
 columns, rows (`len` 4), set for both ends (a pseudo-terminal's
 `TIOCSWINSZ`; init sets the text console's). Else it needs `SET_PROPERTY`:
-`PROP_REGISTER_FS` (4) on a thread, as in
+`PROP_NAME` (3) on a thread, its name (up to 31 bytes; the C library's
+`pthread_setname_np` sets it, 2026-12-10); `PROP_REGISTER_FS` (4) on a thread, as in
 Zircon: `value` points to a `uint64_t`, the thread's FS base (`len` 8). The
 C library points it at the thread's control block, below which the
 thread's copy of the program's thread-local storage lies (x86-64 TLS

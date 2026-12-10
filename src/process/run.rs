@@ -60,6 +60,56 @@ static KILLED: [AtomicBool; MAX_PIDS] = [WAKE_INIT; MAX_PIDS];
 /// The thread is running on a CPU, or a CPU is still switching away from
 /// it (see module docs)
 static ON_CPU: [AtomicBool; MAX_PIDS] = [WAKE_INIT; MAX_PIDS];
+/// What each thread is doing in the kernel, for `threads` (2026-12-10,
+/// DG1): the syscall it is in (number + 1; 0 none), since when (ns), and
+/// the type of the object it waits on (object_wait_one; 0 other)
+static SYSNO: [core::sync::atomic::AtomicU32; MAX_PIDS] = [const { core::sync::atomic::AtomicU32::new(0) }; MAX_PIDS];
+static SYS_SINCE: [AtomicU64; MAX_PIDS] = [DEADLINE_INIT; MAX_PIDS];
+static WAIT_TYPE: [core::sync::atomic::AtomicU32; MAX_PIDS] = [const { core::sync::atomic::AtomicU32::new(0) }; MAX_PIDS];
+
+/// A syscall starts on the current thread (lock-free: the syscall entry)
+pub fn syscall_enter(num: u32) {
+    if let Some(t) = crate::arch::amd64::percpu::this().current() {
+        let i = t as usize;
+        if i < MAX_PIDS {
+            WAIT_TYPE[i].store(0, Ordering::Relaxed);
+            SYS_SINCE[i].store(crate::kobj::now_ns(), Ordering::Relaxed);
+            SYSNO[i].store(num + 1, Ordering::Release);
+        }
+    }
+}
+
+/// The current thread's syscall returns
+pub fn syscall_exit() {
+    if let Some(t) = crate::arch::amd64::percpu::this().current() {
+        if (t as usize) < MAX_PIDS {
+            SYSNO[t as usize].store(0, Ordering::Release);
+        }
+    }
+}
+
+/// The current thread is about to wait on an object of type `ty`
+pub fn note_wait(ty: u32) {
+    if let Some(t) = crate::arch::amd64::percpu::this().current() {
+        if (t as usize) < MAX_PIDS {
+            WAIT_TYPE[t as usize].store(ty, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Thread `tid`'s report: (on a CPU, syscall number + 1 or 0, ns in it,
+/// type waited on, deadline ns or u64::MAX)
+pub fn thread_report(tid: u32) -> (bool, u32, u64, u32, u64) {
+    let i = tid as usize;
+    if i >= MAX_PIDS {
+        return (false, 0, 0, 0, u64::MAX);
+    }
+    let n = SYSNO[i].load(Ordering::Acquire);
+    let since = SYS_SINCE[i].load(Ordering::Relaxed);
+    let ns = if n != 0 { crate::kobj::now_ns().saturating_sub(since) } else { 0 };
+    (ON_CPU[i].load(Ordering::Acquire), n, ns, WAIT_TYPE[i].load(Ordering::Relaxed), DEADLINE[i].load(Ordering::Acquire))
+}
+
 /// One bit per CPU index: halted in its idle loop
 static IDLE_CPUS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// Where the next idle CPU starts looking (round robin)
@@ -125,6 +175,8 @@ pub fn reset_flags(tid: u32) {
         KILLED[i].store(false, Ordering::Release);
         DEADLINE[i].store(u64::MAX, Ordering::Release);
         ON_CPU[i].store(false, Ordering::Release);
+        SYSNO[i].store(0, Ordering::Release);
+        WAIT_TYPE[i].store(0, Ordering::Relaxed);
     }
 }
 

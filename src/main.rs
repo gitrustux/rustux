@@ -909,7 +909,10 @@ extern "sysv64" fn rustux_int80_dispatch(regs: &mut Int80Regs) {
             regs.r9 as usize,
         ],
     );
+    // (noted per thread for `threads`: 2026-12-10, DG1)
+    rustux::process::run::syscall_enter(args.number);
     regs.rax = syscall_dispatch(args) as u64;
+    rustux::process::run::syscall_exit();
     // A killed thread exits instead of returning to user mode
     rustux::process::run::exit_if_killed();
 }

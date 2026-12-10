@@ -416,6 +416,8 @@ pub struct Thread {
     pub sig_mask: AtomicU64,
     pub sig_pending: AtomicU64,
     inner: SpinMutex<(ThreadState, u32)>,
+    /// Its name (object_set_property NAME; pthread_setname_np), NUL-padded
+    pub name: SpinMutex<[u8; 32]>,
 }
 
 impl Thread {
@@ -432,6 +434,7 @@ impl Thread {
             sig_mask: AtomicU64::new(0),
             sig_pending: AtomicU64::new(0),
             inner: SpinMutex::new((ThreadState::New, 0)),
+            name: SpinMutex::new([0; 32]),
         }))
     }
 

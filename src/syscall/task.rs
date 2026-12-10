@@ -398,6 +398,12 @@ const INFO_INTERRUPT_MSI: u32 = 0x1000;
 const INFO_BTI: u32 = 0x1001;
 /// A process's parent's koid, u64 (SV2b: getppid)
 const INFO_PROCESS_PARENT: u32 = 0x1002;
+/// A process's threads, what each is doing (2026-12-10, DG1; `threads`):
+/// records of 80 bytes { u64 koid, u32 tid, u32 state (0 running, 1
+/// ready, 2 blocked, 3 other), u32 syscall + 1 (0 none), u32 type waited
+/// on, u64 ns in the syscall, u64 ns to its deadline (u64::MAX none), u64
+/// CPU ns, char name[32] }; as many as fit
+const INFO_PROCESS_THREAD_STATES: u32 = 0x1003;
 
 /// The thread objects of a process that are running
 fn threads_of(p: &Process) -> alloc::vec::Vec<Arc<Thread>> {
@@ -517,6 +523,34 @@ pub fn sys_object_get_info(args: SyscallArgs) -> SyscallRet {
                 out.extend_from_slice(&m.data.to_le_bytes());
                 out.extend_from_slice(&m.vector.to_le_bytes());
             }
+            INFO_PROCESS_THREAD_STATES => {
+                let p = process_of(h, Rights::INSPECT)?;
+                let ts = threads_of(&p);
+                let fit = (size / 80).min(ts.len());
+                let now = crate::kobj::now_ns();
+                for t in &ts[..fit] {
+                    let tid = t.tid().unwrap_or(0);
+                    let st = crate::process::table::PROCESS_TABLE.lock().get(tid).map(|e| e.state);
+                    let (on_cpu, sysno, ns, wty, dl) = run::thread_report(tid);
+                    let state: u32 = match st {
+                        _ if on_cpu => 0,
+                        Some(crate::process::table::ProcessState::Running) | Some(crate::process::table::ProcessState::Ready) => 1,
+                        Some(crate::process::table::ProcessState::Blocked) => 2,
+                        _ => 3,
+                    };
+                    push(&mut out, t.koid);
+                    out.extend_from_slice(&tid.to_le_bytes());
+                    out.extend_from_slice(&state.to_le_bytes());
+                    out.extend_from_slice(&sysno.to_le_bytes());
+                    out.extend_from_slice(&wty.to_le_bytes());
+                    push(&mut out, ns);
+                    push(&mut out, if dl == u64::MAX { u64::MAX } else { dl.saturating_sub(now) });
+                    push(&mut out, t.runtime_ns.load(core::sync::atomic::Ordering::Relaxed));
+                    out.extend_from_slice(&*t.name.lock());
+                }
+                n_actual = fit as u64;
+                n_avail = ts.len() as u64;
+            }
             INFO_PROCESS_PARENT => {
                 let (obj, _) = lookup(h, Rights::INSPECT)?;
                 let KObject::Process(p) = obj else { return Err(RxStatus::ERR_WRONG_TYPE) };
@@ -533,7 +567,7 @@ pub fn sys_object_get_info(args: SyscallArgs) -> SyscallRet {
             }
             _ => return Err(RxStatus::ERR_NOT_SUPPORTED),
         }
-        let is_list = matches!(topic, INFO_PROCESS_THREADS | INFO_JOB_CHILDREN | INFO_JOB_PROCESSES);
+        let is_list = matches!(topic, INFO_PROCESS_THREADS | INFO_JOB_CHILDREN | INFO_JOB_PROCESSES | INFO_PROCESS_THREAD_STATES);
         if !is_list && size < out.len() {
             return Err(RxStatus::ERR_BUFFER_TOO_SMALL);
         }
@@ -623,6 +657,15 @@ pub fn sys_object_set_property(args: SyscallArgs) -> SyscallRet {
             return Ok(0);
         }
         let t = thread_of(h, Rights::SET_PROPERTY)?;
+        // NAME (3) of a thread: up to 31 bytes (2026-12-10, DG1)
+        if prop == 3 {
+            let b = user::read_bytes(buf, len.min(31))?;
+            let mut n = [0u8; 32];
+            let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+            n[..end].copy_from_slice(&b[..end]);
+            *t.name.lock() = n;
+            return Ok(0);
+        }
         if prop != PROP_REGISTER_FS {
             return Err(RxStatus::ERR_NOT_SUPPORTED);
         }
@@ -677,7 +720,11 @@ pub fn sys_object_get_property(args: SyscallArgs) -> SyscallRet {
         }
         let name = match &obj {
             KObject::Process(p) => p.name(),
-            KObject::Thread(t) => t.process.name(),
+            KObject::Thread(t) => {
+                let n = *t.name.lock();
+                let len = n.iter().position(|&b| b == 0).unwrap_or(32);
+                if len > 0 { alloc::string::String::from_utf8_lossy(&n[..len]).into_owned() } else { t.process.name() }
+            }
             _ => alloc::string::String::new(),
         };
         // NUL-terminated, cut to fit (Zircon names are at most 31 bytes)

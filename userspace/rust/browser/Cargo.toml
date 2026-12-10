@@ -22,6 +22,8 @@ surfman = "0.14"
 dpi = "0.1"
 euclid = "0.22"
 url = "2"
+# (Servo's warnings into the log: main.rs ServoLog, 2026-12-10)
+log = "0.4"
 # (to turn on CSS masks in Stylo: ports/servo draws them as backgrounds)
 stylo_static_prefs = "0.23"
 # (Servo in one process: its IPC channels as in-process ones; Rustux has

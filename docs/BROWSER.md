@@ -599,6 +599,15 @@ change) goes straight to the result of such a link (also keeping the click
 from the search engine), and the polyfills give `window.self`, `parent`,
 `top`, `frames` (the window itself) and `opener` (null).
 
+## When a page is stuck (2026-12-10)
+
+- Servo's own warnings and errors go to the log (`logs | grep servo`), at
+  most 20 lines a second. `BROWSER_LOG=info browser` shows more,
+  `BROWSER_LOG=info:net browser` only the network's.
+- `threads netsurf` lists the browser's threads by name (Servo's
+  `Constellation`, `ScriptThread`, `tokio-runtime-N`, `ImageCache` and
+  so on): which are waiting, on what and for how long.
+
 ## Not yet
 
 - **Modern JavaScript** in NetSurf: Duktape is ES5.1 (above); Servo

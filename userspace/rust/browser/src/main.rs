@@ -74,6 +74,71 @@ fn say(s: &str) {
     }
 }
 
+/// Servo's own warnings and errors, into the log (2026-12-10, DG1: they
+/// were dropped, with no logger set). BROWSER_LOG=info or debug shows
+/// more, BROWSER_LOG=info:net only targets starting with "net". At most
+/// 20 lines a second; a message is cut at 300 characters.
+struct ServoLog {
+    level: log::LevelFilter,
+    prefix: String,
+}
+
+impl log::Log for ServoLog {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        m.level() <= log::Level::Warn
+            || (m.level() <= self.level && m.target().starts_with(self.prefix.as_str()))
+    }
+    fn log(&self, r: &log::Record) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        if !self.enabled(r.metadata()) {
+            return;
+        }
+        static SECOND: AtomicU64 = AtomicU64::new(0);
+        static IN_SECOND: AtomicU64 = AtomicU64::new(0);
+        static OVER: AtomicU64 = AtomicU64::new(0);
+        static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        let now = T0.get_or_init(Instant::now).elapsed().as_secs();
+        if SECOND.swap(now, Ordering::Relaxed) != now {
+            IN_SECOND.store(0, Ordering::Relaxed);
+            let o = OVER.swap(0, Ordering::Relaxed);
+            if o > 0 {
+                say(&format!("servo: ({o} more lines in that second not shown)"));
+            }
+        }
+        if IN_SECOND.fetch_add(1, Ordering::Relaxed) >= 20 {
+            OVER.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        let mut msg = r.args().to_string();
+        if msg.len() > 300 {
+            let mut k = 300;
+            while !msg.is_char_boundary(k) {
+                k -= 1;
+            }
+            msg.truncate(k);
+            msg.push_str("...");
+        }
+        let thread = std::thread::current();
+        say(&format!("servo {} [{}] {}: {}", r.level(), thread.name().unwrap_or("?"), r.target(), msg));
+    }
+    fn flush(&self) {}
+}
+
+fn start_servo_log() {
+    let v = std::env::var("BROWSER_LOG").unwrap_or_default();
+    let (lv, prefix) = v.split_once(':').unwrap_or((v.as_str(), ""));
+    let level = match lv {
+        "info" => log::LevelFilter::Info,
+        "debug" => log::LevelFilter::Debug,
+        "trace" => log::LevelFilter::Trace,
+        _ => log::LevelFilter::Warn,
+    };
+    let l = Box::leak(Box::new(ServoLog { level, prefix: prefix.to_string() }));
+    if log::set_logger(l).is_ok() {
+        log::set_max_level(level);
+    }
+}
+
 // HID usages of the shortcuts' keys
 const K_B: u32 = 0x05;
 const K_D: u32 = 0x07;
@@ -2031,6 +2096,7 @@ fn main() {
     let arg = args.into_iter().next();
     let scale = rustica_ui::app::scale_from_env();
     START.with(|_| ());
+    start_servo_log();
     let settings = Settings::load();
     ns::set_private(private, settings.cookies == "session");
     let want_servo = match force.as_deref() {

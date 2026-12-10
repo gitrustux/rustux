@@ -487,6 +487,17 @@ check(any('pieces' in l for l in media) and any('seek to' in l for l in media), 
 for l in media[-12:]:
     print('    ' + l)
 
+# Where a stuck page waits (2026-12-10, DG1): the browser's threads by
+# name, with what each waits on
+n = console('threads netsurf', 4)
+wait(r'process \d+: \d+ threads', 30, n)
+time.sleep(2)
+out = log()[n:]
+check('Constellation' in out and 'tokio-runtime' in out and re.search(r'wait +wait_one', out) is not None,
+      'threads: the browser\'s threads by name (Constellation, tokio-runtime-N), waiting in wait_one')
+for l in out.splitlines()[:30]:
+    print('    ' + l)
+
 if fails:
     print('run-browser-extras-test: %d checks failed' % fails)
     print(log()[-6000:])

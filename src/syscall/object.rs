@@ -233,6 +233,7 @@ pub fn sys_object_wait_one(args: SyscallArgs) -> SyscallRet {
             user::check(observed_ptr, 4, true)?;
         }
         let (obj, _) = lookup(h, Rights::WAIT)?;
+        crate::process::run::note_wait(obj.obj_type() as u32);
         let (r, observed) = wait_on(core::slice::from_ref(&obj), &[mask], deadline);
         if observed_ptr != 0 {
             user::write_u32(observed_ptr, observed.first().copied().unwrap_or(0))?;
