@@ -41,9 +41,37 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use store::{Bookmark, Settings};
 
+/// A line for the log (2026-12-10: never blocks). A thread of its own
+/// writes them: when the log falls behind, lines are dropped and counted
+/// rather than the caller waiting (the media code logs from Servo's
+/// threads, and a full pipe stalled the page)
 fn say(s: &str) {
-    println!("browser: {s}");
-    let _ = std::io::stdout().flush();
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+    use std::sync::OnceLock;
+    static TX: OnceLock<SyncSender<String>> = OnceLock::new();
+    static DROPPED: AtomicU64 = AtomicU64::new(0);
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = sync_channel::<String>(512);
+        std::thread::Builder::new()
+            .name("log".into())
+            .spawn(move || {
+                let mut out = std::io::stdout();
+                for line in rx {
+                    let d = DROPPED.swap(0, Ordering::Relaxed);
+                    if d > 0 {
+                        let _ = writeln!(out, "browser: ({d} log lines dropped: the log was behind)");
+                    }
+                    let _ = writeln!(out, "browser: {line}");
+                    let _ = out.flush();
+                }
+            })
+            .expect("the log's thread");
+        tx
+    });
+    if let Err(TrySendError::Full(_)) = tx.try_send(s.to_string()) {
+        DROPPED.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 // HID usages of the shortcuts' keys

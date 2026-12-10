@@ -324,8 +324,10 @@ through its dialog; `--scale 2` gives a window twice the size.
 in the browser against servers on the host: a WOFF2 web font drawn, a
 WebSocket echo (text, binary, a long message, close), local storage kept
 across a restart, a slow download paused and resumed (the rest asked for
-with a range; the file's sha256), an H.264 video playing in a loop. 12
-checks.
+with a range; the file's sha256), an H.264 video playing in a loop,
+Media Source Extensions as YouTube uses them (segments appended in
+600-byte pieces, a seek whose data is appended only after it began: the
+time goes on), and the media log. 14 checks.
 
 `scripts/run-menus-test.sh` (2026-12-09, `SESSION.md`, `APPS.md`,
 `GUI.md`): the right-click menus, in one QEMU boot with `desktop`:

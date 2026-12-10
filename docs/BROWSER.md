@@ -335,11 +335,16 @@ are shown, on up to four threads, so a late picture the player skips
 costs nothing.
 
 **The media log** (2026-12-09, for YouTube's stalls): `logs | grep media`
-shows each piece a page appends or removes (`media: append video 512 KB
-at offset 0.00: held 0.0-12.4`), each seek and what was held then, when
+shows what a page appends, summed up every 2 s per stream (`media: video
+37 pieces (1210 KB) appended: held 0.0-12.4`; at once when a gap
+appears), what it removes, each seek and what was held then, when
 playing stops for data (`media: waiting at 31.20 for data: held ...`) and
 how long until it came, and every 5 s of playing the pictures shown,
-those skipped because they came late, and how long one takes to show.
+those skipped because they came late, and how long one takes to show. The browser's log never blocks it
+(2026-12-10): a thread of its own writes the lines, and when the system
+log falls behind they are dropped and counted. 4.1.0-5 logged every
+piece YouTube appended (hundreds a second) and waited on the log for
+each, which stalled YouTube's page.
 
 Not yet: VP9 (libvpx) and AV1 through MSE, WebM through MSE, plain files
 streamed while they download, encrypted media (EME: Netflix and the

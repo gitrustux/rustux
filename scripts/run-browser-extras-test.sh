@@ -9,7 +9,9 @@
 #      again, still there;
 #   4. a download paused and resumed (Downloads in the library): the part
 #      kept, the rest asked for with a range, the file whole (sha256);
-#   5. a video (H.264) plays.
+#   5. a video (H.264) plays;
+#   6. Media Source Extensions fed in small pieces, a seek whose data comes
+#      after it began (as YouTube does).
 # Exit status 0 if all is well.
 #
 #   scripts/run-browser-extras-test.sh [KERNEL.efi]
@@ -57,6 +59,51 @@ cat > "$W/www/video.html" <<'HTML'
 <!doctype html><html><head><title>Video</title></head><body style="margin:0;background:#000">
 <video id="v" src="clip.mp4" muted autoplay loop style="width:640px;height:480px"></video>
 </body></html>
+HTML
+# 6. Media Source Extensions as YouTube uses them: the segments appended in
+# small pieces, played, a seek to 4.4 s whose data is appended only once
+# it began; green when the time then goes past 6 s, red after 30 s
+mkdir -p "$W/www/dash8"
+cp scripts/test-data/dash8/* "$W/www/dash8/"
+cat > "$W/www/mse.html" <<'HTML'
+<!doctype html><html><head><title>MSE</title></head><body style="margin:0;background:#808080">
+<video id="v" width="320" height="240"></video>
+<script>
+const get = async n => new Uint8Array(await (await fetch('dash8/' + n)).arrayBuffer());
+// Each segment in pieces of 600 bytes, one append each
+const append = async (sb, names) => {
+  for (const n of names) {
+    const b = await get(n);
+    for (let i = 0; i < b.length; i += 600) {
+      await new Promise(done => { sb.addEventListener('updateend', done, { once: true }); sb.appendBuffer(b.subarray(i, i + 600)); });
+    }
+  }
+};
+const v = document.getElementById('v'), ms = new MediaSource();
+let vb, ab, sought = false, log = [];
+v.src = URL.createObjectURL(ms);
+v.muted = true;
+v.addEventListener('seeking', async () => {
+  log.push('seeking');
+  await append(vb, ['s-0-5.m4s', 's-0-6.m4s', 's-0-7.m4s']);
+  await append(ab, ['s-1-6.m4s', 's-1-7.m4s']);
+});
+v.addEventListener('seeked', () => log.push('seeked'));
+ms.addEventListener('sourceopen', async () => {
+  ms.duration = 8;
+  vb = ms.addSourceBuffer('video/mp4; codecs="avc1.64000c"');
+  ab = ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+  await append(vb, ['i-0.mp4', 's-0-1.m4s', 's-0-2.m4s']);
+  await append(ab, ['i-1.mp4', 's-1-1.m4s', 's-1-2.m4s']);
+  v.play();
+});
+const t0 = Date.now();
+const tick = setInterval(() => {
+  if (!sought && v.currentTime > 0.5) { sought = true; v.currentTime = 4.4; }
+  if (sought && v.currentTime > 6.0) { clearInterval(tick); console.log('mse: ' + log.join(' ') + ' at ' + v.currentTime.toFixed(1)); document.body.style.background = '#20c060'; }
+  else if (Date.now() - t0 > 30000) { clearInterval(tick); console.log('mse: stuck at ' + v.currentTime.toFixed(2) + ' ' + log.join(' ')); document.body.style.background = '#c02020'; }
+}, 200);
+</script></body></html>
 HTML
 # 2. WebSocket: green when everything came back, red on an error
 cat > "$W/www/ws.html" <<'HTML'
@@ -420,6 +467,25 @@ while time.time() < end and blue < 20000:
     time.sleep(0.5)
 snap('video')
 check(red >= 20000 and blue >= 20000, 'video: an H.264 clip plays (looped, so seeking back too): red, then blue (%d, %d pixels)' % (red, blue))
+
+# 6. MSE in small pieces, a seek whose data comes after it began
+mon('sendkey esc'); time.sleep(1)
+mon('sendkey ctrl-l'); time.sleep(1)
+type_('10.0.2.2:%s/mse.html\n' % HP)
+end = time.time() + 45
+g = r = 0
+while time.time() < end:
+    g, r = count(0x20C060), count(0xC02020)
+    if g > 100000 or r > 100000:
+        break
+    time.sleep(1)
+snap('mse')
+check(g > 100000, 'MSE: appended in 600-byte pieces, played, sought to 4.4 s with its data appended after the seek began: the time goes on past 6 s (%d green, %d red)' % (g, r))
+# (started from the console, the browser's lines are on it)
+media = re.findall(r'browser: media: [^\n]*', log())
+check(any('pieces' in l for l in media) and any('seek to' in l for l in media), 'the media log: appends summed up, the seek (%d lines)' % len(media))
+for l in media[-12:]:
+    print('    ' + l)
 
 if fails:
     print('run-browser-extras-test: %d checks failed' % fails)

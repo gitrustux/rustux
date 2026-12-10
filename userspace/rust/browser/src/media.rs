@@ -1506,6 +1506,45 @@ impl Store {
     }
 }
 
+/// The appends' log (2026-12-10): per source buffer, the pieces and bytes
+/// since the last line; a line at most every 2 s, or at once when what is
+/// held gains a gap (YouTube appends hundreds of 16 KB pieces a second)
+fn log_append(idx: &str, video: bool, bytes: usize, held: &[(f64, f64)]) {
+    struct Acc {
+        idx: String,
+        video: bool,
+        pieces: u32,
+        bytes: usize,
+        last: Instant,
+        ranges: usize,
+    }
+    static ACC: Mutex<Vec<Acc>> = Mutex::new(Vec::new());
+    let mut acc = ACC.lock().unwrap();
+    let i = match acc.iter().position(|a| a.idx == idx && a.video == video) {
+        Some(i) => i,
+        None => {
+            acc.push(Acc { idx: idx.to_string(), video, pieces: 0, bytes: 0, last: Instant::now() - Duration::from_secs(10), ranges: 0 });
+            acc.len() - 1
+        }
+    };
+    let a = &mut acc[i];
+    a.pieces += 1;
+    a.bytes += bytes;
+    if a.last.elapsed() >= Duration::from_secs(2) || held.len() > a.ranges.max(1) {
+        crate::say(&format!(
+            "media: {} {} pieces ({} KB) appended: held {}",
+            if video { "video" } else { "audio" },
+            a.pieces,
+            a.bytes / 1024,
+            ranges_text(held)
+        ));
+        a.pieces = 0;
+        a.bytes = 0;
+        a.last = Instant::now();
+    }
+    a.ranges = held.len();
+}
+
 /// Time ranges for the log ("0.0-12.4 30.0-41.2"; 2026-12-09)
 fn ranges_text(r: &[(f64, f64)]) -> String {
     if r.is_empty() {
@@ -1651,7 +1690,7 @@ pub fn mse_message(msg: &str) -> Option<String> {
             };
             let st = s.store.st.lock().unwrap();
             let r = if b.video { st.vranges.clone() } else { st.aranges.clone() };
-            crate::say(&format!("media: append {} {} KB at offset {off:.2}: held {}", if b.video { "video" } else { "audio" }, data.len() / 1024, ranges_text(&r)));
+            log_append(idx, b.video, data.len(), &r);
             Some(reply(idx, seq, &r, &err))
         }
         "remove" => {
