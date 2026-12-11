@@ -6,6 +6,7 @@ USAGE
     foxlabs --run-suite [--sites FILE] [--secs N]
     foxlabs --make TOPIC [--describe TEXT]
     foxlabs --report gpu [--stdout]
+    foxlabs --ask TEXT [--attach REPORT] [--ask-now]
 
     FoxLabs (the beaker on the panel, or the menu) shows what Rustica
     knows about this computer's hardware and its drivers, from the
@@ -49,18 +50,35 @@ USAGE
     names and e-mail addresses with placeholders (host1, user1...);
     private IPv4 addresses stay. See diagreport.
 
+    Assistant (off until you set it up): FoxLabs' AI assistant explains
+    what goes wrong with the hardware and drivers. It uses your own key
+    for Anthropic's Claude, which labd keeps (see labd); you choose what
+    it may see (the hardware, the drivers, the system log, Rustica's
+    source, the reports you attach, the web), the model and the budgets
+    (a month, a conversation). It reads through a fixed set of tools,
+    names its evidence, and cannot change or send anything. Starts:
+    Sound, Network, USB and Display make that topic's report, which you
+    review, then ask with it attached. Each conversation is kept in
+    ~/Lab/conversations/ID/ with exactly what was sent (sent/: "Show what
+    was sent"); "Save as a note" writes ~/Lab/notes/ID.md. The Log
+    Viewer's "Explain..." and Hardware's "Ask the assistant about it"
+    open it with a question.
+
     The beaker on the panel shows a red dot when a driver gave up, was
     restarted three times or more, or says it is in error (devctl status,
     every 15 seconds), and a notification when the dot appears.
 
-    --tab NAME          start on overview, hardware, events, gpu, browser
-                        or reports
+    --tab NAME          start on overview, hardware, events, gpu, browser,
+                        reports or assistant
     --report KIND       save that report without a window; prints its path
     --run-suite         run the browser suite at once
     --sites FILE        the suite's addresses (one a line; # comments)
     --secs N            the most time a site gets (40 by default)
     --make TOPIC        make a report of TOPIC at once and open its review
     --describe TEXT     with --make: what happened
+    --ask TEXT          the Assistant with TEXT as the question
+    --attach REPORT     with --ask: that report attached
+    --ask-now           with --ask: asked at once
 
 SEE ALSO
-    diagreport, hwinfo, devctl, lsusb, lspci, logviewer
+    diagreport, lab, labd, hwinfo, devctl, lsusb, lspci, logviewer

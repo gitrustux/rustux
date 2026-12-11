@@ -1,0 +1,15 @@
+# FoxLabs' AI service (AI3, 2026-12-11, docs/LAB.md, man labd): the
+# user's key for their AI provider and the assistant's requests, /svc/lab.
+# Started as root to publish /svc/lab, it then becomes the system user lab
+# (made here if missing, in group adm for the system log); /var/lib/lab is
+# lab's alone. Without a key it does nothing but answer "off".
+description=FoxLabs AI service (/svc/lab)
+exec=/bin/labd
+system_user=lab
+groups=adm
+state_dir=lab
+ready=/svc/lab
+after=logd netd
+restart=on-failure
+enabled=yes
+target=multi-user

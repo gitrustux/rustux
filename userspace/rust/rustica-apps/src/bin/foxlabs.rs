@@ -5,8 +5,9 @@
 // https://opensource.org/licenses/MIT
 
 //! foxlabs: FoxLabs, Rustica's hardware lab (2026-12-10, `_stepLB2`;
-//! docs/LAB.md, the plan in LABS.md). Without AI for now (AI3 and AI4 add
-//! the assistant): what the lab can do from the system's own evidence.
+//! docs/LAB.md, the plan in LABS.md): what the lab can do from the
+//! system's own evidence, and (AI4, LB9 2026-12-11) the assistant, which
+//! reads that evidence through labd with the user's own key.
 //!
 //! - Overview: what needs attention (drivers that gave up or keep
 //!   restarting, devices with no driver or part of one)
@@ -33,12 +34,17 @@
 //!   kept in ~/Diagnostics/sent.tsv); nothing is ever sent otherwise. Overview offers a report for a device whose
 //!   driver gave up or keeps restarting
 //!
+//! - Assistant (AI4, foxlabs/assistant.rs): the diagnostic assistant: set
+//!   up with the user's key (kept by labd), what it may see kind by kind,
+//!   budgets; a conversation with guided starts (a topic's report made and
+//!   reviewed first), reports attached, "Show what was sent", notes
+//!
 //! A system program (like the Log Viewer), not a FoxDen app: it reads
 //! the devices, starts the browser, and asks for the administrator's
 //! password to change drivers. It sends nothing unless asked (a reviewed report, Send).
 //!
 //! `foxlabs [--tab NAME] [--run-suite] [--sites FILE] [--secs N]
-//! [--make TOPIC [--describe TEXT]]`: --make makes a report of TOPIC at
+//! [--make TOPIC [--describe TEXT]] [--ask TEXT [--attach REPORT]]`: --make makes a report of TOPIC at
 //! once (TEXT as what happened) and opens its review. Otherwise: start
 //! on a tab (overview, hardware, events, gpu, browser, reports); run the
 //! browser suite at once, on the sites in FILE, N seconds each (the
@@ -57,7 +63,12 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const TABS: [&str; 6] = ["Overview", "Hardware", "Events", "GPU", "Browser", "Reports"];
+const TABS: [&str; 7] = ["Overview", "Hardware", "Events", "GPU", "Browser", "Reports", "Assistant"];
+const REPORTS: usize = 5;
+const ASSISTANT: usize = 6;
+
+#[path = "foxlabs/assistant.rs"]
+mod assistant;
 
 #[derive(Clone, Default)]
 struct Dev {
@@ -516,6 +527,9 @@ struct App {
     log_status: String,
     /// The sites came from --sites (not saved as the user's list)
     sites_given: bool,
+    // AI4 (LB9): the assistant, and the question waiting for a report's review
+    assistant: assistant::Assistant,
+    assist_after_report: Option<String>,
 }
 
 impl App {
@@ -650,19 +664,19 @@ impl App {
                 if self.describe.is_empty() {
                     self.describe = format!("The driver {} for {} ({}) {}.\n", d.driver, d.name, d.place, if d.state == "gave up" { "gave up".to_string() } else if d.status.starts_with("error") { format!("says {}", d.status) } else { "keeps restarting".to_string() });
                 }
-                self.tab = TABS.len() - 1;
+                self.tab = REPORTS;
                 println!("foxlabs: a report offered for {}", d.place);
             }
         }
         if ui.button("Report a bug") {
-            self.tab = TABS.len() - 1;
+            self.tab = REPORTS;
             self.rep_device.clear();
             println!("foxlabs: report a bug");
         }
         ui.space(6.0);
         wrapped(
             ui,
-            "FoxLabs reads the devices, their drivers and the hardware database on this computer and sends nothing unless you ask: a report you reviewed, with Send on the Reports tab. The beaker on the panel shows a dot when a driver gave up or keeps restarting. The AI assistant comes later and will be off until you turn it on with your own key.",
+            "FoxLabs reads the devices, their drivers and the hardware database on this computer and sends nothing unless you ask: a report you reviewed, with Send on the Reports tab. The beaker on the panel shows a dot when a driver gave up or keeps restarting. The assistant (its own tab) is off until you turn it on with your own key, and sees only what you allow.",
             w,
             true,
         );
@@ -717,6 +731,15 @@ impl App {
                     ui.clipboard_set(&self.detail);
                 }
             });
+        }
+        if ui.button("Ask the assistant about it") {
+            self.assistant.input = if d.support == "full" && problem(&d).is_none() {
+                format!("Tell me about {} ({}, {}): its driver {}, how it is doing, anything I should know.", d.name, d.place, format!("{}:{}", d.vendor, d.device), if d.driver.is_empty() { "-" } else { &d.driver })
+            } else {
+                format!("Why is {} ({}, {}) {}? What would it take to make it work fully?", d.name, d.place, format!("{}:{}", d.vendor, d.device), if d.driver.is_empty() { "without a driver".to_string() } else { format!("only {} supported (driver {}, {})", d.support, d.driver, d.state) })
+            };
+            self.tab = ASSISTANT;
+            println!("foxlabs: assistant asked about {}", d.place);
         }
         self.password_bar(ui);
         if !self.status.is_empty() {
@@ -1288,6 +1311,11 @@ impl App {
                     if ui.button("Review") {
                         review_packed = Some(n.clone());
                     }
+                    if ui.button("Ask the assistant about it") {
+                        self.assistant.attach(&format!("{dir}/{n}"));
+                        self.assistant.input = if n.starts_with("rustica-diag-crash-") { assistant::GUIDED[5].2.to_string() } else { "What does this report show? What is wrong, and what can I do?".to_string() };
+                        self.tab = ASSISTANT;
+                    }
                     if n.starts_with("rustica-diag-crash-") && ui.button("Don't send") {
                         use std::io::Write;
                         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/.crashes-not-sent")) {
@@ -1444,6 +1472,11 @@ impl App {
                     println!("foxlabs: report saved to {p}");
                     let name = p.rsplit('/').next().unwrap_or("").to_string();
                     self.saved_sel = diag::packed(&format!("{}/Diagnostics", home())).iter().position(|n| *n == name);
+                    if let Some(q) = self.assist_after_report.take() {
+                        self.assistant.attach(&p);
+                        self.assistant.input = q;
+                        self.tab = ASSISTANT;
+                    }
                     "Saved in ~/Diagnostics (the folder beside it is the same, unpacked). Nothing has been sent.".to_string()
                 }
                 Err(e) => format!("Could not pack it: {e}"),
@@ -1454,6 +1487,9 @@ impl App {
             let _ = std::fs::remove_dir_all(&dir);
             let _ = std::fs::remove_file(format!("{}/.cache/foxlabs/{}.redactions", home(), dir.rsplit('/').next().unwrap_or("")));
             println!("foxlabs: report discarded");
+            if self.assist_after_report.take().is_some() {
+                self.tab = ASSISTANT;
+            }
             self.report_saved = "The report was thrown away.".into();
             self.review = None;
         }
@@ -1490,7 +1526,20 @@ impl App {
             2 => self.events_tab(ui, ctl),
             3 => self.gpu_tab(ui),
             4 => self.browser_tab(ui, ctl),
-            _ => self.reports_tab(ui, ctl),
+            REPORTS => self.reports_tab(ui, ctl),
+            _ => {
+                if let assistant::Action::MakeReport(topic, prompt) = self.assistant.ui(ui, ctl) {
+                    // a guided start: the topic's report, reviewed, then back here with it
+                    self.assist_after_report = Some(prompt);
+                    self.topic = topic;
+                    self.rep_device.clear();
+                    if self.describe.is_empty() {
+                        self.describe = "Made for FoxLabs' assistant.".into();
+                    }
+                    self.tab = REPORTS;
+                    self.start_report(ctl);
+                }
+            }
         }
         self.send_dialog(ui, ctl);
     }
@@ -1547,7 +1596,18 @@ fn main() {
         log_password: String::new(),
         log_status: String::new(),
         sites_given: opt("--sites").is_some(),
+        assistant: assistant::Assistant::new(),
+        assist_after_report: None,
     };
+    // --ask TEXT: the Assistant tab with TEXT in the question's field (the
+    // Log Viewer's "Explain", the tests)
+    if let Some(q) = opt("--ask") {
+        app.tab = ASSISTANT;
+        app.assistant.input = q;
+    }
+    if let Some(r) = opt("--attach") {
+        app.assistant.attach(&r);
+    }
     app.load();
     let probs = app.devs.iter().filter(|d| problem(d).is_some()).count();
     println!("foxlabs: {} devices, {} need attention", app.devs.len(), probs);
@@ -1587,14 +1647,21 @@ fn main() {
     let mut auto = args.iter().any(|a| a == "--run-suite");
     // --make TOPIC: a report made at once, the review open (the tests)
     let mut make = opt("--make").and_then(|t| diag::TOPICS.iter().position(|x| *x == t));
+    // --ask-now: the question asked at once (the tests)
+    let mut ask_now = args.iter().any(|a| a == "--ask-now");
     if let Err(e) = rustica_ui::run("FoxLabs", 960, 640, None, |ui, ctl| {
         if auto {
             auto = false;
             app.tab = 4;
             app.start_suite(ctl);
         }
+        if ask_now {
+            ask_now = false;
+            app.assistant.refresh();
+            app.assistant.ask();
+        }
         if let Some(t) = make.take() {
-            app.tab = TABS.len() - 1;
+            app.tab = REPORTS;
             app.topic = t;
             app.describe = opt("--describe").unwrap_or_else(|| "Made by foxlabs --make.".into());
             app.start_report(ctl);

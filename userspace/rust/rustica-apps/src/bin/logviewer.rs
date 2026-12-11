@@ -328,6 +328,15 @@ impl App {
                 ui.clipboard_set(&tail);
                 ctl.requests.push(Request::Notify("The newest lines shown are on the clipboard".into()));
             }
+            // FoxLabs' assistant (AI4, LB9): the line and the few before it
+            if let Some(sel) = self.selected.filter(|_| detail.is_some()) {
+                if ui.button("Explain…") {
+                    let from = sel.saturating_sub(8);
+                    let ctx: Vec<String> = shown[from..=sel.min(shown.len() - 1)].iter().map(|&i| plain(&self.lines[i])).collect();
+                    let q = format!("Explain this line of the system log{}:\n{}\n\nThe lines before it:\n{}", if ctx.len() > 1 { " (the last one)" } else { "" }, detail.as_deref().unwrap_or(""), ctx[..ctx.len() - 1].join("\n"));
+                    let _ = std::process::Command::new("/bin/foxlabs").arg("--ask").arg(q).spawn();
+                }
+            }
             if ui.button("Save to a file") {
                 let home = std::env::var("HOME").unwrap_or_default();
                 let _ = std::fs::create_dir_all(format!("{home}/Documents"));

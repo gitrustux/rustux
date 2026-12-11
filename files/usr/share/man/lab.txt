@@ -1,0 +1,36 @@
+lab - FoxLabs' assistant from the command line
+
+USAGE
+    lab [status]
+    lab key
+    lab forget
+    lab on | off
+    lab allow KIND... | lab deny KIND...
+    lab model NAME
+    lab budget month|project USD
+    lab usage
+    lab ask [-p PROJECT] [-r REPORT.tar.gz]... [--sent DIR] TEXT
+
+    lab asks labd, which keeps the key and talks to the AI provider.
+
+    status      whether it is set up and on, the provider, the model, what
+                it may see, this month's cost and the budgets
+    key         reads your API key from standard input (paste it at the
+                prompt; with echo it would stay in the shell's history),
+                checks it with the provider and has labd keep it; the
+                assistant is then on, seeing nothing until you allow it
+    forget      labd deletes the key
+    on, off     turn the assistant on or off (the key stays)
+    allow, deny hardware, drivers, logs, source, reports, web
+    model       the provider's model, e.g. claude-sonnet-5-5 (the
+                default), claude-opus-5-5, claude-haiku-5-5
+    budget      the most to spend in a month, or in one project (a
+                conversation in FoxLabs), in US dollars
+    usage       this month's cost, each project's, the last requests
+    ask         one question: the tools the model used, its answer, the
+                cost. -r attaches a report (reports must be allowed);
+                --sent DIR writes every request and reply there
+                (NN-request.json, NN-response.json)
+
+SEE ALSO
+    labd, foxlabs, diagreport

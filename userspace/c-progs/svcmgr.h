@@ -59,6 +59,13 @@ enum { R_NO, R_ON_FAILURE, R_ALWAYS };
 typedef struct {
     char name[32], desc[96], exec[256], user[32], needs[160], after[160], env[512], dir[128], ready[64];
     char runtime_dir[48];   // runtime_dir=NAME: /run/NAME made for it (its user's) at each start
+    // (LB9, 2026-12-11) system_user=NAME: a system user made when missing
+    // (uid and gid from 900, no home, no shell), for a service that starts
+    // as root and then becomes it (labd: root publishes /svc/lab); groups=:
+    // groups that user is put in (adm: the system log), at each start;
+    // state_dir=NAME: /var/lib/NAME, made at each start, that user's alone
+    // (0700; the unit's user's without system_user)
+    char system_user[32], groups[64], state_dir[48];
     int type, restart, restart_ms, start_limit, targets, console, system_job, log_console, keep_processes;
     int enabled_default; // enabled=yes (units of /usr/lib/svc)
     // (SV2b, 2026-12-08) stop_signal: sent first on stop (a database
@@ -81,6 +88,8 @@ typedef struct {
     int nrecent;
     char reason[96];
 } unit_t;
+
+static void unit_system_user(unit_t *u, const char *name);
 
 static unit_t units[MAX_UNITS];
 static int nunits, start_counter, svc_target = TGT_MULTI, svc_shutting_down, svc_from_files;
@@ -232,6 +241,15 @@ static void unit_parse(ucfg_t *c, const char *name, const char *text, const char
             if (strchr(v, '/') || !strcmp(v, ".") || !strcmp(v, "..")) ulog(LOG_WARNING, "%s:%d: runtime_dir is a name in /run, not a path", where, lineno);
             else cfg_set(c->runtime_dir, sizeof c->runtime_dir, v);
         }
+        else if (!strcmp(k, "state_dir") || !strcmp(k, "statedirectory")) {
+            if (strchr(v, '/') || !strcmp(v, ".") || !strcmp(v, "..")) ulog(LOG_WARNING, "%s:%d: state_dir is a name in /var/lib, not a path", where, lineno);
+            else cfg_set(c->state_dir, sizeof c->state_dir, v);
+        }
+        else if (!strcmp(k, "system_user")) {
+            if (!udb_valid_name(v) || !strcmp(v, "root")) ulog(LOG_WARNING, "%s:%d: system_user is a user's name, not %s", where, lineno, v);
+            else cfg_set(c->system_user, sizeof c->system_user, v);
+        }
+        else if (!strcmp(k, "groups") || !strcmp(k, "supplementarygroups")) cfg_set(c->groups, sizeof c->groups, v);
         else if (!strcmp(k, "env") || !strcmp(k, "environment")) {
             size_t l = strlen(c->env);
             if (l + strlen(v) + 2 < sizeof c->env) snprintf(c->env + l, sizeof c->env - l, "%s%s", l ? "\n" : "", v);
@@ -444,6 +462,7 @@ static void unit_spawn(unit_t *u) {
         av[ac] = 0;
     }
     const char *uname = u->c.user[0] ? u->c.user : "root";
+    if (u->c.system_user[0]) unit_system_user(u, u->c.system_user);
     struct passwd *pw = getpwnam(uname);
     struct passwd rootpw = { "root", "x", 0, 0, "root", "/root", "/bin/shell" };
     if (!pw && !strcmp(uname, "root")) pw = &rootpw; // no /etc/passwd: root anyway
@@ -453,6 +472,17 @@ static void unit_spawn(unit_t *u) {
     }
     rx_creds_t cr;
     udb_creds(pw, &cr);
+    // state_dir=: /var/lib/NAME, the service's alone (its settings, its keys)
+    if (u->c.state_dir[0]) {
+        char sd[80];
+        snprintf(sd, sizeof sd, "/var/lib/%s", u->c.state_dir);
+        mkdir("/var", 0755);
+        mkdir("/var/lib", 0755);
+        mkdir(sd, 0700);
+        struct passwd *so = u->c.system_user[0] ? getpwnam(u->c.system_user) : pw;
+        if (!so) so = pw;
+        if (chown(sd, so->pw_uid, so->pw_gid) != 0 || chmod(sd, 0700) != 0) ulog(LOG_WARNING, "%s: %s could not be given to %s", u->c.name, sd, so->pw_name);
+    }
     // runtime_dir=: /run/NAME, the service's (its sockets, its pid file)
     if (u->c.runtime_dir[0]) {
         char rd[64];
@@ -641,6 +671,79 @@ static void ensure_console(void) {
            "init: `svc start console` brings the login back.\n\n");
     ulog(LOG_WARNING, "nothing runs on the console; starting the emergency shell");
     unit_spawn(em);
+}
+
+// system_user=NAME (LB9): that user made if missing, as a system user
+// (uid and gid from 900 up, its own group, no home, no shell), and put in
+// the unit's groups= (each start, so a unit that gains a group reaches a
+// user made before)
+static unsigned svc_free_id(char **v, char **w, unsigned id) {
+    for (int again = 1; again;) {
+        again = 0;
+        for (int k = 0; k < 2; k++)
+            for (int i = 0; (k ? w : v) && (k ? w : v)[i]; i++) {
+                char f[32];
+                if ((unsigned)strtoul(udb_field((k ? w : v)[i], 2, f, sizeof f), 0, 10) == id) { id++; again = 1; }
+            }
+    }
+    return id;
+}
+
+static void unit_system_user(unit_t *u, const char *name) {
+    if (!udb_valid_name(name)) return;
+    char **pv = udb_read(UDB_PASSWD, 0), **gv = udb_read(UDB_GROUP, 0);
+    if (!pv || !gv) { udb_free(pv); udb_free(gv); return; }
+    int changed_p = 0, changed_g = 0;
+    char line[256];
+    if (udb_find(pv, name) < 0) {
+        unsigned id = svc_free_id(pv, gv, 900);
+        int n = 0;
+        while (pv[n]) n++;
+        char **np = realloc(pv, sizeof *pv * (size_t)(n + 2));
+        if (np) {
+            pv = np;
+            snprintf(line, sizeof line, "%s:x:%u:%u:%s (a system user):/nonexistent:/bin/false", name, id, id, name);
+            pv[n] = strdup(line);
+            pv[n + 1] = 0;
+            changed_p = 1;
+            if (udb_find(gv, name) < 0) {
+                int m = 0;
+                while (gv[m]) m++;
+                char **ng = realloc(gv, sizeof *gv * (size_t)(m + 2));
+                if (ng) {
+                    gv = ng;
+                    snprintf(line, sizeof line, "%s:x:%u:", name, id);
+                    gv[m] = strdup(line);
+                    gv[m + 1] = 0;
+                    changed_g = 1;
+                }
+            }
+            ulog(LOG_INFO, "%s: the system user %s made (uid %u)", u->c.name, name, id);
+        }
+    }
+    // groups=: the user in each, once
+    char gl[64];
+    snprintf(gl, sizeof gl, "%s", u->c.groups);
+    for (char *save = 0, *g = strtok_r(gl, " ,", &save); g; g = strtok_r(0, " ,", &save)) {
+        int i = udb_find(gv, g);
+        if (i < 0) continue;
+        char mem[1024];
+        udb_field(gv[i], 3, mem, sizeof mem);
+        int there = 0;
+        char mc[1024];
+        snprintf(mc, sizeof mc, "%s", mem);
+        for (char *s2 = 0, *m = strtok_r(mc, ",", &s2); m; m = strtok_r(0, ",", &s2)) if (!strcmp(m, name)) there = 1;
+        if (there) continue;
+        char nm[1100];
+        snprintf(nm, sizeof nm, "%s%s%s", mem, mem[0] ? "," : "", name);
+        char *nl = udb_set_field(gv[i], 3, nm);
+        if (nl) { free(gv[i]); gv[i] = nl; changed_g = 1; }
+        ulog(LOG_INFO, "%s: %s put in group %s", u->c.name, name, g);
+    }
+    if (changed_g && udb_write(UDB_GROUP, gv, 0644) < 0) ulog(LOG_WARNING, "%s: /etc/group could not be written", u->c.name);
+    if (changed_p && udb_write(UDB_PASSWD, pv, 0644) < 0) ulog(LOG_WARNING, "%s: /etc/passwd could not be written", u->c.name);
+    udb_free(pv);
+    udb_free(gv);
 }
 
 static void unit_start(unit_t *u) {

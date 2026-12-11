@@ -469,6 +469,25 @@ tab at the video's time).
 0.7 s runs 20 s without a stuck player (the deadlock of `BROWSER.md`
 "4.1.0-11"; it failed with 4.1.0-10).
 
+`scripts/run-lb9-test.sh` (2026-12-11, LB9, `docs/LAB.md` "AI3"): labd
+against a stand-in for the provider (`scripts/lab-standin.py` on the
+host, `/etc/lab.conf` pointing there; no key, no cost): init made the
+user `lab` (in adm) and `/var/lib/lab` (0700); a wrong key refused and
+not kept, a good one kept 0600; with nothing allowed no tools are offered
+and one asked for anyway is refused; allowed kinds' tools run,
+`read_source` cannot leave the bundle; the thinking block goes back as it
+came, caching is asked for, the key is only in the header; the log's
+e-mail and public address are replaced; a report is read only when
+allowed and attached; another user reads neither the key nor uses the
+assistant; the key is in no log or file; the budget stops a request
+before it is sent; off and forget. 21 checks; needs only `python3`.
+`scripts/run-lb9-gui-test.sh` (LB9, "AI4"): FoxLabs' Assistant tab on
+the desktop with a USB tablet: the key typed into the setup and kept,
+four kinds ticked and saved, a question asked with the button (two
+requests, the conversation and `sent/` kept in `~/Lab`, 0700), Save as a
+note, Show what was sent, and the Sound start (the audio report made,
+reviewed, saved, attached, asked with it). 12 checks.
+
 `scripts/run-lb5-test.sh` (2026-12-10, AI8-lite): sending at the console,
 rustux.com's inbox (`web/diag`) under the host's `php -S` at 10.0.2.2.
 `diagreport --send` says what goes where and asks, "n" sends nothing;

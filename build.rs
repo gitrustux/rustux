@@ -241,6 +241,28 @@ fn main() {
             }
         }
     }
+    // The source bundle (FoxLabs AI4, LB9 2026-12-11, docs/LAB.md): the
+    // drivers' source, their headers and the documentation of this very
+    // build, in /usr/src/rustica, for the assistant's read_source tool (the
+    // model reads the code that actually runs, not what it remembers)
+    for (dir, list, ext) in [
+        ("userspace/c-progs", &["ahci", "e1000e", "edu", "hda", "igc", "nvme", "rtl8125", "usb-storage", "virtio-blk", "virtio-gpu", "virtio-net", "ps2kbd", "devmgr", "soundd", "hwinfo"][..], ".c"),
+        ("userspace/libc/include/rustux", &["driver", "device", "blockdev", "netdev", "sound", "display", "input"][..], ".h"),
+        ("docs", &["DRIVERS", "SOUND", "NETWORK", "LAB", "ARCHITECTURE", "DISPLAY", "INPUT", "USERSPACE", "SERVICES", "BOOT", "FS", "GUI", "SESSION", "USERS"][..], ".md"),
+    ] {
+        let to = match dir {
+            "docs" => "docs",
+            "userspace/c-progs" => "drivers",
+            _ => "include",
+        };
+        for n in list {
+            let src = format!("{dir}/{n}{ext}");
+            if std::path::Path::new(&src).is_file() {
+                println!("cargo:rerun-if-changed={src}");
+                files.push((src, format!("usr/src/rustica/{to}/{n}{ext}")));
+            }
+        }
+    }
     let mut programs: Vec<(String, String)> = fs::read_dir("userspace/bin")
         .expect("userspace/bin/ is missing (run userspace/build.sh)")
         .filter_map(|e| e.ok())

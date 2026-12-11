@@ -51,6 +51,9 @@ The first is `packagesd`, the installer service.
 | `stop_timeout` | seconds `stop_signal` gets (10) |
 | `runtime_dir` | (UX1) a name: `/run/NAME` is made at each start and given to the service's `user` (its sockets, its pid file; `/run` is in memory, empty after a reboot) (none) |
 | `reload_signal` | (SV2b) what `svc reload UNIT` sends its main process (`HUP` for nginx); none: `svc reload UNIT` restarts it (none) |
+| `system_user` | (LB9) a user's name: made when missing, as a system user (uid and gid from 900, its own group, no home, `/bin/false`), for a service that starts as root and then becomes it (labd publishes `/svc/lab` first: only root may publish under `/svc`) (none) |
+| `groups` | (LB9) groups the `system_user` is put in at each start, separated by spaces or commas (none) |
+| `state_dir` | (LB9) a name: `/var/lib/NAME` is made at each start and given to `system_user` (or the unit's user), mode 0700 (its settings, its keys) (none) |
 | `keep_processes` | `yes`: what it started stays when its program ends (`mounts`: the filesystem servers, which end when the filesystems are shut down); not ended by `svc stop` or at power-off either (step 19) |
 
 systemd's spellings `ExecStart`, `Requires`, `WantedBy`, `RestartSec`,
@@ -76,6 +79,7 @@ The image's units:
 | `sshd` | the SSH server, after netd (`NETWORK.md`) | multi-user |
 | `emergency` | built in, never in a file: a root shell when nothing else can hold the console | none |
 | `packagesd` | the installer service, `/svc/packages`: updates for the desktop and the daily check (package step E6, `man updates`); from `/usr/lib/svc`, `enabled=yes` | multi-user |
+| `labd` | FoxLabs' AI service, `/svc/lab` (`LAB.md` "AI3"): as root to publish, then the system user `lab`; from `/usr/lib/svc`, `enabled=yes` | multi-user |
 | `timesync` | `timesyncd`, the clock set from the internet (SNTP), after netd; from `/usr/lib/svc`, `enabled=yes` (below) | multi-user |
 | `boot-complete` | built in, never in a file (package step E4): `bootctl bless` once a multi-user or graphical boot has started everything (nothing waiting or starting): rboot's boot counter goes, the image is good | started by init |
 

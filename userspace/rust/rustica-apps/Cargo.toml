@@ -48,6 +48,14 @@ path = "src/bin/foxlabs.rs"
 name = "diagreport"
 path = "src/bin/diagreport.rs"
 
+[[bin]]
+name = "labd"
+path = "src/bin/labd.rs"
+
+[[bin]]
+name = "lab"
+path = "src/bin/lab.rs"
+
 [dependencies]
 rustica-ui = { path = "../rustica-ui" }
 # The Archive Manager (AP2, 2026-12-10): all in Rust
@@ -58,6 +66,10 @@ lzma-rs = "0.3"
 ruzstd = "0.8"
 # FoxLabs (LB2, 2026-12-10): hwinfo's and devctl's --json
 serde_json = "1"
+# labd (AI3, LB9 2026-12-11): HTTPS to the AI provider, as curl does it
+ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "0.26"
 
 [profile.release]
 panic = "abort"

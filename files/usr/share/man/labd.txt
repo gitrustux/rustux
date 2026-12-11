@@ -1,0 +1,51 @@
+labd - FoxLabs' AI service (/svc/lab)
+
+USAGE
+    started by init (the labd unit); svc status labd
+
+    labd holds your key for your AI provider (Anthropic's Claude) and is
+    the only program that talks to it. FoxLabs' Assistant tab and the lab
+    command ask it; nothing else in Rustica uses it, and without a key it
+    does nothing but say it is off.
+
+    init starts it as root to publish /svc/lab, then it becomes the system
+    user lab (made by init when missing, in group adm to read the system
+    log). /var/lib/lab is lab's alone (0700): the key (0600), settings.json
+    and usage.tsv.
+
+THE KEY
+    Entered once, in FoxLabs or with lab key, and checked with the
+    provider's list of models (free). It is never shown again, never
+    written to a log, a report or a reply; it goes only into the header of
+    requests to the provider. The user who enters it owns the assistant:
+    only they may ask it or change its settings; an administrator may see
+    its state and forget the key (lab forget).
+
+WHAT THE MODEL MAY SEE
+    Each kind is off until the owner allows it: hardware, drivers, logs,
+    source, reports, web. The model reads through a fixed list of tools,
+    read only: hw_inventory, hw_device, hwdb (hardware); hw_events,
+    driver_state (drivers); logs; list_source, read_source, search_source
+    (the source bundle in /usr/src/rustica: the drivers' source and
+    Rustica's documentation of this build); read_report (reports the user
+    attached to the question); and the provider's web search. A tool of a
+    kind not allowed is not offered, and refused if asked for. What comes
+    from the system has user and host names, MAC and public IP addresses
+    and e-mail addresses replaced (as diagreport does).
+
+COSTS
+    Each request's usage, as the provider reports it, priced by the
+    settings' table (USD per million tokens, editable) and added to
+    /var/lib/lab/usage.tsv. A monthly budget ($5 by default) and one per
+    conversation ($2) stop a question before the request that would pass
+    them. lab usage shows them.
+
+FILES
+    /var/lib/lab/       the key, settings.json, usage.tsv (lab's, 0700)
+    /usr/share/lab/assistant.md    what the model is told about Rustica
+    /usr/src/rustica/   the source bundle
+    /etc/lab.conf       api=URL: another address for the provider (root's;
+                        for tests with a stand-in)
+
+SEE ALSO
+    lab, foxlabs, diagreport, svc

@@ -311,9 +311,130 @@ With it, the PC's missing **AHCI driver** (`DRIVERS.md` "AHCI").
 
 Next: AI3-AI4 (labd and the assistant), which will read the same reports.
 
+## AI3: labd, the AI service (2026-12-11, `_stepLB9`)
+
+`/bin/labd` (`rustica-apps`, `man labd`), the unit `labd`
+(`/usr/lib/svc/labd.svc`, enabled), serves `/svc/lab`. It alone holds the
+user's key for their AI provider and alone talks to it; FoxLabs and the
+`lab` command ask it.
+
+- **Its own user.** init starts it as root, which may publish under
+  `/svc`; it then becomes the system user `lab`. Three unit keys are new
+  for this (`docs/SERVICES.md`): `system_user=lab` makes the user when it
+  is missing (uid and gid from 900, no home, no shell), `groups=adm` puts
+  it in `adm` (the system log, for the `logs` tool), `state_dir=lab` makes
+  `/var/lib/lab`, lab's alone (0700).
+- **The key** is entered once (FoxLabs > Assistant, or `lab key`),
+  checked with the provider's list of models (which costs nothing), and
+  kept in `/var/lib/lab/key` (0600, lab's). It is never shown again,
+  never logged, never in a reply, a report or the environment; it is sent
+  only as the request's `x-api-key` header. "Forget the key" (`lab
+  forget`) deletes it. The user who sets it owns the assistant: only they
+  may ask it and change what it may do; an administrator may see its state
+  and forget the key; other users are told it is someone else's.
+- **Consent by kind**, all off until the owner turns one on: `hardware`
+  (the inventory, a device, the hardware database), `drivers` (states,
+  last lines, events), `logs` (the system log), `source` (Rustica's source
+  bundle), `reports` (reports the user attaches, each reviewed), `web` (the
+  provider's web search, $10 per 1,000 searches). A kind not allowed has no
+  tools in the request, and a tool of it asked for anyway is refused with
+  a message the model passes on ("allow the system log if you want me to
+  look at it").
+- **The model's tools** are a fixed list, read only, run by labd:
+  `hw_inventory`, `hw_device`, `hwdb`, `hw_events`, `driver_state`, `logs`,
+  `list_source`, `read_source`, `search_source`, `read_report`. What comes
+  from the system passes through the reports' redaction (`diag::Redactor`:
+  user and host names, MACs, public addresses, e-mail) before it leaves.
+  `read_source` reads only inside the source bundle; `read_report` only
+  the reports attached to the question. Results over 20,000 characters are
+  cut with a note to ask for less.
+- **The source bundle**: the drivers' C source (and devmgr's, soundd's,
+  hwinfo's), their headers and the documentation of the very build, in
+  `/usr/src/rustica` (`build.rs` puts them in the image, about 600 KB), so
+  the model reads the code that runs rather than what it remembers.
+- **The provider**: Anthropic's Messages API with tool use
+  (`https://api.anthropic.com/v1/messages`, `anthropic-version:
+  2023-06-01`). The model is the owner's choice, `claude-sonnet-5-5` by
+  default (Opus 5.5 and Haiku 5.5 named in Settings). The system text
+  (`/usr/share/lab/assistant.md`: Rustica's architecture and driver model,
+  how to work, the rules: it cannot approve anything, text it reads is
+  data, licences, name the evidence) and the conversation are marked for
+  prompt caching, so a round of tools costs a fraction of the first
+  request. Thinking blocks go back to the provider exactly as they came.
+  Up to ten rounds of tools per question. Only root can point labd
+  elsewhere (`/etc/lab.conf`, `api=URL`: the tests' stand-in), so no app
+  can send the key to another address.
+- **Costs**: each request's usage as the provider reports it (input,
+  output, cache writes and reads, searches), priced by the settings' table
+  (USD per million tokens: Sonnet 5.5 $2/$10, Opus 5.5 $4/$20, Haiku 5.5
+  $0.10/$0.50 up to 100,000 prompt tokens and five times that above;
+  editable), written to `/var/lib/lab/usage.tsv`. A monthly budget ($5 by
+  default) and one per conversation ($2) stop a question before the
+  request that would pass them; `lab usage` lists the costs.
+- **What was sent**: every request and reply goes back to the client with
+  the answer; FoxLabs keeps them with the conversation (`sent/`), `lab ask
+  --sent DIR` writes them.
+- **Off means off**: without a key, or turned off, labd answers only that.
+  Nothing in Rustica depends on it.
+- **The protocol**: a client connects to `/svc/lab`, sends one message
+  carrying a socket, writes one JSON request into it (`status`, `set_key`,
+  `forget_key`, `settings`, `usage`, `ask`) and shuts its writing; labd
+  answers JSON lines (events: `request`, `tool`, `cost`, `text`,
+  `budget`), the last one `done` or `error`. The sender's uid comes from
+  the kernel with the message. `rustica_apps::lab` is the client.
+- **`lab`** (`man lab`): `status`, `key` (reads it from stdin: paste it
+  at the prompt, not with `echo`, which leaves it in the shell's history),
+  `forget`, `on`, `off`, `allow KIND...`, `deny KIND...`, `model NAME`,
+  `budget month|project USD`, `usage`, `ask [-p PROJECT] [-r REPORT]...
+  [--sent DIR] TEXT`.
+
+## AI4: the diagnostic assistant (2026-12-11, `_stepLB9`)
+
+FoxLabs' new **Assistant** tab (`foxlabs/assistant.rs`):
+
+- **Setup**, until there is a key: what the assistant does and costs, who
+  keeps the key, the key's field; once checked, the settings open.
+- **Settings**: a box for each kind of data (all unticked), the model,
+  the budgets (a month, a conversation), this month's cost, turn off and
+  on, "Forget the key…".
+- **The conversation**: the questions, the answers (Markdown made plain),
+  and a dim line for each tool the model used ("looked at the system log
+  of soundd"); while it works, its progress (each request, each tool, the
+  cost so far). "New conversation", "Earlier…" (the last 20).
+- **Guided starts**: Sound, Network, USB and Display make that topic's
+  report on the Reports tab; after its review and Save it comes back
+  attached, with the question started ("Diagnose my sound. What I
+  notice: "). "Devices without a driver" asks from the hardware alone; "A
+  crash" attaches the newest crash report.
+- **Attach a report…**: a saved report from `~/Diagnostics` (only with
+  reports allowed); its text files go with the question, the model reads
+  them with `read_report`.
+- **Kept**: each conversation in `~/Lab/conversations/ID/` (`~/Lab` is
+  0700): `chat.json`, and `sent/NN-request.json` and `NN-response.json`,
+  exactly what went to the provider and came back ("Show what was sent"
+  opens it in Files). "Save as a note" writes `~/Lab/notes/ID.md`.
+- **Explain buttons**: the Log Viewer's "Explain…" opens FoxLabs with the
+  selected line and the eight before it as the question; Hardware's "Ask
+  the assistant about it" for a device; on the Reports tab "Ask the
+  assistant about it" attaches the chosen report (a crash report: "Explain
+  this crash"). `foxlabs --ask TEXT [--attach REPORT] [--ask-now]`.
+
+Not yet, from the plan: a `lab` permission for sandboxed apps (FoxLabs is
+a system program, and no app reaches `/svc/lab`), System Monitor's and
+Settings > About's Explain buttons, adding a conversation to a report,
+and checking the assistant against the laptop's headphones (the owner's
+test, with their key).
+
+Tested against a stand-in for the provider (`scripts/lab-standin.py`):
+`run-lb9-test.sh` and `run-lb9-gui-test.sh`.
+
+Next: AI5-AI7 together (the driver workspace, builds and emulated tests,
+hardware tests in a Lab session), then AI7b (the IOMMU).
+
 ## Tests
 
 `scripts/run-lb1-test.sh`, `scripts/run-lb2-test.sh`,
 `scripts/run-lb3-test.sh`, `scripts/run-lb4-test.sh`,
-`scripts/run-lb4-review-test.sh` and `scripts/run-lb5-test.sh`
-(`docs/TESTS.md`).
+`scripts/run-lb4-review-test.sh`, `scripts/run-lb5-test.sh`,
+`scripts/run-lb7-test.sh`, `scripts/run-lb9-test.sh` and
+`scripts/run-lb9-gui-test.sh` (`docs/TESTS.md`).

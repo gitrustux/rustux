@@ -2520,6 +2520,14 @@ impl Ui {
     }
 
     /// A scrolled area of height h holding what f draws
+    /// The scroll area `name` (at this level) at its end when next drawn
+    /// (a conversation's newest lines; LB9 2026-12-11)
+    pub fn scroll_to_end(&mut self, name: &str) {
+        let id = self.id(name);
+        self.scrolls.insert(id, f32::MAX);
+        self.redraw = true;
+    }
+
     pub fn scroll_area(&mut self, name: &str, h: f32, f: impl FnOnce(&mut Ui)) {
         let id = self.id(name);
         let r = self.alloc(0.0, self.u(h));
