@@ -21,7 +21,9 @@
 #include <cpuid.h>
 #include <rustux/service.h>
 #include <rustux/sound.h>
+#include <sys/ioctl.h>
 #include <time.h>
+#include <unistd.h>
 
 typedef struct {
     char bus[8], where[24], vendor[8], device[8], cls[12], name[96], family[16], driver[32], state[12], status[96];
@@ -58,12 +60,14 @@ static int level(const char *support) {
     return !strcmp(support, "full") ? 2 : !strcmp(support, "partial") ? 1 : 0;
 }
 
-static void fill_support(dev_t_ *d, const hw_entry_t *e) {
+static void fill_support(dev_t_ *d, const hw_entry_t *e, int exact) {
     if (!e) {
         snprintf(d->support, sizeof d->support, "unknown");
         return;
     }
-    if (e->name[0]) snprintf(d->name, sizeof d->name, "%s", e->name);
+    // A rule for its class, maker or driver named it: its own IDs too
+    if (e->name[0] && !exact && d->vendor[0]) snprintf(d->name, sizeof d->name, "%s (%s:%s)", e->name, d->vendor, d->device);
+    else if (e->name[0]) snprintf(d->name, sizeof d->name, "%s", e->name);
     snprintf(d->family, sizeof d->family, "%s", e->family);
     snprintf(d->support, sizeof d->support, "%s", e->support);
     snprintf(d->works, sizeof d->works, "%s", e->works);
@@ -101,7 +105,11 @@ static void gather(void) {
             snprintf(d->driver, sizeof d->driver, "%s", i->class_code == 0x03 ? "kernel (framebuffer)" : "kernel (xHCI)");
             snprintf(d->state, sizeof d->state, "running");
         }
-        fill_support(d, hw_lookup(0, i->vendor, i->device, i->class_code, i->subclass, i->prog_if, d->driver));
+        {
+            const hw_entry_t *e = hw_lookup(0, i->vendor, i->device, i->class_code, i->subclass, i->prog_if, d->driver);
+            // bridges and the like stay plain: "Bridge" says enough
+            fill_support(d, e, hw_exact(e, 0, i->vendor, i->device) || (e && strcmp(e->family, "bridge") == 0));
+        }
         // A configured driver that is not running is worth saying
         d->ok_level = level(d->support);
         // A driver that gave up is a problem whatever the device's support
@@ -114,8 +122,8 @@ static void gather(void) {
         rx_usb_dev_t *u = &usb[k];
         dev_t_ *d = &devs[ndevs++];
         memset(d, 0, sizeof *d);
-        int c = u->class_code ? u->class_code : u->iclass;
-        int s = u->class_code ? u->subclass : u->isubclass, p = u->class_code ? u->protocol : u->iprotocol;
+        int c, s, p;
+        hw_usb_class(u, &c, &s, &p);
         snprintf(d->bus, sizeof d->bus, "usb");
         char up[24];
         hw_usb_path(u, up, sizeof up);
@@ -139,7 +147,10 @@ static void gather(void) {
                 d->restarts = st[j].restarts;
             }
         }
-        fill_support(d, hw_lookup(1, u->vid, u->pid, (uint8_t)c, (uint8_t)s, (uint8_t)p, d->driver));
+        {
+            const hw_entry_t *e = hw_lookup(1, u->vid, u->pid, (uint8_t)c, (uint8_t)s, (uint8_t)p, d->driver);
+            fill_support(d, e, hw_exact(e, 1, u->vid, u->pid));
+        }
         d->ok_level = level(d->support);
         if (u->kind == RX_USB_KIND_FAILED) {
             snprintf(d->extra, sizeof d->extra, "the kernel could not set it up (dmesg | grep USB)");
@@ -319,12 +330,22 @@ static int everything(int json, int unsupported_only) {
         printf("Memory     %llu MiB (%llu MiB free)\n", (unsigned long long)(s.total_bytes >> 20), (unsigned long long)(s.free_bytes >> 20));
         printf("Firmware   UEFI (its vendor and the SMBIOS names: not read yet)\n\n");
     }
-    printf("%-12s %-8s %-46s %-14s %-8s %s\n", "WHERE", "SUPPORT", "DEVICE", "DRIVER", "STATE", "MISSING");
+    // Fitted to the terminal (2026-12-10): the device's name narrower on a
+    // narrow one, what is missing cut at its right edge (--json has it all)
+    int cols = 0;
+    struct winsize ws;
+    if (isatty(1) && ioctl(1, TIOCGWINSZ, &ws) == 0) cols = ws.ws_col;
+    int dw = cols && cols < 130 ? 34 : 46;
+    int fixed = 13 + 9 + dw + 1 + 15 + 9;
+    int mw = cols ? (cols - fixed > 10 ? cols - fixed - 1 : 10) : 1000;
+    printf("%-12s %-8s %-*s %-14s %-8s %s\n", "WHERE", "SUPPORT", dw, "DEVICE", "DRIVER", "STATE", "MISSING");
     for (int k = 0; k < ndevs; k++) {
         dev_t_ *d = &devs[k];
         if (unsupported_only && d->ok_level == 2) continue;
-        printf("%-12s %-8s %-46.46s %-14.14s %-8s %s\n", d->where, d->support, d->name, d->driver[0] ? d->driver : "-", d->state,
-               d->extra[0] ? d->extra : d->ok_level == 2 ? "" : d->missing);
+        const char *miss = d->extra[0] ? d->extra : d->ok_level == 2 ? "" : d->missing;
+        int long_ = (int)strlen(miss) > mw;
+        printf("%-12s %-8s %-*.*s %-14.14s %-8s %.*s%s\n", d->where, d->support, dw, dw, d->name, d->driver[0] ? d->driver : "-",
+               d->state, long_ ? mw - 3 : mw, miss, long_ ? "..." : "");
     }
     if (unsupported_only) return 0;
     printf("\nDisks\n");

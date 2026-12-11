@@ -137,6 +137,32 @@ Not yet: Settings > About > Hardware (FoxLabs' Overview is the report
 for now), IPv6 addresses in the redaction, the suite's own pass/fail
 rules per site (it measures; comparing two runs is by eye).
 
+## LB3: the laptop's findings (2026-12-10, `_stepLB3`)
+
+What the laptop's first reports showed, and what came of it:
+
+- **The screen's mode**: its firmware left the graphics output at
+  1024x768 though it offers five modes. The kernel now picks the screen's
+  own mode from its EDID at boot (`docs/BOOT.md`, `video=`).
+- **The hardware database** knows the laptop's devices: the NVIDIA GPU
+  (10de:1f14, TU106: a Turing RTX 20 mobile; on this Optimus laptop it has
+  no screen of its own, the Intel GPU drives the panel, so the laptop's
+  first GPU driver is Intel's), its HDMI audio and USB-C controllers, the
+  Comet Lake chipset's Serial IO I2C (the touchpad's, behind ACPI), the
+  Management Engine, the SPI flash, the thermal controllers, Thunderbolt
+  3, the Dell dock's hubs and controller, the headset, the webcam,
+  Bluetooth. NVIDIA's and AMD's HDMI audio controllers get rules of their
+  own (hda's general line said "Intel").
+- **hwinfo**: a device named by a general rule (its maker's class, its
+  driver, its class) shows its own IDs ("NVMe disk (1b36:0010)"); a USB
+  device whose class is 0x00 or 0xEF (composite: webcams, headsets) is
+  looked up by its first interface's class; the table fits the
+  terminal's width (the MISSING column cut at the edge; `--json` has it
+  all).
+- **Status lines** from nvme (`ready namespace=1 ... read-only`) and
+  usb-storage (`ready MODEL rw`); both print nothing else when all is well.
+
 ## Tests
 
-`scripts/run-lb1-test.sh` and `scripts/run-lb2-test.sh` (`docs/TESTS.md`).
+`scripts/run-lb1-test.sh`, `scripts/run-lb2-test.sh` and
+`scripts/run-lb3-test.sh` (`docs/TESTS.md`).

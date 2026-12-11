@@ -332,5 +332,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "usb-storage %s: cannot publish the disk: %s\n", where, strerror(-r));
         return 1;
     }
+    // the status line devmgr keeps (FoxLabs AI0)
+    printf("usb-storage %s: status: ready %s %s\n", where, info.model, protect ? "write-protected" : "rw");
     return rx_blockdev_run();
 }

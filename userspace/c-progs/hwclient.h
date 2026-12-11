@@ -165,6 +165,25 @@ __attribute__((unused)) static const hw_entry_t *hw_lookup(int usb, uint16_t v, 
     return hw_db_find(id);
 }
 
+// Whether e names this very device (its own ID line), rather than a rule
+// for its maker's class, its driver or its class
+__attribute__((unused)) static int hw_exact(const hw_entry_t *e, int usb, uint16_t v, uint16_t d) {
+    char id[32];
+    if (usb) snprintf(id, sizeof id, "usb=%04x:%04x", v, d);
+    else snprintf(id, sizeof id, "%04x:%04x", v, d);
+    return e && !strcmp(e->id, id);
+}
+
+// A USB device's class for the database: the device descriptor's, or the
+// first interface's when the device leaves it to its interfaces (0x00) or
+// is a composite of several (0xEF: webcams, headsets)
+__attribute__((unused)) static void hw_usb_class(const rx_usb_dev_t *u, int *c, int *s, int *p) {
+    int dev = u->class_code && u->class_code != 0xEF;
+    *c = dev ? u->class_code : u->iclass;
+    *s = dev ? u->subclass : u->isubclass;
+    *p = dev ? u->protocol : u->iprotocol;
+}
+
 // A JSON string (quotes and escapes) to f
 __attribute__((unused)) static void hw_json_str(FILE *f, const char *s) {
     fputc('"', f);

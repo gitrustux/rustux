@@ -45,6 +45,8 @@ fn main() -> Status {
         let _ = stdout.output_string(msg);
     });
 
+    // The command line first: video= chooses the screen's mode (LB3)
+    capture_cmdline();
     // Record the GOP framebuffer while boot services are still available;
     // everything after ExitBootServices draws from the saved values.
     capture_framebuffer();
@@ -56,7 +58,6 @@ fn main() -> Status {
         rustux::arch::amd64::smp::set_rsdp(rsdp);
     }
     record_kernel_image();
-    capture_cmdline();
     capture_bootfs();
     if let Some(st) = uefi::table::system_table_raw() {
         rustux::efi::note_system_table(st.as_ptr() as u64);
@@ -956,6 +957,7 @@ fn capture_framebuffer() {
     let Ok(handle) = boot::get_handle_for_protocol::<GraphicsOutput>() else {
         return;
     };
+    choose_mode(handle);
     survey_gops(handle);
     let Ok(mut gop) = boot::open_protocol_exclusive::<GraphicsOutput>(handle) else {
         return;
@@ -1000,6 +1002,154 @@ fn capture_framebuffer() {
         green: 0xFF00,
         blue,
     });
+}
+
+// ---- the screen's mode (2026-12-10, LB3) ----
+//
+// The firmware often leaves its graphics output at a small mode (the
+// laptop: 1024x768 of 5 offered) though the screen has a resolution of
+// its own. Before the framebuffer is recorded, the kernel picks a mode:
+//   video=keep       the firmware's, as before
+//   video=WxH        that one, if the output offers it
+//   video=max        the largest it offers
+//   (nothing)        the screen's own, from its EDID (the firmware's EDID
+//                    Active or Discovered protocol: the first detailed
+//                    timing is the preferred mode), if offered; without an
+//                    EDID the firmware's is kept
+// Logged with the outputs ("[gop] mode ..."). The boot menu's editor
+// (e) can add video=keep if a mode ever shows nothing.
+
+#[repr(C)]
+struct EdidRaw {
+    size: u32,
+    edid: *const u8,
+}
+
+#[repr(transparent)]
+#[uefi::proto::unsafe_protocol("bd8c1056-9f36-44ec-92a8-a6337f817986")]
+struct EdidActive(EdidRaw);
+
+#[repr(transparent)]
+#[uefi::proto::unsafe_protocol("1c0c34f6-d380-41fa-a049-8ad06c1a66aa")]
+struct EdidDiscovered(EdidRaw);
+
+/// Why the mode is what it is (logged later): the firmware's mode, the
+/// one chosen, the reason
+#[derive(Clone, Copy)]
+struct ModeNote {
+    from: (u32, u32),
+    to: (u32, u32),
+    edid: (u32, u32),
+    why: u8,
+}
+const WHY_KEPT_NO_EDID: u8 = 0;
+const WHY_EDID: u8 = 1;
+const WHY_ASKED: u8 = 2;
+const WHY_MAX: u8 = 3;
+const WHY_KEEP: u8 = 4;
+const WHY_ALREADY: u8 = 5;
+const WHY_NOT_OFFERED: u8 = 6;
+const WHY_SET_FAILED: u8 = 7;
+
+static MODE_NOTE: rustux::sync::BootCell<Option<ModeNote>> = rustux::sync::BootCell::new(None);
+
+/// The screen's preferred resolution from an EDID block
+fn edid_preferred(e: &[u8]) -> Option<(u32, u32)> {
+    if e.len() < 128 || e[0..8] != [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0] {
+        return None;
+    }
+    let d = &e[54..72];
+    if d[0] == 0 && d[1] == 0 {
+        return None; // not a detailed timing
+    }
+    let w = d[2] as u32 | ((d[4] as u32 >> 4) << 8);
+    let h = d[5] as u32 | ((d[7] as u32 >> 4) << 8);
+    if w < 320 || h < 200 {
+        return None;
+    }
+    Some((w, h))
+}
+
+fn edid_of(handle: uefi::Handle) -> Option<(u32, u32)> {
+    use uefi::boot::{self, OpenProtocolAttributes, OpenProtocolParams};
+    let params = || OpenProtocolParams { handle, agent: boot::image_handle(), controller: None };
+    let read = |r: &EdidRaw| {
+        if r.edid.is_null() || r.size < 128 {
+            return None;
+        }
+        // The firmware's buffer, valid while boot services run
+        edid_preferred(unsafe { core::slice::from_raw_parts(r.edid, r.size as usize) })
+    };
+    if let Ok(p) = unsafe { boot::open_protocol::<EdidActive>(params(), OpenProtocolAttributes::GetProtocol) } {
+        if let Some(r) = read(&p.0) {
+            return Some(r);
+        }
+    }
+    if let Ok(p) = unsafe { boot::open_protocol::<EdidDiscovered>(params(), OpenProtocolAttributes::GetProtocol) } {
+        if let Some(r) = read(&p.0) {
+            return Some(r);
+        }
+    }
+    None
+}
+
+fn choose_mode(handle: uefi::Handle) {
+    use uefi::boot;
+    use uefi::proto::console::gop::{GraphicsOutput, PixelFormat as GopFormat};
+    let asked = cmdline_value("video");
+    let edid = edid_of(handle);
+    let Ok(mut gop) = boot::open_protocol_exclusive::<GraphicsOutput>(handle) else {
+        return;
+    };
+    let cur = gop.current_mode_info().resolution();
+    let cur = (cur.0 as u32, cur.1 as u32);
+    let mut note = ModeNote { from: cur, to: cur, edid: edid.unwrap_or((0, 0)), why: WHY_KEPT_NO_EDID };
+    let usable = |f: GopFormat| matches!(f, GopFormat::Rgb | GopFormat::Bgr | GopFormat::Bitmask);
+    let want: Option<(u32, u32)> = match asked {
+        Some("keep") => {
+            note.why = WHY_KEEP;
+            None
+        }
+        Some("max") => {
+            note.why = WHY_MAX;
+            gop.modes()
+                .filter(|m| usable(m.info().pixel_format()))
+                .map(|m| (m.info().resolution().0 as u32, m.info().resolution().1 as u32))
+                .max_by_key(|&(w, h)| w as u64 * h as u64)
+        }
+        Some(v) => {
+            note.why = WHY_ASKED;
+            v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        }
+        None => {
+            if edid.is_some() {
+                note.why = WHY_EDID;
+            }
+            edid
+        }
+    };
+    if let Some(w) = want {
+        if w == cur {
+            if note.why == WHY_EDID {
+                note.why = WHY_ALREADY;
+            }
+        } else {
+            let found = gop.modes().find(|m| usable(m.info().pixel_format()) && (m.info().resolution().0 as u32, m.info().resolution().1 as u32) == w);
+            match found {
+                Some(m) => match gop.set_mode(&m) {
+                    Ok(()) => note.to = w,
+                    Err(_) => note.why = WHY_SET_FAILED,
+                },
+                None => {
+                    note.to = cur;
+                    note.edid = w;
+                    note.why = WHY_NOT_OFFERED;
+                }
+            }
+        }
+    }
+    // Boot, one CPU
+    unsafe { *MODE_NOTE.boot_mut() = Some(note) };
 }
 
 /// One graphics output the firmware offers
@@ -1100,6 +1250,23 @@ fn log_gops() {
             if g.physical { ", an output" } else { ", the console's" },
             if g.used { ", used" } else { "" }
         );
+        debug_print(core::str::from_utf8(&l.buf[..l.len]).unwrap_or(""));
+    }
+    if let Some(m) = *MODE_NOTE.get() {
+        let mut l = Line { buf: [0; 160], len: 0 };
+        let (fw, fh) = m.from;
+        let (tw, th) = m.to;
+        let (ew, eh) = m.edid;
+        let _ = match m.why {
+            WHY_EDID => write!(l, "[gop] mode {}x{}, the screen's own (its EDID); the firmware had {}x{}\n", tw, th, fw, fh),
+            WHY_ALREADY => write!(l, "[gop] mode {}x{}: already the screen's own (its EDID)\n", tw, th),
+            WHY_ASKED => write!(l, "[gop] mode {}x{} (video= on the command line); the firmware had {}x{}\n", tw, th, fw, fh),
+            WHY_MAX => write!(l, "[gop] mode {}x{}, the largest offered (video=max); the firmware had {}x{}\n", tw, th, fw, fh),
+            WHY_KEEP => write!(l, "[gop] mode {}x{}: the firmware's (video=keep)\n", tw, th),
+            WHY_NOT_OFFERED => write!(l, "[gop] mode {}x{} kept: {}x{} is not among the modes offered\n", tw, th, ew, eh),
+            WHY_SET_FAILED => write!(l, "[gop] mode {}x{} kept: the firmware refused to switch\n", tw, th),
+            _ => write!(l, "[gop] mode {}x{}: the firmware's (no EDID from the screen; video=max or video=WxH to choose)\n", tw, th),
+        };
         debug_print(core::str::from_utf8(&l.buf[..l.len]).unwrap_or(""));
     }
 }

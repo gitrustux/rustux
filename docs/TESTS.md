@@ -394,6 +394,16 @@ each, the report. `LB2_SHOTS=DIR` keeps screendumps. 17 checks. (edu's
 own start-up checks may fail their DMA when it is killed in the middle of
 one: devmgr does not reset a device between drivers yet, AI7.)
 
+`scripts/run-lb3-test.sh` (2026-12-10, `docs/LAB.md`, `docs/BOOT.md`): the
+screen's mode and FoxLabs' finer names, in three console boots (OVMF's
+standard VGA: 30 modes, no EDID). Without `video=` the firmware's
+1280x800 is kept and `dmesg` says there was no EDID; nvme's and
+usb-storage's status lines (an NVMe disk and a USB stick attached);
+`hwinfo` names QEMU's NVMe controller by the nvme driver's rule with its
+own IDs, and the Q35 host bridge by its own line without them;
+`video=1024x768` gives that mode, `video=max` the largest (2048x2048).
+7 checks.
+
 `scripts/run-desktop-test.sh` (`SESSION.md`): one QEMU boot with `desktop`
 on the kernel command line and a USB tablet. The desktop starts at boot
 (root's session from `/etc/autologin`: the panel on the wallpaper);

@@ -320,5 +320,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "nvme %s: cannot publish the disk: %s\n", where, strerror(-r));
         return 1;
     }
+    // the status line devmgr keeps (FoxLabs AI0)
+    printf("nvme %s: status: ready namespace=%u %llu MiB %s\n", where, nsid, (unsigned long long)(ns_blocks * lba_size >> 20), rw ? "rw" : "read-only");
     return rx_blockdev_run();
 }

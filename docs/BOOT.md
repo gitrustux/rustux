@@ -139,6 +139,16 @@ rboot speaks systemd's boot loader interface (vendor GUID
   after a kernel panic (the message stays on the screen meanwhile;
   without it the CPU stops), and `crash=boot`, for tests, makes the
   kernel panic just before it starts init, as a broken image would.
+- **The screen's mode** (2026-12-10, LB3): before it records the
+  framebuffer, the kernel chooses the graphics output's mode. Without
+  `video=` it reads the screen's EDID from the firmware (the EDID Active
+  protocol, else EDID Discovered; the first detailed timing is the
+  screen's own resolution) and switches to that mode if the output
+  offers it; without an EDID it keeps the firmware's mode (the laptop's
+  firmware left 1024x768 of the 5 modes it offers). `video=WxH` asks for a
+  mode, `video=max` for the largest offered, `video=keep` for the
+  firmware's. `dmesg | grep gop` says what was chosen and why. If a mode
+  ever shows nothing, press `e` in the boot menu and add `video=keep`.
 - **Runtime services**: at boot the kernel keeps the UEFI memory map's
   runtime regions and calls SetVirtualAddressMap with their kernel
   addresses (code and data in the direct map, MMIO uncached), so the

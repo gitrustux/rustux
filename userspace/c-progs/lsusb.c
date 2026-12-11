@@ -68,8 +68,8 @@ int main(int argc, char **argv) {
     if (json) printf("[");
     for (int k = 0; k < n; k++) {
         const rx_usb_dev_t *u = &d[k];
-        int cls = u->class_code ? u->class_code : u->iclass;
-        int sub = u->class_code ? u->subclass : u->isubclass, pro = u->class_code ? u->protocol : u->iprotocol;
+        int cls, sub, pro;
+        hw_usb_class(u, &cls, &sub, &pro);
         char dbuf[96], p[32];
         const char *drv = driver_of(u, st, nst, dbuf, sizeof dbuf);
         const hw_entry_t *e = hw_lookup(1, u->vid, u->pid, (uint8_t)cls, (uint8_t)sub, (uint8_t)pro, 0);
