@@ -13,6 +13,7 @@
 #   - Overview's "Report a bug" opens Reports; Discard throws a report away
 #     (its folder and its private map)
 #   - the panel notifies once when a driver gives up (edu killed 5 times)
+#   - LB7: a program's crash (sigtest --crash): a crash report and a notification
 # LB4_SHOTS=DIR keeps screendumps. Exit status 0 if all is well.
 #
 #   scripts/run-lb4-review-test.sh [KERNEL.efi]
@@ -345,6 +346,17 @@ keep('notified')
 out = console("logs | grep -c 'panel: FoxLabs notified'", 3)
 mm = re.search(r'\n(\d+)\s*\n', out)
 check(mm is not None and int(mm.group(1)) == 1, 'the panel notifies once')
+# LB7: a program's crash: the panel's scan makes a crash report and tells
+# (the panel's lines are in the system log, not on the console)
+console('sigtest --crash', 3)
+told = ''
+for _ in range(9):
+    time.sleep(8)
+    told = console("logs | grep -c 'panel: crash of sigtest told'; ls /root/Diagnostics | grep -c 'rustica-diag-crash-.*tar.gz'", 3)
+    if re.search(r'(?m)^1\s*\n\s*1\s*$', told):
+        break
+keep('crash')
+check(re.search(r'(?m)^1\s*\n\s*1\s*$', told) is not None, "a program's crash: the panel makes a crash report and tells (LB7)")
 time.sleep(12)               # FoxLabs reloads every 10 s
 keep('offer')
 # 5. Overview offers a report about it: the device and what happened filled in

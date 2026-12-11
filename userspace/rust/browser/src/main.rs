@@ -430,6 +430,27 @@ fn glyph(ui: &mut Ui, g: Glyph, r: Rect, c: u32) {
 
 /// A menu's labels for open_popup: "        " before a shortcut becomes
 /// its column (a tab), and items with nothing to do are dimmed
+/// A video's page with its time (YouTube's t=, others' #t=)
+fn video_page_at(page: &str, t: f64) -> String {
+    let secs = t.max(0.0) as u64;
+    if secs == 0 {
+        return page.to_string();
+    }
+    let base: String = page.split('#').next().unwrap_or(page).to_string();
+    if base.contains("youtube.com/") || base.contains("youtu.be/") {
+        // without an old t=
+        let (path, q) = base.split_once('?').unwrap_or((&base, ""));
+        let kept: Vec<&str> = q.split('&').filter(|p| !p.is_empty() && !p.starts_with("t=")).collect();
+        let mut q = kept.join("&");
+        if !q.is_empty() {
+            q.push('&');
+        }
+        format!("{path}?{q}t={secs}s")
+    } else {
+        format!("{base}#t={secs}")
+    }
+}
+
 fn menu_labels(items: &[(String, Option<Act>)]) -> Vec<String> {
     items
         .iter()
@@ -1888,6 +1909,24 @@ impl Browser {
             items.push(("Save link\u{2026}".into(), Some(Act::Save(l.clone()))));
             items.push(("-".into(), None));
         }
+        if f.is_video {
+            match &f.video {
+                Some(v) => {
+                    items.push(("Open video in new tab".into(), Some(Act::OpenTab(v.clone(), false))));
+                    items.push(("Copy video address".into(), Some(Act::CopyText(v.clone()))));
+                    items.push(("Save video\u{2026}".into(), Some(Act::Save(v.clone()))));
+                }
+                None => {
+                    // (a stream the page feeds, as YouTube's: no address of
+                    // its own; the page's, at this time, opens it elsewhere)
+                    let page = t.url();
+                    let at = video_page_at(&page, f.video_time);
+                    items.push(("Open video page in new tab".into(), Some(Act::OpenTab(at.clone(), false))));
+                    items.push(("Copy video address at this time".into(), Some(Act::CopyText(at))));
+                }
+            }
+            items.push(("-".into(), None));
+        }
         if let Some(i) = &f.image {
             items.push(("Open image in new tab".into(), Some(Act::OpenTab(i.clone(), false))));
             items.push(("Copy image address".into(), Some(Act::CopyText(i.clone()))));
@@ -1913,7 +1952,7 @@ impl Browser {
         items.push((if self.bookmarked(&url).is_some() { "Remove bookmark" } else { "Bookmark this page" }.into(), Some(Act::Bookmark)));
         items.push(("Save page\u{2026}".into(), Some(Act::Save(url))));
         items.push(("View page source        Ctrl+U".into(), Some(Act::ViewSource)));
-        say(&format!("context menu{}{}", if f.link.is_some() { " link" } else { "" }, if f.image.is_some() { " image" } else { "" }));
+        say(&format!("context menu{}{}{}", if f.link.is_some() { " link" } else { "" }, if f.image.is_some() { " image" } else { "" }, if f.is_video { " video" } else { "" }));
         let labels = menu_labels(&items);
         self.menu_acts = items.into_iter().map(|i| i.1).collect();
         ui.open_popup("menu", at.0, at.1, &labels);

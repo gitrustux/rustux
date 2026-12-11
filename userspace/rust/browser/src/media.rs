@@ -23,7 +23,7 @@
 use std::io::Cursor;
 use std::ops::Range;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::LazyLock;
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
@@ -166,6 +166,28 @@ struct State {
 struct Shared {
     st: Mutex<State>,
     cv: Condvar,
+    /// Its number in the log ("media #3"), from 1 (LB7: two YouTube tabs'
+    /// lines were mixed in one log)
+    num: usize,
+    /// Where its loop is (PHASES) and when it last went round (ms since
+    /// START): a watcher says when a playing player's loop stands (LB7)
+    phase: AtomicUsize,
+    beat: AtomicU64,
+}
+
+static PLAYERS: AtomicUsize = AtomicUsize::new(0);
+static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+const PHASES: [&str; 8] = ["at the top", "a seek", "the first picture of a seek", "starting to play", "waiting for data", "showing a picture", "the end of what is held", "sending to the page"];
+
+fn ms_now() -> u64 {
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+impl Shared {
+    fn at(&self, phase: usize) {
+        self.phase.store(phase, Ordering::Relaxed);
+        self.beat.store(ms_now(), Ordering::Relaxed);
+    }
 }
 
 pub struct RxPlayer {
@@ -175,8 +197,45 @@ pub struct RxPlayer {
 
 impl RxPlayer {
     fn new(events: GenericCallback<PlayerEvent>, video: Option<Arc<Mutex<dyn VideoFrameRenderer>>>) -> Self {
-        let sh = Arc::new(Shared { st: Mutex::new(State { volume: 1.0, ..Default::default() }), cv: Condvar::new() });
+        let num = PLAYERS.fetch_add(1, Ordering::Relaxed) + 1;
+        let sh = Arc::new(Shared { st: Mutex::new(State { volume: 1.0, ..Default::default() }), cv: Condvar::new(), num, phase: AtomicUsize::new(0), beat: AtomicU64::new(ms_now()) });
         let s2 = sh.clone();
+        // The watcher (LB7): a player that should be playing and whose loop
+        // has not gone round for 2 s says where it stands, once a stall
+        let s3 = Arc::downgrade(&sh);
+        std::thread::Builder::new()
+            .name("media-watch".into())
+            .spawn(move || {
+                let mut said = false;
+                loop {
+                    std::thread::sleep(Duration::from_millis(500));
+                    let Some(sh) = s3.upgrade() else { return };
+                    let (playing, stop, pos) = match sh.st.try_lock() {
+                        Ok(st) => (st.playing, st.stop, st.position),
+                        Err(_) => (true, false, f64::NAN),
+                    };
+                    if stop {
+                        return;
+                    }
+                    let idle = ms_now().saturating_sub(sh.beat.load(Ordering::Relaxed));
+                    if playing && idle >= 2000 {
+                        if !said {
+                            said = true;
+                            crate::say(&format!(
+                                "media #{}: the player stands at {pos:.2}: {} for {:.1} s{}",
+                                sh.num,
+                                PHASES.get(sh.phase.load(Ordering::Relaxed)).unwrap_or(&"?"),
+                                idle as f64 / 1000.0,
+                                if pos.is_nan() { " (its state is locked)" } else { "" }
+                            ));
+                        }
+                    } else if said && idle < 1000 {
+                        said = false;
+                        crate::say(&format!("media #{}: the player goes on", sh.num));
+                    }
+                }
+            })
+            .ok();
         std::thread::Builder::new()
             .name("media".into())
             .spawn(move || {
@@ -188,12 +247,12 @@ impl RxPlayer {
                 match r {
                     Ok(Ok(())) => {}
                     Ok(Err(e)) => {
-                        crate::say(&format!("media: {e}"));
+                        crate::say(&format!("media #{}: {e}", s2.num));
                         let _ = events.send(PlayerEvent::Error(e));
                     }
                     Err(p) => {
                         let what = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
-                        crate::say(&format!("media: the player stopped at {at:.2}: panic: {what}"));
+                        crate::say(&format!("media #{}: the player stopped at {at:.2}: panic: {what}", s2.num));
                         let _ = events.send(PlayerEvent::Error(format!("the player stopped: {what}")));
                     }
                 }
@@ -227,6 +286,7 @@ impl MediaInstance for RxPlayer {
         Ok(())
     }
     fn suspend(&self) -> Result<(), MediaInstanceError> {
+        self.note("suspend (Servo)");
         self.change(|s| {
             s.playing = false;
             s.epoch += 1;
@@ -245,7 +305,7 @@ impl RxPlayer {
         let st = self.sh.st.lock().unwrap();
         if st.store.as_ref().is_some_and(|s| s.mse) {
             let held = st.store.as_ref().map(|s| ranges_text(&s.buffered())).unwrap_or_default();
-            crate::say(&format!("media: page: {what} (at {:.2}, {}, held {held})", st.position, if st.playing { "playing" } else { "paused" }));
+            crate::say(&format!("media #{}: page: {what} (at {:.2}, {}, held {held})", self.sh.num, st.position, if st.playing { "playing" } else { "paused" }));
         }
     }
 }
@@ -1073,7 +1133,8 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
         // Media Source Extensions: the page's script feeds a store (below)
         let id = String::from_utf8_lossy(id).trim().to_string();
         let src = mse_source(&id).ok_or_else(|| format!("MSE: no source {id}"))?;
-        crate::say(&format!("media: MSE source {id}"));
+        crate::say(&format!("media #{}: MSE source {id}", sh.num));
+        src.store.player.store(sh.num, Ordering::Relaxed);
         src.store.clone()
     } else {
         let t0 = Instant::now();
@@ -1159,6 +1220,7 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
     let mut last_still = Instant::now();
     let mut stats = Stats::default();
     loop {
+        sh.at(0);
         let (playing, seek, epoch, stop) = {
             let mut st = sh.st.lock().unwrap();
             if !st.playing && st.seek.is_none() && st.epoch == epoch_seen && !st.stop {
@@ -1179,9 +1241,10 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
         }
         let end = duration.filter(|d| d.is_finite()).unwrap_or(f64::INFINITY);
         if let Some(t) = seek {
+            sh.at(1);
             position = t.min(end);
             if store.mse {
-                crate::say(&format!("media: seek to {position:.2}: held {}", ranges_text(&store.buffered())));
+                crate::say(&format!("media #{}: seek to {position:.2}: held {}", sh.num, ranges_text(&store.buffered())));
             }
             stats = Stats::default();
             // From the key frame before, the picture at t
@@ -1192,6 +1255,7 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
             // comes, below. Waiting here for it held the player up to 5 s
             // a seek, and YouTube seeks again when it sees no progress)
             if !store.mse || store.held_until(position) > position {
+                sh.at(2);
                 if let Some(pic) = catch_up(&frames, &mut pending, position, true) {
                     show(&video, &events, pic);
                 }
@@ -1205,6 +1269,7 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
             continue;
         }
         if epoch != epoch_seen {
+            sh.at(3);
             epoch_seen = epoch;
             if playing {
                 started = Some((Instant::now(), position));
@@ -1228,7 +1293,7 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
         let Some((t0, p0)) = started else { continue };
         let now = p0 + t0.elapsed().as_secs_f64();
         if let Some(w) = waiting_since.filter(|_| !(store.mse && !store.ended() && now >= store.held_until(position) - 0.02)) {
-            crate::say(&format!("media: data came after {} ms; playing from {position:.2}", w.elapsed().as_millis()));
+            crate::say(&format!("media #{}: data came after {} ms; playing from {position:.2}", sh.num, w.elapsed().as_millis()));
             waiting_since = None;
         }
         // (MSE: the time waits where the data has not come yet)
@@ -1247,23 +1312,25 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
             if waiting_since.is_none() {
                 waiting_since = Some(Instant::now());
                 last_still = Instant::now();
-                crate::say(&format!("media: waiting at {position:.2} for data: held {}", ranges_text(&store.buffered())));
+                crate::say(&format!("media #{}: waiting at {position:.2} for data: held {}", sh.num, ranges_text(&store.buffered())));
             } else if last_still.elapsed() >= Duration::from_secs(3) {
                 last_still = Instant::now();
                 crate::say(&format!(
-                    "media: still waiting at {position:.2} ({} s): held {}, held from here to {:.2}",
+                    "media #{}: still waiting at {position:.2} ({} s): held {}, held from here to {:.2}", sh.num,
                     waiting_since.map(|w| w.elapsed().as_secs()).unwrap_or(0),
                     ranges_text(&store.buffered()),
                     store.held_until(position)
                 ));
             }
             started = Some((Instant::now(), position));
+            sh.at(4);
             std::thread::sleep(Duration::from_millis(20));
             continue;
         }
         position = now;
         // The newest picture due
         let before = Instant::now();
+        sh.at(5);
         if let Some(pic) = catch_up_counted(&frames, &mut pending, position, &mut stats) {
             show(&video, &events, pic);
             stats.shown += 1;
@@ -1273,7 +1340,7 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
             let secs = stats.since.elapsed().as_secs_f64();
             if stats.shown + stats.skipped > 0 {
                 crate::say(&format!(
-                    "media: last {secs:.0} s at {position:.1}: {} pictures shown, {} skipped (late), {:.1} ms a picture to show",
+                    "media #{}: last {secs:.0} s at {position:.1}: {} pictures shown, {} skipped (late), {:.1} ms a picture to show", sh.num,
                     stats.shown,
                     stats.skipped,
                     if stats.shown > 0 { stats.show_ms / stats.shown as f64 } else { 0.0 }
@@ -1282,12 +1349,18 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
             stats = Stats::default();
         }
         if last_report.elapsed() > Duration::from_millis(250) {
+            sh.at(7);
             last_report = Instant::now();
             let _ = events.send(PlayerEvent::PositionChanged(position.min(end)));
             sh.st.lock().unwrap().position = position;
         }
         let last = if store.mse { store.held_until(position).min(end) } else { end };
         if position >= last && (!store.mse || store.ended()) {
+            sh.at(6);
+            // (LB7: the player pausing itself is said, as the page's pause is)
+            if store.mse {
+                crate::say(&format!("media #{}: the end at {last:.2} (the page said there is no more): paused", sh.num));
+            }
             let _ = events.send(PlayerEvent::PositionChanged(last));
             let _ = events.send(PlayerEvent::EndOfStream);
             let mut st = sh.st.lock().unwrap();
@@ -1410,6 +1483,8 @@ pub struct Store {
     st: Mutex<StoreState>,
     cv: Condvar,
     mse: bool,
+    /// The player playing it (its number in the log; 0 until one does)
+    player: AtomicUsize,
 }
 
 /// A reader's place in a track
@@ -1424,11 +1499,11 @@ struct Cur {
 impl Store {
     fn from_media(m: Media) -> Store {
         let st = StoreState { format: m.format, video: m.video, audio: m.audio, duration: Some(m.duration), ended: true, ..Default::default() };
-        Store { st: Mutex::new(st), cv: Condvar::new(), mse: false }
+        Store { st: Mutex::new(st), cv: Condvar::new(), mse: false, player: AtomicUsize::new(0) }
     }
 
     fn new_mse() -> Store {
-        Store { st: Mutex::new(StoreState { format: "mse".into(), ..Default::default() }), cv: Condvar::new(), mse: true }
+        Store { st: Mutex::new(StoreState { format: "mse".into(), ..Default::default() }), cv: Condvar::new(), mse: true, player: AtomicUsize::new(0) }
     }
 
     fn wake(&self) {
@@ -1548,7 +1623,7 @@ impl Store {
 /// The appends' log (2026-12-10): per source buffer, the pieces and bytes
 /// since the last line; a line at most every 2 s, or at once when what is
 /// held gains a gap (YouTube appends hundreds of 16 KB pieces a second)
-fn log_append(idx: &str, video: bool, bytes: usize, held: &[(f64, f64)]) {
+fn log_append(player: usize, idx: &str, video: bool, bytes: usize, held: &[(f64, f64)]) {
     struct Acc {
         idx: String,
         video: bool,
@@ -1571,7 +1646,7 @@ fn log_append(idx: &str, video: bool, bytes: usize, held: &[(f64, f64)]) {
     a.bytes += bytes;
     if a.last.elapsed() >= Duration::from_secs(2) || held.len() > a.ranges.max(1) {
         crate::say(&format!(
-            "media: {} {} pieces ({} KB) appended: held {}",
+            "media #{player}: {} {} pieces ({} KB) appended: held {}",
             if video { "video" } else { "audio" },
             a.pieces,
             a.bytes / 1024,
@@ -1729,7 +1804,7 @@ pub fn mse_message(msg: &str) -> Option<String> {
             };
             let st = s.store.st.lock().unwrap();
             let r = if b.video { st.vranges.clone() } else { st.aranges.clone() };
-            log_append(idx, b.video, data.len(), &r);
+            log_append(s.store.player.load(Ordering::Relaxed), idx, b.video, data.len(), &r);
             Some(reply(idx, seq, &r, &err))
         }
         "remove" => {

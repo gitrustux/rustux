@@ -510,6 +510,10 @@ struct App {
     confirm_send: Option<String>,
     sending: Arc<Mutex<Option<Option<(String, Result<diag::Receipt, String>)>>>>,
     send_status: String,
+    // LB7: the system log without the password (adm)
+    log_pending: Option<bool>,
+    log_password: String,
+    log_status: String,
     /// The sites came from --sites (not saved as the user's list)
     sites_given: bool,
 }
@@ -842,7 +846,7 @@ impl App {
         ui.row(|ui| {
             if ui.primary_button("Save a GPU report") {
                 self.gpu_saved = match self.save_gpu_report() {
-                    Ok(path) => format!("Saved to {}", path.replacen(&home(), "~", 1)),
+                    Ok(path) => format!("Saved to {} (reports of Everything and Display have it too: the Reports tab sends them)", path.replacen(&home(), "~", 1)),
                     Err(e) => format!("Not saved: {e}"),
                 };
             }
@@ -1145,15 +1149,76 @@ impl App {
         ui.space(8.0);
         self.saved_reports(ui, ctl, w);
         ui.space(8.0);
-        ui.row(|ui| {
-            ui.label("A hardware report, the whole inventory without review:");
-            if ui.button("Save a hardware report") {
-                self.report_saved = match self.save_hardware_report() {
-                    Ok(dir) => format!("Saved to {}", dir.replacen(&home(), "~", 1)),
-                    Err(e) => format!("Not all saved: {e}"),
+        self.report_settings(ui, w);
+    }
+
+    /// LB7: crash reports sent without asking; the system log without the
+    /// password (the adm group)
+    fn report_settings(&mut self, ui: &mut Ui, w: f32) {
+        ui.heading("Settings");
+        let home = home();
+        let mut auto = diag::setting(&home, "send_crashes").as_deref() == Some("yes");
+        if ui.checkbox(&mut auto, "Send crash reports without asking") {
+            diag::set_setting(&home, "send_crashes", if auto { "yes" } else { "no" });
+            println!("foxlabs: send crash reports without asking: {}", if auto { "on" } else { "off" });
+        }
+        ui.dim_label("A crash report holds the crash, the program's last lines and the hardware summary, redacted, with no description: sent at once, nobody reviews it.");
+        let user = std::env::var("USER").unwrap_or_default();
+        let groups = diag::run("/bin/id", &["-Gn"]);
+        let member = groups.split_whitespace().any(|g| g == "adm");
+        let mut want = member || self.log_pending.is_some_and(|p| p);
+        let label = "Let my reports include the system log without asking";
+        if ui.checkbox(&mut want, label) && want != member {
+            self.log_pending = Some(want);
+            self.log_status.clear();
+        }
+        if let Some(on) = self.log_pending {
+            wrapped(
+                ui,
+                if on {
+                    "This adds you to the adm group, which may read the whole system log (other users' lines too). The administrator's password, once:"
+                } else {
+                    "This takes you out of the adm group. The administrator's password, once:"
+                },
+                w,
+                true,
+            );
+            let mut go = false;
+            let mut cancel = false;
+            ui.row(|ui| {
+                let pw = ui.u(220.0);
+                go = ui.password_field("admpw", &mut self.log_password, pw).1;
+                go |= ui.primary_button(if on { "Allow" } else { "Take me out" });
+                cancel = ui.button("Cancel");
+            });
+            if cancel {
+                self.log_pending = None;
+                self.log_password.clear();
+            } else if go && !self.log_password.is_empty() {
+                let pw = std::mem::take(&mut self.log_password);
+                let r = if on {
+                    diag::run_admin(Some(&pw), "/bin/usermod", &["-a", "-G", "adm", &user])
+                } else {
+                    // the groups but adm
+                    let keep: Vec<&str> = groups.split_whitespace().skip(1).filter(|g| *g != "adm").collect();
+                    diag::run_admin(Some(&pw), "/bin/usermod", &["-G", &keep.join(","), &user])
+                };
+                self.log_status = match r {
+                    Some(out) if !out.to_lowercase().contains("usermod:") => {
+                        println!("foxlabs: system log without asking: {}", if on { "on" } else { "off" });
+                        self.log_pending = None;
+                        if on { "Done: from your next login (log out and in), reports include the system log." } else { "Done: from your next login, reports ask for the password again." }.into()
+                    }
+                    Some(out) => format!("Not changed: {}", out.trim()),
+                    None => "Not changed: the password was not accepted.".into(),
                 };
             }
-        });
+        } else if member && !diag::can_read_log() {
+            ui.dim_label("You are in the adm group: log out and in for reports to include the system log.");
+        }
+        if !self.log_status.is_empty() {
+            wrapped(ui, &self.log_status.clone(), w, true);
+        }
     }
 
     /// The packed reports, which were sent, and Send (asked first)
@@ -1206,6 +1271,7 @@ impl App {
         ui.table("saved", &cols, &rows, &mut self.saved_sel, 96.0);
         let chosen = self.saved_sel.and_then(|i| names.get(i)).cloned();
         let was_sent = chosen.as_ref().and_then(|n| sent.get(n)).cloned();
+        let mut review_packed: Option<String> = None;
         ui.row(|ui| {
             if busy {
                 ui.dim_label("Sending…");
@@ -1218,17 +1284,67 @@ impl App {
                         ui.clipboard_set(del);
                         self.send_status = "The delete link is on the clipboard: open it in the browser to delete the report from rustux.com.".into();
                     }
+                } else {
+                    if ui.button("Review") {
+                        review_packed = Some(n.clone());
+                    }
+                    if n.starts_with("rustica-diag-crash-") && ui.button("Don't send") {
+                        use std::io::Write;
+                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/.crashes-not-sent")) {
+                            let _ = writeln!(f, "{n}");
+                        }
+                        self.send_status = "Not sent: it stays in ~/Diagnostics.".into();
+                    }
                 }
             } else {
                 ui.dim_label("Choose a report to send it.");
             }
         });
+        if let Some(n) = review_packed {
+            self.review_saved(&dir, &n);
+        }
         if busy {
             ctl.wake_after = Some(Duration::from_millis(300));
         }
         if !self.send_status.is_empty() {
             wrapped(ui, &self.send_status.clone(), w, true);
         }
+    }
+
+    /// A packed report reviewed again (LB7: crash reports come packed):
+    /// unpacked beside it, the review opened; Save packs it again
+    fn review_saved(&mut self, dir: &str, name: &str) {
+        let folder = format!("{dir}/{}", name.trim_end_matches(".tar.gz"));
+        if !std::path::Path::new(&folder).is_dir() {
+            let out = diag::run("/bin/tar", &["-xzf", &format!("{dir}/{name}"), "-C", dir]);
+            if !std::path::Path::new(&folder).is_dir() {
+                self.send_status = format!("Could not open it: {}", out.trim());
+                return;
+            }
+        }
+        let mut files = Vec::new();
+        let mut stack = vec![folder.clone()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p.to_string_lossy().to_string());
+                } else if let Ok(rel) = p.strip_prefix(&folder) {
+                    let rel = rel.to_string_lossy().to_string();
+                    if rel != "manifest.json" {
+                        files.push(rel);
+                    }
+                }
+            }
+        }
+        files.sort();
+        let map = diag::read_map(&format!("{}/.cache/foxlabs", home()), &folder);
+        let topic = if name.starts_with("rustica-diag-crash-") { "crash" } else { "all" };
+        let r = diag::Report { dir: folder, topic: topic.into(), device: String::new(), files, notes: vec![], red: None };
+        let tm = rustica_ui::clock::local(rustica_ui::clock::now());
+        let date = format!("{}{:02}{:02}-{:02}{:02}", tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min);
+        println!("foxlabs: reviewing {name}");
+        self.review = Some(Review { r, map, file: Some(0), lines: vec![], lines_of: None, line: None, changes: vec![], date });
     }
 
     /// Asked before anything leaves the computer (after the rest of the window)
@@ -1427,6 +1543,9 @@ fn main() {
         confirm_send: None,
         sending: Arc::new(Mutex::new(None)),
         send_status: String::new(),
+        log_pending: None,
+        log_password: String::new(),
+        log_status: String::new(),
         sites_given: opt("--sites").is_some(),
     };
     app.load();
@@ -1434,6 +1553,11 @@ fn main() {
     println!("foxlabs: {} devices, {} need attention", app.devs.len(), probs);
     // Without a window: a report saved, its path printed
     match opt("--report").as_deref() {
+        // (LB7: for diagreport's Everything and Display reports)
+        Some("gpu") if args.iter().any(|a| a == "--stdout") => {
+            print!("{}", app.gpu_report());
+            std::process::exit(0)
+        }
         Some("gpu") => std::process::exit(match app.save_gpu_report() {
             Ok(p) => {
                 println!("{p}");

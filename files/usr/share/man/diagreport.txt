@@ -5,6 +5,7 @@ USAGE
                [--admin-stdin] [--no-redact] [--out DIR] [--pack]
     diagreport --send FILE.tar.gz [--yes]
     diagreport --sent
+    diagreport --crash-scan
 
     Collects what this computer knows about one kind of problem into a
     folder, ~/Diagnostics/rustica-diag-DATE-N/, and prints its path. It
@@ -49,6 +50,12 @@ USAGE
                         ~/Diagnostics/sent.tsv. At most 8 MB. What is kept
                         and for how long: https://rustux.com/rustica/diag/
     --sent              the reports sent, their receipts and delete links
+    --crash-scan        what crashed this boot (a fault, a panic, the
+                        browser after a crash) as crash reports in
+                        ~/Diagnostics, one a kind of crash, packed; sent at
+                        once only with "Send crash reports without asking"
+                        (FoxLabs > Reports > Settings). The panel runs it
+                        every 30 s and tells you
 
 EXAMPLES
     diagreport network --describe "no address after resume"

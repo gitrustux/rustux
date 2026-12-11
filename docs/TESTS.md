@@ -450,6 +450,20 @@ PC's YouTube log showed (to 146.11 s with 0-20 s held, the data appended
 0.8 s later): it plays on past 148.5 s (test data
 `scripts/test-data/dashfar`, made with ffmpeg from a 160 s test pattern).
 
+`scripts/run-lb7-test.sh` (2026-12-11, LB7, `docs/LAB.md` "Crash
+reports"): a fault (`sigtest --crash`), a panic and the browser's
+"restored after a crash" (planted with logger) become one crash report
+each (`diagreport --crash-scan`), packed, the crash in the manifest;
+scanned again nothing new, the same fault again counted; with "Send
+crash reports without asking" a new crash goes at once, the inbox's
+record names it and `scripts/diag-inbox.sh` groups it; a user put in
+`adm` as FoxLabs does gets the system log with no password from a new
+login; `diagreport display` has the GPU report. 10 checks; needs `php`.
+`run-lb4-review-test.sh` gained a program's crash on the desktop: the
+panel makes the crash report and tells (21 checks); the extras test's
+section 7 a right click on the video (its menu; Open video page in new
+tab at the video's time).
+
 `scripts/run-lb5-test.sh` (2026-12-10, AI8-lite): sending at the console,
 rustux.com's inbox (`web/diag`) under the host's `php -S` at 10.0.2.2.
 `diagreport --send` says what goes where and asks, "n" sends nothing;

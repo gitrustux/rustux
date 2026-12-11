@@ -1189,9 +1189,30 @@ const FIND_JS: &str = r#"(function(t, cs, back) {
 // What is under the pointer (CSS pixels): a link, its text, a picture,
 // whether it is a field to type in, whether text is selected
 const FEATURES_JS: &str = r#"(function(x, y) {
-  const e = document.elementFromPoint(x, y);
-  const a = e && e.closest('a[href]');
-  const img = e && e.closest('img');
+  // (LB7: into web components' shadow roots, as YouTube's thumbnails and
+  // links are, and up through them: a link inside one was not found)
+  let e = document.elementFromPoint(x, y);
+  for (let i = 0; e && e.shadowRoot && i < 20; i++) {
+    const inner = e.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === e) break;
+    e = inner;
+  }
+  const up = (n, sel) => {
+    for (let i = 0; n && i < 200; i++) {
+      if (n.matches && n.matches(sel)) return n;
+      n = n.parentElement || (n.getRootNode && n.getRootNode() !== n && n.getRootNode().host) || null;
+    }
+    return null;
+  };
+  const a = e && up(e, 'a[href]');
+  const img = e && up(e, 'img');
+  let vid = e && up(e, 'video');
+  // a video under an overlay (a player's controls): the one at the point
+  if (!vid) for (const v of document.querySelectorAll('video')) {
+    const r = v.getBoundingClientRect();
+    if (x >= r.left && x < r.right && y >= r.top && y < r.bottom && r.width > 0) { vid = v; break; }
+  }
+  const vsrc = vid ? (vid.currentSrc || vid.src || '') : '';
   const ed = !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' ||
     (e.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|file|image|color|range|hidden)$/i.test(e.type)));
   // The focused field, through web components' shadow roots (YouTube's
@@ -1203,7 +1224,8 @@ const FEATURES_JS: &str = r#"(function(x, y) {
   const near = fed && !!e && (e === f || e.contains(f) || f.contains(e));
   const fsel = fed && typeof f.selectionStart === 'number' && f.selectionEnd > f.selectionStart && f.type !== 'password';
   const sel = String(getSelection() || '');
-  return [a ? a.href : '', a ? a.textContent : '', img ? (img.currentSrc || img.src) : '', ed || near, sel.length > 0 || (near && fsel)];
+  return [a ? a.href : '', a ? a.textContent : '', img ? (img.currentSrc || img.src) : '', ed || near, sel.length > 0 || (near && fsel),
+    /^https?:/.test(vsrc) ? vsrc : '', !!vid, vid ? vid.currentTime : 0];
 })"#;
 
 // ---- tabs ----
@@ -1475,7 +1497,8 @@ impl Tab {
         let Some(wv) = self.wv() else { return Features::default() };
         let dppx = wv.device_pixels_per_css_pixel().get();
         let js = format!("{FEATURES_JS}({}, {})", x as f32 / dppx, y as f32 / dppx);
-        let Some(JSValue::Array(v)) = eval_wait(&wv, &js, Duration::from_millis(400)) else { return Features::default() };
+        // (LB7: 400 ms was too little on a busy page, YouTube's: no menu items)
+        let Some(JSValue::Array(v)) = eval_wait(&wv, &js, Duration::from_millis(1500)) else { return Features::default() };
         let s = |i: usize| match v.get(i) {
             Some(JSValue::String(s)) if !s.is_empty() => Some(s.clone()),
             _ => None,
@@ -1491,6 +1514,12 @@ impl Tab {
             can_copy: selected,
             can_cut: selected && editable,
             can_paste: editable,
+            video: s(5),
+            is_video: b(6),
+            video_time: match v.get(7) {
+                Some(JSValue::Number(n)) => *n,
+                _ => 0.0,
+            },
         }
     }
     /// Download url into ~/Downloads

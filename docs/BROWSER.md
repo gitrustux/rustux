@@ -631,6 +631,28 @@ seek to 146.11 s, the page appending the rest of the old range and then,
 The next report on the PC (FoxLabs > Reports > Browser, with the
 password) says which of these happened.
 
+### 4.1.0-10 (LB7)
+
+The PC's next report had two YouTube tabs' lines mixed: every media line
+now says its player (`media #3: ...`, the appends too); the player
+pausing itself at the end of what the page said there is (`the end at
+T ... paused`) and Servo's suspend are logged; a watcher thread says when
+a playing player's loop has not gone round for 2 s and where it stands
+(`the player stands at T: waiting for data for 2.5 s`, one of: at the
+top, a seek, the first picture of a seek, starting to play, waiting for
+data, showing a picture, the end of what is held, sending to the page),
+and when it goes on.
+
+The right-click menu (Servo's pages) finds links and pictures inside web
+components (YouTube's thumbnails: `elementFromPoint` into shadow roots,
+`closest` up through them), waits up to 1.5 s for a busy page (400 ms
+left no items on YouTube), and has a video's items: **Open video in new
+tab**, Copy video address, Save video for a video with an address; for a
+stream a page feeds (YouTube's, MSE) **Open video page in new tab** and
+**Copy video address at this time** (the page with `t=123s` on YouTube,
+`#t=123` elsewhere). Links: Open link in new tab, Open link behind this
+tab; pictures: Open image in new tab (as before, now found on YouTube).
+
 ## Sites' storage and SQLite (2026-12-10, DG2)
 
 Servo keeps the sites' storage (localStorage, IndexedDB and the rest) in

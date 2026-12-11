@@ -125,6 +125,12 @@ pub struct Features {
     pub can_copy: bool,
     pub can_cut: bool,
     pub can_paste: bool,
+    /// A video under the pointer: its address (http/https; None for a
+    /// stream a page feeds, as YouTube's) and whether there is one at all,
+    /// with the time it is at (LB7)
+    pub video: Option<String>,
+    pub is_video: bool,
+    pub video_time: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -503,6 +509,7 @@ impl Tab {
             can_copy: r.can_copy != 0,
             can_cut: r.can_cut != 0,
             can_paste: r.can_paste != 0,
+            ..Default::default()
         };
         unsafe { rxns_features_free(&mut r) };
         f

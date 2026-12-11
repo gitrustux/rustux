@@ -5,6 +5,7 @@ USAGE
     foxlabs --report hardware|gpu
     foxlabs --run-suite [--sites FILE] [--secs N]
     foxlabs --make TOPIC [--describe TEXT]
+    foxlabs --report gpu [--stdout]
 
     FoxLabs (the beaker on the panel, or the menu) shows what Rustica
     knows about this computer's hardware and its drivers, from the
@@ -35,8 +36,10 @@ USAGE
                ~/Diagnostics) or Discard. Saved reports: Send to
                Rustica's developers (asked first: rustux.com, kept 180
                days, a receipt and a delete link in sent.tsv), Copy the
-               delete link. Also Save a hardware report:
-               ~/Diagnostics/hardware-DATE/ without review
+               delete link; Review and Don't send for a crash report.
+               Settings: Send crash reports without asking (off), Let
+               my reports include the system log without asking (the
+               adm group, the password once)
 
     Overview's Report a bug opens Reports; a driver that gave up, keeps
     restarting or is in error gets "Make a report about it".

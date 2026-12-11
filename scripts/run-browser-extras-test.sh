@@ -15,7 +15,9 @@
 #   7. a far seek as on the PC (2026-12-11, LB6): 0-20 s held and playing,
 #      a seek to 146.11 s where nothing is, the page appending the rest of
 #      the old range, then the far audio (from 138 s) and video (from
-#      142 s) 0.8 s later: it plays on past 148.5 s.
+#      142 s) 0.8 s later: it plays on past 148.5 s; a right click on the
+#      video gives the video's menu, and its first item opens the page at
+#      the video's time in a new tab (LB7).
 # Exit status 0 if all is well.
 #
 #   scripts/run-browser-extras-test.sh [KERNEL.efi]
@@ -543,7 +545,7 @@ while time.time() < end:
 snap('mse')
 check(g > 100000, 'MSE: appended in 600-byte pieces, played, sought to 4.4 s with its data appended after the seek began: the time goes on past 6 s (%d green, %d red)' % (g, r))
 # (started from the console, the browser's lines are on it)
-media = re.findall(r'browser: media: [^\n]*', log())
+media = re.findall(r'browser: media(?: #\d+)?: [^\n]*', log())
 check(any('pieces' in l for l in media) and any('seek to' in l for l in media), 'the media log: appends summed up, the seek (%d lines)' % len(media))
 for l in media[-12:]:
     print('    ' + l)
@@ -563,7 +565,22 @@ while time.time() < end:
     time.sleep(1)
 snap('far')
 check(b > 100000, 'a far seek: to 146.11 s with nothing held there, its data appended 0.8 s later: it plays on past 148.5 s (%d blue, %d amber)' % (b, a))
-for l in re.findall(r'browser: media: [^\n]*', log()[n7:])[-14:]:
+# (LB7) a right click on the video: its menu (a stream the page feeds: the
+# page's address at the video's time)
+p7 = find(0x2090E0, (0, 60, SW, SH), run=40)
+if p7:
+    n = len(log())
+    to(p7[0] - 160, p7[1] + 120)
+    qmp_events([{'type': 'btn', 'data': {'down': True, 'button': 'right'}}])
+    qmp_events([{'type': 'btn', 'data': {'down': False, 'button': 'right'}}])
+    check(wait(r'browser: context menu video', 10, n) is not None, 'a right click on the video: the menu for videos (%s)' % (p7,))
+    snap('videomenu')
+    # Open video page in new tab (the first item)
+    mon('sendkey ret')
+    check(wait(r'browser: (start|loaded) \S*far\.html#t=\d+', 15, n) is not None, 'Open video page in new tab: the page at the video\'s time')
+else:
+    check(False, 'a right click on the video: the page not found')
+for l in re.findall(r'browser: media(?: #\d+)?: [^\n]*', log()[n7:])[-14:]:
     print('    ' + l)
 
 # Where a stuck page waits (2026-12-10, DG1): the browser's threads by

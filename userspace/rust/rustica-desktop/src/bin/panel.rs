@@ -778,36 +778,80 @@ struct State<'a> {
 /// 15 s: 0 nothing, 1 something needs attention
 static LAB_ALERT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
+/// Crash reports not sent and not set aside (LB7): the beaker's dot too
+fn unsent_crashes() -> usize {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let dir = format!("{home}/Diagnostics");
+    let sent = std::fs::read_to_string(format!("{dir}/sent.tsv")).unwrap_or_default();
+    let aside = std::fs::read_to_string(format!("{dir}/.crashes-not-sent")).unwrap_or_default();
+    std::fs::read_dir(&dir)
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|n| n.starts_with("rustica-diag-crash-") && n.ends_with(".tar.gz"))
+                .filter(|n| !sent.contains(&format!("\t{n}\t")) && !aside.lines().any(|l| l == n))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+fn notify(text: &str) -> bool {
+    std::process::Command::new("/bin/notify")
+        .arg(text)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 fn lab_watch() {
-    std::thread::spawn(|| loop {
-        let alert = match std::process::Command::new("/bin/devctl").args(["status", "--json"]).stdin(std::process::Stdio::null()).output() {
-            Ok(o) => {
-                let t = String::from_utf8_lossy(&o.stdout);
-                let restarts = t.match_indices("\"restarts\": ").any(|(i, m)| {
-                    t[i + m.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0) >= 3
-                });
-                t.contains("\"state\": \"gave up\"") || t.contains("\"status\": \"error") || restarts
+    std::thread::spawn(|| {
+        let mut round = 0u32;
+        loop {
+            let drivers = match std::process::Command::new("/bin/devctl").args(["status", "--json"]).stdin(std::process::Stdio::null()).output() {
+                Ok(o) => {
+                    let t = String::from_utf8_lossy(&o.stdout);
+                    let restarts = t.match_indices("\"restarts\": ").any(|(i, m)| {
+                        t[i + m.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0) >= 3
+                    });
+                    t.contains("\"state\": \"gave up\"") || t.contains("\"status\": \"error") || restarts
+                }
+                Err(_) => false,
+            };
+            // Crashes (LB7): every 30 s, the ones not reported yet this boot
+            // become crash reports (diagreport --crash-scan); each is told
+            if round % 2 == 0 {
+                if let Ok(o) = std::process::Command::new("/bin/diagreport").arg("--crash-scan").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output() {
+                    for l in String::from_utf8_lossy(&o.stdout).lines() {
+                        let f: Vec<&str> = l.split('\t').collect();
+                        if f.len() < 4 || f[0] != "crash" {
+                            continue;
+                        }
+                        let (prog, what) = (f[2], f[3]);
+                        let text = match f.get(4) {
+                            Some(x) if x.starts_with("sent ") => format!("{prog} crashed ({what}). A crash report was sent to Rustica's developers (receipt {}).", &x[5..]),
+                            _ => format!("{prog} crashed ({what}). FoxLabs made a crash report: click the beaker to send it."),
+                        };
+                        if notify(&text) {
+                            println!("panel: crash of {prog} told");
+                        }
+                    }
+                }
             }
-            Err(_) => false,
-        };
-        let was = LAB_ALERT.swap(alert as u8, std::sync::atomic::Ordering::Relaxed);
-        if was != alert as u8 {
-            println!("panel: FoxLabs {}", if alert { "needs attention" } else { "all well" });
-            // once each time it turns on (AI2): a notification, then the dot
-            if alert {
-                let sent = std::process::Command::new("/bin/notify")
-                    .args(["FoxLabs: a driver gave up or keeps failing. Click the beaker to see it and make a report."])
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success());
-                if sent {
+            round = round.wrapping_add(1);
+            let crashes = unsent_crashes();
+            let alert = drivers || crashes > 0;
+            let was = LAB_ALERT.swap(alert as u8, std::sync::atomic::Ordering::Relaxed);
+            if was != alert as u8 {
+                println!("panel: FoxLabs {}", if alert { "needs attention" } else { "all well" });
+                // once each time a driver's trouble turns it on (AI2)
+                if alert && drivers && notify("FoxLabs: a driver gave up or keeps failing. Click the beaker to see it and make a report.") {
                     println!("panel: FoxLabs notified");
                 }
             }
+            std::thread::sleep(std::time::Duration::from_secs(15));
         }
-        std::thread::sleep(std::time::Duration::from_secs(15));
     });
 }
 

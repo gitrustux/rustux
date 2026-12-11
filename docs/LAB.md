@@ -271,6 +271,44 @@ Two reports sent from the desktop PC (0.2.35) showed:
 
 With it, the PC's missing **AHCI driver** (`DRIVERS.md` "AHCI").
 
+## Crash reports, the log without a password (2026-12-11, `_stepLB7`)
+
+- **Crash reports**: the panel runs `diagreport --crash-scan` every 30 s.
+  It finds what crashed this boot: a program killed by a fault (the
+  kernel's `[FAULT] ... program=NAME` in `dmesg`), a Rust program's
+  `panicked at` and the browser's "restored N tabs after a crash" (in the
+  system log, when the user may read it). Each crash has a signature (the
+  program, what happened, where: numbers left out); the first of a
+  signature in a boot becomes a crash report, the others are counted
+  (`/tmp/foxlabs-crashes-UID`, gone at the next boot). A crash report is
+  `~/Diagnostics/rustica-diag-crash-DATE-N.tar.gz` (packed at once):
+  `crash.txt` (the program, what, the signature, the count, its lines),
+  the system summary, `hwinfo`, the kernel's last 200 lines, the
+  program's lines in the system log; redacted as every report, the crash
+  in `manifest.json`. A driver that gave up is not a crash report (the
+  Overview offers its own).
+- **Told, sent by a click**: a notification ("Web Browser crashed (page
+  fault). FoxLabs made a crash report: click the beaker to send it."), the
+  beaker's dot while one is neither sent nor set aside; FoxLabs > Reports
+  > Saved reports: Send, **Review** (unpacked and opened in the review;
+  Save packs it again), **Don't send** (`~/Diagnostics/.crashes-not-sent`).
+- **"Send crash reports without asking"** (FoxLabs > Reports > Settings,
+  off by default; `send_crashes=yes` in `~/.config/foxlabs/settings`):
+  crash reports go at once, with no description and nobody reviewing
+  them; the notification gives the receipt.
+- **"Let my reports include the system log without asking"**: adds the
+  user to group `adm` (which may read `/var/log/system.log`), with the
+  administrator's password once (`sudo -S usermod -a -G adm USER`); from
+  the next login reports have the log with no password. Off again: out of
+  `adm`. Being in `adm` shows the whole log, other users' lines too.
+- **The GPU report** (FoxLabs > GPU) is in every Everything and Display
+  report (`hardware/gpu.txt`; `foxlabs --report gpu --stdout`). The
+  separate "Save a hardware report" is gone: Everything has all of it
+  and can be sent.
+- **rustux.com**: a crash report's record has the crash (program, what,
+  signature, count); `scripts/diag-inbox.sh` lists the inbox and groups
+  the crash reports by signature, the most frequent first.
+
 Next: AI3-AI4 (labd and the assistant), which will read the same reports.
 
 ## Tests

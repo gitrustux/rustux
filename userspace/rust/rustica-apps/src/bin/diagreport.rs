@@ -20,6 +20,7 @@
 //! ```text
 //! diagreport --send FILE.tar.gz [--yes]    send a reviewed report to rustux.com
 //! diagreport --sent                        the reports sent, their receipts
+//! diagreport --crash-scan                  crashes this boot as crash reports (LB7)
 //! ```
 
 use rustica_apps::diag;
@@ -28,6 +29,7 @@ fn usage() -> ! {
     eprintln!("usage: diagreport [all|audio|network|usb|display|storage|boot|browser] [--device WHERE] [--describe TEXT | --describe-file FILE] [--admin-stdin] [--no-redact] [--out DIR] [--pack]");
     eprintln!("       diagreport --send FILE.tar.gz [--yes]     (to rustux.com, after you reviewed it)");
     eprintln!("       diagreport --sent");
+    eprintln!("       diagreport --crash-scan     (crash reports; the panel runs it)");
     std::process::exit(2);
 }
 
@@ -69,12 +71,71 @@ fn send(file: &str, yes: bool, diag_dir: &str) -> ! {
     }
 }
 
+/// --crash-scan (LB7; the panel runs it every 30 s): crashes not yet
+/// reported this boot become crash reports in ~/Diagnostics, packed; with
+/// "Send crash reports without asking" on, sent at once. One line each:
+/// "crash<TAB>FILE<TAB>PROGRAM<TAB>WHAT[<TAB>sent RECEIPT|<TAB>not sent: WHY]"
+fn crash_scan(home: &str) -> ! {
+    let dmesg = diag::run("/bin/dmesg", &[]);
+    // (a driver that gave up is FoxLabs' Overview's, with its own report
+    // offered there: not a crash report too)
+    let events = String::new();
+    // (only when this user may read it: root, adm; LB7's switch)
+    let system = if diag::can_read_log() {
+        let mut t = diag::run("/bin/logs", &["-b", "-n", "3000", "-o", "short-iso", "-g", "panicked"]);
+        t += &diag::run("/bin/logs", &["-b", "-n", "3000", "-o", "short-iso", "-g", "after a crash"]);
+        t
+    } else {
+        String::new()
+    };
+    let uid = diag::run("/bin/id", &["-u"]).trim().to_string();
+    let new = diag::new_crashes(&uid, diag::crashes_in(&dmesg, &events, &system));
+    let auto = diag::setting(home, "send_crashes").as_deref() == Some("yes");
+    let tm = rustica_ui::clock::local(rustica_ui::clock::now());
+    let date = format!("{}{:02}{:02}-{:02}{:02}", tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min);
+    let when = format!("{}-{:02}-{:02} {:02}:{:02}", tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min);
+    let version = std::fs::read_to_string("/etc/os-release")
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| l.strip_prefix("VERSION_ID=").map(|v| v.trim_matches('"').to_string()))
+        .unwrap_or_default();
+    let dir = format!("{home}/Diagnostics");
+    for (c, n) in new {
+        let r = diag::make_crash(&dir, &date, &version, &c, n, &format!("{home}/.cache/foxlabs"));
+        let packed = match diag::pack(&r.dir) {
+            Ok(p) => {
+                let _ = std::fs::remove_dir_all(&r.dir);
+                p
+            }
+            Err(e) => {
+                eprintln!("diagreport: packing a crash report: {e}");
+                continue;
+            }
+        };
+        let mut line = format!("crash\t{packed}\t{}\t{}", c.program, c.kind);
+        if auto {
+            match diag::send(&packed, &diag::upload_url()) {
+                Ok(rc) => {
+                    diag::record_sent(&dir, &packed, &rc, &when);
+                    line += &format!("\tsent {}", rc.id);
+                }
+                Err(e) => line += &format!("\tnot sent: {e}"),
+            }
+        }
+        println!("{line}");
+    }
+    std::process::exit(0)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let home0 = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
     if let Some(i) = args.iter().position(|a| a == "--send") {
         let f = args.get(i + 1).cloned().unwrap_or_else(|| usage());
         send(&f, args.iter().any(|a| a == "--yes"), &format!("{home0}/Diagnostics"));
+    }
+    if args.iter().any(|a| a == "--crash-scan") {
+        crash_scan(&home0);
     }
     if args.iter().any(|a| a == "--sent") {
         let list = diag::sent_list(&format!("{home0}/Diagnostics"));

@@ -328,6 +328,10 @@ pub fn run_admin(password: Option<&str>, cmd: &str, args: &[&str]) -> Option<Str
     if is_root() {
         return Some(run(cmd, args));
     }
+    // (LB7: a user in adm reads the system log without the password)
+    if cmd == "/bin/logs" && can_read_log() {
+        return Some(run(cmd, args));
+    }
     let password = password?;
     let mut c = Command::new("/bin/sudo");
     c.args(["-S", cmd]).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -527,6 +531,10 @@ pub fn make(base: &str, date: &str, version: &str, topic: &str, device: &str, de
     r.put("hardware/hwinfo.json", &run("/bin/hwinfo", &["--json"]));
     r.put("hardware/hwinfo.txt", &run("/bin/hwinfo", &[]));
     r.put("hardware/lsusb.json", &run("/bin/lsusb", &["--json"]));
+    // (LB7) FoxLabs' GPU report: the display path, each GPU, what its driver needs
+    if topic == "all" || topic == "display" {
+        r.put("hardware/gpu.txt", &run("/bin/foxlabs", &["--report", "gpu", "--stdout"]));
+    }
     if device.is_empty() {
         r.put("hardware/lspci.txt", &run("/bin/lspci", &["-vv", "-nn", "-k"]));
     } else {
@@ -803,6 +811,178 @@ pub fn pack(dir: &str) -> Result<String, String> {
     Ok(out)
 }
 
+// ---- crash reports (LB7) ----
+
+/// A crash found: what crashed, how, its signature (the same crash, the
+/// same signature: one report a boot, the rest counted) and its lines
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crash {
+    /// The line it was found by (a line found again is not a new crash)
+    pub key: String,
+    pub program: String,
+    pub kind: String,
+    pub signature: String,
+    pub lines: Vec<String>,
+}
+
+/// A message with what changes between runs taken out: numbers, addresses
+fn sig_text(s: &str) -> String {
+    let mut o = String::new();
+    let mut last = ' ';
+    for c in s.chars() {
+        let c2 = if c.is_ascii_digit() { '#' } else { c };
+        if c2 == '#' && last == '#' {
+            continue;
+        }
+        o.push(c2);
+        last = c2;
+    }
+    o.replace("0x#", "#").chars().take(160).collect()
+}
+
+/// The crashes in the kernel's log, the drivers' events and (when it can
+/// be read: root, adm) the system log
+pub fn crashes_in(dmesg: &str, events: &str, system: &str) -> Vec<Crash> {
+    let mut v = Vec::new();
+    // [FAULT] Page fault (vector 0xE) in user mode, pid 0x60 rip=... program=NAME koid=N
+    for l in dmesg.lines() {
+        if let Some(i) = l.find("[FAULT] ") {
+            let f = &l[i + 8..];
+            let user = f.contains("in user mode");
+            let program = f.split(" program=").nth(1).map(|r| r.split_whitespace().next().unwrap_or("").to_string()).unwrap_or_else(|| if user { "a program".into() } else { "the kernel".into() });
+            let what = f.split(" (vector").next().unwrap_or("fault").to_string();
+            let rip = f.split(" rip=").nth(1).and_then(|r| r.split_whitespace().next()).unwrap_or("");
+            // (the place in the program: the low bits of rip, which stay
+            // the same where programs load at the same address)
+            v.push(Crash {
+                key: l.trim().to_string(),
+                program: program.clone(),
+                kind: if user { what.to_lowercase() } else { format!("kernel {}", what.to_lowercase()) },
+                signature: format!("{program}|{what}|{rip}"),
+                lines: vec![l.trim().to_string()],
+            });
+        }
+    }
+    // devctl events: WHERE DRIVER gave up: ended 5 times in a row (code N)
+    for l in events.lines() {
+        if l.contains("gave up") {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            let drv = w.iter().position(|x| *x == "gave").and_then(|i| i.checked_sub(1)).and_then(|i| w.get(i)).unwrap_or(&"a driver").to_string();
+            v.push(Crash { key: l.trim().to_string(), program: drv.clone(), kind: "driver gave up".into(), signature: format!("{drv}|gave up|{}", sig_text(l.split("gave up").nth(1).unwrap_or(""))), lines: vec![l.trim().to_string()] });
+        }
+    }
+    // Rust programs' panics, and the browser starting after a crash
+    let sys: Vec<&str> = system.lines().collect();
+    for (i, l) in sys.iter().enumerate() {
+        // TIME HOST TAG[PID]: MESSAGE (or TAG: MESSAGE, logger's)
+        let third = l.splitn(3, ' ').nth(2).unwrap_or(l);
+        let (tagpart, msg) = third.split_once(": ").unwrap_or(("", third));
+        let tag = tagpart.split('[').next().unwrap_or("").to_string();
+        if let Some(k) = msg.find("panicked at ") {
+            let program = if msg.starts_with("browser:") { "browser".to_string() } else { tag.clone() };
+            let place = msg[k + 12..].split_whitespace().next().unwrap_or("").trim_end_matches(':').to_string();
+            let mut lines: Vec<String> = sys[i.saturating_sub(5)..(i + 6).min(sys.len())].iter().map(|x| x.to_string()).collect();
+            lines.dedup();
+            v.push(Crash { key: l.to_string(), program: program.clone(), kind: "panic".into(), signature: format!("{program}|panic|{}", sig_text(&place)), lines });
+        } else if msg.starts_with("browser: restored") && msg.contains("after a crash") {
+            v.push(Crash { key: l.to_string(), program: "browser".into(), kind: "ended unexpectedly (found at its next start)".into(), signature: "browser|ended unexpectedly".into(), lines: vec![l.to_string()] });
+        }
+    }
+    v
+}
+
+/// The settings FoxLabs keeps (~/.config/foxlabs/settings: key=value)
+pub fn setting(home: &str, key: &str) -> Option<String> {
+    std::fs::read_to_string(format!("{home}/.config/foxlabs/settings"))
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| l.strip_prefix(&format!("{key}=")).map(|v| v.trim().to_string()))
+}
+
+pub fn set_setting(home: &str, key: &str, value: &str) {
+    let path = format!("{home}/.config/foxlabs/settings");
+    let _ = std::fs::create_dir_all(format!("{home}/.config/foxlabs"));
+    let mut lines: Vec<String> = std::fs::read_to_string(&path).unwrap_or_default().lines().filter(|l| !l.starts_with(&format!("{key}="))).map(String::from).collect();
+    lines.push(format!("{key}={value}"));
+    let _ = std::fs::write(&path, lines.join("\n") + "\n");
+}
+
+/// Whether this user may read the system log without a password (adm)
+pub fn can_read_log() -> bool {
+    is_root() || std::fs::File::open("/var/log/system.log").is_ok()
+}
+
+/// A crash report: rustica-diag-crash-DATE-N (the inbox takes the
+/// rustica-diag- prefix), packed at once; its manifest names the crash
+pub fn make_crash(base: &str, date: &str, version: &str, c: &Crash, count: usize, private_dir: &str) -> Report {
+    let dir = new_dir(base, &format!("crash-{date}"));
+    let _ = std::fs::create_dir_all(&dir);
+    let mut r = Report { dir: dir.clone(), topic: "crash".into(), device: String::new(), files: vec![], notes: vec![], red: Some(Redactor::new()) };
+    r.put("crash.txt", &format!("program: {}\nwhat: {}\nsignature: {}\nseen this boot: {count}\n\n{}\n", c.program, c.kind, c.signature, c.lines.join("\n")));
+    let mut sys = run("/bin/uname", &["-a"]);
+    sys += &std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    sys += &run("/bin/uptime", &[]);
+    sys += &run("/bin/free", &["-h"]);
+    r.put("system/system.txt", &sys);
+    r.put("hardware/hwinfo.txt", &run("/bin/hwinfo", &[]));
+    let dm = run("/bin/dmesg", &[]);
+    let tail: Vec<&str> = dm.lines().rev().take(200).collect();
+    r.put("logs/kernel.txt", &tail.into_iter().rev().map(|l| format!("{l}\n")).collect::<String>());
+    if can_read_log() {
+        let g = if c.program == "browser" { "browser:".to_string() } else { c.program.clone() };
+        let t = run("/bin/logs", &["-b", "-n", "400", "-o", "short-iso", "-g", &g]);
+        r.put("logs/system.txt", &collapse(&t, 3));
+    } else {
+        r.notes.push("the system log is not in it (FoxLabs > Reports: let reports include it)".into());
+    }
+    write_manifest(&r, version, date, &[]);
+    // the crash in the manifest (for rustux.com's grouping)
+    let m = std::fs::read_to_string(format!("{dir}/manifest.json")).unwrap_or_default();
+    let m = m.replacen("{\n", &format!("{{\n  \"crash\": {{\"program\": {}, \"kind\": {}, \"signature\": {}, \"count\": {count}}},\n", json_str(&c.program), json_str(&c.kind), json_str(&r.red.as_mut().map(|x| x.apply(&c.signature)).unwrap_or_default())), 1);
+    let _ = std::fs::write(format!("{dir}/manifest.json"), m);
+    if let Some(red) = &r.red {
+        let _ = std::fs::create_dir_all(private_dir);
+        let name = dir.rsplit('/').next().unwrap_or("report");
+        let path = format!("{private_dir}/{name}.redactions");
+        let text: String = red.private_map().iter().map(|(p, v)| format!("{p}\t{v}\n")).collect();
+        if std::fs::write(&path, text).is_ok() {
+            set_mode(&path, 0o600);
+        }
+    }
+    r
+}
+
+/// The crashes not seen yet this boot: (crash, how many times now). The
+/// signatures seen are kept in /tmp (memory: a new boot starts afresh)
+pub fn new_crashes(uid: &str, found: Vec<Crash>) -> Vec<(Crash, usize)> {
+    let path = format!("/tmp/foxlabs-crashes-{uid}");
+    let mut seen: HashMap<String, usize> = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t').map(|(n, s)| (s.to_string(), n.parse().unwrap_or(0))))
+        .collect();
+    // lines already counted (the same log line found again) are skipped by
+    // their text; the counts per signature go up for new ones
+    let lpath = format!("/tmp/foxlabs-crash-lines-{uid}");
+    let mut lines: std::collections::HashSet<String> = std::fs::read_to_string(&lpath).unwrap_or_default().lines().map(String::from).collect();
+    let mut out = Vec::new();
+    for c in found {
+        if !lines.insert(c.key.clone()) {
+            continue;
+        }
+        let n = seen.entry(c.signature.clone()).or_insert(0);
+        *n += 1;
+        if *n == 1 {
+            out.push((c, 1));
+        }
+    }
+    let _ = std::fs::write(&path, seen.iter().map(|(s, n)| format!("{n}\t{s}\n")).collect::<String>());
+    let _ = std::fs::write(&lpath, lines.into_iter().map(|l| l + "\n").collect::<String>());
+    set_mode(&path, 0o600);
+    set_mode(&lpath, 0o600);
+    out
+}
+
 // ---- sending (AI8-lite) ----
 
 /// Where reports are sent: `url=` in /etc/foxlabs/upload.conf, else
@@ -996,6 +1176,22 @@ mod tests {
         assert_eq!(c.lines().filter(|x| x.contains("unreachable")).count(), 4);
         assert!(c.contains("     4 more  t h a[1]: warn at x.js:7101:15100"));
         assert!(c.contains("other"));
+    }
+
+    #[test]
+    fn crashes() {
+        let dm = "[  12.5] [FAULT] Page fault (vector 0xE) in user mode, pid 0x60 rip=0x1004c7 rsp=0x10 error=0x6 addr=0x0 program=netsurf koid=99\n[ 13.0] other";
+        let ev = "12:00:01 00:03.0 edu gave up: ended 5 times in a row (code -1025)\n";
+        let sys = "2026-12-11T09:00:00 host desktop[1114]: browser: restored 2 tabs after a crash\n2026-12-11T09:00:01 host desktop[1114]: thread 'main' panicked at src/x.rs:12:5:\n";
+        let c = crashes_in(dm, ev, sys);
+        assert_eq!(c.len(), 4);
+        assert_eq!(c[0].program, "netsurf");
+        assert_eq!(c[0].kind, "page fault");
+        assert_eq!(c[1].program, "edu");
+        assert_eq!(c[1].kind, "driver gave up");
+        assert_eq!(c[2].signature, "browser|ended unexpectedly");
+        assert_eq!(c[3].kind, "panic");
+        assert_eq!(c[3].signature, "desktop|panic|src/x.rs:#:#");
     }
 
     #[test]

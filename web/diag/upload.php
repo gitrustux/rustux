@@ -101,6 +101,13 @@ $meta = [
     'device' => is_string($manifest['device'] ?? null) ? substr($manifest['device'], 0, 40) : '',
     'version' => substr((string)($_SERVER['HTTP_X_RUSTICA_VERSION'] ?? ($manifest['version'] ?? '')), 0, 40),
     'files' => count($names),
+    // a crash report's crash (LB7): grouped by its signature on the server
+    'crash' => is_array($manifest['crash'] ?? null) ? [
+        'program' => substr((string)($manifest['crash']['program'] ?? ''), 0, 60),
+        'kind' => substr((string)($manifest['crash']['kind'] ?? ''), 0, 80),
+        'signature' => substr((string)($manifest['crash']['signature'] ?? ''), 0, 200),
+        'count' => (int)($manifest['crash']['count'] ?? 1),
+    ] : null,
     'token_sha256' => hash('sha256', $token),
 ];
 file_put_contents("$dir/$id.json", json_encode($meta, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n", LOCK_EX);
