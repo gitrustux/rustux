@@ -8,7 +8,7 @@ USAGE
 
     FoxLabs (the beaker on the panel, or the menu) shows what Rustica
     knows about this computer's hardware and its drivers, from the
-    system's own evidence. It sends nothing anywhere.
+    system's own evidence. It sends nothing unless you choose Send.
 
     Overview   what needs attention: drivers that gave up, keep
                restarting or say they are in error; devices that matter
@@ -32,7 +32,10 @@ USAGE
                the administrator's password; then the review: each file
                and line, what was replaced in a line, Remove this line,
                Remove this file, Save the report (a .tar.gz in
-               ~/Diagnostics) or Discard. Also Save a hardware report:
+               ~/Diagnostics) or Discard. Saved reports: Send to
+               Rustica's developers (asked first: rustux.com, kept 180
+               days, a receipt and a delete link in sent.tsv), Copy the
+               delete link. Also Save a hardware report:
                ~/Diagnostics/hardware-DATE/ without review
 
     Overview's Report a bug opens Reports; a driver that gave up, keeps

@@ -715,6 +715,138 @@ pub fn pack(dir: &str) -> Result<String, String> {
     Ok(out)
 }
 
+// ---- sending (AI8-lite) ----
+
+/// Where reports are sent: `url=` in /etc/foxlabs/upload.conf, else
+/// rustux.com's inbox
+/// rustux.com takes reports up to this size (web/diag/lib.php)
+pub const MAX_SEND: u64 = 8 << 20;
+
+pub const DEFAULT_URL: &str = "https://rustux.com/rustica/diag/upload.php";
+
+pub fn upload_url() -> String {
+    std::fs::read_to_string("/etc/foxlabs/upload.conf")
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("url=").map(|u| u.trim().to_string()))
+        .filter(|u| u.starts_with("http"))
+        .unwrap_or_else(|| DEFAULT_URL.to_string())
+}
+
+/// The receipt rustux.com gives
+#[derive(Clone, Debug, PartialEq)]
+pub struct Receipt {
+    pub id: String,
+    pub delete: String,
+}
+
+/// A string value of a flat JSON object (the server's answers)
+fn json_field(j: &str, key: &str) -> Option<String> {
+    let k = format!("\"{key}\"");
+    let i = j.find(&k)? + k.len();
+    let rest = j[i..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let mut out = String::new();
+    let mut esc = false;
+    for c in rest.chars() {
+        match (esc, c) {
+            (true, c) => {
+                out.push(c);
+                esc = false;
+            }
+            (false, '\\') => esc = true,
+            (false, '"') => return Some(out),
+            (false, c) => out.push(c),
+        }
+    }
+    None
+}
+
+/// What the server answered, with its HTTP status (curl's -w line last)
+pub fn parse_answer(out: &str) -> Result<Receipt, String> {
+    let (body, code) = out.trim_end().rsplit_once('\n').unwrap_or(("", out.trim()));
+    let code: u32 = code.trim().parse().unwrap_or(0);
+    if code == 201 {
+        if let (Some(id), Some(delete)) = (json_field(body, "id"), json_field(body, "delete")) {
+            return Ok(Receipt { id, delete });
+        }
+    }
+    Err(match (code, json_field(body, "error")) {
+        (0, _) => "rustux.com could not be reached".to_string(),
+        (_, Some(e)) => format!("rustux.com said: {e} ({code})"),
+        _ => format!("rustux.com answered {code}"),
+    })
+}
+
+/// Send a packed report (only ever when the user asks): its receipt
+pub fn send(path: &str, url: &str) -> Result<Receipt, String> {
+    if !path.ends_with(".tar.gz") || !std::path::Path::new(path).is_file() {
+        return Err(format!("{path}: not a packed report (.tar.gz)"));
+    }
+    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_SEND {
+        return Err("the report is larger than 8 MB (rustux.com's limit): remove its largest files in the review".into());
+    }
+    let version = std::fs::read_to_string("/etc/os-release")
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| l.strip_prefix("VERSION_ID=").map(|v| v.trim_matches('"').to_string()))
+        .unwrap_or_default();
+    let o = Command::new("/bin/curl")
+        .args(["-s", "-S", "-m", "180", "-H", "Content-Type: application/gzip", "-H", &format!("X-Rustica-Version: {version}"), "--data-binary", &format!("@{path}"), "-w", "\n%{http_code}", url])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("curl could not run: {e}"))?;
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    match parse_answer(&out) {
+        Err(e) if !o.status.success() => Err(format!("{e}: {}", String::from_utf8_lossy(&o.stderr).trim())),
+        r => r,
+    }
+}
+
+/// ~/Diagnostics/sent.tsv: when, the file, the receipt's id, its delete link
+pub fn record_sent(diag_dir: &str, file: &str, r: &Receipt, when: &str) {
+    use std::io::Write;
+    let path = format!("{diag_dir}/sent.tsv");
+    let new = !std::path::Path::new(&path).exists();
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        if new {
+            let _ = writeln!(f, "# sent\tfile\treceipt\tdelete link (keep it private: it deletes the report)");
+        }
+        let name = file.rsplit('/').next().unwrap_or(file);
+        let _ = writeln!(f, "{when}\t{name}\t{}\t{}", r.id, r.delete);
+    }
+    set_mode(&path, 0o600);
+}
+
+/// The reports sent: file name -> (when, receipt id, delete link)
+pub fn sent_list(diag_dir: &str) -> HashMap<String, (String, String, String)> {
+    std::fs::read_to_string(format!("{diag_dir}/sent.tsv"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f.len() >= 4).then(|| (f[1].to_string(), (f[0].to_string(), f[2].to_string(), f[3].to_string())))
+        })
+        .collect()
+}
+
+/// The packed reports in a folder, newest first
+pub fn packed(diag_dir: &str) -> Vec<String> {
+    let mut v: Vec<(std::time::SystemTime, String)> = std::fs::read_dir(diag_dir)
+        .map(|d| {
+            d.flatten()
+                .filter_map(|e| {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    (n.starts_with("rustica-diag-") && n.ends_with(".tar.gz")).then(|| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), n))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v.reverse();
+    v.into_iter().map(|(_, n)| n).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -761,6 +893,14 @@ mod tests {
         let map: HashMap<String, String> = r.private_map().into_iter().collect();
         assert_eq!(restore_line(&t, &map), "eth0 52:54:00:12:34:56 dns 8.8.8.8 by alice");
         assert_eq!(placeholders_in(&t, &map).len(), 3);
+    }
+
+    #[test]
+    fn answers() {
+        let ok = "{\"id\":\"20261211-abc\",\"delete\":\"https://x/delete.php?id=1&token=2\",\"kept_days\":180}\n\n201";
+        assert_eq!(parse_answer(ok), Ok(Receipt { id: "20261211-abc".into(), delete: "https://x/delete.php?id=1&token=2".into() }));
+        assert_eq!(parse_answer("{\"error\":\"too many\"}\n429"), Err("rustux.com said: too many (429)".into()));
+        assert_eq!(parse_answer("\n000"), Err("rustux.com could not be reached".into()));
     }
 
     #[test]

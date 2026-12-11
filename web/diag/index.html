@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Rustica diagnostic reports</title>
+<style>
+body { font: 16px/1.55 sans-serif; max-width: 44em; margin: 3em auto; padding: 0 1em; background: #0b0a10; color: #e8e6f0; }
+h1, h2 { color: #bd93f9; }
+code { background: #201d2b; padding: 0 .3em; border-radius: 4px; }
+a { color: #8be9fd; }
+</style>
+</head>
+<body>
+<h1>Rustica diagnostic reports</h1>
+<p>FoxLabs (the beaker on Rustica's panel) and <code>diagreport</code> make a
+report about a problem with your computer: its devices, drivers and logs.
+You read it first and remove what you would rather keep. Then, if you choose
+<b>Send</b>, it comes here for Rustica's developers to look at.</p>
+
+<h2>What is sent</h2>
+<p>Only the report you reviewed, the <code>.tar.gz</code> in your
+<code>~/Diagnostics</code> folder, and only when you click Send (or run
+<code>diagreport --send</code>). Nothing is sent in the background. Before you
+see it, MAC addresses keep only their maker's half. Public IP addresses, IPv6
+addresses, user names, the computer's name and e-mail addresses are replaced
+with placeholders (<code>user1</code>, <code>host1</code>...). The real values
+stay on your computer.</p>
+
+<h2>What is kept here</h2>
+<p>The report, when it came, its size and checksum, the Rustica version and
+topic it names. Your IP address is not stored: the limit of 10 reports a day
+counts a hash of it that changes every day. Reports are deleted after 180 days.
+They are read only by Rustica's developers, to fix drivers and bugs, and are
+never published.</p>
+
+<h2>Deleting a report</h2>
+<p>Sending gives a receipt with a delete link (FoxLabs shows it and keeps it in
+<code>~/Diagnostics/sent.tsv</code>). Open it and choose <b>Delete it</b>.</p>
+</body>
+</html>

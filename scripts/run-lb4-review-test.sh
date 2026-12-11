@@ -7,6 +7,9 @@
 #     private map, on the screen only)
 #   - Remove this line, then Save the report: the .tar.gz is made, the
 #     line is gone, the manifest records the removal and has no host name
+#   - Send to Rustica's developers (AI8-lite, rustux.com's inbox from
+#     web/diag under the host's `php -S`): asked first, Cancel sends
+#     nothing, Send gives a receipt kept in sent.tsv and the inbox has it
 #   - Overview's "Report a bug" opens Reports; Discard throws a report away
 #     (its folder and its private map)
 #   - the panel notifies once when a driver gives up (edu killed 5 times)
@@ -24,7 +27,7 @@ for p in /usr/share/ovmf/OVMF.fd /usr/share/qemu/OVMF.fd /usr/share/edk2-ovmf/x6
     [ -f "$p" ] && OVMF=$p && break
 done
 [ -n "$OVMF" ] || { echo "OVMF firmware not found"; exit 2; }
-for t in qemu-system-x86_64 mformat mmd mcopy python3; do
+for t in qemu-system-x86_64 mformat mmd mcopy python3 php; do
     command -v $t >/dev/null || { echo "$t is needed"; exit 2; }
 done
 W=$(mktemp -d)
@@ -34,7 +37,12 @@ mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT
 mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
 echo desktop nowelcome > "$W/cmdline.txt"
 mcopy -i "$W/boot.img" "$W/cmdline.txt" ::/EFI/BOOT/cmdline.txt
-trap 'kill $Q 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $W" || rm -rf "$W"' EXIT
+mkdir -p "$W/inbox"
+PP=$(python3 -c 'import socket; s=socket.socket(); s.bind(("",0)); print(s.getsockname()[1])')
+RX_DIAG_INBOX="$W/inbox" php -S 0.0.0.0:$PP -t web >"$W/php.log" 2>&1 &
+PHP=$!
+export PP
+trap 'kill $Q $PHP 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $W" || rm -rf "$W"' EXIT
 boot() { # name, extra QEMU arguments
     rm -f "$W/mon" "$W/qmp" "$W/console.log"
     qemu-system-x86_64 -machine q35 -m "${MEM:-1G}" -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
@@ -281,6 +289,29 @@ check(re.search(r'\n1\s*\n', out) is not None and re.search(r'LINES 0', out) is 
       'the .tar.gz has the manifest; the line is gone; no host name in the manifest', out)
 out = console('grep review %s/manifest.json' % R, 2)
 check('"review": ["a line removed from description.txt"]' in out, 'the manifest records the removal')
+# 2b. Send it (AI8-lite): asked first; Cancel sends nothing; Send: the receipt, the inbox has it
+PP = os.environ['PP']
+console('echo url=http://10.0.2.2:%s/diag/upload.php > /etc/foxlabs/upload.conf' % PP, 2)
+time.sleep(1)
+SEND = (184, 628)            # Send to Rustica's developers... (the new report chosen)
+n = len(log())
+click(*SEND)
+time.sleep(1.5)
+keep('ask')
+key('esc')                   # Cancel
+check(wait(r'foxlabs: not sent', 8, n) is not None and not [f for f in os.listdir(W_DIR + '/inbox') if f.endswith('.tar.gz')],
+      'Send asks first; Cancel sends nothing')
+n = len(log())
+click(*SEND)
+time.sleep(1.5)
+key('ret')                   # Send (the dialog's first button)
+ms = wait(r'foxlabs: report sent: (\S+) receipt (\d{8}-[0-9a-f]{16})', 30, n)
+sent = [f for f in os.listdir(W_DIR + '/inbox') if f.endswith('.tar.gz')]
+check(ms is not None and sent == [ms.group(2) + '.tar.gz'] and ms.group(1) == T, 'Send: the receipt, and rustux.com\'s inbox has the report')
+time.sleep(1)
+keep('sent')
+out = console('cut -f2,3 /root/Diagnostics/sent.tsv', 2)
+check(ms is not None and ms.group(2) in out, 'the receipt kept in ~/Diagnostics/sent.tsv')
 out = console('ls -l /root/.cache/foxlabs; grep -h labtest-host /root/.cache/foxlabs/*', 2)
 check(re.search(r'-rw-------', out) is not None and re.search(r'host1\s+labtest-host', out) is not None, 'the private map kept apart, 0600')
 # 3. Report a bug from Overview; Discard
@@ -322,7 +353,7 @@ click(146, 365)              # Make a report about it
 check(wait(r'foxlabs: a report offered for 00:03\.0', 8, n) is not None, 'Overview offers a report about the driver that gave up')
 time.sleep(1)
 keep('offered')
-click(130, 523)              # Create the report (a row lower: "For the device at ...")
+click(134, 475)              # Create the report (a row lower: "For the device at ...")
 m4 = wait(r'foxlabs: report made in (/root/Diagnostics/rustica-diag-[\d-]+)', 60, n)
 check(wait(r'foxlabs: making a report \(all\) for 00:03\.0', 1, n) is not None and m4 is not None, 'the report is made for that device')
 out = console('cat %s/description.txt; grep -c edu %s/hardware/device.txt %s/drivers/lines.txt' % ((m4.group(1) if m4 else 'x',) * 3), 2)

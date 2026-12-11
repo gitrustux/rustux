@@ -28,12 +28,14 @@
 //!   (rustica_apps::diag, as `diagreport` makes it); then the review: every
 //!   file and line, a line removed, a placeholder's value shown (from the
 //!   private map, never in the report), and only then packed as a
-//!   .tar.gz, or thrown away. Overview offers a report for a device whose
+//!   .tar.gz, or thrown away. Saved reports: Send to Rustica's developers
+//!   (asked first, AI8-lite: rustux.com's inbox, a receipt and a delete link
+//!   kept in ~/Diagnostics/sent.tsv); nothing is ever sent otherwise. Overview offers a report for a device whose
 //!   driver gave up or keeps restarting
 //!
 //! A system program (like the Log Viewer), not a FoxDen app: it reads
 //! the devices, starts the browser, and asks for the administrator's
-//! password to change drivers. It sends nothing anywhere.
+//! password to change drivers. It sends nothing unless asked (a reviewed report, Send).
 //!
 //! `foxlabs [--tab NAME] [--run-suite] [--sites FILE] [--secs N]
 //! [--make TOPIC [--describe TEXT]]`: --make makes a report of TOPIC at
@@ -503,6 +505,11 @@ struct App {
     rep_password: String,
     making: Arc<Mutex<Option<Option<diag::Report>>>>,
     review: Option<Review>,
+    // Sending (AI8-lite): only when the user asks, after the review
+    saved_sel: Option<usize>,
+    confirm_send: Option<String>,
+    sending: Arc<Mutex<Option<Option<(String, Result<diag::Receipt, String>)>>>>,
+    send_status: String,
     /// The sites came from --sites (not saved as the user's list)
     sites_given: bool,
 }
@@ -651,7 +658,7 @@ impl App {
         ui.space(6.0);
         wrapped(
             ui,
-            "FoxLabs reads the devices, their drivers and the hardware database on this computer and sends nothing anywhere. The beaker on the panel shows a dot when a driver gave up or keeps restarting. The AI assistant comes later and will be off until you turn it on with your own key.",
+            "FoxLabs reads the devices, their drivers and the hardware database on this computer and sends nothing unless you ask: a report you reviewed, with Send on the Reports tab. The beaker on the panel shows a dot when a driver gave up or keeps restarting. The AI assistant comes later and will be off until you turn it on with your own key.",
             w,
             true,
         );
@@ -1087,10 +1094,14 @@ impl App {
         if self.review.is_some() {
             return self.review_ui(ui, w);
         }
+        ui.scroll_page("repform", 0.0, |ui| self.report_form(ui, ctl, w));
+    }
+
+    fn report_form(&mut self, ui: &mut Ui, ctl: &mut Control, w: f32) {
         ui.heading("A diagnostic report");
         wrapped(
             ui,
-            "What this computer knows about one kind of problem, in one folder you can read before it goes anywhere. MAC addresses keep only their maker's half; public and IPv6 addresses, user and computer names and e-mail addresses are replaced by placeholders (user1, mac1...). You review every file next, and nothing is sent: the report is a file for you to attach.",
+            "One kind of problem in one folder, which you read before it goes anywhere. Private values (names, MAC and public IP addresses, e-mail) are replaced by placeholders (user1, mac1...). It is sent to Rustica's developers only if you choose Send.",
             w,
             true,
         );
@@ -1115,7 +1126,7 @@ impl App {
         }
         ui.space(4.0);
         ui.label("What happened? (Report a bug: what you did, what you expected, what you saw)");
-        ui.text_area("describe", &mut self.describe, 0.0, 90.0);
+        ui.text_area("describe", &mut self.describe, 0.0, 64.0);
         ui.checkbox(&mut self.with_log, "Include the system log (the services' messages: the administrator's password)");
         if self.with_log {
             ui.row(|ui| {
@@ -1129,16 +1140,126 @@ impl App {
             self.start_report(ctl);
         }
         if !self.report_saved.is_empty() {
-            ui.dim_label(&self.report_saved.clone());
+            wrapped(ui, &self.report_saved.clone(), w, true);
         }
         ui.space(8.0);
-        ui.heading("A hardware report");
-        wrapped(ui, "The whole inventory without review, as before (foxlabs --report hardware).", w, true);
-        if ui.button("Save a hardware report") {
-            self.report_saved = match self.save_hardware_report() {
-                Ok(dir) => format!("Saved to {}", dir.replacen(&home(), "~", 1)),
-                Err(e) => format!("Not all saved: {e}"),
+        self.saved_reports(ui, ctl, w);
+        ui.space(8.0);
+        ui.row(|ui| {
+            ui.label("A hardware report, the whole inventory without review:");
+            if ui.button("Save a hardware report") {
+                self.report_saved = match self.save_hardware_report() {
+                    Ok(dir) => format!("Saved to {}", dir.replacen(&home(), "~", 1)),
+                    Err(e) => format!("Not all saved: {e}"),
+                };
+            }
+        });
+    }
+
+    /// The packed reports, which were sent, and Send (asked first)
+    fn saved_reports(&mut self, ui: &mut Ui, ctl: &mut Control, w: f32) {
+        let dir = format!("{}/Diagnostics", home());
+        // a send finished
+        let done = {
+            let mut m = self.sending.lock().unwrap();
+            if matches!(&*m, Some(Some(_))) {
+                m.take().and_then(|x| x)
+            } else {
+                None
+            }
+        };
+        if let Some((file, r)) = done {
+            self.send_status = match r {
+                Ok(rc) => {
+                    let tm = rustica_ui::clock::local(rustica_ui::clock::now());
+                    let when = format!("{}-{:02}-{:02} {:02}:{:02}", tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min);
+                    diag::record_sent(&dir, &file, &rc, &when);
+                    println!("foxlabs: report sent: {} receipt {}", file, rc.id);
+                    format!("Sent. Receipt {}. The link that deletes it is kept in ~/Diagnostics/sent.tsv (Copy the delete link).", rc.id)
+                }
+                Err(e) => {
+                    println!("foxlabs: report not sent: {e}");
+                    format!("Not sent: {e}")
+                }
             };
+        }
+        let busy = matches!(&*self.sending.lock().unwrap(), Some(None));
+        let names = diag::packed(&dir);
+        let sent = diag::sent_list(&dir);
+        ui.heading("Saved reports");
+        if names.is_empty() {
+            ui.dim_label("None yet: a report is saved here (~/Diagnostics) after its review.");
+            return;
+        }
+        let rows: Vec<Row> = names
+            .iter()
+            .map(|n| {
+                let size = std::fs::metadata(format!("{dir}/{n}")).map(|m| m.len()).unwrap_or(0);
+                let st = sent.get(n).map(|(when, id, _)| format!("sent {when}, receipt {id}")).unwrap_or_else(|| "not sent".into());
+                Row { icon: Icon::None, cells: vec![n.clone(), format!("{} KB", size.div_ceil(1024)), st] }
+            })
+            .collect();
+        let cols = [Column { title: "Report", width: 270.0, right: false }, Column { title: "Size", width: 60.0, right: true }, Column { title: "Sent", width: 520.0, right: false }];
+        if self.saved_sel.is_some_and(|i| i >= names.len()) {
+            self.saved_sel = None;
+        }
+        ui.table("saved", &cols, &rows, &mut self.saved_sel, 96.0);
+        let chosen = self.saved_sel.and_then(|i| names.get(i)).cloned();
+        let was_sent = chosen.as_ref().and_then(|n| sent.get(n)).cloned();
+        ui.row(|ui| {
+            if busy {
+                ui.dim_label("Sending…");
+            } else if let Some(n) = &chosen {
+                if was_sent.is_none() && ui.primary_button("Send to Rustica's developers…") {
+                    self.confirm_send = Some(n.clone());
+                }
+                if let Some((_, _, del)) = &was_sent {
+                    if ui.button("Copy the delete link") {
+                        ui.clipboard_set(del);
+                        self.send_status = "The delete link is on the clipboard: open it in the browser to delete the report from rustux.com.".into();
+                    }
+                }
+            } else {
+                ui.dim_label("Choose a report to send it.");
+            }
+        });
+        if busy {
+            ctl.wake_after = Some(Duration::from_millis(300));
+        }
+        if !self.send_status.is_empty() {
+            wrapped(ui, &self.send_status.clone(), w, true);
+        }
+    }
+
+    /// Asked before anything leaves the computer (after the rest of the window)
+    fn send_dialog(&mut self, ui: &mut Ui, ctl: &mut Control) {
+        let Some(name) = self.confirm_send.clone() else { return };
+        let dir = format!("{}/Diagnostics", home());
+        let path = format!("{dir}/{name}");
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let url = diag::upload_url();
+        let msg = format!(
+            "{name} ({} KB), as you reviewed it, goes to\n{url}\n\nIt is kept there for 180 days, read only by Rustica's developers\nto fix drivers and bugs. You get a receipt and a link that deletes it.\nNothing else is sent.",
+            size.div_ceil(1024)
+        );
+        match ui.dialog("Send this report?", &msg, &["Send", "Cancel"]) {
+            Some(0) => {
+                self.confirm_send = None;
+                self.send_status.clear();
+                println!("foxlabs: sending {name} to {url}");
+                let slot = self.sending.clone();
+                *slot.lock().unwrap() = Some(None);
+                std::thread::spawn(move || {
+                    let r = diag::send(&path, &url);
+                    *slot.lock().unwrap() = Some(Some((path, r)));
+                });
+                ctl.wake_after = Some(Duration::from_millis(300));
+            }
+            Some(_) => {
+                self.confirm_send = None;
+                println!("foxlabs: not sent");
+            }
+            None => {}
         }
     }
 
@@ -1201,10 +1322,13 @@ impl App {
         }
         if save {
             diag::write_manifest(&rv.r, &std::fs::read_to_string("/etc/os-release").unwrap_or_default().lines().find_map(|l| l.strip_prefix("VERSION_ID=").map(|v| v.trim_matches('"').to_string())).unwrap_or_default(), &rv.date, &rv.changes);
-            self.report_saved = match diag::pack(&rv.r.dir) {
+            self.report_saved.clear();
+            self.send_status = match diag::pack(&rv.r.dir) {
                 Ok(p) => {
                     println!("foxlabs: report saved to {p}");
-                    format!("Saved: {} (the folder beside it is the same, unpacked)", p.replacen(&home(), "~", 1))
+                    let name = p.rsplit('/').next().unwrap_or("").to_string();
+                    self.saved_sel = diag::packed(&format!("{}/Diagnostics", home())).iter().position(|n| *n == name);
+                    "Saved in ~/Diagnostics (the folder beside it is the same, unpacked). Nothing has been sent.".to_string()
                 }
                 Err(e) => format!("Could not pack it: {e}"),
             };
@@ -1252,6 +1376,7 @@ impl App {
             4 => self.browser_tab(ui, ctl),
             _ => self.reports_tab(ui, ctl),
         }
+        self.send_dialog(ui, ctl);
     }
 }
 
@@ -1298,6 +1423,10 @@ fn main() {
         rep_password: String::new(),
         making: Arc::new(Mutex::new(None)),
         review: None,
+        saved_sel: None,
+        confirm_send: None,
+        sending: Arc::new(Mutex::new(None)),
+        send_status: String::new(),
         sites_given: opt("--sites").is_some(),
     };
     app.load();

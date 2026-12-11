@@ -209,11 +209,43 @@ unit tests run on the host with `rustc --test src/diag.rs`) makes it for
 - **The panel** notifies once ("FoxLabs: a driver gave up or keeps
   failing...") when the beaker's dot turns on.
 
-Next: a one-click upload of a reviewed .tar.gz to rustux.com (AI8-lite),
-never in the background.
+## Sending a report (AI8-lite, 2026-12-10, `_stepLB5`)
+
+A reviewed report goes to Rustica's developers only when the user sends
+it, never in the background.
+
+- **FoxLabs > Reports > Saved reports**: the packed reports in
+  `~/Diagnostics`, sent or not (with the receipt). **Send to Rustica's
+  developers...** asks first: the file, its size, where it goes, how long
+  it is kept, that a delete link comes back. **Copy the delete link** for
+  one already sent.
+- **`diagreport --send FILE.tar.gz`** says the same and asks (`--yes`
+  does not); **`diagreport --sent`** lists what was sent.
+- Where: `url=` in `/etc/foxlabs/upload.conf`
+  (`https://rustux.com/rustica/diag/upload.php`); by `curl`, the body the
+  `.tar.gz` (`Content-Type: application/gzip`, `X-Rustica-Version`), at
+  most 8 MB. The receipt and delete link are kept in
+  `~/Diagnostics/sent.tsv` (0600).
+- **rustux.com's inbox** (`web/diag/`, installed by the handoff into
+  `html/rustica/diag/`; `index.html` says what is kept): `upload.php`
+  takes only a gzip'd tar whose files all sit in one `rustica-diag-*`
+  folder with a `manifest.json` of format 1 (no links or special files;
+  at most 200 MB unpacked), so it cannot be used to keep other files;
+  stores it outside the web root in `/var/www/rustux.com/diag-inbox`
+  (0700, the PHP user's) as `DATE-RANDOM.tar.gz` with a record (when, size,
+  SHA-256, folder, topic, device, version, the delete token's SHA-256),
+  never the sender's address: 10 reports a day from one address, counted
+  by a salted hash whose salt changes daily; 2 GB in all; reports removed
+  after 180 days. `delete.php?id=...&token=...` shows a page with a button
+  (a link preview deletes nothing); POST deletes.
+- Reading them on the server: `ls /var/www/rustux.com/diag-inbox`, each
+  `.json` beside its `.tar.gz` (`tar -tzf`, `tar -xzf`).
+
+Next: AI3-AI4 (labd and the assistant), which will read the same reports.
 
 ## Tests
 
 `scripts/run-lb1-test.sh`, `scripts/run-lb2-test.sh`,
-`scripts/run-lb3-test.sh`, `scripts/run-lb4-test.sh` and
-`scripts/run-lb4-review-test.sh` (`docs/TESTS.md`).
+`scripts/run-lb3-test.sh`, `scripts/run-lb4-test.sh`,
+`scripts/run-lb4-review-test.sh` and `scripts/run-lb5-test.sh`
+(`docs/TESTS.md`).

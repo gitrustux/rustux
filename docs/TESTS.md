@@ -424,8 +424,20 @@ chosen, shows its value; Remove this line and Save the report make the
 0600; Report a bug opens Reports; Discard removes a report and its map;
 edu killed until it gives up: the beaker's dot, the panel's notification
 once, and Overview's "Make a report about it" makes a report for
-00:03.0 with what happened and its driver's lines. `LB4_SHOTS=DIR` keeps
-screendumps. 17 checks.
+00:03.0 with what happened and its driver's lines; and (LB5) Send to
+Rustica's developers, against rustux.com's inbox (`web/diag`) under the
+host's `php -S`: asked first, Cancel sends nothing, Send gives the
+receipt, kept in sent.tsv, and the inbox has the report. `LB4_SHOTS=DIR`
+keeps screendumps. 20 checks; needs `php` on the host.
+
+`scripts/run-lb5-test.sh` (2026-12-10, AI8-lite): sending at the console,
+rustux.com's inbox (`web/diag`) under the host's `php -S` at 10.0.2.2.
+`diagreport --send` says what goes where and asks, "n" sends nothing;
+`--yes` gives a receipt and a delete link, the inbox has the very file
+(same SHA-256) and a record with no address and only the token's hash;
+`sent.tsv` (0600) and `--sent`; a .tar.gz that is not a report is
+refused; the delete link with a wrong token deletes nothing, with the
+right one the report is gone. 9 checks; needs `php` on the host.
 
 `scripts/run-desktop-test.sh` (`SESSION.md`): one QEMU boot with `desktop`
 on the kernel command line and a USB tablet. The desktop starts at boot

@@ -15,17 +15,76 @@
 //!
 //! TOPIC is all (the default), audio, network, usb, display, storage or
 //! boot. It prints the report's folder (and, with --pack, the .tar.gz
-//! made of it). Nothing is sent anywhere.
+//! made of it). Nothing is sent unless asked:
+//!
+//! ```text
+//! diagreport --send FILE.tar.gz [--yes]    send a reviewed report to rustux.com
+//! diagreport --sent                        the reports sent, their receipts
+//! ```
 
 use rustica_apps::diag;
 
 fn usage() -> ! {
     eprintln!("usage: diagreport [all|audio|network|usb|display|storage|boot] [--device WHERE] [--describe TEXT | --describe-file FILE] [--admin-stdin] [--no-redact] [--out DIR] [--pack]");
+    eprintln!("       diagreport --send FILE.tar.gz [--yes]     (to rustux.com, after you reviewed it)");
+    eprintln!("       diagreport --sent");
     std::process::exit(2);
+}
+
+/// --send FILE [--yes]: what goes where, asked, sent, the receipt kept
+fn send(file: &str, yes: bool, diag_dir: &str) -> ! {
+    use std::io::Write;
+    let path = if file.contains('/') { file.to_string() } else { format!("{diag_dir}/{file}") };
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let url = diag::upload_url();
+    let files = diag::run("/bin/tar", &["-tzf", &path]).lines().filter(|l| !l.ends_with('/')).count();
+    println!("Report:  {path}");
+    println!("         {} KB, {files} files (read them first: tar -xzf, or FoxLabs > Reports)", size.div_ceil(1024));
+    println!("To:      {url}");
+    println!("Kept there for 180 days, read only by Rustica's developers; you get a link that deletes it.");
+    if !yes {
+        print!("Send it? [y/N] ");
+        let _ = std::io::stdout().flush();
+        let mut a = String::new();
+        let _ = std::io::stdin().read_line(&mut a);
+        if !a.trim().eq_ignore_ascii_case("y") && !a.trim().eq_ignore_ascii_case("yes") {
+            println!("Not sent.");
+            std::process::exit(1);
+        }
+    }
+    match diag::send(&path, &url) {
+        Ok(r) => {
+            let tm = rustica_ui::clock::local(rustica_ui::clock::now());
+            let when = format!("{}-{:02}-{:02} {:02}:{:02}", tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min);
+            diag::record_sent(diag_dir, &path, &r, &when);
+            println!("Sent. Receipt: {}", r.id);
+            println!("To delete it from rustux.com: {}", r.delete);
+            println!("(kept in {diag_dir}/sent.tsv)");
+            std::process::exit(0)
+        }
+        Err(e) => {
+            eprintln!("diagreport: not sent: {e}");
+            std::process::exit(1)
+        }
+    }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let home0 = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
+    if let Some(i) = args.iter().position(|a| a == "--send") {
+        let f = args.get(i + 1).cloned().unwrap_or_else(|| usage());
+        send(&f, args.iter().any(|a| a == "--yes"), &format!("{home0}/Diagnostics"));
+    }
+    if args.iter().any(|a| a == "--sent") {
+        let list = diag::sent_list(&format!("{home0}/Diagnostics"));
+        let mut v: Vec<_> = list.into_iter().collect();
+        v.sort_by(|a, b| a.1 .0.cmp(&b.1 .0));
+        for (file, (when, id, del)) in v {
+            println!("{when}  {file}  {id}\n    delete: {del}");
+        }
+        std::process::exit(0);
+    }
     let mut topic = "all".to_string();
     let mut device = String::new();
     let mut describe = String::new();

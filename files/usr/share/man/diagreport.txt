@@ -3,10 +3,12 @@ diagreport - a diagnostic report by topic
 USAGE
     diagreport [TOPIC] [--device WHERE] [--describe TEXT | --describe-file FILE]
                [--admin-stdin] [--no-redact] [--out DIR] [--pack]
+    diagreport --send FILE.tar.gz [--yes]
+    diagreport --sent
 
     Collects what this computer knows about one kind of problem into a
     folder, ~/Diagnostics/rustica-diag-DATE-N/, and prints its path. It
-    sends nothing anywhere: read it, then attach it to a message.
+    sends nothing unless you ask: read it, then --send it (below).
     FoxLabs' Reports tab makes the same report and shows it for review.
 
     TOPIC is all (the default), audio, network, usb, display, storage or
@@ -37,10 +39,19 @@ USAGE
     --out DIR           where the folder goes (~/Diagnostics)
     --pack              also DIR/NAME.tar.gz, printed after the folder
 
+    --send FILE         send a packed report to Rustica's developers
+                        (url= in /etc/foxlabs/upload.conf: rustux.com).
+                        It says what goes where and asks; --yes does not.
+                        The receipt and a link that deletes it are kept in
+                        ~/Diagnostics/sent.tsv. At most 8 MB. What is kept
+                        and for how long: https://rustux.com/rustica/diag/
+    --sent              the reports sent, their receipts and delete links
+
 EXAMPLES
     diagreport network --describe "no address after resume"
     echo secret | diagreport all --admin-stdin --pack
     diagreport --device 00:1f.3 audio
+    diagreport --send rustica-diag-20261211-0921-1.tar.gz
 
 SEE ALSO
     foxlabs, hwinfo, devctl, logs
