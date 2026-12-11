@@ -464,6 +464,11 @@ panel makes the crash report and tells (21 checks); the extras test's
 section 7 a right click on the video (its menu; Open video page in new
 tab at the video's time).
 
+`run-browser-extras-test.sh` section 8 (LB8): a page asking for
+`video.buffered` all the time while the sound plays and it seeks every
+0.7 s runs 20 s without a stuck player (the deadlock of `BROWSER.md`
+"4.1.0-11"; it failed with 4.1.0-10).
+
 `scripts/run-lb5-test.sh` (2026-12-10, AI8-lite): sending at the console,
 rustux.com's inbox (`web/diag`) under the host's `php -S` at 10.0.2.2.
 `diagreport --send` says what goes where and asks, "n" sends nothing;

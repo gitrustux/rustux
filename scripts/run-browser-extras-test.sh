@@ -17,7 +17,10 @@
 #      the old range, then the far audio (from 138 s) and video (from
 #      142 s) 0.8 s later: it plays on past 148.5 s; a right click on the
 #      video gives the video's menu, and its first item opens the page at
-#      the video's time in a new tab (LB7).
+#      the video's time in a new tab (LB7);
+#   8. a page asking for video.buffered all the time while the sound plays
+#      and it seeks every 0.7 s: 20 s on without a stuck player (LB8: the
+#      deadlock between the page's thread and the audio reader).
 # Exit status 0 if all is well.
 #
 #   scripts/run-browser-extras-test.sh [KERNEL.efi]
@@ -155,6 +158,48 @@ const tick = setInterval(() => {
   if (!sought && v.currentTime > 1.5) { sought = true; v.currentTime = 146.11; }
   if (sought && v.currentTime > 148.5) { clearInterval(tick); console.log('far: ' + log.join(' ') + ' at ' + v.currentTime.toFixed(1)); document.body.style.background = '#2090e0'; }
   else if (Date.now() - t0 > 40000) { clearInterval(tick); console.log('far: stuck at ' + v.currentTime.toFixed(2) + ' paused=' + v.paused + ' ' + log.join(' ')); document.body.style.background = '#e0a020'; }
+}, 200);
+</script></body></html>
+HTML
+# 8. The page asking for buffered all the time while the sound plays and
+# seeks come (LB8: the page's thread and the audio reader took the
+# player's and the store's locks in opposite orders and stuck for good)
+cat > "$W/www/busy.html" <<'HTML'
+<!doctype html><html><head><title>Busy</title></head><body style="margin:0;background:#808080">
+<video id="v" width="320" height="240"></video>
+<script>
+const get = async n => new Uint8Array(await (await fetch('dashfar/' + n)).arrayBuffer());
+const append = async (sb, names) => {
+  for (const n of names) {
+    const b = await get(n);
+    await new Promise(done => { sb.addEventListener('updateend', done, { once: true }); sb.appendBuffer(b); });
+  }
+};
+const seg = (r, a, b) => { const o = []; for (let n = a; n <= b; n++) o.push('s-' + r + '-' + n + '.m4s'); return o; };
+const v = document.getElementById('v'), ms = new MediaSource();
+v.src = URL.createObjectURL(ms);
+let asks = 0, seeks = 0, started = 0;
+ms.addEventListener('sourceopen', async () => {
+  ms.duration = 160;
+  const vb = ms.addSourceBuffer('video/mp4; codecs="avc1.64000c"');
+  const ab = ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+  await append(vb, ['i-0.mp4'].concat(seg(0, 1, 12)));
+  await append(ab, ['i-1.mp4'].concat(seg(1, 1, 15)));
+  v.play();
+  started = Date.now();
+});
+// as YouTube's player does, many times a second
+setInterval(() => { for (let i = 0; i < 50; i++) asks += v.buffered.length; }, 1);
+setInterval(() => { if (started) { v.currentTime = (seeks % 9) * 2 + 0.5; seeks++; } }, 700);
+const t0 = Date.now();
+const tick = setInterval(() => {
+  if (started && Date.now() - started > 20000) {
+    clearInterval(tick);
+    document.body.style.background = asks > 1000 && seeks > 15 ? '#2090e0' : '#e0a020';
+  } else if (Date.now() - t0 > 60000) {
+    clearInterval(tick);
+    document.body.style.background = '#e0a020';
+  }
 }, 200);
 </script></body></html>
 HTML
@@ -582,6 +627,21 @@ else:
     check(False, 'a right click on the video: the page not found')
 for l in re.findall(r'browser: media(?: #\d+)?: [^\n]*', log()[n7:])[-14:]:
     print('    ' + l)
+
+# 8. The page busy with buffered while the sound plays and seeks come (LB8)
+mon('sendkey ctrl-l'); time.sleep(1)
+n8 = len(log())
+type_('10.0.2.2:%s/busy.html\n' % HP)
+end = time.time() + 90
+b = a = 0
+while time.time() < end:
+    b, a = count(0x2090E0), count(0xE0A020)
+    if b > 100000 or a > 100000:
+        break
+    time.sleep(1)
+snap('busy')
+stands = re.findall(r'media #\d+: the player stands[^\n]*', log()[n8:])
+check(b > 100000 and not stands, 'the page asking for buffered all the time while the sound plays and it seeks every 0.7 s: 20 s on, no stuck player (%d blue, %d amber%s)' % (b, a, '; ' + stands[0] if stands else ''))
 
 # Where a stuck page waits (2026-12-10, DG1): the browser's threads by
 # name, with what each waits on

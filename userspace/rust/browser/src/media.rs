@@ -271,7 +271,8 @@ impl Drop for RxPlayer {
     fn drop(&mut self) {
         self.note("closed");
         self.change(|s| s.stop = true);
-        if let Some(store) = self.sh.st.lock().unwrap().store.as_ref() {
+        let store = self.sh.st.lock().unwrap().store.clone();
+        if let Some(store) = store {
             store.wake();
         }
     }
@@ -302,10 +303,14 @@ impl RxPlayer {
     /// What the page asks of an MSE player, in the log (LB6): YouTube's
     /// pause, play and seeks around a stall
     fn note(&self, what: &str) {
-        let st = self.sh.st.lock().unwrap();
-        if st.store.as_ref().is_some_and(|s| s.mse) {
-            let held = st.store.as_ref().map(|s| ranges_text(&s.buffered())).unwrap_or_default();
-            crate::say(&format!("media #{}: page: {what} (at {:.2}, {}, held {held})", self.sh.num, st.position, if st.playing { "playing" } else { "paused" }));
+        // (one lock at a time: the player's, then the store's)
+        let (store, position, playing) = {
+            let st = self.sh.st.lock().unwrap();
+            (st.store.clone(), st.position, st.playing)
+        };
+        if let Some(store) = store.filter(|s| s.mse) {
+            let held = ranges_text(&store.buffered());
+            crate::say(&format!("media #{}: page: {what} (at {position:.2}, {}, held {held})", self.sh.num, if playing { "playing" } else { "paused" }));
         }
     }
 }
@@ -399,11 +404,15 @@ impl Player for RxPlayer {
         Ok(())
     }
     fn buffered(&self) -> Vec<Range<f64>> {
-        let st = self.sh.st.lock().unwrap();
-        if let Some(store) = st.store.as_ref().filter(|s| s.mse) {
+        // (one lock at a time, LB8)
+        let (store, ready, duration) = {
+            let st = self.sh.st.lock().unwrap();
+            (st.store.clone(), st.ready, st.duration)
+        };
+        if let Some(store) = store.filter(|s| s.mse) {
             return store.buffered().into_iter().map(|(a, b)| a..b).collect();
         }
-        match (st.ready, st.duration) {
+        match (ready, duration) {
             (true, Some(d)) => vec![0.0..d],
             _ => vec![],
         }
@@ -1564,11 +1573,16 @@ impl Store {
     /// The next packet, waiting for it (MSE); None at the end, or when the
     /// reader is no longer wanted
     fn next(&self, video: bool, c: &mut Cur, live: &dyn Fn() -> bool) -> Option<Packet> {
-        let mut st = self.st.lock().unwrap();
+        // (LB8: live() is never asked with the store's lock held. The audio
+        // reader's live() takes the player's lock, and the page's thread
+        // takes the player's lock then the store's (buffered, the log's
+        // notes): the two waited for each other for good, the page and its
+        // tab stuck, as the PC's YouTube seeks were)
         loop {
             if !live() {
                 return None;
             }
+            let st = self.st.lock().unwrap();
             if st.gen != c.gen {
                 c.gen = st.gen;
                 if let Some(l) = st.list(video) {
@@ -1594,7 +1608,7 @@ impl Store {
             if st.ended && st.list(video).is_none_or(|l| c.idx >= l.len()) {
                 return None;
             }
-            st = self.cv.wait_timeout(st, Duration::from_millis(100)).unwrap().0;
+            drop(self.cv.wait_timeout(st, Duration::from_millis(100)).unwrap().0);
         }
     }
 

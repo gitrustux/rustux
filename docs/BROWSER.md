@@ -653,6 +653,34 @@ stream a page feeds (YouTube's, MSE) **Open video page in new tab** and
 `#t=123` elsewhere). Links: Open link in new tab, Open link behind this
 tab; pictures: Open image in new tab (as before, now found on YouTube).
 
+### 4.1.0-11 (LB8): the seek hang was a deadlock
+
+The PC's Browser report with 4.1.0-10 showed it: YouTube paused, sought
+far ahead, the data came, and then nothing at all from the page (no more
+appends, no play) until the tab was reloaded or the browser closed; once
+the watcher said `the player stands at NaN: at the top for 2.4 s (its
+state is locked)`. Two threads took the same two locks in opposite
+orders:
+
+- the audio reader, in `Store::next`, held the store's lock while it asked
+  `live()`, which takes the player's lock;
+- the page's thread (Servo's script thread), in `buffered()` (which
+  YouTube's player asks many times a second) and in the log's notes, held
+  the player's lock and then took the store's.
+
+When they met, each waited for the other for good: the page's script
+thread stopped (so the whole tab), and the player with it. A seek makes
+it likely, since it starts a new audio reader while the page asks for
+`buffered` the most. Now no code holds one of these locks while taking
+the other: `Store::next` asks `live()` before taking the store's lock,
+and `buffered()`, the notes and the player's end copy what they need from
+the player's state and let it go first.
+
+The extras test's section 8 reproduces it in QEMU (a page asking for
+`video.buffered` 50 times a millisecond while the sound plays and it
+seeks every 0.7 s): with 4.1.0-10 the player stood locked within seconds
+and the page froze; with 4.1.0-11 it runs its 20 s, every time.
+
 ## Sites' storage and SQLite (2026-12-10, DG2)
 
 Servo keeps the sites' storage (localStorage, IndexedDB and the rest) in
