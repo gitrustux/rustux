@@ -183,7 +183,8 @@ fn load_config() -> Config {
         width: 180,
         autohide: false,
         zones: [
-            vec!["menu".into(), "launchers".into(), "windows".into()],
+            // FoxLabs' beaker beside the menu (LB2, 2026-12-10)
+            vec!["menu".into(), "foxlabs".into(), "launchers".into(), "windows".into()],
             vec![],
             // Lock and Log out are in the power menu (2026-11-26); they
             // can still be added as applets of their own
@@ -208,7 +209,14 @@ fn load_config() -> Config {
             "size" => c.size = v.parse().unwrap_or(36).clamp(28, 96),
             "width" => c.width = v.parse().unwrap_or(180).clamp(48, 400),
             "autohide" => c.autohide = v == "yes" || v == "true" || v == "1",
-            "start" => c.zones[0] = words(v),
+            "start" => {
+                c.zones[0] = words(v);
+                // The default before FoxLabs (LB2): read as today's, with
+                // the beaker (a list changed by the user stays as it is)
+                if c.zones[0] == ["menu", "launchers", "windows"] {
+                    c.zones[0].insert(1, "foxlabs".into());
+                }
+            }
             "centre" | "center" => c.zones[1] = words(v),
             "end" => {
                 c.zones[2] = words(v);
@@ -335,6 +343,7 @@ fn start(cmd: &[String]) {
 
 fn main() {
     let user = std::env::var("USER").unwrap_or_default();
+    lab_watch();
     // The login sound (2026-12-03), unless the startup sound began less
     // than half a minute ago (the first login after starting)
     let just_started = std::fs::metadata("/run/startup-sound")
@@ -600,7 +609,8 @@ fn main() {
             }
         }
         let right_pressed = ui.input.right_pressed;
-        let state = State { wins: &wins, launchers: &launchers, icons: &shown_icons, link, sound: sound.as_ref(), ups, vertical, menu_open };
+        let lab_alert = LAB_ALERT.load(std::sync::atomic::Ordering::Relaxed) != 0;
+        let state = State { wins: &wins, launchers: &launchers, icons: &shown_icons, link, sound: sound.as_ref(), ups, vertical, menu_open, lab_alert };
         let gap = ui.u(8.0);
         if vertical {
             // One applet under the other; the window list takes the height left
@@ -759,6 +769,65 @@ struct State<'a> {
     vertical: bool,
     /// The menu is open (its button shows it)
     menu_open: bool,
+    /// FoxLabs' beaker shows a dot: a driver gave up, keeps restarting or
+    /// says it is in error (devctl, polled; LB2)
+    lab_alert: bool,
+}
+
+/// What the beaker's dot says, kept by a thread that asks devctl every
+/// 15 s: 0 nothing, 1 something needs attention
+static LAB_ALERT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn lab_watch() {
+    std::thread::spawn(|| loop {
+        let alert = match std::process::Command::new("/bin/devctl").args(["status", "--json"]).stdin(std::process::Stdio::null()).output() {
+            Ok(o) => {
+                let t = String::from_utf8_lossy(&o.stdout);
+                let restarts = t.match_indices("\"restarts\": ").any(|(i, m)| {
+                    t[i + m.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0) >= 3
+                });
+                t.contains("\"state\": \"gave up\"") || t.contains("\"status\": \"error") || restarts
+            }
+            Err(_) => false,
+        };
+        let was = LAB_ALERT.swap(alert as u8, std::sync::atomic::Ordering::Relaxed);
+        if was != alert as u8 {
+            println!("panel: FoxLabs {}", if alert { "needs attention" } else { "all well" });
+        }
+        std::thread::sleep(std::time::Duration::from_secs(15));
+    });
+}
+
+/// The beaker (FoxLabs): a flask with liquid, in a 16x16 box at x, y
+fn draw_beaker(ui: &mut Ui, x: f32, y: f32, size: f32, alert: bool) {
+    let th = ui.theme;
+    let s = size / 16.0;
+    let p = |dx: f32, dy: f32| (x + dx * s, y + dy * s);
+    let path = |pts: &[(f32, f32)]| {
+        let mut pb = rustica_ui::tiny_skia::PathBuilder::new();
+        pb.move_to(pts[0].0, pts[0].1);
+        for q in &pts[1..] {
+            pb.line_to(q.0, q.1);
+        }
+        pb.close();
+        pb.finish()
+    };
+    // the liquid: the flask's lower part, in the theme's accent
+    if let Some(liq) = path(&[p(4.6, 9.5), p(11.4, 9.5), p(13.6, 14.0), p(2.4, 14.0)]) {
+        ui.canvas.fill_path(&liq, th.accent);
+    }
+    // the glass: neck and body, outlined
+    if let Some(glass) = path(&[p(6.2, 1.5), p(9.8, 1.5), p(9.8, 6.0), p(14.2, 14.6), p(1.8, 14.6), p(6.2, 6.0)]) {
+        ui.canvas.stroke_path(&glass, 1.3 * s, th.text);
+    }
+    // the rim
+    ui.canvas.fill_rect(rustica_ui::gfx::Rect::new(x + 5.2 * s, y + 1.0 * s, 5.6 * s, 1.2 * s), th.text);
+    if alert {
+        // a dot at the top right, ringed by the panel's colour
+        let d = 6.0 * s;
+        ui.canvas.fill_rounded(rustica_ui::gfx::Rect::new(x + 11.0 * s - s, y - s, d + 2.0 * s, d + 2.0 * s), (d + 2.0 * s) / 2.0, th.taskbar);
+        ui.canvas.fill_rounded(rustica_ui::gfx::Rect::new(x + 11.0 * s, y, d, d), d / 2.0, th.danger);
+    }
 }
 
 enum Action {
@@ -827,6 +896,7 @@ fn applet_size(ui: &mut Ui, name: &str, s: &State, vertical: bool) -> f32 {
         "lock" => bw(ui, "Lock"),
         "logout" => bw(ui, "Log out"),
         "power" => ui.row_h() + gap,
+        "foxlabs" => ui.row_h() + gap,
         _ => 0.0,
     }
 }
@@ -959,6 +1029,17 @@ fn applet(ui: &mut Ui, name: &str, s: &State, room: f32, more_next: &mut usize, 
         "logout" => {
             if ui.button_ex("logout", "Log out", full, false, false).clicked {
                 actions.push(Action::Logout);
+            }
+        }
+        "foxlabs" => {
+            // FoxLabs' beaker (LB2): the hardware lab; a dot when a driver
+            // needs attention
+            let side = ui.row_h();
+            let r = ui.button_ex("foxlabs", "", if v { full } else { side }, false, false);
+            let isz = side * 0.66;
+            draw_beaker(ui, r.rect.x + (r.rect.w - isz) / 2.0, r.rect.y + (r.rect.h - isz) / 2.0, isz, s.lab_alert);
+            if r.clicked {
+                actions.push(Action::Start(vec!["/bin/foxlabs".into()]));
             }
         }
         "power" => {

@@ -1,0 +1,48 @@
+foxlabs - FoxLabs, the hardware lab
+
+USAGE
+    foxlabs [--tab NAME]
+    foxlabs --report hardware|gpu
+    foxlabs --run-suite [--sites FILE] [--secs N]
+
+    FoxLabs (the beaker on the panel, or the menu) shows what Rustica
+    knows about this computer's hardware and its drivers, from the
+    system's own evidence. It sends nothing anywhere.
+
+    Overview   what needs attention: drivers that gave up, keep
+               restarting or say they are in error; devices that matter
+               (network, Wi-Fi, GPU, sound, storage, USB) with no driver
+    Hardware   every device (hwinfo) with its driver, state and support;
+               a device's details and its driver's last lines; Restart its
+               driver, Stop its driver (the administrator's password)
+    Events     devmgr's hardware events, kept up to date
+    GPU        how the screen is drawn now, the GPUs found, what a driver
+               for each needs; Save a GPU report
+    Browser    the site suite: each address of a list opened in a private
+               window of Rustica's browser, one after another, timed, its
+               warnings, errors, crashes and media lines counted and a
+               screenshot taken; the report in
+               ~/Diagnostics/browser-suite-DATE/report.txt with each
+               site's log and screenshot. The list is kept in
+               ~/.config/foxlabs/sites.txt
+    Reports    Save a hardware report: ~/Diagnostics/hardware-DATE/
+               (hwinfo, the drivers, events and their last lines, lspci,
+               lsusb, dmesg, the system)
+
+    Reports keep a MAC address's maker half only (52:54:00:xx:xx:xx),
+    replace public IP addresses (private ones stay), the computer's name
+    and the user's name.
+
+    The beaker on the panel shows a red dot when a driver gave up, was
+    restarted three times or more, or says it is in error (devctl status,
+    every 15 seconds).
+
+    --tab NAME          start on overview, hardware, events, gpu, browser
+                        or reports
+    --report KIND       save that report without a window; prints its path
+    --run-suite         run the browser suite at once
+    --sites FILE        the suite's addresses (one a line; # comments)
+    --secs N            the most time a site gets (40 by default)
+
+SEE ALSO
+    hwinfo, devctl, lsusb, lspci, logviewer

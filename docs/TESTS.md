@@ -379,6 +379,21 @@ package's `drivers.conf` with `override` taken by `devctl restore` and
 given back; the `drivers` unit ran; `hwinfo` with support levels from
 the hardware database, `--device`, `--json`. 31 checks.
 
+`scripts/run-lb2-test.sh` (2026-12-10, `docs/LAB.md`): FoxLabs' app and
+the beaker, on the desktop (nowelcome) with virtio-net, the edu device and
+a USB tablet. The browser installed first (for the suite); the beaker has
+no dot; clicking it starts FoxLabs, which reads the inventory (the
+panel's and FoxLabs' lines read from `logs`); edu killed six times
+quickly: the panel says FoxLabs needs attention and a red dot shows on
+the beaker; `devctl restore`: the panel says all is well and the dot
+goes; `foxlabs --report hardware` writes its files, with the MAC
+address's maker half only and the host name (planted) nowhere;
+`foxlabs --report gpu` names QEMU's VGA and the GOP; the browser suite
+on two pages served from the host: both load (timed), a screenshot of
+each, the report. `LB2_SHOTS=DIR` keeps screendumps. 17 checks. (edu's
+own start-up checks may fail their DMA when it is killed in the middle of
+one: devmgr does not reset a device between drivers yet, AI7.)
+
 `scripts/run-desktop-test.sh` (`SESSION.md`): one QEMU boot with `desktop`
 on the kernel command line and a USB tablet. The desktop starts at boot
 (root's session from `/etc/autologin`: the panel on the wallpaper);

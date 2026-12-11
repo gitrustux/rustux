@@ -81,6 +81,62 @@ Not yet: the firmware's vendor and the SMBIOS names, the ACPI devices
 (an AML interpreter, phase P), the compatibility report in Settings and
 the installer (with the FoxLabs app, `_stepLB2`).
 
+## The FoxLabs app and the beaker (2026-12-10, `_stepLB2`)
+
+`/bin/foxlabs` (`rustica-apps`, `man foxlabs`), in the menu as FoxLabs and
+on the panel as a beaker right of the menu button (the `foxlabs` applet;
+a panel that still has the old default start zone gets it, a changed one
+keeps its own, and Settings > Panel lists it). A system program, like
+the Log Viewer: it reads the devices and starts the browser, and it asks
+for the administrator's password (sudo, remembered) to change a driver.
+No AI yet: it works from the system's own evidence, which is what the
+assistant (AI3, AI4) will read.
+
+- **Overview**: what needs attention (a driver that gave up, was
+  restarted three times or more, says `status: error`, was stopped by
+  hand; a device that matters with no driver), the computer, counts by
+  support level.
+- **Hardware**: `hwinfo --json` as a table; a device's details and its
+  driver's last lines (`hwinfo --device`); Restart its driver (`devctl
+  restore`) and Stop its driver (`devctl unbind`) for PCI devices.
+- **Events**: devmgr's events, kept up to date.
+- **GPU**, for the GPU work to come: how the screen is drawn now (the
+  firmware's framebuffer, or virtio-gpu), each GPU with what works and
+  what is missing and the way to a driver for its maker, and a GPU report
+  (`~/Diagnostics/gpu-report-DATE.txt`: hwinfo, `lspci -vv`, the display's
+  driver and lines, the kernel's lines about the screen).
+- **Browser**, for the browser's open cases (YouTube, Rumble, Google): the
+  site suite. Each address of a list (`~/.config/foxlabs/sites.txt`; a
+  default list of the sites the owner uses) is opened with `appctl run
+  org.rustica.browser --private URL`, one after another, each for at most
+  the seconds chosen: the time to the browser's `loaded` line, its Servo
+  warnings and errors, crashes (panics, `page crashed`), media lines, and a
+  screenshot six seconds after loading (the compositor's
+  `RX_WINDOW_SCREENSHOT`, FoxLabs' own window left out). Then its process
+  is ended and the next one starts. The report
+  (`~/Diagnostics/browser-suite-DATE/report.txt`, with each site's log
+  `NN.log` and screenshot `NN.png`) is the same each time, to compare
+  browser builds or to send.
+- **Reports**: a hardware report (`~/Diagnostics/hardware-DATE/`: hwinfo
+  as text and JSON, the drivers, events and each driver's last lines,
+  `lspci -vv -nn -k`, `lsusb -t`, `dmesg`, the system).
+- **Redaction** in every report: MAC addresses keep their maker's half
+  (`52:54:00:xx:xx:xx`), public IPv4 addresses become `PUBLIC-IP` (private
+  ones stay: they say how the network is set up), the host name and the
+  user's name are replaced. The review screen and reports by topic are
+  AI2.
+- **The beaker's dot**: the panel asks `devctl status --json` every 15 s;
+  a driver that gave up, was restarted three times or more, or says
+  `status: error` puts a red dot on the beaker ("panel: FoxLabs needs
+  attention" in its output), gone when all is well again.
+- `foxlabs --report hardware|gpu` saves a report without a window (its
+  path printed); `foxlabs --run-suite --sites FILE --secs N` runs the
+  suite at start.
+
+Not yet: Settings > About > Hardware (FoxLabs' Overview is the report
+for now), IPv6 addresses in the redaction, the suite's own pass/fail
+rules per site (it measures; comparing two runs is by eye).
+
 ## Tests
 
-`scripts/run-lb1-test.sh` (`docs/TESTS.md`).
+`scripts/run-lb1-test.sh` and `scripts/run-lb2-test.sh` (`docs/TESTS.md`).

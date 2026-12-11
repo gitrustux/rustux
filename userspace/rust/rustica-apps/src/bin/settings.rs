@@ -101,9 +101,10 @@ const S_DEFAULTS: usize = 14;
 const S_ABOUT: usize = 15;
 
 /// The panel's applets (DESKTOP.md step F10), with what Settings calls them
-const APPLETS: [(&str, &str); 11] = [
+const APPLETS: [(&str, &str); 12] = [
     ("power", "Power menu"),
     ("menu", "Menu (the fox)"),
+    ("foxlabs", "FoxLabs (the beaker)"),
     ("launchers", "Launchers"),
     ("windows", "Window list"),
     ("updates", "Updates"),
@@ -138,7 +139,7 @@ impl PanelConf {
             width: 180,
             autohide: false,
             zones: [
-                vec!["menu".into(), "launchers".into(), "windows".into()],
+                vec!["menu".into(), "foxlabs".into(), "launchers".into(), "windows".into()],
                 vec![],
                 // Lock and Log out are in the power menu (as the panel's own
                 // default, 2026-11-26)
@@ -156,7 +157,13 @@ impl PanelConf {
                 "size" => c.size = v.parse().unwrap_or(36),
                 "width" => c.width = v.parse().unwrap_or(180),
                 "autohide" => c.autohide = v == "yes" || v == "true" || v == "1",
-                "start" => c.zones[0] = words(v),
+                "start" => {
+                    c.zones[0] = words(v);
+                    // as the panel reads it: the old default gets the beaker
+                    if c.zones[0] == ["menu", "launchers", "windows"] {
+                        c.zones[0].insert(1, "foxlabs".into());
+                    }
+                }
                 "centre" | "center" => c.zones[1] = words(v),
                 "end" => {
                     c.zones[2] = words(v);

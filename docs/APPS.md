@@ -284,6 +284,17 @@ Applications in their sandbox:
   them first, so crossterm's raw mode (termscp, any Rust terminal UI)
   failed on Rustica's terminals before.
 
+## FoxLabs (2026-12-10, LB2)
+
+- **FoxLabs** (`/bin/foxlabs`, a system program like the Log Viewer; the
+  beaker on the panel opens it): the hardware lab. Overview, Hardware
+  (every device, its driver and support; restart or stop a driver with the
+  administrator's password), Events, GPU (the display path, the GPUs and
+  what a driver needs; a GPU report), Browser (the site suite: a list of
+  sites opened in the browser one after another, timed, errors and
+  crashes counted, screenshots, a report), Reports (a hardware report,
+  with MAC and IP addresses and names replaced). `docs/LAB.md`.
+
 ## Tests
 
 - `runtests terminal` (QEMU, every build): pseudo-terminals (`ptytest`).

@@ -40,6 +40,10 @@ path = "src/bin/logviewer.rs"
 name = "archives"
 path = "src/bin/archives.rs"
 
+[[bin]]
+name = "foxlabs"
+path = "src/bin/foxlabs.rs"
+
 [dependencies]
 rustica-ui = { path = "../rustica-ui" }
 # The Archive Manager (AP2, 2026-12-10): all in Rust
@@ -48,6 +52,8 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 zip = { version = "2", default-features = false, features = ["deflate"] }
 lzma-rs = "0.3"
 ruzstd = "0.8"
+# FoxLabs (LB2, 2026-12-10): hwinfo's and devctl's --json
+serde_json = "1"
 
 [profile.release]
 panic = "abort"

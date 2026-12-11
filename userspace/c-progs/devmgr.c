@@ -1214,6 +1214,7 @@ static int bind_op(uint32_t op, const char *where, const char *prog) {
     p->unbound = 0;
     p->given_up = 0;
     p->quick_fails = 0;
+    p->info.restarts = 0;   // a fresh start by hand: counted again from 0
     if (p->proc) {
         p->pending = 2;     // driver_ended starts the new one
         rx_task_kill(p->proc);
