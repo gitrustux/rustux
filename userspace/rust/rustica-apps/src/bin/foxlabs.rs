@@ -21,25 +21,36 @@
 //!   after another in a private window, each timed, its warnings,
 //!   errors and crashes counted, a screenshot taken, a report saved (for
 //!   YouTube, Rumble, Google and the rest)
-//! - Reports: a hardware report saved to ~/Diagnostics, with MAC and IP
-//!   addresses, the host name and the user's name replaced
+//! - Reports (AI2): a diagnostic report by topic (all, audio, network,
+//!   USB, display, storage, boot) or for one device, with what happened
+//!   in the user's words (Report a bug); MAC and IP addresses, user and
+//!   host names and e-mail addresses replaced by placeholders
+//!   (rustica_apps::diag, as `diagreport` makes it); then the review: every
+//!   file and line, a line removed, a placeholder's value shown (from the
+//!   private map, never in the report), and only then packed as a
+//!   .tar.gz, or thrown away. Overview offers a report for a device whose
+//!   driver gave up or keeps restarting
 //!
 //! A system program (like the Log Viewer), not a FoxDen app: it reads
 //! the devices, starts the browser, and asks for the administrator's
 //! password to change drivers. It sends nothing anywhere.
 //!
-//! `foxlabs [--tab NAME] [--run-suite] [--sites FILE] [--secs N]`: start
+//! `foxlabs [--tab NAME] [--run-suite] [--sites FILE] [--secs N]
+//! [--make TOPIC [--describe TEXT]]`: --make makes a report of TOPIC at
+//! once (TEXT as what happened) and opens its review. Otherwise: start
 //! on a tab (overview, hardware, events, gpu, browser, reports); run the
 //! browser suite at once, on the sites in FILE, N seconds each (the
 //! tests). `foxlabs --report gpu|hardware`: save that report without a
 //! window and print its path. It prints one line at start ("foxlabs: N
 //! devices, M need attention").
 
+use rustica_apps::diag;
 use rustica_ui::rustica_window as rw;
 use rustica_ui::ui::{Column, Row};
 use rustica_ui::{Control, Icon, Ui};
 use serde_json::Value;
 use std::io::Write;
+use std::collections::HashMap;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -173,98 +184,6 @@ fn wrapped(ui: &mut Ui, text: &str, w: f32, dim: bool) {
             ui.label(&line);
         }
     }
-}
-
-// ---- reports: what is replaced before anything is saved ----
-
-struct Redactor {
-    names: Vec<(String, String)>,
-}
-
-impl Redactor {
-    fn new() -> Self {
-        let mut names = Vec::new();
-        if let Ok(h) = std::fs::read_to_string("/etc/hostname") {
-            let h = h.trim().to_string();
-            if h.len() > 2 && h != "rustica" {
-                names.push((h, "HOSTNAME".to_string()));
-            }
-        }
-        for v in ["USER", "LOGNAME"] {
-            if let Ok(u) = std::env::var(v) {
-                if u.len() > 2 && u != "root" && !names.iter().any(|(n, _)| *n == u) {
-                    names.push((u, "USER1".to_string()));
-                }
-            }
-        }
-        Redactor { names }
-    }
-
-    /// MAC addresses keep their maker's half; IPv4 addresses say private
-    /// or public; the host and user names are replaced
-    fn apply(&self, text: &str) -> String {
-        let mut out = String::with_capacity(text.len());
-        let b = text.as_bytes();
-        let mut i = 0;
-        while i < b.len() {
-            // aa:bb:cc:dd:ee:ff
-            if i + 17 <= b.len() && is_mac(&b[i..i + 17]) && (i == 0 || !b[i - 1].is_ascii_hexdigit()) {
-                out.push_str(&text[i..i + 8]);
-                out.push_str(":xx:xx:xx");
-                i += 17;
-                continue;
-            }
-            if b[i].is_ascii_digit() && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'.')) {
-                if let Some((len, ip)) = ipv4(&text[i..]) {
-                    let private = ip[0] == 10 || ip[0] == 127 || (ip[0] == 192 && ip[1] == 168) || (ip[0] == 172 && (16..32).contains(&ip[1])) || (ip[0] == 169 && ip[1] == 254) || ip == [0, 0, 0, 0] || ip[0] == 255;
-                    if private {
-                        out.push_str(&text[i..i + len]);
-                    } else {
-                        out.push_str("PUBLIC-IP");
-                    }
-                    i += len;
-                    continue;
-                }
-            }
-            let c = text[i..].chars().next().unwrap_or(' ');
-            out.push(c);
-            i += c.len_utf8();
-        }
-        for (n, r) in &self.names {
-            out = out.replace(n.as_str(), r);
-        }
-        out
-    }
-}
-
-fn is_mac(b: &[u8]) -> bool {
-    (0..17).all(|k| if k % 3 == 2 { b[k] == b':' } else { b[k].is_ascii_hexdigit() })
-}
-
-fn ipv4(t: &str) -> Option<(usize, [u8; 4])> {
-    let mut ip = [0u8; 4];
-    let b = t.as_bytes();
-    let mut i = 0;
-    for (k, part) in ip.iter_mut().enumerate() {
-        let start = i;
-        while i < b.len() && b[i].is_ascii_digit() && i - start < 3 {
-            i += 1;
-        }
-        if i == start {
-            return None;
-        }
-        *part = t[start..i].parse::<u16>().ok().filter(|v| *v < 256)? as u8;
-        if k < 3 {
-            if i >= b.len() || b[i] != b'.' {
-                return None;
-            }
-            i += 1;
-        }
-    }
-    if i < b.len() && (b[i].is_ascii_digit() || (b[i] == b'.' && b.get(i + 1).is_some_and(|c| c.is_ascii_digit()))) {
-        return None;
-    }
-    Some((i, ip))
 }
 
 // ---- the browser suite ----
@@ -460,6 +379,94 @@ fn suite_report(st: &Suite) -> String {
     out
 }
 
+// ---- reports (AI2) ----
+
+const TOPIC_LABELS: [&str; 7] = ["Everything", "Audio", "Network", "USB", "Display", "Storage", "Boot"];
+
+/// The topic for a device, by its PCI class or where it is
+fn topic_for(d: &Dev) -> usize {
+    if d.place.starts_with("usb") {
+        return 3;
+    }
+    if d.place == "display" {
+        return 4;
+    }
+    match d.class.get(..2).unwrap_or("") {
+        "04" => 1,
+        "02" => 2,
+        "0c" => 3,
+        "03" => 4,
+        "01" => 5,
+        _ => 0,
+    }
+}
+
+/// A report being reviewed before it is packed
+struct Review {
+    r: diag::Report,
+    /// placeholder -> the value replaced (the private map)
+    map: HashMap<String, String>,
+    file: Option<usize>,
+    /// the open file's lines
+    lines: Vec<String>,
+    lines_of: Option<usize>,
+    line: Option<usize>,
+    /// what the user changed, for the manifest
+    changes: Vec<String>,
+    date: String,
+}
+
+impl Review {
+    fn files(&self) -> Vec<String> {
+        let mut f: Vec<String> = self.r.files.iter().filter(|f| std::path::Path::new(&format!("{}/{f}", self.r.dir)).exists()).cloned().collect();
+        f.sort();
+        f.dedup();
+        f
+    }
+
+    fn open(&mut self) {
+        if self.lines_of == self.file {
+            return;
+        }
+        let files = self.files();
+        self.lines = self.file.and_then(|i| files.get(i)).map(|f| std::fs::read_to_string(format!("{}/{f}", self.r.dir)).unwrap_or_default().lines().map(String::from).collect()).unwrap_or_default();
+        self.lines_of = self.file;
+        self.line = None;
+    }
+
+    fn remove_line(&mut self) {
+        let files = self.files();
+        let (Some(fi), Some(li)) = (self.file, self.line) else { return };
+        let Some(f) = files.get(fi) else { return };
+        if li >= self.lines.len() {
+            return;
+        }
+        self.lines.remove(li);
+        let mut text = self.lines.join("\n");
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        let _ = std::fs::write(format!("{}/{f}", self.r.dir), text);
+        self.changes.push(format!("a line removed from {f}"));
+        println!("foxlabs: review: a line removed from {f}");
+        if li >= self.lines.len() {
+            self.line = self.lines.len().checked_sub(1);
+        }
+    }
+
+    fn remove_file(&mut self) {
+        let files = self.files();
+        let Some(f) = self.file.and_then(|i| files.get(i)).cloned() else { return };
+        let _ = std::fs::remove_file(format!("{}/{f}", self.r.dir));
+        self.r.files.retain(|x| *x != f);
+        self.changes.push(format!("{f} removed"));
+        println!("foxlabs: review: {f} removed");
+        self.file = None;
+        self.lines_of = Some(usize::MAX);
+        self.lines.clear();
+    }
+}
+
 // ---- the app ----
 
 struct App {
@@ -489,6 +496,13 @@ struct App {
     suite_sel: Option<usize>,
     // Reports
     report_saved: String,
+    topic: usize,
+    rep_device: String,
+    describe: String,
+    with_log: bool,
+    rep_password: String,
+    making: Arc<Mutex<Option<Option<diag::Report>>>>,
+    review: Option<Review>,
     /// The sites came from --sites (not saved as the user's list)
     sites_given: bool,
 }
@@ -605,12 +619,34 @@ impl App {
         } else {
             ui.heading(&format!("Needs attention ({})", probs.len()));
             let h = ui.remaining_height() - ui.row_h() * 4.0;
+            let mut report_for: Option<Dev> = None;
             ui.scroll_area("probs", h.max(ui.u(100.0)), |ui| {
-                for (d, p) in &probs {
+                for (k, (d, p)) in probs.iter().enumerate() {
                     ui.label(&format!("{}  {}", d.place, d.name));
                     wrapped(ui, &format!("    {p}"), w, true);
+                    // a driver that gave up or keeps restarting: a report is offered
+                    if !d.driver.is_empty() && (d.state == "gave up" || d.restarts > 0 || d.status.starts_with("error")) {
+                        let bw = ui.icon_button_width(false, "Make a report about it");
+                        if ui.button_ex(&format!("rep{k}"), "Make a report about it", bw, false, false).clicked {
+                            report_for = Some(d.clone());
+                        }
+                    }
                 }
             });
+            if let Some(d) = report_for {
+                self.topic = topic_for(&d);
+                self.rep_device = d.place.clone();
+                if self.describe.is_empty() {
+                    self.describe = format!("The driver {} for {} ({}) {}.\n", d.driver, d.name, d.place, if d.state == "gave up" { "gave up".to_string() } else if d.status.starts_with("error") { format!("says {}", d.status) } else { "keeps restarting".to_string() });
+                }
+                self.tab = TABS.len() - 1;
+                println!("foxlabs: a report offered for {}", d.place);
+            }
+        }
+        if ui.button("Report a bug") {
+            self.tab = TABS.len() - 1;
+            self.rep_device.clear();
+            println!("foxlabs: report a bug");
         }
         ui.space(6.0);
         wrapped(
@@ -852,7 +888,7 @@ impl App {
             }
             let mut st = suite.lock().unwrap();
             st.running = false;
-            let report = Redactor::new().apply(&suite_report(&st));
+            let report = diag::Redactor::new().apply(&suite_report(&st));
             let path = format!("{}/report.txt", st.folder);
             let _ = std::fs::write(&path, report);
             println!("foxlabs: browser suite done: {path}");
@@ -958,7 +994,7 @@ impl App {
         let dir = format!("{}/Diagnostics", home());
         let _ = std::fs::create_dir_all(&dir);
         let path = format!("{dir}/gpu-report-{}.txt", stamp());
-        let text = Redactor::new().apply(&self.gpu_report());
+        let text = diag::Redactor::new().apply(&self.gpu_report());
         std::fs::write(&path, text).map_err(|e| e.to_string())?;
         println!("foxlabs: GPU report saved to {path}");
         Ok(path)
@@ -966,7 +1002,7 @@ impl App {
 
     fn save_hardware_report(&self) -> Result<String, String> {
         let dir = format!("{}/Diagnostics/hardware-{}", home(), stamp());
-        let red = Redactor::new();
+        let mut red = diag::Redactor::new();
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let mut ok = true;
         let parts: [(&str, &str, &[&str]); 8] = [
@@ -1001,32 +1037,186 @@ impl App {
         }
     }
 
-    fn reports_tab(&mut self, ui: &mut Ui) {
+    /// Collect a report in the background (the network tests take seconds)
+    fn start_report(&mut self, ctl: &mut Control) {
+        let topic = diag::TOPICS[self.topic].to_string();
+        let device = self.rep_device.clone();
+        let describe = self.describe.clone();
+        let password = if self.with_log && !self.rep_password.is_empty() { Some(std::mem::take(&mut self.rep_password)) } else { None };
+        let with_log = self.with_log;
+        let slot = self.making.clone();
+        *slot.lock().unwrap() = Some(None);
+        println!("foxlabs: making a report ({topic}){}", if device.is_empty() { String::new() } else { format!(" for {device}") });
+        std::thread::spawn(move || {
+            let home = home();
+            let tm = rustica_ui::clock::local(rustica_ui::clock::now());
+            let date = format!("{}{:02}{:02}-{:02}{:02}", tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min);
+            let version = std::fs::read_to_string("/etc/os-release").unwrap_or_default().lines().find_map(|l| l.strip_prefix("VERSION_ID=").map(|v| v.trim_matches('"').to_string())).unwrap_or_default();
+            // without "Include the system log" (or a password), sudo is not tried
+            let r = diag::make(&format!("{home}/Diagnostics"), &date, &version, &topic, &device, &describe, true, with_log, password.as_deref(), &format!("{home}/.cache/foxlabs"));
+            *slot.lock().unwrap() = Some(Some(r));
+        });
+        ctl.wake_after = Some(Duration::from_millis(300));
+    }
+
+    fn reports_tab(&mut self, ui: &mut Ui, ctl: &mut Control) {
         let w = ui.available_width() - ui.u(8.0);
-        ui.heading("A hardware report");
+        // a report being collected
+        let done = {
+            let mut m = self.making.lock().unwrap();
+            match &*m {
+                Some(None) => None,
+                Some(Some(_)) => m.take().and_then(|x| x),
+                None => None,
+            }
+        };
+        if let Some(r) = done {
+            let map = diag::read_map(&format!("{}/.cache/foxlabs", home()), &r.dir);
+            println!("foxlabs: report made in {} ({} files)", r.dir, r.files.len());
+            let tm = rustica_ui::clock::local(rustica_ui::clock::now());
+            let date = format!("{}{:02}{:02}-{:02}{:02}", tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min);
+            self.review = Some(Review { r, map, file: Some(0), lines: vec![], lines_of: None, line: None, changes: vec![], date });
+            self.describe.clear();
+        }
+        if matches!(&*self.making.lock().unwrap(), Some(None)) {
+            ui.heading("Collecting the report…");
+            ui.dim_label("The devices, drivers, logs and the topic's own state; the network tests take a few seconds.");
+            ctl.wake_after = Some(Duration::from_millis(300));
+            return;
+        }
+        if self.review.is_some() {
+            return self.review_ui(ui, w);
+        }
+        ui.heading("A diagnostic report");
         wrapped(
             ui,
-            "Everything FoxLabs knows about this computer's hardware in one folder: the inventory, the drivers' states, events and last lines, the PCI and USB devices in detail, the kernel's messages. MAC addresses keep only their maker's half, public IP addresses, the computer's name and your user name are replaced. Nothing is sent: the folder is yours to look at and to attach to a message.",
+            "What this computer knows about one kind of problem, in one folder you can read before it goes anywhere. MAC addresses keep only their maker's half; public and IPv6 addresses, user and computer names and e-mail addresses are replaced by placeholders (user1, mac1...). You review every file next, and nothing is sent: the report is a file for you to attach.",
             w,
             true,
         );
-        if ui.primary_button("Save a hardware report") {
+        ui.space(4.0);
+        ui.row(|ui| {
+            for (i, t) in TOPIC_LABELS.iter().enumerate() {
+                let bw = ui.icon_button_width(false, t);
+                if ui.button_ex(&format!("topic{i}"), t, bw, false, self.topic == i).clicked {
+                    self.topic = i;
+                }
+            }
+        });
+        if !self.rep_device.is_empty() {
+            let mut clear = false;
+            ui.row(|ui| {
+                ui.label(&format!("For the device at {}", self.rep_device));
+                clear = ui.button("Any device");
+            });
+            if clear {
+                self.rep_device.clear();
+            }
+        }
+        ui.space(4.0);
+        ui.label("What happened? (Report a bug: what you did, what you expected, what you saw)");
+        ui.text_area("describe", &mut self.describe, 0.0, 90.0);
+        ui.checkbox(&mut self.with_log, "Include the system log (the services' messages: the administrator's password)");
+        if self.with_log {
+            ui.row(|ui| {
+                ui.label("Password");
+                let pw = ui.u(220.0);
+                ui.password_field("reppw", &mut self.rep_password, pw);
+            });
+        }
+        ui.space(4.0);
+        if ui.primary_button("Create the report") {
+            self.start_report(ctl);
+        }
+        if !self.report_saved.is_empty() {
+            ui.dim_label(&self.report_saved.clone());
+        }
+        ui.space(8.0);
+        ui.heading("A hardware report");
+        wrapped(ui, "The whole inventory without review, as before (foxlabs --report hardware).", w, true);
+        if ui.button("Save a hardware report") {
             self.report_saved = match self.save_hardware_report() {
                 Ok(dir) => format!("Saved to {}", dir.replacen(&home(), "~", 1)),
                 Err(e) => format!("Not all saved: {e}"),
             };
         }
-        if !self.report_saved.is_empty() {
-            ui.dim_label(&self.report_saved.clone());
+    }
+
+    fn review_ui(&mut self, ui: &mut Ui, w: f32) {
+        let rv = self.review.as_mut().unwrap();
+        let name = rv.r.dir.rsplit('/').next().unwrap_or("").to_string();
+        ui.heading(&format!("Review: {name}"));
+        let counts = rv.r.red.as_ref().map(|r| r.counts()).unwrap_or_default();
+        let red = if counts.is_empty() { "nothing needed replacing".to_string() } else { counts.iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", ") };
+        wrapped(ui, &format!("Replaced: {red}. {}Read what is in it; remove a line or a file you would rather keep to yourself. Nothing leaves this computer.", rv.r.notes.iter().map(|n| format!("Note: {n}. ")).collect::<String>()), w, true);
+        let files = rv.files();
+        rv.open();
+        let mut remove_line = false;
+        let mut remove_file = false;
+        let mut save = false;
+        let mut discard = false;
+        let lw = ui.u(220.0);
+        let h = ui.remaining_height() - ui.row_h() * 3.5;
+        ui.row(|ui| {
+            ui.column(lw, |ui| {
+                ui.list("repfiles", &files, &mut rv.file, h / ui.u(1.0));
+            });
+            ui.column(0.0, |ui| {
+                let rows: Vec<Row> = rv.lines.iter().map(|l| Row { icon: Icon::None, cells: vec![l.clone()] }).collect();
+                let cw = ui.available_width() / ui.u(1.0);
+                let cols = [Column { title: "Line", width: cw, right: false }];
+                let t = ui.table("replines", &cols, &rows, &mut rv.line, h / ui.u(1.0));
+                for k in t.keys {
+                    if k.usage == 0x4C {
+                        remove_line = true; // Delete
+                    }
+                }
+            });
+        });
+        rv.open();
+        // the selected line, and its placeholders' values (from the private map, on this screen only)
+        let sel = rv.line.and_then(|i| rv.lines.get(i)).cloned();
+        if let Some(l) = &sel {
+            let ph = diag::placeholders_in(l, &rv.map);
+            if ph.is_empty() {
+                ui.dim_label("Nothing was replaced in this line.");
+            } else {
+                let vals: Vec<String> = ph.iter().map(|p| format!("{p} = {}", rv.map[p])).collect();
+                ui.dim_label(&format!("Replaced here (not in the report): {}", vals.join(", ")));
+            }
+        } else {
+            ui.dim_label("Choose a line to see what was replaced in it.");
         }
-        ui.space(10.0);
-        ui.heading("Coming next in FoxLabs");
-        wrapped(
-            ui,
-            "Diagnostic reports by topic (audio, network, USB, display) with a review screen; then the assistant (your own Claude key, off until you turn it on, each kind of data a choice of yours) reading these reports and the drivers' source; then a workspace for drivers, built and tested in QEMU, and tried on the hardware only with your approval. The GPU and browser work will use the same tools.",
-            w,
-            true,
-        );
+        ui.row(|ui| {
+            remove_line |= ui.button("Remove this line");
+            remove_file = ui.button("Remove this file");
+            save = ui.primary_button("Save the report");
+            discard = ui.button("Discard");
+        });
+        if remove_line && sel.is_some() {
+            rv.remove_line();
+        }
+        if remove_file {
+            rv.remove_file();
+        }
+        if save {
+            diag::write_manifest(&rv.r, &std::fs::read_to_string("/etc/os-release").unwrap_or_default().lines().find_map(|l| l.strip_prefix("VERSION_ID=").map(|v| v.trim_matches('"').to_string())).unwrap_or_default(), &rv.date, &rv.changes);
+            self.report_saved = match diag::pack(&rv.r.dir) {
+                Ok(p) => {
+                    println!("foxlabs: report saved to {p}");
+                    format!("Saved: {} (the folder beside it is the same, unpacked)", p.replacen(&home(), "~", 1))
+                }
+                Err(e) => format!("Could not pack it: {e}"),
+            };
+            self.review = None;
+        } else if discard {
+            let dir = rv.r.dir.clone();
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_file(format!("{}/.cache/foxlabs/{}.redactions", home(), dir.rsplit('/').next().unwrap_or("")));
+            println!("foxlabs: report discarded");
+            self.report_saved = "The report was thrown away.".into();
+            self.review = None;
+        }
     }
 
     fn frame(&mut self, ui: &mut Ui, ctl: &mut Control) {
@@ -1060,7 +1250,7 @@ impl App {
             2 => self.events_tab(ui, ctl),
             3 => self.gpu_tab(ui),
             4 => self.browser_tab(ui, ctl),
-            _ => self.reports_tab(ui),
+            _ => self.reports_tab(ui, ctl),
         }
     }
 }
@@ -1101,6 +1291,13 @@ fn main() {
         suite: Arc::new(Mutex::new(Suite::default())),
         suite_sel: None,
         report_saved: String::new(),
+        topic: 0,
+        rep_device: String::new(),
+        describe: String::new(),
+        with_log: false,
+        rep_password: String::new(),
+        making: Arc::new(Mutex::new(None)),
+        review: None,
         sites_given: opt("--sites").is_some(),
     };
     app.load();
@@ -1135,11 +1332,19 @@ fn main() {
         None => {}
     }
     let mut auto = args.iter().any(|a| a == "--run-suite");
+    // --make TOPIC: a report made at once, the review open (the tests)
+    let mut make = opt("--make").and_then(|t| diag::TOPICS.iter().position(|x| *x == t));
     if let Err(e) = rustica_ui::run("FoxLabs", 960, 640, None, |ui, ctl| {
         if auto {
             auto = false;
             app.tab = 4;
             app.start_suite(ctl);
+        }
+        if let Some(t) = make.take() {
+            app.tab = TABS.len() - 1;
+            app.topic = t;
+            app.describe = opt("--describe").unwrap_or_else(|| "Made by foxlabs --make.".into());
+            app.start_report(ctl);
         }
         app.frame(ui, ctl)
     }) {

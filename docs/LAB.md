@@ -162,7 +162,58 @@ What the laptop's first reports showed, and what came of it:
 - **Status lines** from nvme (`ready namespace=1 ... read-only`) and
   usb-storage (`ready MODEL rw`); both print nothing else when all is well.
 
+## AI2: diagnostic reports and their review (2026-12-10, `_stepLB4`)
+
+A report by topic, its private values replaced, read by the user before
+it goes anywhere. The same code (`rustica_apps::diag`, std only, its
+unit tests run on the host with `rustc --test src/diag.rs`) makes it for
+`diagreport` and for FoxLabs' Reports tab.
+
+- **Topics**: all, audio, network, usb, display, storage, boot; or one
+  device (`--device 00:1f.3`, `usb:ID`, `display`). Each folder
+  `~/Diagnostics/rustica-diag-DATE-N/` has `manifest.json`,
+  `description.txt` (what the user wrote), `system/` (uname, os-release,
+  the command line, uptime, memory), `hardware/` (hwinfo, lsusb --json,
+  lspci -vv, the device's details), `drivers/` (devctl status --json,
+  events, the topic's drivers' last lines), `logs/` (the kernel's lines
+  for the topic, the system log's for its units; `boot` and `all` add the
+  previous boot's warnings), `services/` (the topic's own state: soundctl;
+  ip addr/route, `ip -6 route`, netcfg, resolv.conf, ss; lsusb -t; devctl
+  status/lines display; lsblk -f, df, fstab, mtab; bootctl, efibootmgr,
+  svc list, logs --list-boots) and `tests/` (network: ping the router,
+  `host rustux.com`, ping 1.1.1.1).
+- **Redaction**: each value by the same placeholder in every file. MAC
+  addresses keep their maker's half (`52:54:00:mac1`); public IPv4
+  addresses (`public-ip1`), every IPv6 address but ::1 (`ipv6-1`,
+  `link-ipv6-1`), the host name (`host1`), the names of people's accounts
+  (uid 1000 and up, and whoever runs it: `user1`, also in `/home/user1`)
+  and e-mail addresses (`email1`) are replaced; private IPv4 addresses
+  stay (they say how the network is set up). The manifest records the
+  kinds and how many, never the values. The values are kept apart, in
+  `~/.cache/foxlabs/NAME.redactions` (0600), for the review screen.
+- **The system log** is root's and adm's: read directly by root,
+  otherwise only with the administrator's password (FoxLabs' "Include the
+  system log" and its password field; `diagreport --admin-stdin`). Without
+  it sudo is not tried at all (no failed attempt is counted) and the
+  manifest's notes say the log needs the administrator.
+- **The review** (FoxLabs): the report's files, a file's lines, a line
+  chosen shows what was replaced in it ("host1 = ..." from the private
+  map, on the screen only); Remove this line (or Delete), Remove this
+  file, Save the report (the manifest rewritten with what was removed,
+  then `tar -czf` into `rustica-diag-DATE-N.tar.gz` beside the folder),
+  Discard (the folder and its private map).
+- **Report a bug** on Overview opens the Reports tab; "What happened?" is
+  the bug report. A device whose driver gave up, keeps restarting or says
+  it is in error gets "Make a report about it": its topic and device
+  chosen, what happened written in.
+- **The panel** notifies once ("FoxLabs: a driver gave up or keeps
+  failing...") when the beaker's dot turns on.
+
+Next: a one-click upload of a reviewed .tar.gz to rustux.com (AI8-lite),
+never in the background.
+
 ## Tests
 
-`scripts/run-lb1-test.sh`, `scripts/run-lb2-test.sh` and
-`scripts/run-lb3-test.sh` (`docs/TESTS.md`).
+`scripts/run-lb1-test.sh`, `scripts/run-lb2-test.sh`,
+`scripts/run-lb3-test.sh`, `scripts/run-lb4-test.sh` and
+`scripts/run-lb4-review-test.sh` (`docs/TESTS.md`).

@@ -793,6 +793,19 @@ fn lab_watch() {
         let was = LAB_ALERT.swap(alert as u8, std::sync::atomic::Ordering::Relaxed);
         if was != alert as u8 {
             println!("panel: FoxLabs {}", if alert { "needs attention" } else { "all well" });
+            // once each time it turns on (AI2): a notification, then the dot
+            if alert {
+                let sent = std::process::Command::new("/bin/notify")
+                    .args(["FoxLabs: a driver gave up or keeps failing. Click the beaker to see it and make a report."])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success());
+                if sent {
+                    println!("panel: FoxLabs notified");
+                }
+            }
         }
         std::thread::sleep(std::time::Duration::from_secs(15));
     });

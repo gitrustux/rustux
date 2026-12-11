@@ -303,8 +303,8 @@ out = console('foxlabs --report hardware; ls $(foxlabs --report hardware | tail 
 check(all(f in out for f in ['hwinfo.txt', 'hwinfo.json', 'drivers.txt', 'events.txt', 'lspci.txt', 'lsusb.txt', 'driver-lines.txt']),
       'foxlabs --report hardware: its files')
 D = 'd=$(ls -d /root/Diagnostics/hardware-* | tail -1)'
-out = console(D + '; echo KEPT-$(grep -c "52:54:00:xx:xx:xx" $d/driver-lines.txt)', 4)
-check(re.search(r'KEPT-[1-9]', out) is not None, 'the report keeps the MAC address\'s maker half (52:54:00:xx:xx:xx)')
+out = console(D + '; echo KEPT-$(grep -c "52:54:00:mac1" $d/driver-lines.txt)', 4)
+check(re.search(r'KEPT-[1-9]', out) is not None, 'the report keeps the MAC address\'s maker half (52:54:00:mac1, LB4)')
 out = console(D + '; echo MACS-$(cat $d/* | grep -c "52:54:00:12:34:56") HOSTS-$(cat $d/* | grep -c labtest-host)', 4)
 check('MACS-0 ' in out and 'HOSTS-0' in out, 'and no whole MAC address or the host name anywhere in it')
 out = console('cat $(foxlabs --report gpu | tail -1) | head -40', 10)

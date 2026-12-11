@@ -1,0 +1,46 @@
+diagreport - a diagnostic report by topic
+
+USAGE
+    diagreport [TOPIC] [--device WHERE] [--describe TEXT | --describe-file FILE]
+               [--admin-stdin] [--no-redact] [--out DIR] [--pack]
+
+    Collects what this computer knows about one kind of problem into a
+    folder, ~/Diagnostics/rustica-diag-DATE-N/, and prints its path. It
+    sends nothing anywhere: read it, then attach it to a message.
+    FoxLabs' Reports tab makes the same report and shows it for review.
+
+    TOPIC is all (the default), audio, network, usb, display, storage or
+    boot. The folder holds manifest.json, description.txt and system/,
+    hardware/, drivers/, logs/, services/ and tests/ (the network's
+    quick tests: the router, a name looked up).
+
+    Before anything is written, MAC addresses keep only their maker's
+    half (52:54:00:mac1); public IPv4 and all IPv6 addresses, the host
+    name, the names of people's accounts and e-mail addresses become
+    placeholders (public-ip1, ipv6-1, host1, user1, email1), the same
+    value by the same placeholder in every file; private IPv4 addresses
+    stay. The manifest counts what was replaced; the values are kept
+    apart in ~/.cache/foxlabs/NAME.redactions (mode 0600), never in the
+    report.
+
+    The system log is root's: root's reports have it; anyone else's
+    only with --admin-stdin (the administrator's password, one line on
+    standard input, given to sudo). Without it sudo is not tried, and
+    the manifest's notes say so.
+
+    --device WHERE      one device (00:1f.3, usb:ID, display): its details
+                        and its driver's lines
+    --describe TEXT     what happened (description.txt)
+    --describe-file F   the same, from a file
+    --admin-stdin       read the administrator's password for the log
+    --no-redact         replace nothing (for your own use)
+    --out DIR           where the folder goes (~/Diagnostics)
+    --pack              also DIR/NAME.tar.gz, printed after the folder
+
+EXAMPLES
+    diagreport network --describe "no address after resume"
+    echo secret | diagreport all --admin-stdin --pack
+    diagreport --device 00:1f.3 audio
+
+SEE ALSO
+    foxlabs, hwinfo, devctl, logs

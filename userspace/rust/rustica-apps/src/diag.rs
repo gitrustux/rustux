@@ -1,0 +1,772 @@
+// Copyright 2026 The Rustux Authors
+//
+// Use of this source code is governed by a MIT-style
+// license that can be found in the LICENSE file or at
+// https://opensource.org/licenses/MIT
+
+//! Diagnostic reports (FoxLabs AI2, 2026-12-10; docs/LAB.md): what
+//! `diagreport` and FoxLabs share. Std only, so its tests run on the host
+//! (`rustc --test`).
+//!
+//! A report is a folder, `rustica-diag-DATE-N/`:
+//!
+//! ```text
+//!   manifest.json   the format, topic, device, when, the version, the files,
+//!                   the redactions made (kinds and counts, never the values),
+//!                   what the user changed in review
+//!   description.txt what the user wrote, if anything
+//!   system/         version, command line, uptime, memory
+//!   hardware/       hwinfo --json, lsusb --json, lspci -vv
+//!   drivers/        devctl, its events, the topic's drivers' last lines
+//!   logs/           dmesg, the system log's lines for the topic's services
+//!   services/       the topic's own state (soundctl, ip, lsblk, bootctl...)
+//!   tests/          the topic's quick tests (ping, a name looked up)
+//! ```
+//!
+//! then packed as `rustica-diag-DATE-N.tar.gz` once reviewed. The values
+//! replaced (the private map) are kept apart, in
+//! `~/.cache/foxlabs/NAME.redactions` (0600), so the review screen can put
+//! one back; they are never in the report.
+
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::process::{Command, Stdio};
+
+pub const FORMAT: u32 = 1;
+pub const TOPICS: [&str; 7] = ["all", "audio", "network", "usb", "display", "storage", "boot"];
+
+// ---- redaction ----
+
+/// Replaces what could identify a person or a machine, the same value
+/// always by the same placeholder (mac1, user1...), so a report stays
+/// readable. Private IPv4 addresses stay (they say how the network is set
+/// up); MAC addresses keep their maker's half.
+pub struct Redactor {
+    /// Names to replace (user and host names): the value, its kind
+    names: Vec<(String, &'static str)>,
+    /// value -> placeholder, by kind
+    map: HashMap<String, String>,
+    counts: HashMap<&'static str, usize>,
+    next: HashMap<&'static str, usize>,
+}
+
+impl Redactor {
+    pub fn new() -> Self {
+        let mut r = Redactor { names: Vec::new(), map: HashMap::new(), counts: HashMap::new(), next: HashMap::new() };
+        if let Ok(h) = std::fs::read_to_string("/etc/hostname") {
+            r.add_name(h.trim(), "host");
+        }
+        // every person's account (uid 1000 and up) and whoever runs this
+        if let Ok(p) = std::fs::read_to_string("/etc/passwd") {
+            for l in p.lines() {
+                let f: Vec<&str> = l.split(':').collect();
+                if f.len() > 2 && f[2].parse::<u32>().is_ok_and(|u| (1000..60000).contains(&u)) {
+                    r.add_name(f[0], "user");
+                }
+            }
+        }
+        for v in ["USER", "LOGNAME", "SUDO_USER"] {
+            if let Ok(u) = std::env::var(v) {
+                r.add_name(&u, "user");
+            }
+        }
+        r
+    }
+
+    /// A name to replace (not "root", "rustica" or anything under 3 letters:
+    /// too common to be anyone's)
+    pub fn add_name(&mut self, n: &str, kind: &'static str) {
+        let n = n.trim();
+        if n.len() < 3 || ["root", "rustica", "rustux", "localhost", "nobody", "www-data"].contains(&n) {
+            return;
+        }
+        if !self.names.iter().any(|(x, _)| x == n) {
+            self.names.push((n.to_string(), kind));
+            // longer first: "alice2" before "alice"
+            self.names.sort_by_key(|(x, _)| std::cmp::Reverse(x.len()));
+        }
+    }
+
+    fn placeholder(&mut self, value: &str, kind: &'static str) -> String {
+        *self.counts.entry(kind).or_insert(0) += 1;
+        if let Some(p) = self.map.get(value) {
+            return p.clone();
+        }
+        let n = self.next.entry(kind).or_insert(0);
+        *n += 1;
+        let p = if kind.contains("ipv6") { format!("{kind}-{n}") } else { format!("{kind}{n}") };
+        self.map.insert(value.to_string(), p.clone());
+        p
+    }
+
+    /// The kinds replaced and how many times (for the manifest)
+    pub fn counts(&self) -> Vec<(String, usize)> {
+        let mut v: Vec<(String, usize)> = self.counts.iter().map(|(k, n)| (k.to_string(), *n)).collect();
+        v.sort();
+        v
+    }
+
+    /// placeholder -> the value it replaced (the private map)
+    pub fn private_map(&self) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = self.map.iter().map(|(val, p)| (p.clone(), val.clone())).collect();
+        v.sort();
+        v
+    }
+
+    pub fn apply(&mut self, text: &str) -> String {
+        let b = text.as_bytes();
+        let mut out = String::with_capacity(text.len());
+        let mut i = 0;
+        while i < b.len() {
+            let boundary = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b':' || b[i - 1] == b'.');
+            // aa:bb:cc:dd:ee:ff: the maker's half kept
+            if boundary && i + 17 <= b.len() && is_mac(&b[i..i + 17]) && !b.get(i + 17).is_some_and(|c| c.is_ascii_hexdigit() || *c == b':') {
+                let mac = text[i..i + 17].to_ascii_lowercase();
+                if mac != "00:00:00:00:00:00" && mac != "ff:ff:ff:ff:ff:ff" {
+                    let p = self.placeholder(&mac, "mac");
+                    out.push_str(&text[i..i + 9]);
+                    out.push_str(&p);
+                } else {
+                    out.push_str(&text[i..i + 17]);
+                }
+                i += 17;
+                continue;
+            }
+            if boundary && b[i].is_ascii_digit() {
+                if let Some((len, ip)) = ipv4(&text[i..]) {
+                    let s = &text[i..i + len];
+                    if is_public(ip) {
+                        let p = self.placeholder(s, "public-ip");
+                        out.push_str(&p);
+                    } else {
+                        out.push_str(s);
+                    }
+                    i += len;
+                    continue;
+                }
+            }
+            if boundary && b[i].is_ascii_hexdigit() || (boundary && b[i] == b':' && b.get(i + 1) == Some(&b':')) {
+                if let Some(len) = ipv6_len(&text[i..]) {
+                    let s = text[i..i + len].to_ascii_lowercase();
+                    if s != "::1" && s != "::" {
+                        let kind = if s.starts_with("fe80:") { "link-ipv6" } else { "ipv6" };
+                        let p = self.placeholder(&s, kind);
+                        out.push_str(&p);
+                        i += len;
+                        continue;
+                    }
+                }
+            }
+            // name@example.org
+            if b[i] == b'@' && i > 0 {
+                let start = out.rfind(|c: char| !(c.is_ascii_alphanumeric() || "._+-".contains(c))).map(|k| k + 1).unwrap_or(0);
+                let local = out[start..].to_string();
+                let rest = &text[i + 1..];
+                let dlen = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-')).unwrap_or(rest.len());
+                let domain = rest[..dlen].trim_end_matches('.');
+                if !local.is_empty() && domain.contains('.') && domain.len() > 3 {
+                    let whole = format!("{local}@{domain}");
+                    let p = self.placeholder(&whole, "email");
+                    out.truncate(start);
+                    out.push_str(&p);
+                    i += 1 + domain.len();
+                    continue;
+                }
+            }
+            let c = text[i..].chars().next().unwrap_or(' ');
+            out.push(c);
+            i += c.len_utf8();
+        }
+        // user and host names, whole words only
+        for (n, kind) in self.names.clone() {
+            let mut res = String::with_capacity(out.len());
+            let mut rest = out.as_str();
+            while let Some(k) = rest.find(n.as_str()) {
+                let before = rest[..k].chars().last();
+                let after = rest[k + n.len()..].chars().next();
+                let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-');
+                res.push_str(&rest[..k]);
+                if word(before) || word(after) {
+                    res.push_str(&n);
+                } else {
+                    let p = self.placeholder(&n, kind);
+                    res.push_str(&p);
+                }
+                rest = &rest[k + n.len()..];
+            }
+            res.push_str(rest);
+            out = res;
+        }
+        out
+    }
+}
+
+fn is_mac(b: &[u8]) -> bool {
+    (0..17).all(|k| if k % 3 == 2 { b[k] == b':' || b[k] == b'-' } else { b[k].is_ascii_hexdigit() }) && b[2] == b[5]
+}
+
+fn ipv4(t: &str) -> Option<(usize, [u8; 4])> {
+    let b = t.as_bytes();
+    let mut ip = [0u8; 4];
+    let mut i = 0;
+    for (k, part) in ip.iter_mut().enumerate() {
+        let start = i;
+        while i < b.len() && b[i].is_ascii_digit() && i - start < 3 {
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+        *part = t[start..i].parse::<u16>().ok().filter(|v| *v < 256)? as u8;
+        if k < 3 {
+            if b.get(i) != Some(&b'.') {
+                return None;
+            }
+            i += 1;
+        }
+    }
+    // not part of a longer number or a version (1.2.3.4.5)
+    if b.get(i).is_some_and(|c| c.is_ascii_digit()) || (b.get(i) == Some(&b'.') && b.get(i + 1).is_some_and(|c| c.is_ascii_digit())) {
+        return None;
+    }
+    Some((i, ip))
+}
+
+fn is_public(ip: [u8; 4]) -> bool {
+    !(ip[0] == 10
+        || ip[0] == 127
+        || ip[0] == 0
+        || ip[0] >= 224
+        || (ip[0] == 192 && ip[1] == 168)
+        || (ip[0] == 172 && (16..32).contains(&ip[1]))
+        || (ip[0] == 169 && ip[1] == 254)
+        || (ip[0] == 100 && (64..128).contains(&ip[1])))
+}
+
+/// The length of an IPv6 address at the start of t (with "::" or seven
+/// colons, groups of at most four hex digits, a hex letter or "::" in
+/// it: not a time like 19:40:46 or a MAC), or None
+fn ipv6_len(t: &str) -> Option<usize> {
+    let b = t.as_bytes();
+    let mut i = 0;
+    let mut colons = 0;
+    let mut group = 0;
+    let mut double = false;
+    let mut letter = false;
+    while i < b.len() {
+        let c = b[i];
+        if c.is_ascii_hexdigit() {
+            group += 1;
+            if group > 4 {
+                return None;
+            }
+            letter |= c.is_ascii_alphabetic();
+        } else if c == b':' {
+            if i > 0 && b[i - 1] == b':' {
+                if double {
+                    break;
+                }
+                double = true;
+            }
+            colons += 1;
+            group = 0;
+        } else {
+            break;
+        }
+        i += 1;
+    }
+    // a prefix length (/64) belongs to it
+    let mut end = i;
+    while end > 0 && b[end - 1] == b':' && !(end >= 2 && b[end - 2] == b':') {
+        end -= 1;
+    }
+    if b.get(end).is_some_and(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let ok = (double && colons >= 2 || colons == 7) && (letter || double) && colons >= 2;
+    if !ok {
+        return None;
+    }
+    Some(end)
+}
+
+// ---- collecting ----
+
+/// A command's output (stdout then stderr), never failing: a missing
+/// program or an error is said in the text
+pub fn run(cmd: &str, args: &[&str]) -> String {
+    match Command::new(cmd).args(args).stdin(Stdio::null()).output() {
+        Ok(o) => {
+            let mut t = String::from_utf8_lossy(&o.stdout).to_string();
+            let e = String::from_utf8_lossy(&o.stderr);
+            if !e.trim().is_empty() {
+                t.push_str(&e);
+            }
+            if !o.status.success() && t.trim().is_empty() {
+                t = format!("({cmd} ended with {})\n", o.status);
+            }
+            t
+        }
+        Err(e) => format!("({cmd} could not run: {e})\n"),
+    }
+}
+
+/// As root: directly when already root, otherwise through sudo with the
+/// password given (a line on its stdin). None: no password and not root
+/// (sudo is not tried, so no failed attempt is counted), or the password
+/// was not accepted
+pub fn run_admin(password: Option<&str>, cmd: &str, args: &[&str]) -> Option<String> {
+    use std::io::Write;
+    if is_root() {
+        return Some(run(cmd, args));
+    }
+    let password = password?;
+    let mut c = Command::new("/bin/sudo");
+    c.args(["-S", cmd]).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let o = c
+        .spawn()
+        .and_then(|mut ch| {
+            if let Some(mut si) = ch.stdin.take() {
+                let _ = writeln!(si, "{password}");
+            }
+            ch.wait_with_output()
+        })
+        .ok()?;
+    let err = String::from_utf8_lossy(&o.stderr).to_lowercase();
+    if !o.status.success() && (err.contains("password") || err.contains("sudo") || err.contains("not allowed")) {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&o.stdout).to_string())
+}
+
+pub fn is_root() -> bool {
+    run("/bin/id", &["-u"]).trim() == "0"
+}
+
+/// What a topic looks at
+pub struct Plan {
+    /// drivers whose last lines go in (by name; empty: all of them)
+    pub drivers: Vec<&'static str>,
+    /// PCI classes whose devices' drivers go in ("02" network)
+    pub classes: Vec<&'static str>,
+    /// the system log's units
+    pub units: Vec<&'static str>,
+    /// kernel log lines containing one of these (case ignored; empty: all)
+    pub kernel: Vec<&'static str>,
+    /// services/NAME.txt: a command and its arguments
+    pub services: Vec<(&'static str, &'static str, Vec<&'static str>)>,
+}
+
+pub fn plan(topic: &str) -> Plan {
+    let mut p = Plan { drivers: vec![], classes: vec![], units: vec!["devmgr"], kernel: vec![], services: vec![] };
+    let add = |t: &str, p: &mut Plan| match t {
+        "audio" => {
+            p.drivers.extend(["hda"]);
+            p.classes.push("04");
+            p.units.push("sound");
+            p.kernel.extend(["hda", "sound"]);
+            p.services.push(("soundctl", "/bin/soundctl", vec!["status"]));
+        }
+        "network" => {
+            p.drivers.extend(["e1000e", "igc", "rtl8125", "virtio-net"]);
+            p.classes.push("02");
+            p.units.extend(["netd", "timesync", "sshd"]);
+            p.kernel.extend(["e1000e", "igc", "rtl8125", "virtio-net", "net"]);
+            p.services.push(("ip-addr", "/bin/ip", vec!["addr"]));
+            p.services.push(("ip-route", "/bin/ip", vec!["route"]));
+            p.services.push(("ip6-route", "/bin/ip", vec!["-6", "route"]));
+            p.services.push(("netcfg", "/bin/netcfg", vec![]));
+            p.services.push(("resolv.conf", "/bin/cat", vec!["/etc/resolv.conf"]));
+            p.services.push(("ss", "/bin/ss", vec!["-t", "-u", "-a", "-n"]));
+        }
+        "usb" => {
+            p.drivers.extend(["usb-storage"]);
+            p.classes.push("0c");
+            p.kernel.extend(["usb"]);
+            p.services.push(("lsusb-tree", "/bin/lsusb", vec!["-t"]));
+        }
+        "display" => {
+            p.drivers.extend(["display", "virtio-gpu"]);
+            p.classes.push("03");
+            p.units.push("desktop");
+            p.kernel.extend(["gop", "display", "framebuffer", "virtio-gpu", "fault"]);
+            p.services.push(("display", "/bin/devctl", vec!["status", "display"]));
+            p.services.push(("display-lines", "/bin/devctl", vec!["lines", "display"]));
+        }
+        "storage" => {
+            p.drivers.extend(["nvme", "virtio-blk", "usb-storage"]);
+            p.classes.push("01");
+            p.units.push("mounts");
+            p.kernel.extend(["nvme", "usb", "blk", "ext", "fat", "mount"]);
+            p.services.push(("lsblk", "/bin/lsblk", vec!["-f"]));
+            p.services.push(("df", "/bin/df", vec!["-h"]));
+            p.services.push(("fstab", "/bin/cat", vec!["/etc/fstab"]));
+            p.services.push(("mtab", "/bin/cat", vec!["/etc/mtab"]));
+        }
+        "boot" => {
+            p.units.extend(["init", "logd", "mounts"]);
+            p.services.push(("bootctl", "/bin/bootctl", vec!["status"]));
+            p.services.push(("efibootmgr", "/bin/efibootmgr", vec![]));
+            p.services.push(("svc", "/bin/svc", vec!["list"]));
+            p.services.push(("boots", "/bin/logs", vec!["--list-boots"]));
+        }
+        _ => {}
+    };
+    if topic == "all" {
+        for t in TOPICS.iter().skip(1) {
+            add(t, &mut p);
+        }
+        p.drivers.clear(); // all of them
+        p.classes.clear();
+        p.kernel.clear();
+    } else {
+        add(topic, &mut p);
+    }
+    p
+}
+
+/// A report being made: its folder and what went in
+pub struct Report {
+    pub dir: String,
+    pub topic: String,
+    pub device: String,
+    pub files: Vec<String>,
+    pub notes: Vec<String>,
+    pub red: Option<Redactor>,
+}
+
+impl Report {
+    pub fn put(&mut self, rel: &str, text: &str) {
+        let text = match &mut self.red {
+            Some(r) => r.apply(text),
+            None => text.to_string(),
+        };
+        let path = format!("{}/{rel}", self.dir);
+        if let Some(p) = std::path::Path::new(&path).parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        if std::fs::write(&path, text).is_ok() {
+            self.files.push(rel.to_string());
+        }
+    }
+}
+
+/// A new folder for a report: DIR/rustica-diag-DATE-N (N from 1)
+pub fn new_dir(base: &str, date: &str) -> String {
+    let _ = std::fs::create_dir_all(base);
+    for n in 1.. {
+        let d = format!("{base}/rustica-diag-{date}-{n}");
+        if !std::path::Path::new(&d).exists() && !std::path::Path::new(&format!("{d}.tar.gz")).exists() {
+            return d;
+        }
+    }
+    unreachable!()
+}
+
+pub fn json_str(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+/// The report: collect, write, the manifest; the private map apart.
+/// `logs`: the system log wanted (it is root's and adm's): read directly
+/// by root, otherwise through sudo with `admin`, the administrator's
+/// password (None: not tried)
+#[allow(clippy::too_many_arguments)]
+pub fn make(base: &str, date: &str, version: &str, topic: &str, device: &str, description: &str, redact: bool, logs: bool, admin: Option<&str>, private_dir: &str) -> Report {
+    let dir = new_dir(base, date);
+    let _ = std::fs::create_dir_all(&dir);
+    let mut r = Report { dir: dir.clone(), topic: topic.into(), device: device.into(), files: vec![], notes: vec![], red: if redact { Some(Redactor::new()) } else { None } };
+    let p = plan(topic);
+    if !description.trim().is_empty() {
+        r.put("description.txt", description);
+    }
+    // system
+    let mut sys = run("/bin/uname", &["-a"]);
+    sys += &std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    sys += &format!("command line: {}", std::fs::read_to_string("/run/cmdline").unwrap_or_default());
+    sys += &run("/bin/uptime", &[]);
+    sys += &run("/bin/free", &["-h"]);
+    r.put("system/system.txt", &sys);
+    // hardware
+    r.put("hardware/hwinfo.json", &run("/bin/hwinfo", &["--json"]));
+    r.put("hardware/hwinfo.txt", &run("/bin/hwinfo", &[]));
+    r.put("hardware/lsusb.json", &run("/bin/lsusb", &["--json"]));
+    if device.is_empty() {
+        r.put("hardware/lspci.txt", &run("/bin/lspci", &["-vv", "-nn", "-k"]));
+    } else {
+        r.put("hardware/device.txt", &run("/bin/hwinfo", &["--device", device]));
+        if device.contains(':') && !device.starts_with("usb") {
+            r.put("hardware/lspci.txt", &run("/bin/lspci", &["-vv", "-nn", "-k", "-s", device]));
+        }
+    }
+    // drivers: all their states and events; the topic's lines
+    r.put("drivers/devctl.json", &run("/bin/devctl", &["status", "--json"]));
+    r.put("drivers/events.txt", &run("/bin/devctl", &["events"]));
+    let states = run("/bin/devctl", &["status"]);
+    let pci_classes = run("/bin/hwinfo", &["--json"]);
+    let mut lines = String::new();
+    for l in states.lines().skip(1) {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        if w.len() < 2 || w[1] == "-" {
+            continue;
+        }
+        let (place, drv) = (w[0], w[1]);
+        let wanted = if !device.is_empty() {
+            place == device
+        } else {
+            p.drivers.is_empty() && p.classes.is_empty() || p.drivers.contains(&drv) || p.classes.iter().any(|c| pci_classes.contains(&format!("\"where\": \"{place}\", \"vendor\"")) && class_of(&pci_classes, place).starts_with(c))
+        };
+        if wanted {
+            lines += &format!("== {place} {drv} ==\n{}\n", run("/bin/devctl", &["lines", place]));
+        }
+    }
+    r.put("drivers/lines.txt", &lines);
+    // logs: the kernel's (anyone's), the system log's (the administrator's)
+    let dm = run("/bin/dmesg", &[]);
+    let kernel: String = if p.kernel.is_empty() {
+        dm
+    } else {
+        dm.lines().filter(|l| {
+            let l = l.to_lowercase();
+            p.kernel.iter().any(|k| l.contains(k)) || l.contains("fault") || l.contains("panic")
+        }).map(|l| format!("{l}\n")).collect()
+    };
+    r.put("logs/kernel.txt", &kernel);
+    let mut args: Vec<&str> = vec!["-b", "-n", "3000", "-o", "short-iso"];
+    if topic != "all" {
+        for u in &p.units {
+            args.push("-u");
+            args.push(u);
+        }
+    }
+    let log = if logs { run_admin(admin, "/bin/logs", &args) } else { None };
+    match log {
+        Some(t) => r.put("logs/system.txt", &t),
+        None if !logs => r.notes.push("the system log was left out".into()),
+        None if admin.is_some() => r.notes.push("the system log is not in it: the password was not accepted".into()),
+        None => r.notes.push("the system log is not in it: it needs the administrator's password".into()),
+    }
+    if logs && (topic == "boot" || topic == "all") {
+        if let Some(t) = run_admin(admin, "/bin/logs", &["-b", "-1", "-p", "warning", "-n", "500", "-o", "short-iso"]) {
+            r.put("logs/previous-boot-warnings.txt", &t);
+        }
+    }
+    // the topic's services
+    for (name, cmd, a) in &p.services {
+        r.put(&format!("services/{name}.txt"), &run(cmd, a));
+    }
+    // quick tests
+    if topic == "network" || topic == "all" {
+        let mut t = String::new();
+        let route = run("/bin/ip", &["route"]);
+        if let Some(gw) = route.lines().find(|l| l.starts_with("default via ")).and_then(|l| l.split_whitespace().nth(2)) {
+            t += &format!("$ ping -c 3 {gw}   (the router)\n{}\n", run("/bin/ping", &["-c", "3", gw]));
+        } else {
+            t += "no default route: no router to ping\n\n";
+        }
+        t += &format!("$ host rustux.com\n{}\n", run("/bin/host", &["rustux.com"]));
+        t += &format!("$ ping -c 2 1.1.1.1\n{}\n", run("/bin/ping", &["-c", "2", "1.1.1.1"]));
+        r.put("tests/network.txt", &t);
+    }
+    write_manifest(&r, version, date, &[]);
+    // the private map, apart (to put values back in review)
+    if let Some(red) = &r.red {
+        let _ = std::fs::create_dir_all(private_dir);
+        let name = dir.rsplit('/').next().unwrap_or("report");
+        let path = format!("{private_dir}/{name}.redactions");
+        let text: String = red.private_map().iter().map(|(p, v)| format!("{p}\t{v}\n")).collect();
+        if std::fs::write(&path, text).is_ok() {
+            set_mode(&path, 0o600);
+        }
+    }
+    r
+}
+
+fn class_of(hwinfo_json: &str, place: &str) -> String {
+    let key = format!("\"where\": \"{place}\"");
+    hwinfo_json
+        .find(&key)
+        .and_then(|i| hwinfo_json[i..].find("\"class\": \"").map(|j| i + j + 10))
+        .map(|k| hwinfo_json[k..k + 2].to_string())
+        .unwrap_or_default()
+}
+
+pub fn set_mode(path: &str, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+}
+
+/// The manifest, written again after review (`changes`: what the user did)
+pub fn write_manifest(r: &Report, version: &str, date: &str, changes: &[String]) {
+    let mut files = r.files.clone();
+    files.sort();
+    files.dedup();
+    let mut j = format!("{{\n  \"format\": {FORMAT},\n  \"made_by\": \"diagreport (FoxLabs)\",\n  \"topic\": {},\n  \"device\": {},\n  \"date\": {},\n  \"version\": {},\n",
+        json_str(&r.topic), json_str(&r.device), json_str(date), json_str(version));
+    j += "  \"files\": [";
+    for (k, f) in files.iter().enumerate() {
+        let size = std::fs::metadata(format!("{}/{f}", r.dir)).map(|m| m.len()).unwrap_or(0);
+        j += &format!("{}\n    {{\"path\": {}, \"bytes\": {size}}}", if k > 0 { "," } else { "" }, json_str(f));
+    }
+    j += "\n  ],\n  \"redacted\": ";
+    match &r.red {
+        Some(red) => {
+            j += "{";
+            for (k, (kind, n)) in red.counts().iter().enumerate() {
+                j += &format!("{}{}: {n}", if k > 0 { ", " } else { "" }, json_str(kind));
+            }
+            j += "}";
+        }
+        None => j += "false",
+    }
+    j += ",\n  \"redaction_rules\": \"MAC addresses keep their maker's half; public IPv4 and all IPv6 addresses, user and host names and e-mail addresses are replaced, the same value by the same placeholder; private IPv4 addresses stay\",\n";
+    j += "  \"notes\": [";
+    for (k, n) in r.notes.iter().enumerate() {
+        j += &format!("{}{}", if k > 0 { ", " } else { "" }, json_str(n));
+    }
+    j += "],\n  \"review\": [";
+    for (k, c) in changes.iter().enumerate() {
+        j += &format!("{}{}", if k > 0 { ", " } else { "" }, json_str(c));
+    }
+    j += "]\n}\n";
+    let _ = std::fs::write(format!("{}/manifest.json", r.dir), j);
+}
+
+// ---- review ----
+
+/// The private map of a report: placeholder -> value
+pub fn read_map(private_dir: &str, dir: &str) -> HashMap<String, String> {
+    let name = dir.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    std::fs::read_to_string(format!("{private_dir}/{name}.redactions"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t').map(|(p, v)| (p.to_string(), v.to_string())))
+        .collect()
+}
+
+/// The placeholders in a line (longest first, so mac12 before mac1)
+pub fn placeholders_in(line: &str, map: &HashMap<String, String>) -> Vec<String> {
+    let mut v: Vec<String> = map.keys().filter(|p| contains_word(line, p)).cloned().collect();
+    v.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    v
+}
+
+fn contains_word(line: &str, p: &str) -> bool {
+    let mut rest = line;
+    while let Some(k) = rest.find(p) {
+        let after = rest[k + p.len()..].chars().next();
+        if !after.is_some_and(|c| c.is_ascii_digit()) {
+            return true;
+        }
+        rest = &rest[k + p.len()..];
+    }
+    false
+}
+
+/// A line with its placeholders' values put back
+pub fn restore_line(line: &str, map: &HashMap<String, String>) -> String {
+    let mut out = line.to_string();
+    for p in placeholders_in(line, map) {
+        let v = &map[&p];
+        let mut res = String::new();
+        let mut rest = out.as_str();
+        while let Some(k) = rest.find(p.as_str()) {
+            let after = rest[k + p.len()..].chars().next();
+            res.push_str(&rest[..k]);
+            if after.is_some_and(|c| c.is_ascii_digit()) {
+                res.push_str(&p);
+            } else if p.starts_with("mac") && k >= 9 && rest[..k].ends_with(':') {
+                // the maker's half is already there: the rest of the MAC
+                res.truncate(res.len() - 9);
+                res.push_str(v);
+            } else {
+                res.push_str(v);
+            }
+            rest = &rest[k + p.len()..];
+        }
+        res.push_str(rest);
+        out = res;
+    }
+    out
+}
+
+/// Pack the reviewed folder as NAME.tar.gz beside it: its path
+pub fn pack(dir: &str) -> Result<String, String> {
+    let d = dir.trim_end_matches('/');
+    let (parent, name) = d.rsplit_once('/').ok_or("no folder")?;
+    let out = format!("{d}.tar.gz");
+    let o = Command::new("/bin/tar").args(["-czf", &out, "-C", parent, name]).output().map_err(|e| e.to_string())?;
+    if !o.status.success() {
+        return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn red() -> Redactor {
+        let mut r = Redactor { names: vec![], map: HashMap::new(), counts: HashMap::new(), next: HashMap::new() };
+        r.add_name("labtest-host", "host");
+        r.add_name("alice", "user");
+        r
+    }
+
+    #[test]
+    fn macs() {
+        let mut r = red();
+        let t = r.apply("eth0 52:54:00:12:34:56 and 52:54:00:12:34:56, eth1 00:d8:61:e4:17:25; zero 00:00:00:00:00:00");
+        assert_eq!(t, "eth0 52:54:00:mac1 and 52:54:00:mac1, eth1 00:d8:61:mac2; zero 00:00:00:00:00:00");
+    }
+
+    #[test]
+    fn ips() {
+        let mut r = red();
+        let t = r.apply("lease 10.0.2.15/24 router 192.168.1.1 dns 8.8.8.8, again 8.8.8.8; version 1.2.3.4.5; time 19:40:46");
+        assert_eq!(t, "lease 10.0.2.15/24 router 192.168.1.1 dns public-ip1, again public-ip1; version 1.2.3.4.5; time 19:40:46");
+    }
+
+    #[test]
+    fn ipv6() {
+        let mut r = red();
+        let t = r.apply("inet6 fe80::5054:ff:fe12:3456/64 and 2001:db8::1 lo ::1 at 12:30:45");
+        assert_eq!(t, "inet6 link-ipv6-1/64 and ipv6-1 lo ::1 at 12:30:45");
+    }
+
+    #[test]
+    fn names_and_email() {
+        let mut r = red();
+        let t = r.apply("labtest-host: /home/alice/x by alice (alice2 stays) mail alice.b@example.org.");
+        assert_eq!(t, "host1: /home/user1/x by user1 (alice2 stays) mail email1.");
+    }
+
+    #[test]
+    fn restore() {
+        let mut r = red();
+        let t = r.apply("eth0 52:54:00:12:34:56 dns 8.8.8.8 by alice");
+        let map: HashMap<String, String> = r.private_map().into_iter().collect();
+        assert_eq!(restore_line(&t, &map), "eth0 52:54:00:12:34:56 dns 8.8.8.8 by alice");
+        assert_eq!(placeholders_in(&t, &map).len(), 3);
+    }
+
+    #[test]
+    fn topics() {
+        assert!(plan("network").services.iter().any(|s| s.0 == "ip-addr"));
+        assert!(plan("all").drivers.is_empty());
+        assert!(plan("audio").drivers.contains(&"hda"));
+    }
+}

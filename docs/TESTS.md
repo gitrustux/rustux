@@ -404,6 +404,29 @@ own IDs, and the Q35 host bridge by its own line without them;
 `video=1024x768` gives that mode, `video=max` the largest (2048x2048).
 7 checks.
 
+`scripts/run-lb4-test.sh` (2026-12-10, `docs/LAB.md`, AI2): diagnostic
+reports at the console. A host name, a user (in group sudo, with a
+password), an e-mail address and a public IP are planted (the last two
+with `logger -t netd`); `diagreport network` has none of them nor the
+NIC's whole MAC in any file, and host1, user1, 52:54:00:mac1,
+public-ip1 and email1 in their place, the same in the description and
+the system log; 10.0.2.15 stays; `manifest.json` parses, with the kinds
+replaced and their counts and no values; the private map is 0600 with
+the values; `diagreport usb --pack` makes a .tar.gz that lists the
+report; as the user without the password the system log is left out and
+the report says why, with `--admin-stdin` it is in. 16 checks.
+
+`scripts/run-lb4-review-test.sh` (2026-12-10, AI2): FoxLabs' review on
+the desktop (QEMU with edu and a USB tablet). `foxlabs --make usb
+--describe ...` opens the review: the description's line says host1 and,
+chosen, shows its value; Remove this line and Save the report make the
+.tar.gz, the line gone and the removal in the manifest; the private map
+0600; Report a bug opens Reports; Discard removes a report and its map;
+edu killed until it gives up: the beaker's dot, the panel's notification
+once, and Overview's "Make a report about it" makes a report for
+00:03.0 with what happened and its driver's lines. `LB4_SHOTS=DIR` keeps
+screendumps. 17 checks.
+
 `scripts/run-desktop-test.sh` (`SESSION.md`): one QEMU boot with `desktop`
 on the kernel command line and a USB tablet. The desktop starts at boot
 (root's session from `/etc/autologin`: the panel on the wallpaper);

@@ -9,3 +9,4 @@
 pub mod pty;
 pub mod sys;
 pub mod vt;
+pub mod diag;

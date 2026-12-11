@@ -44,6 +44,10 @@ path = "src/bin/archives.rs"
 name = "foxlabs"
 path = "src/bin/foxlabs.rs"
 
+[[bin]]
+name = "diagreport"
+path = "src/bin/diagreport.rs"
+
 [dependencies]
 rustica-ui = { path = "../rustica-ui" }
 # The Archive Manager (AP2, 2026-12-10): all in Rust

@@ -4,6 +4,7 @@ USAGE
     foxlabs [--tab NAME]
     foxlabs --report hardware|gpu
     foxlabs --run-suite [--sites FILE] [--secs N]
+    foxlabs --make TOPIC [--describe TEXT]
 
     FoxLabs (the beaker on the panel, or the menu) shows what Rustica
     knows about this computer's hardware and its drivers, from the
@@ -25,17 +26,26 @@ USAGE
                ~/Diagnostics/browser-suite-DATE/report.txt with each
                site's log and screenshot. The list is kept in
                ~/.config/foxlabs/sites.txt
-    Reports    Save a hardware report: ~/Diagnostics/hardware-DATE/
-               (hwinfo, the drivers, events and their last lines, lspci,
-               lsusb, dmesg, the system)
+    Reports    a diagnostic report (as diagreport makes it): a topic
+               (Everything, Audio, Network, USB, Display, Storage, Boot),
+               what happened in your words, the system log if you give
+               the administrator's password; then the review: each file
+               and line, what was replaced in a line, Remove this line,
+               Remove this file, Save the report (a .tar.gz in
+               ~/Diagnostics) or Discard. Also Save a hardware report:
+               ~/Diagnostics/hardware-DATE/ without review
 
-    Reports keep a MAC address's maker half only (52:54:00:xx:xx:xx),
-    replace public IP addresses (private ones stay), the computer's name
-    and the user's name.
+    Overview's Report a bug opens Reports; a driver that gave up, keeps
+    restarting or is in error gets "Make a report about it".
+
+    Reports keep a MAC address's maker half only (52:54:00:mac1) and
+    replace public IP and IPv6 addresses, the computer's and people's
+    names and e-mail addresses with placeholders (host1, user1...);
+    private IPv4 addresses stay. See diagreport.
 
     The beaker on the panel shows a red dot when a driver gave up, was
     restarted three times or more, or says it is in error (devctl status,
-    every 15 seconds).
+    every 15 seconds), and a notification when the dot appears.
 
     --tab NAME          start on overview, hardware, events, gpu, browser
                         or reports
@@ -43,6 +53,8 @@ USAGE
     --run-suite         run the browser suite at once
     --sites FILE        the suite's addresses (one a line; # comments)
     --secs N            the most time a site gets (40 by default)
+    --make TOPIC        make a report of TOPIC at once and open its review
+    --describe TEXT     with --make: what happened
 
 SEE ALSO
-    hwinfo, devctl, lsusb, lspci, logviewer
+    diagreport, hwinfo, devctl, lsusb, lspci, logviewer
