@@ -25,7 +25,7 @@
 use rustica_apps::diag;
 
 fn usage() -> ! {
-    eprintln!("usage: diagreport [all|audio|network|usb|display|storage|boot] [--device WHERE] [--describe TEXT | --describe-file FILE] [--admin-stdin] [--no-redact] [--out DIR] [--pack]");
+    eprintln!("usage: diagreport [all|audio|network|usb|display|storage|boot|browser] [--device WHERE] [--describe TEXT | --describe-file FILE] [--admin-stdin] [--no-redact] [--out DIR] [--pack]");
     eprintln!("       diagreport --send FILE.tar.gz [--yes]     (to rustux.com, after you reviewed it)");
     eprintln!("       diagreport --sent");
     std::process::exit(2);

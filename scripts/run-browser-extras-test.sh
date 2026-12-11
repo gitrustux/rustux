@@ -11,7 +11,11 @@
 #      kept, the rest asked for with a range, the file whole (sha256);
 #   5. a video (H.264) plays;
 #   6. Media Source Extensions fed in small pieces, a seek whose data comes
-#      after it began (as YouTube does).
+#      after it began (as YouTube does);
+#   7. a far seek as on the PC (2026-12-11, LB6): 0-20 s held and playing,
+#      a seek to 146.11 s where nothing is, the page appending the rest of
+#      the old range, then the far audio (from 138 s) and video (from
+#      142 s) 0.8 s later: it plays on past 148.5 s.
 # Exit status 0 if all is well.
 #
 #   scripts/run-browser-extras-test.sh [KERNEL.efi]
@@ -102,6 +106,53 @@ const tick = setInterval(() => {
   if (!sought && v.currentTime > 0.5) { sought = true; v.currentTime = 4.4; }
   if (sought && v.currentTime > 6.0) { clearInterval(tick); console.log('mse: ' + log.join(' ') + ' at ' + v.currentTime.toFixed(1)); document.body.style.background = '#20c060'; }
   else if (Date.now() - t0 > 30000) { clearInterval(tick); console.log('mse: stuck at ' + v.currentTime.toFixed(2) + ' ' + log.join(' ')); document.body.style.background = '#c02020'; }
+}, 200);
+</script></body></html>
+HTML
+# 7. A far seek (LB6): what the PC's YouTube log showed
+mkdir -p "$W/www/dashfar"
+cp scripts/test-data/dashfar/* "$W/www/dashfar/"
+cat > "$W/www/far.html" <<'HTML'
+<!doctype html><html><head><title>Far seek</title></head><body style="margin:0;background:#808080">
+<video id="v" width="320" height="240"></video>
+<script>
+const get = async n => new Uint8Array(await (await fetch('dashfar/' + n)).arrayBuffer());
+const append = async (sb, names) => {
+  for (const n of names) {
+    const b = await get(n);
+    for (let i = 0; i < b.length; i += 16384) {
+      await new Promise(done => { sb.addEventListener('updateend', done, { once: true }); sb.appendBuffer(b.subarray(i, i + 16384)); });
+    }
+  }
+};
+const seg = (r, a, b) => { const o = []; for (let n = a; n <= b; n++) o.push('s-' + r + '-' + n + '.m4s'); return o; };
+const v = document.getElementById('v'), ms = new MediaSource();
+let vb, ab, sought = false, log = [];
+for (const e of ['waiting', 'playing', 'pause', 'canplay', 'seeked', 'stalled'])
+  v.addEventListener(e, () => log.push(e + '@' + v.currentTime.toFixed(1)));
+v.src = URL.createObjectURL(ms);
+v.muted = true;
+v.addEventListener('seeking', async () => {
+  log.push('seeking@' + v.currentTime.toFixed(1));
+  if (v.currentTime < 100) return;
+  await append(vb, seg(0, 11, 12));
+  await new Promise(r => setTimeout(r, 800));
+  await append(ab, seg(1, 70, 75));
+  await append(vb, seg(0, 72, 75));
+});
+ms.addEventListener('sourceopen', async () => {
+  ms.duration = 160;
+  vb = ms.addSourceBuffer('video/mp4; codecs="avc1.64000c"');
+  ab = ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+  await append(vb, ['i-0.mp4'].concat(seg(0, 1, 10)));
+  await append(ab, ['i-1.mp4'].concat(seg(1, 1, 15)));
+  v.play();
+});
+const t0 = Date.now();
+const tick = setInterval(() => {
+  if (!sought && v.currentTime > 1.5) { sought = true; v.currentTime = 146.11; }
+  if (sought && v.currentTime > 148.5) { clearInterval(tick); console.log('far: ' + log.join(' ') + ' at ' + v.currentTime.toFixed(1)); document.body.style.background = '#2090e0'; }
+  else if (Date.now() - t0 > 40000) { clearInterval(tick); console.log('far: stuck at ' + v.currentTime.toFixed(2) + ' paused=' + v.paused + ' ' + log.join(' ')); document.body.style.background = '#e0a020'; }
 }, 200);
 </script></body></html>
 HTML
@@ -495,6 +546,24 @@ check(g > 100000, 'MSE: appended in 600-byte pieces, played, sought to 4.4 s wit
 media = re.findall(r'browser: media: [^\n]*', log())
 check(any('pieces' in l for l in media) and any('seek to' in l for l in media), 'the media log: appends summed up, the seek (%d lines)' % len(media))
 for l in media[-12:]:
+    print('    ' + l)
+
+# 7. A far seek (LB6): seek where nothing is held, the data 0.8 s later
+mon('sendkey esc'); time.sleep(1)
+mon('sendkey ctrl-l'); time.sleep(1)
+n7 = len(log())
+type_('10.0.2.2:%s/far.html\n' % HP)
+# (blue when it played on, amber when stuck: not the MSE page's colours)
+end = time.time() + 70
+b = a = 0
+while time.time() < end:
+    b, a = count(0x2090E0), count(0xE0A020)
+    if b > 100000 or a > 100000:
+        break
+    time.sleep(1)
+snap('far')
+check(b > 100000, 'a far seek: to 146.11 s with nothing held there, its data appended 0.8 s later: it plays on past 148.5 s (%d blue, %d amber)' % (b, a))
+for l in re.findall(r'browser: media: [^\n]*', log()[n7:])[-14:]:
     print('    ' + l)
 
 # Where a stuck page waits (2026-12-10, DG1): the browser's threads by

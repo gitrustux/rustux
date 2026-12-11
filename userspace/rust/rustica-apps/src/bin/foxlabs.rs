@@ -383,7 +383,7 @@ fn suite_report(st: &Suite) -> String {
 
 // ---- reports (AI2) ----
 
-const TOPIC_LABELS: [&str; 7] = ["Everything", "Audio", "Network", "USB", "Display", "Storage", "Boot"];
+const TOPIC_LABELS: [&str; 8] = ["Everything", "Audio", "Network", "USB", "Display", "Storage", "Boot", "Browser"];
 
 /// The topic for a device, by its PCI class or where it is
 fn topic_for(d: &Dev) -> usize {
@@ -1269,7 +1269,7 @@ impl App {
         ui.heading(&format!("Review: {name}"));
         let counts = rv.r.red.as_ref().map(|r| r.counts()).unwrap_or_default();
         let red = if counts.is_empty() { "nothing needed replacing".to_string() } else { counts.iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", ") };
-        wrapped(ui, &format!("Replaced: {red}. {}Read what is in it; remove a line or a file you would rather keep to yourself. Nothing leaves this computer.", rv.r.notes.iter().map(|n| format!("Note: {n}. ")).collect::<String>()), w, true);
+        wrapped(ui, &format!("Replaced: {red}. {}Read what is in it; remove a line or a file you would rather keep to yourself. Nothing leaves this computer unless you choose Send after saving it.", rv.r.notes.iter().map(|n| format!("Note: {n}. ")).collect::<String>()), w, true);
         let files = rv.files();
         rv.open();
         let mut remove_line = false;

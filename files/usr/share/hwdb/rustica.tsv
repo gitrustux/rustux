@@ -53,7 +53,8 @@ class=02:00	Ethernet controller	network	none		a driver for this chip
 class=03	Display controller	gpu	partial	the firmware's framebuffer	a GPU driver	
 class=04:03	HD Audio controller	audio	partial	the hda driver: analog outputs	HDMI sound, microphones	
 class=01:08	NVMe controller	storage	partial	read; write after the installer		
-class=01:06	SATA controller	storage	none		an AHCI driver	
+class=01:06	SATA controller	storage	none		an AHCI driver (IDE mode: set AHCI in the firmware setup)	
+class=01:06:01	SATA controller (AHCI)	storage	partial	SATA disks: read, write, flush (one command at a time)	CD/DVD drives, port multipliers, hot plug, NCQ	QEMU ich9-ahci
 class=0d	Wireless controller (Bluetooth)	bluetooth	none		a Bluetooth stack	
 class=11	Signal processing controller	system	untested			
 class=10	Encryption controller	system	none			
@@ -70,9 +71,9 @@ usbclass=0e	USB video (webcam)	video	none		isochronous transfers, UVC
 usbclass=e0	USB Bluetooth	bluetooth	none		a Bluetooth stack	
 usbclass=02	USB communications (modem, network)	network	none		CDC drivers	
 usbclass=0b	USB smart card reader	security	none		CCID	
-usb=046d:c53f	Logitech LIGHTSPEED receiver	input	full	keyboard and mouse		laptop (through the KVM)
-usb=04f2:1469	Chicony keyboard	input	full			laptop (through the KVM)
-usb=2109:2817	VIA Labs VL817 hub (the KVM's)	usb	partial	its USB 2 side	its USB 3 side	laptop
+usb=046d:c53f	Logitech LIGHTSPEED receiver	input	full	keyboard and mouse		laptop and PC (through the KVM)
+usb=04f2:1469	Chicony keyboard	input	full			laptop and PC (through the KVM)
+usb=2109:2817	VIA Labs VL817 hub (the KVM's)	usb	partial	its USB 2 side	its USB 3 side	laptop and PC
 usb=1038:1122	SteelSeries lighting controller	other	none	enumerated	a driver (not needed)	laptop
 usb=0627:0001	QEMU USB tablet or keyboard	input	full			QEMU
 10de:1f14	NVIDIA GeForce RTX 20 mobile (TU106, Turing)	gpu	none	nothing: it has no screen of its own on the laptop (Optimus: the Intel GPU drives the panel)	a driver for rendering and compute (GSP firmware, NVIDIA's open kernel modules as reference; NVK for Vulkan)	laptop
@@ -102,3 +103,16 @@ usb=0781:5567	SanDisk Cruzer Blade stick	storage	partial	read, write (the live s
 usb=04f2:0116	Chicony keyboard	input	full			laptop (through the dock)
 usb=093a:2510	Pixart USB optical mouse	input	full			laptop (through the dock)
 usbclass=ef:02:01	USB composite device (several functions)	other	untested			
+# The desktop PC (2026-12-11, its FoxLabs report)
+1022:43f6	AMD SATA controller (AHCI)	storage	partial	SATA disks: read, write, flush (one command at a time)	CD/DVD drives, port multipliers, hot plug, NCQ	desktop PC (no disks on it)
+1022:14d9	AMD IOMMU	system	none		the IOMMU (LABS.md AI7b)	
+1022:1649	AMD Platform Security Processor (crypto)	system	none		not needed	
+1022:790b	AMD SMBus controller	system	none		an SMBus driver (sensors, the memory's SPD)	
+144d:a810	Samsung SSD 9100 PRO (NVMe)	storage	partial	read; write with nvme=rw or after the installer	several namespaces, power states	desktop PC
+144d:a80d	Samsung SSD 990 EVO Plus (NVMe)	storage	partial	read; write with nvme=rw or after the installer	several namespaces, power states	desktop PC
+1987:5012	Phison E12 NVMe controller	storage	partial	read; write with nvme=rw or after the installer	several namespaces, power states	desktop PC (the system disk)
+usb=0489:e10a	Qualcomm FastConnect 7800 Bluetooth (WCN785x)	bluetooth	none		a Bluetooth stack and its firmware	
+usb=0db0:0076	MSI USB HID device (on the board)	input	none		other HID devices (it is not a keyboard or mouse)	
+usb=0c76:161e	JMTek USB audio device	audio	none		isochronous transfers, the USB Audio Class	
+usb=047f:430a	Plantronics USB headset	audio	none		isochronous transfers, the USB Audio Class	
+usb=1058:25a3	WD Elements (USB disk)	storage	full	read, write	UAS	desktop PC

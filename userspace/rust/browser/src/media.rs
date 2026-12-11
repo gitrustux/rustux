@@ -180,9 +180,22 @@ impl RxPlayer {
         std::thread::Builder::new()
             .name("media".into())
             .spawn(move || {
-                if let Err(e) = run(s2.clone(), events.clone(), video) {
-                    crate::say(&format!("media: {e}"));
-                    let _ = events.send(PlayerEvent::Error(e));
+                // (2026-12-11, LB6: the PC's log had a seek whose data came
+                // and a player that never went on, with nothing said: its
+                // end, and a panic in it, are logged now)
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(s2.clone(), events.clone(), video)));
+                let at = s2.st.lock().map(|s| s.position).unwrap_or(0.0);
+                match r {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => {
+                        crate::say(&format!("media: {e}"));
+                        let _ = events.send(PlayerEvent::Error(e));
+                    }
+                    Err(p) => {
+                        let what = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
+                        crate::say(&format!("media: the player stopped at {at:.2}: panic: {what}"));
+                        let _ = events.send(PlayerEvent::Error(format!("the player stopped: {what}")));
+                    }
                 }
             })
             .ok();
@@ -197,6 +210,7 @@ impl RxPlayer {
 
 impl Drop for RxPlayer {
     fn drop(&mut self) {
+        self.note("closed");
         self.change(|s| s.stop = true);
         if let Some(store) = self.sh.st.lock().unwrap().store.as_ref() {
             store.wake();
@@ -224,8 +238,21 @@ impl MediaInstance for RxPlayer {
     }
 }
 
+impl RxPlayer {
+    /// What the page asks of an MSE player, in the log (LB6): YouTube's
+    /// pause, play and seeks around a stall
+    fn note(&self, what: &str) {
+        let st = self.sh.st.lock().unwrap();
+        if st.store.as_ref().is_some_and(|s| s.mse) {
+            let held = st.store.as_ref().map(|s| ranges_text(&s.buffered())).unwrap_or_default();
+            crate::say(&format!("media: page: {what} (at {:.2}, {}, held {held})", st.position, if st.playing { "playing" } else { "paused" }));
+        }
+    }
+}
+
 impl Player for RxPlayer {
     fn play(&self) -> Result<(), PlayerError> {
+        self.note("play");
         self.change(|s| {
             if s.ended {
                 s.ended = false;
@@ -237,6 +264,7 @@ impl Player for RxPlayer {
         Ok(())
     }
     fn pause(&self) -> Result<(), PlayerError> {
+        self.note("pause");
         self.change(|s| {
             s.playing = false;
             s.epoch += 1;
@@ -250,6 +278,7 @@ impl Player for RxPlayer {
         true
     }
     fn stop(&self) -> Result<(), PlayerError> {
+        self.note("stop");
         self.change(|s| {
             s.playing = false;
             s.epoch += 1;
@@ -1127,6 +1156,7 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
     let mut need_pic = false;
     // (the log, 2026-12-09: stalls and what is drawn, to see YouTube's)
     let mut waiting_since: Option<Instant> = None;
+    let mut last_still = Instant::now();
     let mut stats = Stats::default();
     loop {
         let (playing, seek, epoch, stop) = {
@@ -1216,7 +1246,16 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
             }
             if waiting_since.is_none() {
                 waiting_since = Some(Instant::now());
+                last_still = Instant::now();
                 crate::say(&format!("media: waiting at {position:.2} for data: held {}", ranges_text(&store.buffered())));
+            } else if last_still.elapsed() >= Duration::from_secs(3) {
+                last_still = Instant::now();
+                crate::say(&format!(
+                    "media: still waiting at {position:.2} ({} s): held {}, held from here to {:.2}",
+                    waiting_since.map(|w| w.elapsed().as_secs()).unwrap_or(0),
+                    ranges_text(&store.buffered()),
+                    store.held_until(position)
+                ));
             }
             started = Some((Instant::now(), position));
             std::thread::sleep(Duration::from_millis(20));

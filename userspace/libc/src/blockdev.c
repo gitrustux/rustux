@@ -15,14 +15,27 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_DEVS  (1 + RX_GPT_MAX_PARTS)
+// Several disks a process (2026-12-11, LB6: AHCI serves every port's
+// disk): each with its ops and partitions; devs[] holds them all
+#define MAX_DISKS 8
+#define MAX_DEVS  (MAX_DISKS * (1 + RX_GPT_MAX_PARTS))
 #define MAX_CONNS 32
 #define MAX_VMOS  16
 #define BUF_SIZE  (128u * 1024u)
 
+struct disk {
+    const rx_blockdev_ops_t *ops;
+    void *ctx;
+    unsigned flags;         // RX_BLOCKDEV_*
+    uint32_t chunk;         // blocks per call to ops
+    int dev;                // its whole-disk entry in devs
+};
+
 struct dev {
     rx_block_info_t info;
     rx_handle_t listen;     // devmgr sends new connections here
+    int disk;               // index into disks
+    int used;
 };
 
 struct conn {
@@ -31,12 +44,10 @@ struct conn {
     rx_handle_t vmos[MAX_VMOS];  // vmoid = index + 1
 };
 
-static const rx_blockdev_ops_t *ops;
-static void *octx;
-static unsigned bflags;
-static uint32_t chunk;      // blocks per call to ops
+static struct disk disks[MAX_DISKS];
+static int ndisks;
 static struct dev devs[MAX_DEVS];
-static int ndevs;
+static int ndevs;           // entries in use or freed (holes are !used)
 static struct conn conns[MAX_CONNS];
 static int nconns;
 static unsigned generation;  // bumped when the partitions are replaced
@@ -46,11 +57,11 @@ static char req[sizeof(rx_block_req_t) + RX_BLOCK_MAX_IO], rep[sizeof(rx_block_r
 // ---- talking to the disk (whole-disk block numbers) ----
 
 static int disk_read(void *c, uint64_t lba, uint32_t count, void *out) {
-    (void)c;
-    uint32_t bs = devs[0].info.block_size;
+    struct disk *k = c;
+    uint32_t bs = devs[k->dev].info.block_size;
     for (uint32_t done = 0; done < count; ) {
-        uint32_t n = count - done < chunk ? count - done : chunk;
-        int r = ops->read(octx, lba + done, n, (uint8_t *)out + (size_t)done * bs);
+        uint32_t n = count - done < k->chunk ? count - done : k->chunk;
+        int r = k->ops->read(k->ctx, lba + done, n, (uint8_t *)out + (size_t)done * bs);
         if (r < 0) return r;
         done += n;
     }
@@ -58,12 +69,12 @@ static int disk_read(void *c, uint64_t lba, uint32_t count, void *out) {
 }
 
 static int disk_write(void *c, uint64_t lba, uint32_t count, const void *in) {
-    (void)c;
-    if (!ops->write || (devs[0].info.flags & RX_BLOCK_FLAG_READONLY)) return -EROFS;
-    uint32_t bs = devs[0].info.block_size;
+    struct disk *k = c;
+    if (!k->ops->write || (devs[k->dev].info.flags & RX_BLOCK_FLAG_READONLY)) return -EROFS;
+    uint32_t bs = devs[k->dev].info.block_size;
     for (uint32_t done = 0; done < count; ) {
-        uint32_t n = count - done < chunk ? count - done : chunk;
-        int r = ops->write(octx, lba + done, n, (const uint8_t *)in + (size_t)done * bs);
+        uint32_t n = count - done < k->chunk ? count - done : k->chunk;
+        int r = k->ops->write(k->ctx, lba + done, n, (const uint8_t *)in + (size_t)done * bs);
         if (r < 0) return r;
         done += n;
     }
@@ -92,11 +103,21 @@ static int publish(struct dev *d) {
     return 0;
 }
 
-static void add_partition(int number, uint64_t first, uint64_t count, unsigned table) {
-    if (ndevs >= MAX_DEVS || !count) return;
-    struct dev *d = &devs[ndevs];
+static int new_dev(void) {
+    for (int k = 0; k < ndevs; k++) if (!devs[k].used) return k;
+    return ndevs < MAX_DEVS ? ndevs++ : -1;
+}
+
+// A partition's entry (NULL when there is no room or nothing in it)
+static rx_block_info_t *add_partition(struct disk *dk, int number, uint64_t first, uint64_t count, unsigned table) {
+    if (!count) return 0;
+    int i = new_dev();
+    if (i < 0) return 0;
+    struct dev *d = &devs[i];
     memset(d, 0, sizeof *d);
-    const rx_block_info_t *disk = &devs[0].info;
+    d->used = 1;
+    d->disk = (int)(dk - disks);
+    const rx_block_info_t *disk = &devs[dk->dev].info;
     d->info.block_count = count;
     d->info.block_size = disk->block_size;
     d->info.flags = (disk->flags & (RX_BLOCK_FLAG_READONLY | RX_BLOCK_FLAG_REMOVABLE)) | RX_BLOCK_FLAG_PARTITION | table;
@@ -104,27 +125,25 @@ static void add_partition(int number, uint64_t first, uint64_t count, unsigned t
     memcpy(d->info.model, disk->model, sizeof d->info.model);
     d->info.start = first;
     d->info.number = (uint32_t)number;
-    ndevs++;
+    return &d->info;
 }
 
-// Read the partition table and publish a device per partition
-static void scan(void) {
-    rx_block_info_t *disk = &devs[0].info;
+// Read the partition table and add a device per partition
+static void scan(struct disk *dk) {
+    rx_block_info_t *disk = &devs[dk->dev].info;
     disk->flags &= ~(RX_BLOCK_FLAG_GPT | RX_BLOCK_FLAG_MBR);
     memset(disk->guid, 0, sizeof disk->guid);
-    if (bflags & RX_BLOCKDEV_NO_PARTITIONS) return;
+    if (dk->flags & RX_BLOCKDEV_NO_PARTITIONS) return;
     static rx_gpt_t gpt;
-    int r = rx_gpt_read(&gpt, disk->block_size, disk->block_count, disk_read, 0);
+    int r = rx_gpt_read(&gpt, disk->block_size, disk->block_count, disk_read, dk);
     if (r == 0) {
         disk->flags |= RX_BLOCK_FLAG_GPT;
         memcpy(disk->guid, gpt.disk_guid, 16);
         for (uint32_t i = 0; i < gpt.entries; i++) {
             rx_gpt_part_t *p = &gpt.parts[i];
             if (rx_guid_is_zero(p->type)) continue;
-            int before = ndevs;
-            add_partition((int)i + 1, p->first, p->last - p->first + 1, RX_BLOCK_FLAG_GPT);
-            if (ndevs == before) continue;
-            rx_block_info_t *q = &devs[ndevs - 1].info;
+            rx_block_info_t *q = add_partition(dk, (int)i + 1, p->first, p->last - p->first + 1, RX_BLOCK_FLAG_GPT);
+            if (!q) continue;
             memcpy(q->label, p->name, sizeof q->label);
             memcpy(q->type_guid, p->type, 16);
             memcpy(q->guid, p->guid, 16);
@@ -134,64 +153,79 @@ static void scan(void) {
         fprintf(stderr, "%s: the GPT is damaged (both copies); no partitions\n", disk->name);
     } else {
         rx_mbr_part_t mp[4];
-        if (rx_mbr_read(mp, disk->block_size, disk_read, 0) > 0) {
+        if (rx_mbr_read(mp, disk->block_size, disk_read, dk) > 0) {
             disk->flags |= RX_BLOCK_FLAG_MBR;
             for (int i = 0; i < 4; i++) {
                 if (!mp[i].type || (uint64_t)mp[i].first + mp[i].count > disk->block_count) continue;
-                int before = ndevs;
-                add_partition(i + 1, mp[i].first, mp[i].count, RX_BLOCK_FLAG_MBR);
-                if (ndevs > before) devs[ndevs - 1].info.type_guid[0] = mp[i].type;
+                rx_block_info_t *q = add_partition(dk, i + 1, mp[i].first, mp[i].count, RX_BLOCK_FLAG_MBR);
+                if (q) q->type_guid[0] = mp[i].type;
             }
         }
     }
 }
 
-static void unpublish_partitions(void) {
-    for (int k = 1; k < ndevs; k++) if (devs[k].listen) rx_handle_close(devs[k].listen);
-    ndevs = 1;
+static void unpublish_partitions(struct disk *dk) {
+    for (int k = 0; k < ndevs; k++) {
+        if (!devs[k].used || devs[k].disk != (int)(dk - disks) || k == dk->dev) continue;
+        if (devs[k].listen) rx_handle_close(devs[k].listen);
+        memset(&devs[k], 0, sizeof devs[k]);
+    }
 }
 
 // Partitions are named after the disk: vda -> vda1, nvme0n1 -> nvme0n1p1.
 // devmgr keeps the disk's info as it was published; after a rescan the
 // disk's own GET_INFO has the new table type and GUID.
-static void publish_partitions(void) {
-    const char *dn = devs[0].info.name;
+static void publish_partitions(struct disk *dk) {
+    const char *dn = devs[dk->dev].info.name;
     size_t len = strlen(dn);
     int digit = len && dn[len - 1] >= '0' && dn[len - 1] <= '9';
-    for (int k = 1; k < ndevs; k++) {
+    for (int k = 0; k < ndevs; k++) {
+        if (!devs[k].used || devs[k].disk != (int)(dk - disks) || k == dk->dev || devs[k].listen) continue;
         rx_block_info_t *p = &devs[k].info;
         snprintf(p->name, sizeof p->name, "%.24s%s%u", dn, digit ? "p" : "", p->number);
         memcpy(p->parent, dn, sizeof p->parent);
         if (publish(&devs[k]) < 0) {
-            fprintf(stderr, "%s: cannot publish %s\n", devs[0].info.name, devs[k].info.name);
+            fprintf(stderr, "%s: cannot publish %s\n", dn, devs[k].info.name);
             devs[k].listen = 0;
         }
     }
 }
 
+// Several calls publish several disks (each with its own ops and ctx), all
+// served by rx_blockdev_run
 int rx_blockdev_publish(const rx_blockdev_ops_t *o, void *ctx, rx_block_info_t *info, uint32_t max_blocks, unsigned flags) {
     if (!o || !o->read || !info || info->block_size < 512 || (info->block_size & (info->block_size - 1)) || !info->block_count) return -EINVAL;
-    ops = o;
-    octx = ctx;
-    bflags = flags;
+    if (ndisks >= MAX_DISKS) return -ENOSPC;
     if (!buf && !(buf = malloc(BUF_SIZE))) return -ENOMEM;
-    chunk = BUF_SIZE / info->block_size;
-    if (max_blocks && max_blocks < chunk) chunk = max_blocks;
-    if (!chunk) return -EINVAL;
+    struct disk *dk = &disks[ndisks];
+    memset(dk, 0, sizeof *dk);
+    dk->ops = o;
+    dk->ctx = ctx;
+    dk->flags = flags;
+    dk->chunk = BUF_SIZE / info->block_size;
+    if (max_blocks && max_blocks < dk->chunk) dk->chunk = max_blocks;
+    if (!dk->chunk) return -EINVAL;
     if (!o->write || (flags & RX_BLOCKDEV_WRITE_LOCKED)) info->flags |= RX_BLOCK_FLAG_READONLY;
-    memset(devs, 0, sizeof devs);
-    devs[0].info = *info;
-    ndevs = 1;
+    int i = new_dev();
+    if (i < 0) return -ENOSPC;
+    memset(&devs[i], 0, sizeof devs[i]);
+    devs[i].info = *info;
+    devs[i].used = 1;
+    devs[i].disk = ndisks;
+    dk->dev = i;
+    ndisks++;
     // The table first, so devmgr gets the disk with its table type; then
     // the disk (which gets its name), then the partitions named after it
-    scan();
-    int r = publish(&devs[0]);
+    scan(dk);
+    int r = publish(&devs[i]);
     if (r < 0) {
-        ndevs = 1;
+        unpublish_partitions(dk);
+        memset(&devs[i], 0, sizeof devs[i]);
+        ndisks--;
         return r;
     }
-    *info = devs[0].info;
-    publish_partitions();
+    *info = devs[i].info;
+    publish_partitions(dk);
     return 0;
 }
 
@@ -215,12 +249,15 @@ static int64_t range(const struct dev *d, const rx_block_req_t *q, uint64_t *lba
 }
 
 static int rescan(struct conn *c) {
-    if (c->dev != 0) return -EINVAL;
-    if (bflags & RX_BLOCKDEV_NO_PARTITIONS) return -ENOTSUP;
-    for (int k = 0; k < nconns; k++) if (conns[k].dev > 0) return -EBUSY;
-    unpublish_partitions();
-    scan();
-    publish_partitions();
+    struct dev *d = &devs[c->dev];
+    struct disk *dk = &disks[d->disk];
+    if (c->dev != dk->dev) return -EINVAL;
+    if (dk->flags & RX_BLOCKDEV_NO_PARTITIONS) return -ENOTSUP;
+    for (int k = 0; k < nconns; k++)
+        if (devs[conns[k].dev].disk == d->disk && conns[k].dev != dk->dev) return -EBUSY;
+    unpublish_partitions(dk);
+    scan(dk);
+    publish_partitions(dk);
     generation++;
     return 0;
 }
@@ -240,12 +277,13 @@ static int serve(struct conn *c) {
     rx_block_req_t q;
     memcpy(&q, req, sizeof q);
     struct dev *d = &devs[c->dev];
+    struct disk *dk = &disks[d->disk];
     uint32_t bs = d->info.block_size;
     const char *data = req + sizeof q;
     size_t dlen = nb - sizeof q;
     uint64_t lba = 0;
     int64_t len;
-    int ro = (d->info.flags & RX_BLOCK_FLAG_READONLY) || !ops->write;
+    int ro = (d->info.flags & RX_BLOCK_FLAG_READONLY) || !dk->ops->write;
     switch (q.op) {
     case RX_BLOCK_OP_GET_INFO:
         send_reply(c->ch, q.txid, 0, &d->info, sizeof d->info);
@@ -254,7 +292,7 @@ static int serve(struct conn *c) {
         len = range(d, &q, &lba);
         if (len > RX_BLOCK_MAX_IO) len = -EINVAL;
         if (len > 0) {
-            int r = disk_read(0, lba, q.count, buf);
+            int r = disk_read(dk, lba, q.count, buf);
             if (r < 0) len = r;
         }
         send_reply(c->ch, q.txid, len < 0 ? (int)len : 0, buf, len < 0 ? 0 : (size_t)len);
@@ -264,13 +302,13 @@ static int serve(struct conn *c) {
         if (len >= 0 && (len > RX_BLOCK_MAX_IO || (size_t)len != dlen)) len = -EINVAL;
         if (len >= 0 && ro) len = -EROFS;
         if (len > 0) {
-            int r = disk_write(0, lba, q.count, data);
+            int r = disk_write(dk, lba, q.count, data);
             if (r < 0) len = r;
         }
         send_reply(c->ch, q.txid, len < 0 ? (int)len : 0, 0, 0);
         break;
     case RX_BLOCK_OP_FLUSH: {
-        int r = ops->flush && !ro ? ops->flush(octx) : 0;
+        int r = dk->ops->flush && !ro ? dk->ops->flush(dk->ctx) : 0;
         send_reply(c->ch, q.txid, r, 0, 0);
         break;
     }
@@ -294,14 +332,14 @@ static int serve(struct conn *c) {
         if (len >= 0 && !v) len = -EINVAL;
         if (len >= 0 && q.op == RX_BLOCK_OP_WRITE_VMO && ro) len = -EROFS;
         for (uint32_t done = 0; len >= 0 && done < q.count; ) {
-            uint32_t n = q.count - done < chunk ? q.count - done : chunk;
+            uint32_t n = q.count - done < dk->chunk ? q.count - done : dk->chunk;
             uint64_t off = q.vmo_offset + (uint64_t)done * bs;
             int r;
             if (q.op == RX_BLOCK_OP_READ_VMO) {
-                r = disk_read(0, lba + done, n, buf);
+                r = disk_read(dk, lba + done, n, buf);
                 if (r >= 0 && rx_vmo_write(v, buf, off, (uint64_t)n * bs) != RX_OK) r = -ERANGE;
             } else {
-                r = rx_vmo_read(v, buf, off, (uint64_t)n * bs) == RX_OK ? disk_write(0, lba + done, n, buf) : -ERANGE;
+                r = rx_vmo_read(v, buf, off, (uint64_t)n * bs) == RX_OK ? disk_write(dk, lba + done, n, buf) : -ERANGE;
             }
             if (r < 0) len = r;
             done += n;
@@ -324,13 +362,13 @@ static int serve(struct conn *c) {
     case RX_BLOCK_OP_ALLOW_WRITE: {
         int r = 0;
         size_t wl = strlen(RX_BLOCK_ALLOW_WRITE_WORDS);
-        if (!(bflags & RX_BLOCKDEV_WRITE_LOCKED) || !ops->write) r = (devs[0].info.flags & RX_BLOCK_FLAG_READONLY) ? -EROFS : 0;
+        if (!(dk->flags & RX_BLOCKDEV_WRITE_LOCKED) || !dk->ops->write) r = (devs[dk->dev].info.flags & RX_BLOCK_FLAG_READONLY) ? -EROFS : 0;
         else if (who.euid != 0) r = -EPERM;
         else if (dlen != wl || memcmp(data, RX_BLOCK_ALLOW_WRITE_WORDS, wl)) r = -EINVAL;
         else {
-            for (int k = 0; k < ndevs; k++) devs[k].info.flags &= ~RX_BLOCK_FLAG_READONLY;
-            bflags &= ~RX_BLOCKDEV_WRITE_LOCKED;
-            fprintf(stderr, "%s: writes allowed (by pid %llu, uid %u)\n", devs[0].info.name, (unsigned long long)who.pid, who.euid);
+            for (int k = 0; k < ndevs; k++) if (devs[k].used && devs[k].disk == d->disk) devs[k].info.flags &= ~RX_BLOCK_FLAG_READONLY;
+            dk->flags &= ~RX_BLOCKDEV_WRITE_LOCKED;
+            fprintf(stderr, "%s: writes allowed (by pid %llu, uid %u)\n", devs[dk->dev].info.name, (unsigned long long)who.pid, who.euid);
         }
         send_reply(c->ch, q.txid, r, 0, 0);
         break;
@@ -350,11 +388,11 @@ static void drop(int k) {
 
 int rx_blockdev_run(void) {
     for (;;) {
-        rx_wait_item_t items[MAX_DEVS + MAX_CONNS];
-        int which[MAX_DEVS];    // device of each listen item
+        static rx_wait_item_t items[MAX_DEVS + MAX_CONNS];
+        static int which[MAX_DEVS];    // device of each listen item
         int n = 0;
         for (int k = 0; k < ndevs; k++) {
-            if (!devs[k].listen) continue;
+            if (!devs[k].used || !devs[k].listen) continue;
             which[n] = k;
             items[n++] = (rx_wait_item_t){ devs[k].listen, RX_CHANNEL_READABLE | RX_PEER_CLOSED, 0 };
         }
@@ -384,7 +422,7 @@ int rx_blockdev_run(void) {
                     }
                 }
             } else if (items[i].pending & RX_PEER_CLOSED) {
-                if (d == 0) return 0; // devmgr is gone
+                if (d == disks[devs[d].disk].dev) return 0; // devmgr is gone
                 rx_handle_close(devs[d].listen);
                 devs[d].listen = 0;
             }

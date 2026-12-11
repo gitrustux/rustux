@@ -608,6 +608,29 @@ from the search engine), and the polyfills give `window.self`, `parent`,
   `Constellation`, `ScriptThread`, `tokio-runtime-N`, `ImageCache` and
   so on): which are waiting, on what and for how long.
 
+## Seeking where nothing is held yet (2026-12-11, LB6)
+
+The PC's FoxLabs report (YouTube, 4.1.0-8) had a seek to 146.11 s with
+nothing held there, the player waiting, the data for it appended within a
+second (video 143.1-150.1, audio 139.8-149.8), and then no line at all:
+not "data came", no pictures, nothing of the player. In QEMU the same
+pattern plays on (the extras test's section 7: 0-20 s held and playing, a
+seek to 146.11 s, the page appending the rest of the old range and then,
+0.8 s later, the far audio and video). So 4.1.0-9 logs what was missing:
+
+- what the page asks of an MSE player: `media: page: play|pause|stop|closed
+  (at T, playing|paused, held ...)`;
+- every 3 s while waiting: `media: still waiting at T (N s): held ...,
+  held from here to T2`;
+- the player's end: a panic in its thread is caught and logged
+  (`media: the player stopped at T: panic: ...`) and reported to the page
+  as an error, where before the thread ended without a word;
+- Servo's errors are never held back by the 20-lines-a-second limit (its
+  warnings still are).
+
+The next report on the PC (FoxLabs > Reports > Browser, with the
+password) says which of these happened.
+
 ## Sites' storage and SQLite (2026-12-10, DG2)
 
 Servo keeps the sites' storage (localStorage, IndexedDB and the rest) in

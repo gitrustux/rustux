@@ -27,7 +27,7 @@ USAGE
                site's log and screenshot. The list is kept in
                ~/.config/foxlabs/sites.txt
     Reports    a diagnostic report (as diagreport makes it): a topic
-               (Everything, Audio, Network, USB, Display, Storage, Boot),
+               (Everything, Audio, Network, USB, Display, Storage, Boot, Browser),
                what happened in your words, the system log if you give
                the administrator's password; then the review: each file
                and line, what was replaced in a line, Remove this line,

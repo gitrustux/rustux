@@ -11,8 +11,9 @@ USAGE
     sends nothing unless you ask: read it, then --send it (below).
     FoxLabs' Reports tab makes the same report and shows it for review.
 
-    TOPIC is all (the default), audio, network, usb, display, storage or
-    boot. The folder holds manifest.json, description.txt and system/,
+    TOPIC is all (the default), audio, network, usb, display, storage,
+    boot or browser (the browser's log lines, package and threads, and
+    the last site suite's report; not part of all). The folder holds manifest.json, description.txt and system/,
     hardware/, drivers/, logs/, services/ and tests/ (the network's
     quick tests: the router, a name looked up).
 
@@ -21,7 +22,9 @@ USAGE
     name, the names of people's accounts and e-mail addresses become
     placeholders (public-ip1, ipv6-1, host1, user1, email1), the same
     value by the same placeholder in every file; private IPv4 addresses
-    stay. The manifest counts what was replaced; the values are kept
+    stay, and so do public DNS servers (1.1.1.1, 8.8.8.8...). A log line
+    repeated more than 3 times (numbers aside) is kept 3 times and the
+    rest counted at the end. The manifest counts what was replaced; the values are kept
     apart in ~/.cache/foxlabs/NAME.redactions (mode 0600), never in the
     report.
 

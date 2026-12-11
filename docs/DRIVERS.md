@@ -302,6 +302,34 @@ and timed out with the endpoint's dequeue pointer past its TRB and no
 event ("bulk transfer timed out ... (past our TRB)", with a tablet
 sending reports; found in package step E1's regression, 2026-11-18).
 
+### AHCI (SATA) (2026-12-11, LB6)
+
+`ahci` (`c-progs/ahci.c`) drives AHCI controllers (`class=01:06:01`):
+QEMU's ich9-ahci (always there on q35) and the desktop PC's two AMD
+controllers (1022:43f6). It takes the controller from the firmware (BIOS
+handoff), turns AHCI mode on and goes through the implemented ports: a
+link that is up (SStatus DET 3, after spin-up and a COMRESET if needed),
+the port stopped, its command list, received FISes and one command table
+in a page, then started; the device's signature says what it is. ATA
+disks are identified (IDENTIFY DEVICE: model, LBA48, size, 512-byte or
+4 KiB logical sectors, DMA) and served as **`sata0`, `sata1`...**, with
+their partitions (`sata0p1`); `sda` stays the USB sticks'. ATAPI (CD and
+DVD drives) and port multipliers are named and left alone.
+
+One command at a time in slot 0 for every port: READ/WRITE DMA EXT
+(READ/WRITE DMA without LBA48), FLUSH CACHE EXT, through one 128 KiB
+buffer (one PRD entry), DMA below 4 GiB when the controller lacks 64-bit
+addressing. The controller's interrupt (MSI if it has it) ends the wait,
+polling otherwise. A task-file error stops and starts the port again
+(and the request fails with EIO); a time-out (30 s, 60 s for a flush)
+resets the port. Disks on AHCI are writable (only NVMe disks are
+write-locked, step 20). `<rustux/blockdev.h>` serves several disks from
+one process for it.
+
+Its status line: `status: ready N disks`, or `ready no-disks`. Tested in
+QEMU (`scripts/run-ahci-test.sh`); QEMU's AHCI disks have 512-byte
+logical sectors only, so 4 KiB ones are untested.
+
 ### Partitions
 
 GPT (UEFI specification, chapter 5) is read from the primary header, or
@@ -360,7 +388,8 @@ file to the EFI partition of any writable disk at every boot.
   bulk transfers); USB Attached SCSI (UAS), several LUNs, USB 3 hubs
   (a USB 3 stick behind a USB 3 hub is not found yet; on a root port or
   a USB 2 hub it is)
-- AHCI (SATA)
+- On AHCI: several commands at once (NCQ), CD and DVD drives, port
+  multipliers, hot plug
 - NVMe writes (step 20), several I/O queues, more than one namespace
 - Several requests in flight per disk
 - INTx through the IOAPIC (needs `_PRT` from the ACPI namespace)

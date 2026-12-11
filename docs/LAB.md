@@ -169,7 +169,8 @@ it goes anywhere. The same code (`rustica_apps::diag`, std only, its
 unit tests run on the host with `rustc --test src/diag.rs`) makes it for
 `diagreport` and for FoxLabs' Reports tab.
 
-- **Topics**: all, audio, network, usb, display, storage, boot; or one
+- **Topics**: all, audio, network, usb, display, storage, boot, browser
+  (LB6; not in "all"); or one
   device (`--device 00:1f.3`, `usb:ID`, `display`). Each folder
   `~/Diagnostics/rustica-diag-DATE-N/` has `manifest.json`,
   `description.txt` (what the user wrote), `system/` (uname, os-release,
@@ -240,6 +241,35 @@ it, never in the background.
   (a link preview deletes nothing); POST deletes.
 - Reading them on the server: `ls /var/www/rustux.com/diag-inbox`, each
   `.json` beside its `.tar.gz` (`tar -tzf`, `tar -xzf`).
+
+## The PC's first reports (2026-12-11, `_stepLB6`)
+
+Two reports sent from the desktop PC (0.2.35) showed:
+
+- **A redaction bug**: USB places (`usb@1-4.2`) were taken for e-mail
+  addresses. An e-mail's domain must now end in letters (`.org`).
+- **Too much replaced**: public DNS servers (1.1.1.1, 1.0.0.1, 8.8.8.8,
+  8.8.4.4, 9.9.9.9, 149.112.112.112, OpenDNS's) stay; they say nothing
+  of the user.
+- **Noise**: Google's ad scripts' "unreachable code" warnings filled most
+  of the browser's log. A system log's message (numbers aside) is kept
+  its first 3 times; the rest are counted at the end ("N more").
+- **`logs --list-boots` and `lsblk -f`** need the administrator: run
+  through sudo with the password given (`boots.txt` said "Permission
+  denied").
+- **A Browser topic** (FoxLabs > Reports > Browser, `diagreport
+  browser`): the browser's lines of the desktop session's log, its
+  package (`rpg show`), its threads (`threads netsurf`: where a stuck
+  page waits), the default apps, the last site suite's report.
+- The review screen says that nothing leaves the computer unless Send is
+  chosen; the hardware database knows the PC's devices (the SATA, IOMMU,
+  SMBus and PSP functions, its three NVMe disks, the Qualcomm Bluetooth,
+  the USB audio devices, the WD disk) and that the KVM's keyboards were
+  tried on both machines.
+- **The seek hang** (`BROWSER.md` "Seeking where nothing is held yet"):
+  not reproduced in QEMU; the browser logs what it needs.
+
+With it, the PC's missing **AHCI driver** (`DRIVERS.md` "AHCI").
 
 Next: AI3-AI4 (labd and the assistant), which will read the same reports.
 

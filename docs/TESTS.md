@@ -430,6 +430,26 @@ host's `php -S`: asked first, Cancel sends nothing, Send gives the
 receipt, kept in sent.tsv, and the inbox has the report. `LB4_SHOTS=DIR`
 keeps screendumps. 20 checks; needs `php` on the host.
 
+`scripts/run-ahci-test.sh` (2026-12-11, LB6, `docs/DRIVERS.md` "AHCI"):
+QEMU's ich9-ahci with the boot medium on port 0, the GPT test disk of
+`make-test-disk.py` on port 1, a CD drive on port 2 and an empty disk on
+port 3. The driver finds the three disks (sata0-2) and names the CD drive;
+sata1's partitions as Rustica reads them; the whole disk read is the
+host's file (md5); a partition added and written, read back, and on the
+host both GPT copies sound and the bytes in place; ext4 made on the other
+disk, files copied and read back after mounting again, and on the host
+`e2fsck -fn` clean and `debugfs` reading a file back. 9 checks.
+
+`run-lb4-test.sh` gained (LB6): a warning logged 7 times kept 3 times
+and counted; `usb@1-4.2` not taken for an e-mail; 1.1.1.1 kept; the
+browser topic with the browser's lines only, its package and threads;
+the boots listed with the password. 20 checks.
+
+`run-browser-extras-test.sh` gained section 7 (LB6): a far seek as the
+PC's YouTube log showed (to 146.11 s with 0-20 s held, the data appended
+0.8 s later): it plays on past 148.5 s (test data
+`scripts/test-data/dashfar`, made with ffmpeg from a 160 s test pattern).
+
 `scripts/run-lb5-test.sh` (2026-12-10, AI8-lite): sending at the console,
 rustux.com's inbox (`web/diag`) under the host's `php -S` at 10.0.2.2.
 `diagreport --send` says what goes where and asks, "n" sends nothing;

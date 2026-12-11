@@ -15,6 +15,10 @@
 # NVMe disks (step 13): read-only until the installer (step 20)
 class=01:08:02  /bin/nvme
 #
+# SATA disks on AHCI controllers (2026-12-11, LB6): every port's disk, as
+# sata0, sata1...; QEMU's q35 has one (ich9-ahci), the desktop PC two
+class=01:06:01  /bin/ahci
+#
 # USB mass storage, bulk-only (step 13): usb=CLASS:SUBCLASS:PROTOCOL.
 # The kernel's xHCI driver sets the device up; devmgr starts the driver
 usb=08:06:50    /bin/usb-storage

@@ -105,7 +105,8 @@ impl log::Log for ServoLog {
                 say(&format!("servo: ({o} more lines in that second not shown)"));
             }
         }
-        if IN_SECOND.fetch_add(1, Ordering::Relaxed) >= 20 {
+        // (errors are always shown: LB6, an error may be the one line that matters)
+        if IN_SECOND.fetch_add(1, Ordering::Relaxed) >= 20 && r.level() > log::Level::Error {
             OVER.fetch_add(1, Ordering::Relaxed);
             return;
         }

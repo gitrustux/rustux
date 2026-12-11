@@ -13,6 +13,10 @@
 #   - `diagreport usb --pack`: a .tar.gz that lists the report's files
 #   - as a user without the password: no system log, and it says it needs
 #     the administrator; with the password (--admin-stdin): the log is in it
+#   - LB6: a warning logged 7 times kept 3 times and the rest counted;
+#     usb@1-4.2 (a USB place) not taken for an e-mail; 1.1.1.1 kept; the
+#     browser topic has the browser's lines only; the boots are listed
+#     with the password
 # Exit status 0 if all is well.
 #
 #   scripts/run-lb4-test.sh [KERNEL.efi]
@@ -119,9 +123,9 @@ PW = 'labpw1234'
 D = '/root/Diagnostics'
 o = boot('', [], [
     'useradd -m -G sudo alicetest; echo alicetest:' + PW + ' | chpasswd; echo labtest-host > /etc/hostname',
-    'logger -t netd "mail alice.b@example.org from 8.8.4.4 on labtest-host"; ip addr | grep ether',
+    'logger -t netd "mail alice.b@example.org from 203.0.113.77 on labtest-host"; ip addr | grep ether',
     'R=$(diagreport network --describe "labtest-host lost its network, alicetest says" 2>/dev/null); echo R=$R',
-    'cat $R/*.txt $R/*/* | grep -c -e labtest-host -e alicetest -e 52:54:00:12:34:56 -e 8.8.4.4 -e alice.b@',
+    'cat $R/*.txt $R/*/* | grep -c -e labtest-host -e alicetest -e 52:54:00:12:34:56 -e 203.0.113.77 -e alice.b@',
     'for p in host1 user1 52:54:00:mac1 public-ip1 email1 10.0.2.15; do echo $p $(cat $R/*.txt $R/*/* | grep -c $p); done',
     'cat $R/description.txt; grep -h email1 $R/logs/system.txt',
     'cat $R/manifest.json',
@@ -129,6 +133,14 @@ o = boot('', [], [
     'P=$(diagreport usb --pack 2>/dev/null | tail -1); echo P=$P; tar -tzf $P',
     'sudo -u alicetest diagreport audio --out /tmp/lb4a; ls /tmp/lb4a/*/logs',
     'echo ' + PW + ' | sudo -u alicetest diagreport audio --admin-stdin --out /tmp/lb4b; ls /tmp/lb4b/*/logs',
+    # LB6: a USB place is not an e-mail; public DNS servers stay; the same warning many times, counted
+    'for i in 1 2 3 4 5 6 7; do logger -t netd "warning at x.js:71$i:15: unreachable code"; done; logger -t netd "seen usb@1-4.2 and dns 1.1.1.1"; '
+    + 'N=$(diagreport network 2>/dev/null); grep -c "unreachable code" $N/logs/system.txt; grep "more  " $N/logs/system.txt; grep -h "usb@1-4.2" $N/logs/system.txt; grep -c "1.1.1.1" $N/tests/network.txt',
+    # LB6: the browser topic: the browser's lines only, its package
+    'logger -t desktop "browser: media: seek to 146.11: held 0.0-23.4"; logger -t desktop "compositor: focus Terminal"; '
+    + 'B=$(diagreport browser 2>/dev/null); echo B=$B; cat $B/logs/system.txt; ls $B/services',
+    # LB6: the boots, with the password
+    'echo ' + PW + ' | sudo -u alicetest diagreport boot --admin-stdin --out /tmp/lb4c > /dev/null 2>&1; cat /tmp/lb4c/*/services/boots.txt',
 ])
 check('52:54:00:12:34:56' in o[1], 'the NIC\'s MAC is on this machine (to be replaced)', o[1])
 m = re.search(r'R=(/root/Diagnostics/rustica-diag-\d{8}-\d{4}-\d+)', o[2])
@@ -157,6 +169,14 @@ check(re.search(r'P=/root/Diagnostics/rustica-diag-.*\.tar\.gz', o[8]) is not No
 check('needs the administrator' in o[9] and 'system.txt' not in o[9] and 'kernel.txt' in o[9],
       'a user without the password: no system log, and it says why', o[9])
 check('system.txt' in o[10] and 'not in it' not in o[10], 'with the password (--admin-stdin): the system log is in it', o[10])
+check(re.search(r'(?m)^3\s*$', o[11]) is not None and re.search(r'4 more .*unreachable code', o[11]) is not None,
+      'a warning logged 7 times: the first 3 kept, the other 4 counted', o[11])
+check('seen usb@1-4.2 and dns 1.1.1.1' in o[11] and re.search(r'(?m)^[1-9]\d*\s*$', o[11].split('dns 1.1.1.1')[-1]) is not None,
+      'usb@1-4.2 is not taken for an e-mail; 1.1.1.1 (a public DNS server) stays', o[11])
+b12 = o[12].split('B=/')[-1]
+check('browser: media: seek to 146.11' in b12 and 'compositor: focus' not in b12 and 'browser-package.txt' in o[12] and 'browser-threads.txt' in o[12],
+      "the browser topic: the browser's lines only, its package and threads", o[12])
+check('Permission denied' not in o[13] and re.search(r'(?i)boot', o[13]) is not None, "the boots listed with the administrator's password", o[13])
 
 if fails:
     print('run-lb4-test: %d checks failed' % fails)

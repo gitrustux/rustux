@@ -34,7 +34,7 @@ use std::collections::HashMap;
 use std::process::{Command, Stdio};
 
 pub const FORMAT: u32 = 1;
-pub const TOPICS: [&str; 7] = ["all", "audio", "network", "usb", "display", "storage", "boot"];
+pub const TOPICS: [&str; 8] = ["all", "audio", "network", "usb", "display", "storage", "boot", "browser"];
 
 // ---- redaction ----
 
@@ -165,7 +165,10 @@ impl Redactor {
                 let rest = &text[i + 1..];
                 let dlen = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-')).unwrap_or(rest.len());
                 let domain = rest[..dlen].trim_end_matches('.');
-                if !local.is_empty() && domain.contains('.') && domain.len() > 3 {
+                // (a real domain: letters at the end, "example.org"; not
+                // usb@1-4.2, a USB device's place)
+                let tld = domain.rsplit('.').next().unwrap_or("");
+                if !local.is_empty() && domain.contains('.') && domain.len() > 3 && tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()) {
                     let whole = format!("{local}@{domain}");
                     let p = self.placeholder(&whole, "email");
                     out.truncate(start);
@@ -233,8 +236,12 @@ fn ipv4(t: &str) -> Option<(usize, [u8; 4])> {
     Some((i, ip))
 }
 
+/// Public servers everyone uses (DNS): kept, they say nothing of the user
+const WELL_KNOWN: [[u8; 4]; 8] = [[1, 1, 1, 1], [1, 0, 0, 1], [8, 8, 8, 8], [8, 8, 4, 4], [9, 9, 9, 9], [149, 112, 112, 112], [208, 67, 222, 222], [208, 67, 220, 220]];
+
 fn is_public(ip: [u8; 4]) -> bool {
-    !(ip[0] == 10
+    !(WELL_KNOWN.contains(&ip)
+        || ip[0] == 10
         || ip[0] == 127
         || ip[0] == 0
         || ip[0] >= 224
@@ -356,10 +363,17 @@ pub struct Plan {
     pub kernel: Vec<&'static str>,
     /// services/NAME.txt: a command and its arguments
     pub services: Vec<(&'static str, &'static str, Vec<&'static str>)>,
+    /// The system log's lines with one of these only (empty: all of the
+    /// units' lines): the browser's, among the desktop session's
+    pub grep: Vec<&'static str>,
 }
 
+/// Services that show more to the administrator (run through sudo when the
+/// password was given): the boots in the log, the disks' filesystems
+const ADMIN_SERVICES: [&str; 2] = ["boots", "lsblk"];
+
 pub fn plan(topic: &str) -> Plan {
-    let mut p = Plan { drivers: vec![], classes: vec![], units: vec!["devmgr"], kernel: vec![], services: vec![] };
+    let mut p = Plan { drivers: vec![], classes: vec![], units: vec!["devmgr"], kernel: vec![], services: vec![], grep: vec![] };
     let add = |t: &str, p: &mut Plan| match t {
         "audio" => {
             p.drivers.extend(["hda"]);
@@ -411,10 +425,19 @@ pub fn plan(topic: &str) -> Plan {
             p.services.push(("svc", "/bin/svc", vec!["list"]));
             p.services.push(("boots", "/bin/logs", vec!["--list-boots"]));
         }
+        "browser" => {
+            // (LB6: the browser's log is in the desktop session's)
+            p.units = vec!["desktop"];
+            p.grep.extend(["browser:", "appctl:", "org.rustica.browser"]);
+            p.kernel.extend(["netsurf", "fault"]);
+            p.services.push(("browser-package", "/bin/rpg", vec!["show", "org.rustica.browser"]));
+            p.services.push(("browser-threads", "/bin/threads", vec!["netsurf"]));
+            p.services.push(("default-apps", "/bin/sh", vec!["-c", "cat ~/.config/rustica/defaults 2>/dev/null"]));
+        }
         _ => {}
     };
     if topic == "all" {
-        for t in TOPICS.iter().skip(1) {
+        for t in TOPICS.iter().skip(1).filter(|t| **t != "browser") {
             add(t, &mut p);
         }
         p.drivers.clear(); // all of them
@@ -554,7 +577,10 @@ pub fn make(base: &str, date: &str, version: &str, topic: &str, device: &str, de
     }
     let log = if logs { run_admin(admin, "/bin/logs", &args) } else { None };
     match log {
-        Some(t) => r.put("logs/system.txt", &t),
+        Some(t) => {
+            let t = if p.grep.is_empty() { t } else { t.lines().filter(|l| p.grep.iter().any(|g| l.contains(g))).map(|l| format!("{l}\n")).collect() };
+            r.put("logs/system.txt", &collapse(&t, 3))
+        }
         None if !logs => r.notes.push("the system log was left out".into()),
         None if admin.is_some() => r.notes.push("the system log is not in it: the password was not accepted".into()),
         None => r.notes.push("the system log is not in it: it needs the administrator's password".into()),
@@ -566,7 +592,21 @@ pub fn make(base: &str, date: &str, version: &str, topic: &str, device: &str, de
     }
     // the topic's services
     for (name, cmd, a) in &p.services {
-        r.put(&format!("services/{name}.txt"), &run(cmd, a));
+        let out = if logs && ADMIN_SERVICES.contains(name) { run_admin(admin, cmd, a).unwrap_or_else(|| run(cmd, a)) } else { run(cmd, a) };
+        r.put(&format!("services/{name}.txt"), &out);
+    }
+    // the browser: the last site suite's report (FoxLabs > Browser)
+    if topic == "browser" {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let mut suites: Vec<String> = std::fs::read_dir(format!("{home}/Diagnostics"))
+            .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with("browser-suite-")).collect())
+            .unwrap_or_default();
+        suites.sort();
+        if let Some(last) = suites.last() {
+            if let Ok(t) = std::fs::read_to_string(format!("{home}/Diagnostics/{last}/report.txt")) {
+                r.put("tests/browser-suite.txt", &format!("{last}\n{t}"));
+            }
+        }
     }
     // quick tests
     if topic == "network" || topic == "all" {
@@ -643,6 +683,54 @@ pub fn write_manifest(r: &Report, version: &str, date: &str, changes: &[String])
     }
     j += "]\n}\n";
     let _ = std::fs::write(format!("{}/manifest.json", r.dir), j);
+}
+
+/// A log with the same message (numbers aside) more than `keep` times
+/// kept to its first `keep`, the rest counted at the end (LB6: Google's
+/// ad scripts' "unreachable code" warnings filled most of a browser log)
+pub fn collapse(text: &str, keep: usize) -> String {
+    let key = |l: &str| -> String {
+        // the message: after "TAG[PID]: " (the time and host before it)
+        let m = l.find("]: ").map(|i| &l[i + 3..]).unwrap_or(l);
+        let mut k = String::with_capacity(m.len());
+        let mut last_digit = false;
+        for c in m.chars().take(120) {
+            if c.is_ascii_digit() {
+                if !last_digit {
+                    k.push('#');
+                }
+                last_digit = true;
+            } else {
+                k.push(c);
+                last_digit = false;
+            }
+        }
+        k
+    };
+    let mut seen: HashMap<String, (usize, String)> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    let mut out = String::with_capacity(text.len());
+    for l in text.lines() {
+        let k = key(l);
+        let e = seen.entry(k.clone()).or_insert_with(|| {
+            order.push(k.clone());
+            (0, l.to_string())
+        });
+        e.0 += 1;
+        if e.0 <= keep {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    let left: Vec<&String> = order.iter().filter(|k| seen[*k].0 > keep).collect();
+    if !left.is_empty() {
+        out.push_str(&format!("\n== {} kinds of line repeated: the first {keep} of each are above; how many more ==\n", left.len()));
+        for k in left {
+            let (n, first) = &seen[k];
+            out.push_str(&format!("{:>6} more  {}\n", n - keep, first.chars().take(240).collect::<String>()));
+        }
+    }
+    out
 }
 
 // ---- review ----
@@ -868,8 +956,8 @@ mod tests {
     #[test]
     fn ips() {
         let mut r = red();
-        let t = r.apply("lease 10.0.2.15/24 router 192.168.1.1 dns 8.8.8.8, again 8.8.8.8; version 1.2.3.4.5; time 19:40:46");
-        assert_eq!(t, "lease 10.0.2.15/24 router 192.168.1.1 dns public-ip1, again public-ip1; version 1.2.3.4.5; time 19:40:46");
+        let t = r.apply("lease 10.0.2.15/24 router 192.168.1.1 to 203.0.113.7, again 203.0.113.7; dns 8.8.8.8; version 1.2.3.4.5; time 19:40:46");
+        assert_eq!(t, "lease 10.0.2.15/24 router 192.168.1.1 to public-ip1, again public-ip1; dns 8.8.8.8; version 1.2.3.4.5; time 19:40:46");
     }
 
     #[test]
@@ -889,10 +977,25 @@ mod tests {
     #[test]
     fn restore() {
         let mut r = red();
-        let t = r.apply("eth0 52:54:00:12:34:56 dns 8.8.8.8 by alice");
+        let t = r.apply("eth0 52:54:00:12:34:56 to 203.0.113.7 by alice");
         let map: HashMap<String, String> = r.private_map().into_iter().collect();
-        assert_eq!(restore_line(&t, &map), "eth0 52:54:00:12:34:56 dns 8.8.8.8 by alice");
+        assert_eq!(restore_line(&t, &map), "eth0 52:54:00:12:34:56 to 203.0.113.7 by alice");
         assert_eq!(placeholders_in(&t, &map).len(), 3);
+    }
+
+    #[test]
+    fn usb_places_are_not_email() {
+        let mut r = red();
+        assert_eq!(r.apply("usb@1-4.2 keyboard; usb@0-13 hub; me@mail.example.com"), "usb@1-4.2 keyboard; usb@0-13 hub; email1");
+    }
+
+    #[test]
+    fn repeats() {
+        let l = "t h a[1]: warn at x.js:7101:15100: unreachable\n".repeat(5) + "t h a[1]: other\n" + &"t h a[1]: warn at x.js:7101:16921: unreachable\n".repeat(2);
+        let c = collapse(&l, 3);
+        assert_eq!(c.lines().filter(|x| x.contains("unreachable")).count(), 4);
+        assert!(c.contains("     4 more  t h a[1]: warn at x.js:7101:15100"));
+        assert!(c.contains("other"));
     }
 
     #[test]
@@ -908,5 +1011,7 @@ mod tests {
         assert!(plan("network").services.iter().any(|s| s.0 == "ip-addr"));
         assert!(plan("all").drivers.is_empty());
         assert!(plan("audio").drivers.contains(&"hda"));
+        assert!(plan("browser").grep.contains(&"browser:") && plan("browser").units == vec!["desktop"]);
+        assert!(plan("all").grep.is_empty());
     }
 }

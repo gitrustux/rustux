@@ -17,6 +17,8 @@
 //     rx_blockdev_publish(&ops, 0, &info, max_blocks, 0);   // info.name: "vda"
 //     return rx_blockdev_run();
 //
+// A driver with several disks (ahci, 2026-12-11) calls rx_blockdev_publish
+// once for each (its own ops and ctx), then rx_blockdev_run serves them all.
 // Calls to the ops come one at a time from the thread in rx_blockdev_run.
 // `count` never exceeds max_blocks; `buf` is ordinary memory (the driver
 // copies to and from its DMA buffers).
