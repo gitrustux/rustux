@@ -39,7 +39,11 @@ cmd = ['qemu-system-x86_64', '-machine', 'q35,accel=tcg', '-m', '1G', '-smp', '2
        '-monitor', 'unix:%s,server,nowait' % mon_path, '-nic', 'none',
        '-device', 'virtio-net-pci,netdev=n0', '-netdev', 'user,id=n0'] + shlex.split(QARGS)
 print('qemu-run: ' + ' '.join(cmd))
-q = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+qerr = open(W + '/qemu.err', 'w')
+q = subprocess.Popen(cmd, stdout=qerr, stderr=subprocess.STDOUT)
+
+class Gone(Exception):
+    pass
 
 def log():
     try:
@@ -48,17 +52,26 @@ def log():
         return ''
 
 def mon(c):
+    """A monitor command; Gone when QEMU has ended (its socket with it)"""
+    if q.poll() is not None:
+        raise Gone()
     for _ in range(100):
         try:
             s = socket.socket(socket.AF_UNIX)
             s.connect(mon_path)
             break
         except OSError:
+            if q.poll() is not None:
+                raise Gone()
             time.sleep(0.1)
-    s.recv(4096)
-    s.sendall((c + '\n').encode())
-    time.sleep(0.04)
-    s.close()
+    try:
+        s.recv(4096)
+        s.sendall((c + '\n').encode())
+        time.sleep(0.04)
+    except OSError:
+        raise Gone()
+    finally:
+        s.close()
 
 def type_(t):
     for ch in t:
@@ -68,7 +81,12 @@ result = None
 try:
     end = time.time() + 300
     while time.time() < end and not re.search(r'rustux.*:.*/root.* > ', log()):
+        if q.poll() is not None:
+            raise Gone()
         time.sleep(0.5)
+    if not re.search(r'rustux.*:.*/root.* > ', log()):
+        result = {'error': 'the system did not reach its shell within 300 s (test.log)'}
+        raise Gone()
     time.sleep(4)
     for _ in range(8):
         mon('sendkey ctrl-c')
@@ -86,6 +104,8 @@ try:
     type_(line)
     end = time.time() + int(os.environ.get('LAB_TEST_TIME', '1200'))
     while time.time() < end and 'LABRESULT-END' not in log()[n:].replace('LABRES""ULT-END', ''):
+        if q.poll() is not None:
+            raise Gone()
         time.sleep(1)
     out = log()[n:]
     m = re.search(r'\nLABRESULT-BEGIN\r?\n(.*?)LABRESULT-END', out, re.S)
@@ -96,6 +116,12 @@ try:
             result = {'error': 'the result could not be read: %s' % e}
     else:
         result = {'error': 'no result within the time limit'}
+except Gone:
+    if result is None:
+        qerr.flush()
+        err = open(W + '/qemu.err').read().strip()[-500:]
+        tail = log().strip().splitlines()[-3:]
+        result = {'error': 'QEMU ended by itself (exit %s) before the test was done%s; the console ended: %s' % (q.poll(), ': ' + err if err else '', ' / '.join(tail))}
 finally:
     q.kill()
     q.wait()

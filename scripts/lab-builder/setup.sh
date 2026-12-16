@@ -10,7 +10,9 @@
 #   own rootless Docker: a container that broke out would be labbuild, not
 #   root; /root/keys and /var/www are never mounted into builds
 # - the image rustica-builder (Dockerfile: QEMU, OVMF, gcc, Rust 1.91 with
-#   std for the target prebuilt)
+#   std for the target prebuilt), built by root's Docker and loaded into
+#   labbuild's; its containers run with AppArmor unconfined (Ubuntu's
+#   profile stops rootless containers), no network, no capabilities
 # - labbuildd (systemd: labbuildd.service) on 127.0.0.1:8740 only
 # - the scripts in /var/lib/labbuild/bin (root's, read only for labbuild);
 #   the SDKs in /var/lib/labbuild/sdk (release.sh: make-sdk.sh)
@@ -131,8 +133,11 @@ $RUN DOCKER_HOST=$SOCK docker info 2>/dev/null | grep -q -i rootless || { bad "r
 echo "  rootless Docker runs for $U ($SOCK)"
 
 say "The image rustica-builder (the first time: several minutes)"
+# (built by root's Docker, which has a network for it, and handed to
+# labbuild's: rootless Docker on a VPS cannot make the build's network)
 $RUN systemctl --user restart docker >/dev/null 2>&1; sleep 2
-$RUN DOCKER_HOST=$SOCK docker build --network host -q -t rustica-builder $H/bin 2>&1 | tail -3 | sed 's/^/  /'
+docker build --network host -q -t rustica-builder $H/bin 2>&1 | tail -3 | sed 's/^/  /'
+docker save rustica-builder | $RUN DOCKER_HOST=$SOCK docker load -q 2>&1 | tail -2 | sed 's/^/  /'
 $RUN DOCKER_HOST=$SOCK docker image inspect rustica-builder >/dev/null 2>&1 || { bad "the image did not build"; exit 1; }
 
 say "The service labbuildd (127.0.0.1:8740)"
@@ -150,7 +155,8 @@ Restart=on-failure
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=$H /run/user/$UID_
-ProtectHome=yes
+# (not ProtectHome: it hides /run/user, where labbuild's Docker socket is)
+ProtectHome=no
 
 [Install]
 WantedBy=multi-user.target

@@ -91,7 +91,7 @@ def run_job(jid):
         cmd = ['docker', 'run', '--rm', '--name', 'lab-' + jid, '--network', 'none',
                '--tmpfs', '/work:rw,exec,size=3g', '--tmpfs', '/tmp:rw,exec,size=1g',
                '--cpus', '4', '--memory', '6g', '--pids-limit', '1024',
-               '--security-opt', 'no-new-privileges', '--cap-drop', 'ALL',
+               '--security-opt', 'no-new-privileges', '--security-opt', 'apparmor=unconfined', '--cap-drop', 'ALL',
                '-e', 'LAB_WORK=/work', '-e', 'LAB_STD_CACHE=/opt/std-target', '-e', 'LAB_TARGET_DIR=/work/target',
                '-v', d + '/in.tar.gz:/in/project.tar.gz:ro', '-v', sdk + ':/sdk:ro', '-v', out + ':/out',
                '-v', HERE + ':/lab:ro', IMAGE, '/lab/lab-build.sh', '/in/project.tar.gz', '/sdk', '/out', meta['target']]
