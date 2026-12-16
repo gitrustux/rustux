@@ -39,12 +39,17 @@
 //!   budgets; a conversation with guided starts (a topic's report made and
 //!   reviewed first), reports attached, "Show what was sent", notes
 //!
+//! - Projects (AI5, foxlabs/projects.rs): driver projects in ~/Lab/projects;
+//!   the Assistant works on one in Development mode, each change it
+//!   proposes shown as a diff to accept or refuse
+//!
 //! A system program (like the Log Viewer), not a FoxDen app: it reads
 //! the devices, starts the browser, and asks for the administrator's
 //! password to change drivers. It sends nothing unless asked (a reviewed report, Send).
 //!
 //! `foxlabs [--tab NAME] [--run-suite] [--sites FILE] [--secs N]
-//! [--make TOPIC [--describe TEXT]] [--ask TEXT [--attach REPORT]]`: --make makes a report of TOPIC at
+//! [--make TOPIC [--describe TEXT]] [--ask TEXT [--attach REPORT]]
+//! [--project NAME]`: --make makes a report of TOPIC at
 //! once (TEXT as what happened) and opens its review. Otherwise: start
 //! on a tab (overview, hardware, events, gpu, browser, reports); run the
 //! browser suite at once, on the sites in FILE, N seconds each (the
@@ -63,9 +68,13 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const TABS: [&str; 7] = ["Overview", "Hardware", "Events", "GPU", "Browser", "Reports", "Assistant"];
+const TABS: [&str; 8] = ["Overview", "Hardware", "Events", "GPU", "Browser", "Reports", "Assistant", "Projects"];
 const REPORTS: usize = 5;
 const ASSISTANT: usize = 6;
+const PROJECTS: usize = 7;
+
+#[path = "foxlabs/projects.rs"]
+mod projects;
 
 #[path = "foxlabs/assistant.rs"]
 mod assistant;
@@ -530,6 +539,8 @@ struct App {
     // AI4 (LB9): the assistant, and the question waiting for a report's review
     assistant: assistant::Assistant,
     assist_after_report: Option<String>,
+    // AI5 (LB10): driver projects
+    projects: projects::Projects,
 }
 
 impl App {
@@ -731,6 +742,10 @@ impl App {
                     ui.clipboard_set(&self.detail);
                 }
             });
+        }
+        if ui.button("Start a driver project for it") {
+            self.projects.new_for(&d.place, &d.driver, &d.name);
+            self.tab = PROJECTS;
         }
         if ui.button("Ask the assistant about it") {
             self.assistant.input = if d.support == "full" && problem(&d).is_none() {
@@ -1527,6 +1542,12 @@ impl App {
             3 => self.gpu_tab(ui),
             4 => self.browser_tab(ui, ctl),
             REPORTS => self.reports_tab(ui, ctl),
+            PROJECTS => {
+                if let projects::Action::Work(p) = self.projects.ui(ui, ctl) {
+                    self.assistant.set_project(Some(p));
+                    self.tab = ASSISTANT;
+                }
+            }
             _ => {
                 if let assistant::Action::MakeReport(topic, prompt) = self.assistant.ui(ui, ctl) {
                     // a guided start: the topic's report, reviewed, then back here with it
@@ -1598,7 +1619,18 @@ fn main() {
         sites_given: opt("--sites").is_some(),
         assistant: assistant::Assistant::new(),
         assist_after_report: None,
+        projects: projects::Projects::new(),
     };
+    // --project NAME: the Assistant in Development mode on it (the tests)
+    if let Some(n) = opt("--project") {
+        match rustica_apps::project::Project::open(&n) {
+            Ok(p) => {
+                app.assistant.set_project(Some(p));
+                app.tab = ASSISTANT;
+            }
+            Err(e) => eprintln!("foxlabs: {e}"),
+        }
+    }
     // --ask TEXT: the Assistant tab with TEXT in the question's field (the
     // Log Viewer's "Explain", the tests)
     if let Some(q) = opt("--ask") {

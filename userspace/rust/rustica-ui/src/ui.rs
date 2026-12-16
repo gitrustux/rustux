@@ -1111,6 +1111,29 @@ impl Ui {
         self.draw_text(false, r.x, r.y, text, px, self.theme.dim);
     }
 
+    /// One line of a unified diff: added lines in the theme's good colour,
+    /// removed ones in its danger colour, hunk headers dim (LB10 2026-12-16,
+    /// FoxLabs' change reviews); too long a line is cut to `max_w`
+    pub fn diff_line(&mut self, text: &str, max_w: f32) {
+        let px = self.font_px() * 0.92;
+        let c = if text.starts_with("+++") || text.starts_with("---") || text.starts_with("@@") {
+            self.theme.dim
+        } else if text.starts_with('+') {
+            self.theme.good
+        } else if text.starts_with('-') {
+            self.theme.danger
+        } else {
+            self.theme.text
+        };
+        let mut t = text.replace('\t', "    ");
+        while !t.is_empty() && self.face.width(&t, px) > max_w {
+            t.pop();
+        }
+        let h = self.line_h() * 0.92;
+        let r = self.alloc(max_w, h);
+        self.draw_text(false, r.x, r.y, &t, px, c);
+    }
+
     pub fn heading(&mut self, text: &str) {
         let px = self.font_px() * 1.4;
         let w = self.bold.width(text, px);

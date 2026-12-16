@@ -60,7 +60,7 @@ const MAX_RESULT: usize = 20000;
 const MAX_ROUNDS: usize = 10;
 
 /// The kinds of data the model may be given, each the owner's choice
-pub const KINDS: [&str; 6] = ["hardware", "drivers", "logs", "source", "reports", "web"];
+pub const KINDS: [&str; 7] = ["hardware", "drivers", "logs", "source", "reports", "web", "project"];
 
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -337,6 +337,20 @@ fn tools() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// Development mode's tools (AI5): run by the client, in the project folder
+fn project_tools() -> Vec<Value> {
+    let s = |d: &str| json!({"type": "string", "description": d});
+    let i = |d: &str| json!({"type": "integer", "description": d});
+    vec![
+        tool("list_files", "The project's files (project.toml, base/, src/, tests/, docs/, patches/, results/), with sizes.", json!({"path": s("A folder in the project (optional)")}), &[]),
+        tool("read_file", "Read a file of the project, with line numbers; long files in ranges.", json!({"path": s("e.g. src/hda.c"), "from_line": i("First line (default 1)"), "to_line": i("Last line (default from_line+399)")}), &["path"]),
+        tool("search_files", "Lines of the project's files matching a text (case-insensitive), with file and line.", json!({"pattern": s("Text to look for"), "path": s("Only this file or folder (optional)")}), &["pattern"]),
+        tool("diff_base", "Your changes so far: src/ against base/ (the base driver as it was), a unified diff.", json!({}), &[]),
+        tool("edit_file", "Propose replacing one exact piece of a file's text (it must occur once) by another. The user sees the diff and your reason and accepts or rejects it. Prefer this to write_file.", json!({"path": s("A file in src/, tests/ or docs/"), "old_text": s("The exact text to replace, enough of it to be unique"), "new_text": s("What replaces it"), "reason": s("Why, in a sentence or two: what it fixes and the evidence")}), &["path", "old_text", "new_text", "reason"]),
+        tool("write_file", "Propose a whole file's content (a new file, or a rewrite). The user sees the diff and your reason and accepts or rejects it.", json!({"path": s("A file in src/, tests/ or docs/"), "content": s("The whole content"), "reason": s("Why")}), &["path", "content", "reason"]),
+    ]
+}
+
 struct Ctx {
     consents: Map<String, Value>,
     reports: Vec<(String, Vec<(String, String)>)>,
@@ -586,6 +600,7 @@ fn kind_label(k: &str) -> &'static str {
         "source" => "Rustica's source and documentation",
         "reports" => "the diagnostic reports the user attaches",
         "web" => "the web (searches by the model)",
+        "project" => "the files of the driver project being worked on (Development mode; each change shown for approval)",
         _ => "that",
     }
 }
@@ -594,6 +609,8 @@ fn kind_label(k: &str) -> &'static str {
 
 struct Conn {
     sock: rx::Handle,
+    /// what came after the request's line (the client's tool results)
+    pending: std::cell::RefCell<Vec<u8>>,
 }
 
 impl Conn {
@@ -604,6 +621,20 @@ impl Conn {
     }
     fn error(&self, msg: &str) {
         self.send(&json!({"event": "error", "error": msg}));
+    }
+    /// A project tool, run by the client in the user's project folder:
+    /// its result, or None if the client went away
+    fn client_tool(&self, id: &str, name: &str, input: &Value) -> Option<(String, bool)> {
+        if !self.send(&json!({"event": "client_tool", "id": id, "name": name, "input": input})) {
+            return None;
+        }
+        loop {
+            let line = rx::socket_read_line_max(self.sock, &mut self.pending.borrow_mut(), 16 << 20)?;
+            let v: Value = serde_json::from_str(&line).ok()?;
+            if v["id"] == id {
+                return Some((v["result"].as_str().unwrap_or("").to_string(), v["error"].as_bool().unwrap_or(false)));
+            }
+        }
     }
 }
 
@@ -828,6 +859,15 @@ fn ask(conn: &Conn, who: &rx::Sender, req: &Value) {
         }
     }
     let mut defs: Vec<Value> = tools().into_iter().filter(|(kind, _)| allowed(&c, kind)).map(|(_, t)| t).collect();
+    // Development mode (AI5): a project of the user's, its tools run by the client
+    let pinfo = req["project_info"].clone();
+    let dev = req["mode"] == "development" && pinfo.is_object();
+    if dev {
+        if !allowed(&c, "project") {
+            return conn.error("the project's files are not allowed: turn on \"The files of a project I work on\" first");
+        }
+        defs.extend(project_tools());
+    }
     if allowed(&c, "web") {
         defs.push(json!({"type": "web_search_20250305", "name": "web_search", "max_uses": 5}));
     }
@@ -835,7 +875,12 @@ fn ask(conn: &Conn, who: &rx::Sender, req: &Value) {
     if msgs.last().map(|m| m["role"] != "user").unwrap_or(true) {
         return conn.error("nothing to answer: the last message is not the user's");
     }
-    let sys = system_prompt(&c);
+    let mut sys = system_prompt(&c);
+    if dev {
+        let mut t = std::fs::read_to_string("/usr/share/lab/development.md").unwrap_or_else(|_| "Development mode: work in the project with its tools; every change is shown to the user for approval.".into());
+        t.push_str(&format!("\n\nThe project: {}\n\nproject.toml:\n```\n{}\n```\n", pinfo["name"].as_str().unwrap_or(""), pinfo["toml"].as_str().unwrap_or("")));
+        sys.push(json!({"type": "text", "text": t}));
+    }
     let mut new_msgs: Vec<Value> = Vec::new();
     let mut exchanges: Vec<Value> = Vec::new();
     let mut total = 0.0;
@@ -923,7 +968,17 @@ fn ask(conn: &Conn, who: &rx::Sender, req: &Value) {
                 continue;
             }
             let name = b["name"].as_str().unwrap_or("");
-            let (text, err) = run_tool(&mut c, name, &b["input"]);
+            let (text, err) = if dev && project_tools().iter().any(|t| t["name"] == name) {
+                match conn.client_tool(b["id"].as_str().unwrap_or(""), name, &b["input"]) {
+                    Some(r) => r,
+                    None => {
+                        println!("labd: the client of {} went away during a project tool", user_name(who.uid));
+                        return;
+                    }
+                }
+            } else {
+                run_tool(&mut c, name, &b["input"])
+            };
             println!("labd: tool {name} for {}{}", user_name(who.uid), if err { " (refused or failed)" } else { "" });
             conn.send(&json!({"event": "tool", "name": name, "input": b["input"], "error": err, "lines": text.lines().count()}));
             let mut r = json!({"type": "tool_result", "tool_use_id": b["id"], "content": text});
@@ -977,8 +1032,11 @@ fn serve(ch: rx::Handle) {
         }
     };
     rx::close(ch);
-    let conn = Conn { sock };
-    let req = match rx::socket_read_all(sock, 64 << 20).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string())) {
+    let conn = Conn { sock, pending: std::cell::RefCell::new(Vec::new()) };
+    // the request: its first line (a project's ask goes on with the
+    // client's tool results, a line each)
+    let first = rx::socket_read_line_max(sock, &mut conn.pending.borrow_mut(), 64 << 20).ok_or_else(|| "nothing came, or more than 64 MB".to_string());
+    let req = match first.and_then(|b| serde_json::from_str::<Value>(&b).map_err(|e| e.to_string())) {
         Ok(v) => v,
         Err(e) => {
             conn.error(&format!("the request could not be read: {e}"));

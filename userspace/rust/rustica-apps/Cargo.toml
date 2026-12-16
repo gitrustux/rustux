@@ -66,6 +66,8 @@ lzma-rs = "0.3"
 ruzstd = "0.8"
 # FoxLabs (LB2, 2026-12-10): hwinfo's and devctl's --json
 serde_json = "1"
+# driver projects (AI5, LB10): project.toml and the test profiles
+toml = "0.9"
 # labd (AI3, LB9 2026-12-11): HTTPS to the AI provider, as curl does it
 ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }

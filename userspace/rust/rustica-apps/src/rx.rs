@@ -206,8 +206,16 @@ pub fn socket_write_all(h: Handle, mut data: &[u8]) -> bool {
 
 /// Read one line (without its '\n'), buffering what comes after it in `pending`; None at the end
 pub fn socket_read_line(h: Handle, pending: &mut Vec<u8>) -> Option<String> {
+    socket_read_line_max(h, pending, usize::MAX)
+}
+
+/// The same, None also past `max` bytes
+pub fn socket_read_line_max(h: Handle, pending: &mut Vec<u8>, max: usize) -> Option<String> {
     let mut buf = vec![0u8; 65536];
     loop {
+        if pending.len() > max && !pending.contains(&b'\n') {
+            return None;
+        }
         if let Some(i) = pending.iter().position(|&b| b == b'\n') {
             let line: Vec<u8> = pending.drain(..=i).collect();
             return Some(String::from_utf8_lossy(&line[..line.len() - 1]).to_string());

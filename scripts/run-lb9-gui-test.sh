@@ -290,7 +290,7 @@ stage(2)
 n = len(log())
 for y in (255, 282, 336, 363):   # hardware, drivers, source, reports
     click(65, y)
-click(89, 590)                  # Save
+click(89, 617)                  # Save (seven kinds since LB10)
 check(wait(r'foxlabs: assistant: settings saved \(hardware drivers source reports\)', 8, n) is not None, 'the kinds ticked are saved')
 time.sleep(1.5)
 keep('conversation')

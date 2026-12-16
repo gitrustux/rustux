@@ -355,6 +355,30 @@ codecs) gives its stream's ring buffer to the sound service, soundd,
 through `/svc/sounddev` (`<rustux/sound.h>`), as network drivers give
 their frames to netd: `SOUND.md`.
 
+## Rust drivers (AI5, 2026-12-16)
+
+New drivers may be written in Rust on the **`rustica-driver`** crate
+(`userspace/rust/rustica-driver`), which wraps `<rustux/driver.h>` in safe
+types; existing C drivers stay in C.
+
+| Type | What it does |
+|---|---|
+| `Device::take()` | the device channel devmgr gave (an error when not started by devmgr) |
+| `Device::info()`, `cfg_read8/16/32`, `cfg_write`, `find_cap` | the PCI description and configuration space |
+| `Device::map_bar(i)` → `Mmio` | a memory BAR, uncached; `read32`/`write32` (8, 16, 64 too) by offset, always volatile, bounds- and alignment-checked; `wait32(off, mask, want, limit)` polls with a time limit |
+| `Device::interrupt(IRQ_ANY/MSI/MSIX, i)` → `Interrupt` | `wait(limit)`: `Ok(true)` fired and acknowledged, `Ok(false)` time-out; no wait without a limit |
+| `Device::bti()` → `Bti`, `dma_alloc(size, low)` → `DmaBuf` | contiguous, zeroed, pinned memory: `pa()` for the device, `slice()` and `read32`/`write32` for the driver |
+| `dma_barrier()` | between filling DMA memory and telling the device (and after the device wrote, before reading); where DMA is not coherent (some RISC-V and ARM systems) cache maintenance joins it here, so drivers written on the crate need no change |
+| `status(line)` | the status line devmgr keeps (`status: ready ...`, `status: error ...`) |
+
+`edu-rs` is its proof: QEMU's edu device driven as the C `edu` does it
+(identification, liveness, factorial, an MSI, DMA both ways), its report on
+`/svc/edu`. It is not in `/etc/drivers`: `devctl bind ADDRESS /bin/edu-rs`
+runs it in place of `edu`, `devctl restore` puts `edu` back
+(`scripts/run-lb10-test.sh`). Not yet: netd's and soundd's device protocols
+(with the first Rust network candidate, AI6). FoxLabs' template `pci-rust`
+(`/usr/share/lab/templates`) starts a new driver on the crate.
+
 ## Testing
 
 ```sh

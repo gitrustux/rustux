@@ -1,0 +1,40 @@
+# FoxLabs test profile: storage, read only (AI5, docs/LAB.md "Test profiles").
+# Nothing here writes to a disk: a Lab session has every disk unmounted.
+class = "storage"
+description = "Identified, the partition table read, a region read twice with the same checksum"
+time_limit = "15m"
+
+[[step]]
+id = "ready"
+name = "The driver says it is ready"
+kind = "status"
+pattern = "^ready"
+within = "30s"
+
+[[step]]
+id = "identify"
+name = "The disk is identified"
+kind = "command"
+run = "lsblk"
+expect = "disk"
+
+[[step]]
+id = "partitions"
+name = "The partition table is read"
+kind = "command"
+run = "blkid"
+expect = "TYPE="
+
+[[step]]
+id = "read"
+name = "The first partition reads through (DISK1: the device's first partition, filled in by the test manager)"
+kind = "command"
+run = "sha256sum DISK1"
+expect = "[0-9a-f]{64}"
+within = "10m"
+
+[[step]]
+id = "steady"
+name = "Five minutes without a restart"
+kind = "watch"
+duration = "5m"

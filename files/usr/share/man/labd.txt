@@ -23,12 +23,15 @@ THE KEY
 
 WHAT THE MODEL MAY SEE
     Each kind is off until the owner allows it: hardware, drivers, logs,
-    source, reports, web. The model reads through a fixed list of tools,
+    source, reports, web, project. The model reads through a fixed list of tools,
     read only: hw_inventory, hw_device, hwdb (hardware); hw_events,
     driver_state (drivers); logs; list_source, read_source, search_source
     (the source bundle in /usr/src/rustica: the drivers' source and
     Rustica's documentation of this build); read_report (reports the user
-    attached to the question); and the provider's web search. A tool of a
+    attached to the question); and the provider's web search. In
+    Development mode (project): list_files, read_file, search_files,
+    diff_base, edit_file and write_file, run by the client (FoxLabs, lab)
+    inside the project's folder; each change is the user's to accept. A tool of a
     kind not allowed is not offered, and refused if asked for. What comes
     from the system has user and host names, MAC and public IP addresses
     and e-mail addresses replaced (as diagreport does).

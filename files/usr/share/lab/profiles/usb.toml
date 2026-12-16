@@ -1,0 +1,29 @@
+# FoxLabs test profile: USB input devices (AI5, docs/LAB.md "Test profiles")
+class = "usb"
+description = "Enumerated, input arrives, unplug and plug in again"
+time_limit = "10m"
+
+[[step]]
+id = "listed"
+name = "The device is listed"
+kind = "command"
+run = "lsusb"
+expect = "."
+
+[[step]]
+id = "input"
+name = "Its input arrives"
+kind = "ask"
+question = "Type or move the device: does the screen respond?"
+
+[[step]]
+id = "replug"
+name = "Unplugged and plugged in again, it comes back"
+kind = "ask"
+question = "Unplug it, wait three seconds, plug it in again. Does it work again?"
+
+[[step]]
+id = "steady"
+name = "Five minutes without a restart"
+kind = "watch"
+duration = "5m"

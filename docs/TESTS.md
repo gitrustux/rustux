@@ -469,6 +469,22 @@ tab at the video's time).
 0.7 s runs 20 s without a stuck player (the deadlock of `BROWSER.md`
 "4.1.0-11"; it failed with 4.1.0-10).
 
+`scripts/run-lb10-test.sh` (2026-12-16, LB10, `docs/LAB.md` "AI5"): with
+QEMU's edu device and the provider's stand-in: `edu-rs` (rustica-driver)
+bound by hand passes its 7 checks on `/svc/edu` and `devctl restore` brings
+`edu` back; the shipped profiles pass `lab profile check`, one running `rm`
+does not; a project from hda (base/ read only, the audio profile) and one
+from the pci-rust template; Development mode refused without the `project`
+consent; `edit_file` shown, accepted, made, recorded; writes through `..`,
+to `base/` or `project.toml`, and reads through a link refused; `diff_base`;
+a refused change recorded and not made; undo; the development text and
+`project.toml` in the request. 14 checks.
+`scripts/run-lb10-gui-test.sh` (LB10): FoxLabs on the desktop with a USB
+tablet: New project from hda, "Work on it with the assistant" (Development
+mode), the model's change shown as a diff and made with "Make this change",
+another refused with "Don't" and a note (which reaches the model), the
+history, "Show the changes", "Undo the last change". 11 checks.
+
 `scripts/run-lb9-test.sh` (2026-12-11, LB9, `docs/LAB.md` "AI3"): labd
 against a stand-in for the provider (`scripts/lab-standin.py` on the
 host, `/etc/lab.conf` pointing there; no key, no cost): init made the

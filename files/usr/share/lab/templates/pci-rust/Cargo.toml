@@ -1,0 +1,15 @@
+# A new PCI driver in Rust (FoxLabs template, AI5; docs/DRIVERS.md "Rust
+# drivers"). The builder (AI6) builds it against the rustica-driver crate
+# of the target system's SDK.
+[package]
+name = "DRIVER"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+rustica-driver = { path = "../rustica-driver" }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"

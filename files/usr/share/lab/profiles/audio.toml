@@ -1,0 +1,53 @@
+# FoxLabs test profile: HD Audio (AI5, docs/LAB.md "Test profiles")
+class = "audio"
+description = "The codec found, each output plays, the headphone jack switches, ten minutes of playback"
+time_limit = "25m"
+
+[[step]]
+id = "ready"
+name = "The driver says it is ready"
+kind = "status"
+pattern = "^ready"
+within = "20s"
+
+[[step]]
+id = "codec"
+name = "The codec is found"
+kind = "line"
+pattern = "codec"
+within = "20s"
+
+[[step]]
+id = "outputs"
+name = "soundd sees the outputs"
+kind = "command"
+run = "soundctl status"
+expect = "output"
+
+[[step]]
+id = "speaker"
+name = "A tone from the speakers"
+kind = "ask"
+before = "soundctl test"
+question = "Did you hear three tones from the speakers (left, right, both)?"
+
+[[step]]
+id = "headphones"
+name = "Plugging in headphones switches to them"
+kind = "ask"
+before = "soundctl tone 440 8"
+question = "Plug in headphones. Did the tone move to the headphones, and the speakers go quiet?"
+
+[[step]]
+id = "volume"
+name = "Volume changes"
+kind = "ask"
+before = "soundctl tone 440 8"
+question = "Change the volume with the keys or the panel while the tone plays: does it follow?"
+
+[[step]]
+id = "playback"
+name = "Ten minutes of playback without a gap or a restart"
+kind = "watch"
+duration = "10m"
+run = "soundctl tone 440 600"

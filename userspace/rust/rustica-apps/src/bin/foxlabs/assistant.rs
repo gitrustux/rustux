@@ -15,7 +15,8 @@ use super::{home, wrapped};
 use rustica_apps::{diag, lab};
 use rustica_ui::{Control, Ui};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use rustica_apps::project::{Change, Project};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// What the Assistant asks of the rest of FoxLabs
@@ -44,12 +45,12 @@ impl Chat {
         self.dir.rsplit('/').next().unwrap_or("").to_string()
     }
 
-    fn ensure_dir(&mut self) {
+    fn ensure_dir(&mut self, base: &str) {
         if !self.dir.is_empty() {
             return;
         }
         let tm = rustica_ui::clock::local(rustica_ui::clock::now());
-        let base = format!("{}/Lab/conversations", home());
+        let base = base.to_string();
         let _ = std::fs::create_dir_all(&base);
         diag::set_mode(&format!("{}/Lab", home()), 0o700);
         for n in 1..1000 {
@@ -129,6 +130,11 @@ fn tool_label(name: &str, i: &Value) -> String {
         "read_report" if s("file").is_empty() => format!("the report {}", s("report")),
         "read_report" => format!("{} in the report", s("file")),
         "web_search" => format!("the web for “{}”", s("query")),
+        "list_files" => "the project's files".into(),
+        "read_file" => format!("{}{}", s("path"), i["from_line"].as_i64().map(|f| format!(" from line {f}")).unwrap_or_default()),
+        "search_files" => format!("the project for “{}”", s("pattern")),
+        "diff_base" => "the changes so far".into(),
+        "edit_file" | "write_file" => format!("a change to {}", s("path")),
         n => n.to_string(),
     }
 }
@@ -160,6 +166,17 @@ fn transcript(msgs: &[Value]) -> Vec<Item> {
 
 type Job = Arc<Mutex<Option<(Vec<String>, Option<Result<Value, (String, Value)>>)>>>;
 
+/// A proposed change and the user's answer (the ask's thread waits on it)
+#[derive(Default)]
+struct Pending {
+    change: Option<(Change, String, String)>,
+    answer: Option<(bool, String)>,
+    /// "Make the rest without asking", for this question
+    accept_rest: bool,
+}
+
+type Review = Arc<(Mutex<Pending>, Condvar)>;
+
 pub struct Assistant {
     status: Value,
     status_err: String,
@@ -180,6 +197,11 @@ pub struct Assistant {
     pick_chat: Vec<String>,
     /// frames left to keep the conversation scrolled to its end
     to_end: u8,
+    /// Development mode (AI5): the project worked on
+    pub project: Option<Project>,
+    /// a change the model proposes, waiting for the user's answer
+    review: Review,
+    reject_note: String,
     seen: usize,
 }
 
@@ -213,6 +235,9 @@ impl Assistant {
             pick_report: Vec::new(),
             pick_chat: Vec::new(),
             to_end: 0,
+            project: None,
+            review: Arc::new((Mutex::new(Pending::default()), Condvar::new())),
+            reject_note: String::new(),
             seen: 0,
         }
     }
@@ -248,6 +273,12 @@ impl Assistant {
 
     fn start(&mut self, kind: &'static str, req: Value, reports: Vec<String>) {
         let slot = self.job.clone();
+        let project = if kind == "ask" { self.project.clone() } else { None };
+        let review = self.review.clone();
+        {
+            let mut g = review.0.lock().unwrap();
+            *g = Pending::default();
+        }
         *slot.lock().unwrap() = Some((Vec::new(), None));
         self.job_kind = kind;
         std::thread::spawn(move || {
@@ -266,7 +297,29 @@ impl Assistant {
                 req["reports"] = json!(atts);
             }
             let s2 = slot.clone();
-            let r = lab::call(&req, move |e| {
+            let s3 = slot.clone();
+            let tool = project.map(|p| {
+                move |e: &Value| {
+                    lab::run_project_tool(&p, e, |c, t, reason| {
+                        let (m, cv) = &*review;
+                        let mut g = m.lock().unwrap();
+                        if g.accept_rest {
+                            return (true, String::new());
+                        }
+                        g.answer = None;
+                        g.change = Some((c.clone(), t.to_string(), reason.to_string()));
+                        if let Some(j) = s3.lock().unwrap().as_mut() {
+                            j.0.push(format!("Proposed: {t} {} (waiting for you)", c.path));
+                        }
+                        while g.answer.is_none() {
+                            g = cv.wait(g).unwrap();
+                        }
+                        g.change = None;
+                        g.answer.take().unwrap_or((false, String::new()))
+                    })
+                }
+            });
+            let r = lab::call_with(&req, move |e| {
                 let line = match e["event"].as_str() {
                     Some("request") => format!("Asking the model (request {})…", e["n"]),
                     Some("tool") => format!("Looking at {}{}", tool_label(e["name"].as_str().unwrap_or(""), &e["input"]), if e["error"] == json!(true) { " (refused or failed)" } else { "" }),
@@ -277,7 +330,7 @@ impl Assistant {
                 if let Some(j) = s2.lock().unwrap().as_mut() {
                     j.0.push(line);
                 }
-            });
+            }, tool);
             if let Some(j) = slot.lock().unwrap().as_mut() {
                 j.1 = Some(r);
             }
@@ -289,7 +342,11 @@ impl Assistant {
         if q.is_empty() || self.busy() {
             return;
         }
-        self.chat.ensure_dir();
+        let base = match &self.project {
+            Some(p) => p.dir.join("conversations").display().to_string(),
+            None => format!("{}/Lab/conversations", home()),
+        };
+        self.chat.ensure_dir(&base);
         if self.chat.title.is_empty() {
             self.chat.title = q.lines().next().unwrap_or("").chars().take(60).collect();
         }
@@ -298,7 +355,13 @@ impl Assistant {
         self.input.clear();
         self.note.clear();
         println!("foxlabs: assistant: asked ({} messages, {} reports)", self.chat.messages.len(), self.chat.reports.len());
-        let req = json!({"op": "ask", "project": self.chat.id(), "messages": self.chat.messages});
+        let mut req = json!({"op": "ask", "project": self.chat.id(), "messages": self.chat.messages});
+        if let Some(p) = &self.project {
+            // Development mode: the project's tools, run here; its budget the project's
+            req["project"] = json!(format!("project {}", p.name));
+            req["mode"] = json!("development");
+            req["project_info"] = json!({"name": p.name, "toml": p.toml()});
+        }
         let reports = self.chat.reports.clone();
         self.start("ask", req, reports);
     }
@@ -480,6 +543,7 @@ impl Assistant {
                 "source" => "Rustica's driver source and documentation (public)".to_string(),
                 "reports" => "Diagnostic reports I attach (each reviewed first)".to_string(),
                 "web" => "Web searches by the model (they cost extra: $10 per 1,000)".to_string(),
+                "project" => "The files of a project I work on (Development mode; each change asked first)".to_string(),
                 _ => label.clone(),
             };
             ui.checkbox(on, &l);
@@ -543,9 +607,80 @@ impl Assistant {
         }
     }
 
+    /// Development mode on a project (from the Projects tab), or back to Diagnostic
+    pub fn set_project(&mut self, p: Option<Project>) {
+        if self.busy() {
+            return;
+        }
+        if p.as_ref().map(|x| &x.name) != self.project.as_ref().map(|x| &x.name) {
+            self.chat = Chat::new();
+        }
+        println!("foxlabs: assistant: {}", p.as_ref().map(|x| format!("development mode on {}", x.name)).unwrap_or_else(|| "diagnostic mode".into()));
+        if let Some(x) = &p {
+            if self.input.is_empty() && !x.goal.is_empty() {
+                self.input = format!("Our goal: {}.\nLook at the device and the driver, tell me what you think is wrong,\nthen propose the first change.", x.goal);
+            }
+        }
+        self.project = p;
+    }
+
+    /// The change waiting for an answer: the diff, the reason, the buttons
+    fn review_ui(&mut self, ui: &mut Ui, w: f32, h: f32) -> bool {
+        let pending = {
+            let g = self.review.0.lock().unwrap();
+            g.change.as_ref().map(|(c, t, r)| (c.clone(), t.clone(), r.clone()))
+        };
+        let Some((c, t, reason)) = pending else { return false };
+        ui.heading(&format!("The assistant proposes a change to {}", c.path));
+        wrapped(ui, &format!("Why: {reason}"), w, false);
+        let lines: Vec<String> = c.diff.lines().map(String::from).collect();
+        let dw = w - ui.u(16.0);
+        ui.scroll_area("adiff", h.max(ui.u(100.0)), |ui| {
+            for l in &lines {
+                ui.diff_line(l, dw);
+            }
+        });
+        let nw = w - ui.u(480.0);
+        let mut answer: Option<(bool, String, bool)> = None;
+        ui.row(|ui| {
+            if ui.primary_button("Make this change") {
+                answer = Some((true, String::new(), false));
+            }
+            if ui.button("Make the rest without asking") {
+                answer = Some((true, String::new(), true));
+            }
+            if ui.button("Don't") {
+                answer = Some((false, self.reject_note.trim().to_string(), false));
+            }
+            ui.text_field("anote", &mut self.reject_note, nw.max(ui.u(120.0)));
+        });
+        ui.dim_label("A note for the assistant when you say no (optional): what to do instead.");
+        if let Some((yes, note, rest)) = answer {
+            println!("foxlabs: assistant: change to {} {} ({t})", c.path, if yes { "accepted" } else { "rejected" });
+            let (m, cv) = &*self.review;
+            let mut g = m.lock().unwrap();
+            g.accept_rest |= rest;
+            g.answer = Some((yes, if yes { String::new() } else if note.is_empty() { "the user said no".into() } else { note }));
+            cv.notify_all();
+            self.reject_note.clear();
+        }
+        true
+    }
+
     fn conversation(&mut self, ui: &mut Ui, ctl: &mut Control, w: f32) -> Action {
         let mut action = Action::None;
         let on = self.status["enabled"] == json!(true);
+        if let Some(p) = self.project.clone() {
+            ui.row(|ui| {
+                ui.label(&format!("Development mode: project {} ({}{})", p.name, if p.base.is_empty() { format!("template {}", p.template) } else { format!("from {}", p.base) }, if p.device.is_empty() { String::new() } else { format!(", {}", p.device) }));
+                if !self.busy() && ui.button("Leave the project") {
+                    self.set_project(None);
+                }
+            });
+            if self.status["consents"]["project"] != json!(true) {
+                ui.dim_label("Allow \"The files of a project I work on\" in Settings to work on it.");
+            }
+        }
         ui.row(|ui| {
             ui.label(&format!(
                 "{}  ·  {}  ·  this month ${:.2} of ${:.2}",
@@ -562,7 +697,10 @@ impl Assistant {
             let bw = ui.icon_button_width(false, "Earlier…");
             let r = ui.button_ex("aearlier", "Earlier…", bw, false, false);
             if r.clicked {
-                let base = format!("{}/Lab/conversations", home());
+                let base = match &self.project {
+                    Some(p) => p.dir.join("conversations").display().to_string(),
+                    None => format!("{}/Lab/conversations", home()),
+                };
                 let mut ds: Vec<String> = std::fs::read_dir(&base).map(|r| r.flatten().map(|e| e.path().display().to_string()).collect()).unwrap_or_default();
                 ds.sort();
                 ds.reverse();
@@ -610,10 +748,12 @@ impl Assistant {
             }
         });
         // the conversation
-        let h = ui.remaining_height() - ui.row_h() * 3.8 - ui.u(66.0);
+        let reviewing = self.review.0.lock().unwrap().change.is_some();
+        let h = ui.remaining_height() - ui.row_h() * 3.8 - ui.u(66.0) - if reviewing { ui.u(260.0) } else { 0.0 };
         let items = transcript(&self.chat.messages);
         let progress: Vec<String> = self.job.lock().unwrap().as_ref().map(|j| j.0.clone()).unwrap_or_default();
         let tw = w - ui.u(16.0);
+        let dev_mode = self.project.is_some();
         // newer lines (an answer, the progress): scrolled to the end
         let count = items.len() + progress.len();
         if count != self.seen {
@@ -626,7 +766,9 @@ impl Assistant {
             ctl.wake_after = Some(Duration::from_millis(30));
         }
         ui.scroll_area("achat", h.max(ui.u(120.0)), |ui| {
-            if items.is_empty() && progress.is_empty() {
+            if items.is_empty() && progress.is_empty() && dev_mode {
+                wrapped(ui, "Development mode: the assistant reads the project, the device and its driver, and proposes changes to the project's files. Each change is shown here as a diff with its reason; nothing changes until you accept it. The project's history keeps every proposal (Projects tab).", tw, true);
+            } else if items.is_empty() && progress.is_empty() {
                 wrapped(
                     ui,
                     "Ask about a device, a driver, a crash or something that does not work, or use a start above (the sound, network, USB and display starts make a report of that topic first, which you review before it is attached). The assistant looks at what you allowed and names its evidence.",
@@ -685,6 +827,10 @@ impl Assistant {
             }
         }
         let busy = self.busy();
+        if busy && self.review_ui(ui, w, ui.u(170.0)) {
+            ctl.wake_after = Some(Duration::from_millis(300));
+            return action;
+        }
         let ah = ui.u(60.0);
         let aw = w - ui.u(110.0);
         ui.row(|ui| {

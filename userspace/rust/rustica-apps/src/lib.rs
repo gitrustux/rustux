@@ -12,3 +12,4 @@ pub mod vt;
 pub mod diag;
 pub mod rx;
 pub mod lab;
+pub mod project;

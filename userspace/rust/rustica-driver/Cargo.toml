@@ -1,0 +1,19 @@
+[package]
+name = "rustica-driver"
+version = "0.1.0"
+edition = "2021"
+description = "Rustica's driver crate (AI5, docs/DRIVERS.md \"Rust drivers\"): the device channel, BARs, interrupts with deadlines, DMA buffers, the status line"
+license = "MIT"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "edu-rs"
+path = "src/bin/edu-rs.rs"
+
+[dependencies]
+
+[profile.release]
+panic = "abort"
+opt-level = "s"

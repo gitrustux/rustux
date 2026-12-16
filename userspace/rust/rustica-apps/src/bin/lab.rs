@@ -15,10 +15,17 @@
 //!   lab model NAME                  e.g. claude-sonnet-5-5
 //!   lab budget month|project USD    the monthly budget, each project's
 //!   lab usage                       costs this month, by project, the last requests
-//!   lab ask [-p PROJECT] [-r REPORT.tar.gz]... [--sent DIR] TEXT
+//!   lab project new NAME (--base DRIVER | --template T) [--device ADDR] [--goal TEXT]
+//!   lab project list | show NAME | diff NAME | history NAME | undo NAME
+//!   lab profile check FILE          a test profile checked (AI5)
+//!   lab ask [-p LABEL] [-r REPORT.tar.gz]... [--sent DIR] TEXT
 //!                                   one question; the tools it used, its answer,
 //!                                   the cost; --sent DIR keeps every request
 //!                                   and reply (NN-request.json, NN-response.json)
+//!   lab ask --project NAME [--accept|--reject] TEXT
+//!                                   Development mode: the model works in the
+//!                                   project; each change it proposes is shown
+//!                                   and asked about (--accept, --reject: all)
 
 use rustica_apps::lab;
 use serde_json::{json, Value};
@@ -30,7 +37,7 @@ fn die(m: &str) -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: lab [status] | key | forget | on | off | allow KIND... | deny KIND... | model NAME | budget month|project USD | usage | ask [-p PROJECT] [-r REPORT]... [--sent DIR] TEXT");
+    eprintln!("usage: lab [status] | key | forget | on | off | allow KIND... | deny KIND... | model NAME | budget month|project USD | usage | ask [-p LABEL] [-r REPORT]... [--sent DIR] [--project NAME [--accept|--reject]] TEXT | project new|list|show|diff|history|undo | profile check FILE");
     std::process::exit(2);
 }
 
@@ -128,11 +135,13 @@ fn main() {
             let mut project = "command line".to_string();
             let mut reports = Vec::new();
             let mut sent: Option<String> = None;
+            let mut proj: Option<rustica_apps::project::Project> = None;
+            let mut answer: Option<bool> = None;
             let mut text = Vec::new();
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
-                    "-p" | "--project" => {
+                    "-p" | "--label" => {
                         i += 1;
                         project = args.get(i).cloned().unwrap_or_else(|| usage());
                     }
@@ -142,6 +151,12 @@ fn main() {
                         let (name, files) = lab::report_files(&p).unwrap_or_else(|e| die(&e));
                         reports.push(json!({"name": name, "files": files}));
                     }
+                    "--project" => {
+                        i += 1;
+                        proj = Some(rustica_apps::project::Project::open(args.get(i).map(|s| s.as_str()).unwrap_or("")).unwrap_or_else(|e| die(&e)));
+                    }
+                    "--accept" => answer = Some(true),
+                    "--reject" => answer = Some(false),
                     "--sent" => {
                         i += 1;
                         sent = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
@@ -153,13 +168,33 @@ fn main() {
             if text.is_empty() {
                 usage();
             }
-            let req = json!({"op": "ask", "project": project, "reports": reports, "messages": [{"role": "user", "content": text.join(" ")}]});
-            let r = lab::call(&req, |e| match e["event"].as_str() {
+            let mut req = json!({"op": "ask", "project": project, "reports": reports, "messages": [{"role": "user", "content": text.join(" ")}]});
+            if let Some(p) = &proj {
+                req["project"] = json!(p.name);
+                req["mode"] = json!("development");
+                req["project_info"] = json!({"name": p.name, "toml": p.toml()});
+            }
+            let tool = proj.clone().map(|p| {
+                move |e: &Value| {
+                    lab::run_project_tool(&p, e, |c, t, reason| {
+                        println!("[change] {t} {}: {reason}\n{}", c.path, c.diff);
+                        let yes = answer.unwrap_or_else(|| {
+                            eprint!("Make this change? [y/N] ");
+                            let mut l = String::new();
+                            let _ = std::io::stdin().lock().read_line(&mut l);
+                            l.trim().eq_ignore_ascii_case("y")
+                        });
+                        println!("[change] {}", if yes { "accepted" } else { "rejected" });
+                        (yes, if yes { String::new() } else { "not this way".into() })
+                    })
+                }
+            });
+            let r = lab::call_with(&req, |e| match e["event"].as_str() {
                 Some("tool") => println!("[tool] {}({}){}", e["name"].as_str().unwrap_or(""), e["input"], if e["error"] == json!(true) { " - refused or failed" } else { "" }),
                 Some("budget") => println!("[budget] the {} budget is reached: ${:.4} of ${:.2}", e["which"].as_str().unwrap_or(""), e["spent"].as_f64().unwrap_or(0.0), e["budget"].as_f64().unwrap_or(0.0)),
                 Some("text") => println!("{}", e["text"].as_str().unwrap_or("")),
                 _ => {}
-            });
+            }, tool);
             let v = match r {
                 Ok(v) => v,
                 Err((e, v)) => {
@@ -177,6 +212,23 @@ fn main() {
                 v["stop"].as_str().unwrap_or("")
             );
         }
+        "project" => project_cmd(&args[1..]),
+        "profile" => {
+            let (Some(c), Some(f)) = (args.get(1), args.get(2)) else { usage() };
+            if c != "check" {
+                usage();
+            }
+            let t = std::fs::read_to_string(f).unwrap_or_else(|e| die(&format!("{f}: {e}")));
+            let (bad, summary) = rustica_apps::project::check_profile(&t);
+            if bad.is_empty() {
+                println!("{f}: good ({summary})");
+            } else {
+                for b in &bad {
+                    println!("{f}: {b}");
+                }
+                std::process::exit(1);
+            }
+        }
         "--help" | "-h" | "help" => usage(),
         _ => usage(),
     }
@@ -192,8 +244,41 @@ fn keep_sent(dir: &Option<String>, v: &Value) {
     let _ = std::io::stdout().flush();
 }
 
-fn rustica_apps_kinds() -> [&'static str; 6] {
-    ["hardware", "drivers", "logs", "source", "reports", "web"]
+fn rustica_apps_kinds() -> [&'static str; 7] {
+    ["hardware", "drivers", "logs", "source", "reports", "web", "project"]
+}
+
+fn project_cmd(args: &[String]) {
+    use rustica_apps::project::{self, Project};
+    let sub = args.first().map(|s| s.as_str()).unwrap_or("list");
+    let opt = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned().unwrap_or_default();
+    let open = || Project::open(args.get(1).map(|s| s.as_str()).unwrap_or("")).unwrap_or_else(|e| die(&e));
+    match sub {
+        "list" => {
+            for n in project::list() {
+                let p = Project::open(&n).ok();
+                println!("{n}\t{}", p.map(|p| format!("{} {} {}", if p.base.is_empty() { &p.template } else { &p.base }, p.device, p.goal)).unwrap_or_default());
+            }
+        }
+        "new" => {
+            let name = args.get(1).cloned().unwrap_or_else(|| usage());
+            let p = Project::create(&name, &opt("--base"), &opt("--template"), &opt("--device"), &opt("--goal")).unwrap_or_else(|e| die(&e));
+            println!("project {} made in {} ({}, {})", p.name, p.dir.display(), if p.base.is_empty() { format!("template {}", p.template) } else { format!("from {}", p.base) }, p.language);
+        }
+        "show" => {
+            let p = open();
+            print!("{}", p.toml());
+            println!("files:\n{}", p.list_files("").unwrap_or_default());
+        }
+        "diff" => print!("{}", open().diff_base()),
+        "history" => {
+            for (n, state, tool, path, reason) in open().history() {
+                println!("{n:4}  {state:9} {tool:10} {path}  {reason}");
+            }
+        }
+        "undo" => println!("{}", open().undo().unwrap_or_else(|e| die(&e))),
+        _ => usage(),
+    }
 }
 
 fn atty() -> bool {

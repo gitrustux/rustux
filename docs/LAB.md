@@ -431,10 +431,73 @@ Tested against a stand-in for the provider (`scripts/lab-standin.py`):
 Next: AI5-AI7 together (the driver workspace, builds and emulated tests,
 hardware tests in a Lab session), then AI7b (the IOMMU).
 
+## AI5: the driver workspace (2026-12-16, `_stepLB10`)
+
+- **Projects** (`rustica_apps::project`), each a folder of the user's,
+  `~/Lab/projects/NAME/`: `project.toml` (the device, the base driver or
+  template, the language, the class, the goal), `base/` (the base driver's
+  source as it was, read only), `src/` (a copy being changed, or the
+  template), `tests/profile.toml` (the class's test profile), `docs/`
+  (`hardware.md`: the device's hwinfo, the references used), `patches/`
+  (`BASE.patch`, src against base), `results/` (AI6, AI7), `history/` (every
+  proposal: the tool, the path, the reason, the diff, accepted or refused,
+  the user's note, the file before; the project's undo), `conversations/`.
+- **Starting from what exists**: a project copies a driver from the source
+  bundle (`/usr/src/rustica/drivers`: hda, rtl8125, igc, e1000e, nvme,
+  ahci...) or starts from a template (`/usr/share/lab/templates`: so far
+  `pci-rust`, a PCI driver on `rustica-driver`; the others of the plan,
+  network for netd, HD Audio quirk, USB HID and bulk, come with their first
+  use). The class (audio, network, storage, usb, basic) picks the profile.
+- **Development mode**: the assistant on a project. labd offers six more
+  tools, run by the client (FoxLabs or `lab ask --project`) in the
+  project's folder, since labd cannot read the user's home: `list_files`,
+  `read_file`, `search_files`, `diff_base`, `edit_file` (one exact, unique
+  piece of text replaced: small reviewable changes) and `write_file`. A new
+  kind of consent, "the files of a project I work on", gates them. Paths
+  stay in the project (no `..`, no absolute path, no link followed); writes
+  only in `src/`, `tests/`, `docs/` (never `base/`, `project.toml`,
+  `history/`). Each write is a proposal: the user sees the diff and the
+  model's reason and chooses "Make this change", "Make the rest without
+  asking" (for this question) or "Don't" with a note, which goes back to the
+  model. The system text adds `/usr/share/lab/development.md` (how to work:
+  evidence first, extend the existing driver, one change at a time, notes in
+  `docs/hardware.md`, licences) and the project's `project.toml`.
+  Protocol: the request is now one line; in Development mode the client
+  keeps the socket open and answers each `client_tool` event with a line.
+- **The Projects tab**: the projects, each one's device, base, goal and
+  history, "Show the changes" (src against base, coloured), "Undo the last
+  change", "Open the folder", "Work on it with the assistant"; "New
+  project…" (name, start from a driver or a template, device, goal);
+  Hardware's "Start a driver project for it" fills the form for a device.
+- **`lab`**: `project new NAME (--base DRIVER | --template T) [--device
+  ADDR] [--goal TEXT]`, `project list|show|diff|history|undo NAME`, `ask
+  --project NAME [--accept|--reject] TEXT` (each change printed as a diff and
+  asked about), `profile check FILE`. `-p` of `lab ask` is now `--label`.
+- **The Rust driver crate** `rustica-driver`, proven by `edu-rs`
+  (`docs/DRIVERS.md` "Rust drivers").
+- **Test profiles** (`/usr/share/lab/profiles/`: network, audio, usb,
+  storage, basic; a project's `tests/profile.toml`), TOML: `class`,
+  `description`, `time_limit`, then `[[step]]`s, each with an `id`, a
+  `name` and a `kind`: `status` (the driver's status line matches
+  `pattern` `within` a time), `line` (a line of the driver's matches),
+  `command` (`run` one of the test commands, its output matching `expect`),
+  `ask` (a person answers `question`, after `before` runs), `watch` (for a
+  `duration`, no restart, no stall, no storm of interrupts or growing DMA;
+  optionally running `run`). The model may change a project's profile, so
+  `lab profile check` (and AI7's runner) allows only the test commands
+  (`ping`, `nettest`, `curl`, `ip`, `soundctl`, `edutest`, `lsusb`, `lspci`,
+  `hwinfo`, `devctl`, `lsblk`, `blkid`, `sha256sum`, `sleep`), one command
+  each, without `| ; & > < ` $`. `DISK1` in a storage profile is the
+  device's first partition, filled in by the runner.
+
+Tested in `run-lb10-test.sh` (14 checks) and `run-lb10-gui-test.sh` (11).
+Next: AI6, the builder, and AI7, hardware tests.
+
 ## Tests
 
 `scripts/run-lb1-test.sh`, `scripts/run-lb2-test.sh`,
 `scripts/run-lb3-test.sh`, `scripts/run-lb4-test.sh`,
 `scripts/run-lb4-review-test.sh`, `scripts/run-lb5-test.sh`,
-`scripts/run-lb7-test.sh`, `scripts/run-lb9-test.sh` and
-`scripts/run-lb9-gui-test.sh` (`docs/TESTS.md`).
+`scripts/run-lb7-test.sh`, `scripts/run-lb9-test.sh`,
+`scripts/run-lb9-gui-test.sh`, `scripts/run-lb10-test.sh` and
+`scripts/run-lb10-gui-test.sh` (`docs/TESTS.md`).

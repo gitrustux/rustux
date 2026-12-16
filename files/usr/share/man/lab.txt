@@ -9,7 +9,11 @@ USAGE
     lab model NAME
     lab budget month|project USD
     lab usage
-    lab ask [-p PROJECT] [-r REPORT.tar.gz]... [--sent DIR] TEXT
+    lab ask [-p LABEL] [-r REPORT.tar.gz]... [--sent DIR] TEXT
+    lab ask --project NAME [--accept|--reject] TEXT
+    lab project new NAME (--base DRIVER | --template T) [--device ADDR] [--goal TEXT]
+    lab project list | show NAME | diff NAME | history NAME | undo NAME
+    lab profile check FILE
 
     lab asks labd, which keeps the key and talks to the AI provider.
 
@@ -21,7 +25,7 @@ USAGE
                 assistant is then on, seeing nothing until you allow it
     forget      labd deletes the key
     on, off     turn the assistant on or off (the key stays)
-    allow, deny hardware, drivers, logs, source, reports, web
+    allow, deny hardware, drivers, logs, source, reports, web, project
     model       the provider's model, e.g. claude-sonnet-5-5 (the
                 default), claude-opus-5-5, claude-haiku-5-5
     budget      the most to spend in a month, or in one project (a
@@ -30,7 +34,20 @@ USAGE
     ask         one question: the tools the model used, its answer, the
                 cost. -r attaches a report (reports must be allowed);
                 --sent DIR writes every request and reply there
-                (NN-request.json, NN-response.json)
+                (NN-request.json, NN-response.json); -p LABEL counts its
+                cost under LABEL
+    ask --project
+                Development mode on a driver project (the project kind
+                must be allowed): the model reads the project and proposes
+                changes; each is printed as a diff and asked about
+                (--accept or --reject answer them all)
+    project     driver projects in ~/Lab/projects: new (from a driver of
+                the source bundle, or a template: pci-rust), list, show,
+                diff (src/ against base/), history (every change proposed,
+                accepted or refused), undo (the last accepted one)
+    profile check
+                a test profile (tests/profile.toml) checked: its steps,
+                durations, and that it runs only the test commands
 
 SEE ALSO
     labd, foxlabs, diagreport

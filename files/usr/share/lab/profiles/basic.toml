@@ -1,0 +1,17 @@
+# FoxLabs test profile: any device (AI5, docs/LAB.md "Test profiles")
+class = "basic"
+description = "The driver starts, says it is ready and keeps running"
+time_limit = "10m"
+
+[[step]]
+id = "ready"
+name = "The driver says it is ready"
+kind = "status"
+pattern = "^ready"
+within = "20s"
+
+[[step]]
+id = "steady"
+name = "Five minutes without a restart, a storm of interrupts or growing DMA"
+kind = "watch"
+duration = "5m"

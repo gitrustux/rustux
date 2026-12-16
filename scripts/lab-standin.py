@@ -10,7 +10,8 @@
 # POST /v1/messages: every request kept as DIR/NN.json ({"headers", "body"}).
 # The answer depends on the last user message:
 #   - tool results: a text "RESULTS: [id is_error=...] first 400 chars | ..."
-#   - text with lines "CALL TOOL key=value ...": those tool calls (after a
+#   - text with lines "CALL TOOL key=value ..." (b64=BASE64 of a JSON object
+#     for richer inputs): those tool calls (after a
 #     thinking block with a signature, which labd must send back as it is)
 #   - other text: "ECHO: the text"
 # Usage is always 1200 input and 300 output tokens (100 of the input read
@@ -68,6 +69,10 @@ class H(BaseHTTPRequestHandler):
                     inp = {}
                     for kv in m.group(2).split():
                         k, v = kv.split('=', 1)
+                        if k == 'b64':  # an input too rich for key=value: base64 of its JSON
+                            import base64
+                            inp.update(json.loads(base64.b64decode(v)))
+                            continue
                         inp[k] = int(v) if v.lstrip('-').isdigit() else (v == 'true' if v in ('true', 'false') else v)
                     calls.append((m.group(1), inp))
         if results:
