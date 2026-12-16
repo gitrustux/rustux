@@ -105,6 +105,14 @@ if [ -n "$need" ]; then
     echo "  installing:$need"
     DEBIAN_FRONTEND=noninteractive apt-get install -y $need >/dev/null || { bad "apt-get install$need failed"; exit 1; }
 fi
+# its containers' limits (--cpus, --memory, --pids-limit) need the cgroup
+# controllers handed to user services (systemd gives memory and pids only)
+mkdir -p /etc/systemd/system/user@.service.d
+if [ ! -f /etc/systemd/system/user@.service.d/delegate.conf ]; then
+    printf '[Service]\nDelegate=cpu cpuset io memory pids\n' > /etc/systemd/system/user@.service.d/delegate.conf
+    systemctl daemon-reload
+    systemctl restart user@$(id -u $U).service 2>/dev/null || true
+fi
 loginctl enable-linger $U
 UID_=$(id -u $U)
 for _ in $(seq 1 20); do [ -S /run/user/$UID_/bus ] && break; sleep 0.5; done

@@ -302,6 +302,11 @@ echo "$SUM  rustica-live-amd64-$V.img" > "$IMG.sha256"
 # failure there does not undo the release)
 if [ -d /var/lib/labbuild/sdk ]; then
     say "The SDK $V for FoxLabs' builder"
+    # (the C library it carries: built here if missing; the programs it
+    # rebuilds on the way are put back as committed)
+    if [ ! -f userspace/build/libc.a ]; then
+        (cd userspace && SKIP_TESTS=1 ./build.sh >/dev/null) && git checkout -q -- userspace/bin
+    fi
     if scripts/make-sdk.sh --version "$V" --efi target/x86_64-unknown-uefi/release/rustux.efi /var/lib/labbuild/sdk; then
         ls -d /var/lib/labbuild/sdk/rustica-sdk-*/ 2>/dev/null | sort -V | head -n -3 | xargs -r rm -rf
         rm -f /var/lib/labbuild/sdk/rustica-sdk-*.tar.gz.old
