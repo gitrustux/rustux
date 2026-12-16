@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+# qemu-run.py: one emulated test of a candidate driver (AI6, LB11
+# 2026-12-16; lab-build.sh runs it). Boots the system (rustux.efi) in QEMU
+# with TCG and the device under test, serves the candidate and the profile
+# from WORK/serve on 127.0.0.1 (the guest's 10.0.2.2), types the commands at
+# the console as the tests do, and keeps the console and labtest's JSON.
+#
+#   qemu-run.py RUSTUX.efi WORK VVVV:DDDD "QEMU ARGS" TEST.log TEST.json
+import functools, http.server, json, os, re, shlex, socket, subprocess, sys, threading, time
+
+EFI, W, IDS, QARGS, LOGF, JSONF = sys.argv[1:7]
+OVMF = next((p for p in ('/usr/share/ovmf/OVMF.fd', '/usr/share/qemu/OVMF.fd', '/usr/share/OVMF/OVMF_CODE.fd', '/usr/share/edk2-ovmf/x64/OVMF_CODE.fd') if os.path.exists(p)), None)
+if not OVMF:
+    sys.exit('qemu-run: no OVMF firmware')
+NAMES = {' ': 'spc', '\n': 'ret', '-': 'minus', '/': 'slash', '.': 'dot', ';': 'semicolon', '>': 'shift-dot', '<': 'shift-comma',
+         '&': 'shift-7', '=': 'equal', '|': 'shift-backslash', '_': 'shift-minus', '"': 'shift-apostrophe', "'": 'apostrophe',
+         ':': 'shift-semicolon', ',': 'comma', '$': 'shift-4', '*': 'shift-8', '(': 'shift-9', ')': 'shift-0', '+': 'shift-equal'}
+
+# the files, served to the guest
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=W + '/serve')
+http.server.SimpleHTTPRequestHandler.log_message = lambda *a: None
+srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+port = srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+img = W + '/boot.img'
+subprocess.run(['dd', 'if=/dev/zero', 'of=' + img, 'bs=1M', 'count=256', 'status=none'], check=True)
+subprocess.run(['mformat', '-i', img, '-F', '::'], check=True)
+subprocess.run(['mmd', '-i', img, '::/EFI', '::/EFI/BOOT'], check=True)
+subprocess.run(['mcopy', '-i', img, EFI, '::/EFI/BOOT/BOOTX64.EFI'], check=True)
+mon_path, clog = W + '/mon', W + '/c.log'
+for f in (mon_path, clog):
+    try:
+        os.unlink(f)
+    except OSError:
+        pass
+cmd = ['qemu-system-x86_64', '-machine', 'q35,accel=tcg', '-m', '1G', '-smp', '2', '-bios', OVMF,
+       '-drive', 'file=%s,format=raw' % img, '-display', 'none', '-debugcon', 'file:' + clog, '-no-reboot',
+       '-monitor', 'unix:%s,server,nowait' % mon_path, '-nic', 'none',
+       '-device', 'virtio-net-pci,netdev=n0', '-netdev', 'user,id=n0'] + shlex.split(QARGS)
+print('qemu-run: ' + ' '.join(cmd))
+q = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def log():
+    try:
+        return open(clog, 'rb').read().decode('latin1')
+    except OSError:
+        return ''
+
+def mon(c):
+    for _ in range(100):
+        try:
+            s = socket.socket(socket.AF_UNIX)
+            s.connect(mon_path)
+            break
+        except OSError:
+            time.sleep(0.1)
+    s.recv(4096)
+    s.sendall((c + '\n').encode())
+    time.sleep(0.04)
+    s.close()
+
+def type_(t):
+    for ch in t:
+        mon('sendkey ' + ('shift-' + ch.lower() if ch.isupper() else ch if ch.isalnum() else NAMES[ch]))
+
+result = None
+try:
+    end = time.time() + 300
+    while time.time() < end and not re.search(r'rustux.*:.*/root.* > ', log()):
+        time.sleep(0.5)
+    time.sleep(4)
+    for _ in range(8):
+        mon('sendkey ctrl-c')
+        time.sleep(0.5)
+        n = len(log())
+        type_('echo READY""42\n')
+        time.sleep(2.5)
+        if 'READY42' in log()[n:]:
+            break
+    url = 'http://10.0.2.2:%d' % port
+    line = ('curl -s -o /tmp/cand %s/candidate; curl -s -o /tmp/profile.toml %s/profile.toml; chmod 755 /tmp/cand; '
+            'labtest --profile /tmp/profile.toml --find %s --candidate /tmp/cand --emulated --json /tmp/r.json; '
+            'echo LABRES""ULT-BEGIN; cat /tmp/r.json; echo; echo LABRES""ULT-END\n') % (url, url, IDS)
+    n = len(log())
+    type_(line)
+    end = time.time() + int(os.environ.get('LAB_TEST_TIME', '1200'))
+    while time.time() < end and 'LABRESULT-END' not in log()[n:].replace('LABRES""ULT-END', ''):
+        time.sleep(1)
+    out = log()[n:]
+    m = re.search(r'\nLABRESULT-BEGIN\r?\n(.*?)LABRESULT-END', out, re.S)
+    if m:
+        try:
+            result = json.loads(m.group(1).replace('\r', ''))
+        except ValueError as e:
+            result = {'error': 'the result could not be read: %s' % e}
+    else:
+        result = {'error': 'no result within the time limit'}
+finally:
+    q.kill()
+    q.wait()
+    srv.shutdown()
+    open(LOGF, 'w').write(log()[-200000:])
+    json.dump(result or {'error': 'the test did not run'}, open(JSONF, 'w'), indent=1)
+print('qemu-run: %s' % ('passed %s, failed %s, skipped %s' % (result.get('passed'), result.get('failed'), result.get('skipped')) if result and 'error' not in result else (result or {}).get('error')))

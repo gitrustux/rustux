@@ -469,6 +469,18 @@ tab at the video's time).
 0.7 s runs 20 s without a stuck player (the deadlock of `BROWSER.md`
 "4.1.0-11"; it failed with 4.1.0-10).
 
+`scripts/run-lb11-test.sh` (2026-12-16, LB11, `docs/LAB.md` "AI6"): the
+builder. On the host an SDK of the kernel under test, `labbuildd.py
+--no-container` and the provider's stand-in; in QEMU `lab builder set`
+(the token kept 0600), `lab build` of e1000e (built, `rx-checkbin` good,
+its network profile passed in a second QEMU on the host, the system's
+driver back, the candidate signed with the lab key, its SHA-256 matching),
+a project that does not compile (the compiler's file and line), the
+model's `build` tool, another user reading neither the token nor the lab
+key, the builder's log. 7 checks; slow (two QEMUs on TCG). The container
+itself is checked on the server by `scripts/lab-builder/setup.sh
+--self-test` (release.sh runs it).
+
 `scripts/run-lb10-test.sh` (2026-12-16, LB10, `docs/LAB.md` "AI5"): with
 QEMU's edu device and the provider's stand-in: `edu-rs` (rustica-driver)
 bound by hand passes its 7 checks on `/svc/edu` and `devctl restore` brings

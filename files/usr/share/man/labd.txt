@@ -36,6 +36,14 @@ WHAT THE MODEL MAY SEE
     from the system has user and host names, MAC and public IP addresses
     and e-mail addresses replaced (as diagreport does).
 
+BUILDS
+    With a builder set (lab builder set), labd sends a project the user
+    builds to it, waits, fetches the candidate driver and signs it with
+    this computer's lab key (/var/lib/lab/lab-key.pk8, made at first use;
+    the public half in lab-key.pub): a candidate for this computer only.
+    The model's build tool (Development mode) does the same, at most three
+    times per question by default.
+
 COSTS
     Each request's usage, as the provider reports it, priced by the
     settings' table (USD per million tokens, editable) and added to
@@ -47,8 +55,9 @@ FILES
     /var/lib/lab/       the key, settings.json, usage.tsv (lab's, 0700)
     /usr/share/lab/assistant.md    what the model is told about Rustica
     /usr/src/rustica/   the source bundle
-    /etc/lab.conf       api=URL: another address for the provider (root's;
-                        for tests with a stand-in)
+    /etc/lab.conf       api=URL: another address for the provider;
+                        builder_http=yes: a builder over plain HTTP (root's;
+                        for tests)
 
 SEE ALSO
     lab, foxlabs, diagreport, svc

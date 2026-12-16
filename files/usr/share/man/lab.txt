@@ -14,6 +14,8 @@ USAGE
     lab project new NAME (--base DRIVER | --template T) [--device ADDR] [--goal TEXT]
     lab project list | show NAME | diff NAME | history NAME | undo NAME
     lab profile check FILE
+    lab builder [set URL | forget]
+    lab build NAME
 
     lab asks labd, which keeps the key and talks to the AI provider.
 
@@ -48,6 +50,13 @@ USAGE
     profile check
                 a test profile (tests/profile.toml) checked: its steps,
                 durations, and that it runs only the test commands
+    builder     the builder (a Linux server of yours that builds and tests
+                drivers in QEMU): set URL reads its token from standard
+                input (labbuildd.py token new NAME on the server), checks
+                it and has labd keep it; forget
+    build       the project built and tested on the builder; the result in
+                its results/build-N (result.json, build.log, test.log, the
+                candidate, signed with this computer's lab key)
 
 SEE ALSO
     labd, foxlabs, diagreport

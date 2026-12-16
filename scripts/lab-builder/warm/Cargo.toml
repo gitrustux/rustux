@@ -1,0 +1,13 @@
+# Builds Rust's std for Rustica's target once, inside the image, so each
+# build copies it instead of compiling it again (lab-build.sh, LAB_STD_CACHE)
+[package]
+name = "warm"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"

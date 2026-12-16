@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+# rx-checkbin: is this a program Rustica can run, made with which SDK? (AI6,
+# LB11 2026-12-16, docs/LAB.md "AI6"). Every candidate driver is checked
+# before it is signed:
+#   - an ELF64 executable for x86-64, static: no PT_INTERP, no PT_DYNAMIC
+#   - no undefined symbols (everything linked in)
+#   - the SDK's stamp ("RUSTICA-SDK-STAMP VERSION" in its read-only data,
+#     put in by the SDK's rx-cc and rxld), and that version not newer than
+#     --target
+# (The C library inlines its system calls into every program, so where
+# system call instructions sit says nothing; what a driver can reach is
+# what devmgr's handles give it.)
+#
+#   rx-checkbin [--target VERSION] [--json] FILE
+# Exit status 0 if it passes.
+import json, re, struct, sys
+
+def vkey(v):
+    return tuple(int(x) if x.isdigit() else 0 for x in v.replace('-', '.').split('.'))
+
+def check(path, target):
+    out = {'file': path, 'problems': [], 'sdk': None}
+    p = out['problems']
+    try:
+        b = open(path, 'rb').read()
+    except OSError as e:
+        p.append(str(e))
+        return out
+    if b[:4] != b'\x7fELF' or b[4] != 2 or b[5] != 1:
+        p.append('not a 64-bit little-endian ELF file')
+        return out
+    e_type, e_machine = struct.unpack_from('<HH', b, 16)
+    e_phoff, e_shoff = struct.unpack_from('<QQ', b, 32)
+    e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from('<HHHHH', b, 54)
+    if e_machine != 62:
+        p.append('not for x86-64 (machine %d)' % e_machine)
+    if e_type != 2:
+        p.append('not a static executable (ELF type %d%s)' % (e_type, ': position-independent' if e_type == 3 else ''))
+    for k in range(e_phnum):
+        t = struct.unpack_from('<I', b, e_phoff + k * e_phentsize)[0]
+        if t == 3:
+            p.append('it asks for a dynamic loader (PT_INTERP)')
+        if t == 2:
+            p.append('it has dynamic linking information (PT_DYNAMIC)')
+    secs = []
+    for k in range(e_shnum):
+        o = e_shoff + k * e_shentsize
+        name, typ, flags, addr, off, size, link, info, align, ent = struct.unpack_from('<IIQQQQIIQQ', b, o)
+        secs.append((name, typ, off, size, link, ent))
+    if not secs:
+        p.append('no section headers (stripped too far to check)')
+        return out
+    sh = secs[e_shstrndx]
+    def sname(n):
+        s = b[sh[2] + n:]
+        return s[:s.index(b'\0')].decode('latin-1')
+    names = {sname(s[0]): s for s in secs}
+    sym = [s for s in secs if s[1] == 2]  # SHT_SYMTAB
+    if sym:
+        s = sym[0]
+        strt = secs[s[4]]
+        und = []
+        for k in range(s[3] // 24):
+            st_name, st_info, st_other, st_shndx = struct.unpack_from('<IBBH', b, s[2] + k * 24)
+            bind = st_info >> 4
+            if st_shndx == 0 and st_name and bind == 1:
+                n = b[strt[2] + st_name:]
+                und.append(n[:n.index(b'\0')].decode('latin-1'))
+        if und:
+            p.append('undefined symbols: ' + ', '.join(sorted(und)[:12]) + (' ...' if len(und) > 12 else ''))
+    stamps = re.findall(rb'RUSTICA-SDK-STAMP ([0-9A-Za-z.+-]{1,40})\0', b)
+    if not stamps:
+        p.append('no SDK stamp: not built with the Rustica SDK')
+    elif len(set(stamps)) > 1:
+        p.append('more than one SDK stamp')
+    else:
+        out['sdk'] = stamps[0].decode()
+        if target and vkey(out['sdk']) > vkey(target):
+            p.append('built with SDK %s, newer than the target system %s' % (out['sdk'], target))
+    return out
+
+def main():
+    a = sys.argv[1:]
+    target = None
+    as_json = '--json' in a
+    if '--target' in a:
+        target = a[a.index('--target') + 1]
+    files = [x for i, x in enumerate(a) if not x.startswith('--') and (i == 0 or a[i - 1] != '--target')]
+    if len(files) != 1:
+        print('usage: rx-checkbin [--target VERSION] [--json] FILE', file=sys.stderr)
+        return 2
+    r = check(files[0], target)
+    if as_json:
+        print(json.dumps(r))
+    else:
+        for x in r['problems']:
+            print('%s: %s' % (files[0], x))
+        if not r['problems']:
+            print('%s: good (static x86-64, SDK %s)' % (files[0], r['sdk']))
+    return 1 if r['problems'] else 0
+
+sys.exit(main())

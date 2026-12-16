@@ -127,6 +127,15 @@ pub fn run_project_tool(p: &crate::project::Project, e: &Value, mut decide: impl
         }
         "search_files" => p.search(&st("pattern"), &st("path")),
         "diff_base" => Ok(p.diff_base()),
+        "build" => match build_project(p, |_| {}) {
+            Err(e) => Err(format!("the build could not run: {e}")),
+            Ok((dir, r)) => {
+                let log = std::fs::read_to_string(format!("{dir}/build.log")).unwrap_or_default();
+                let s = build_summary(&r, &log);
+                let ok = r["built"] == json!(true) && r["check"]["problems"].as_array().is_none_or(|a| a.is_empty()) && r["test"]["failed"].as_u64().unwrap_or(0) == 0;
+                if ok { Ok(s) } else { Err(s) }
+            }
+        },
         t @ ("edit_file" | "write_file") => {
             let c = if t == "edit_file" { p.propose_edit(&st("path"), &st("old_text"), &st("new_text")) } else { p.propose_write(&st("path"), &st("content")) };
             match c {
@@ -148,4 +157,87 @@ pub fn run_project_tool(p: &crate::project::Project, e: &Value, mut decide: impl
         Ok(t) => (t, false),
         Err(t) => (t, true),
     }
+}
+
+/// The project packed for the builder: project.toml, src/, tests/ (a .tar.gz)
+pub fn pack_project(p: &crate::project::Project) -> Result<Vec<u8>, String> {
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let mut t = tar::Builder::new(gz);
+    t.follow_symlinks(false);
+    t.append_path_with_name(p.dir.join("project.toml"), "project.toml").map_err(|e| e.to_string())?;
+    for d in ["src", "tests"] {
+        if p.dir.join(d).is_dir() {
+            t.append_dir_all(d, p.dir.join(d)).map_err(|e| e.to_string())?;
+        }
+    }
+    let gz = t.into_inner().map_err(|e| e.to_string())?;
+    let v = gz.finish().map_err(|e| e.to_string())?;
+    if v.len() > 8 << 20 {
+        return Err(format!("the project is {} MB packed; the builder takes 8 MB at most", v.len() >> 20));
+    }
+    Ok(v)
+}
+
+/// Build and test a project on the builder (labd sends it): the run's
+/// folder (results/build-N) and its result; `on_state` sees the progress
+pub fn build_project(p: &crate::project::Project, mut on_state: impl FnMut(&str)) -> Result<(String, Value), String> {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let tgz = pack_project(p)?;
+    on_state(&format!("sending the project ({} KB)", tgz.len() / 1024 + 1));
+    let v = call(&json!({"op": "build", "project": p.name, "project_tgz": b64.encode(&tgz)}), |e| {
+        if e["event"] == "build" {
+            let s = match e["state"].as_str() {
+                Some("queued") => format!("queued{}", e["position"].as_u64().filter(|&n| n > 1).map(|n| format!(" ({n} in line)")).unwrap_or_default()),
+                Some("running") => "building and testing in QEMU".to_string(),
+                Some(o) => o.to_string(),
+                None => return,
+            };
+            on_state(&s);
+        }
+    })
+    .map_err(|(e, _)| e)?;
+    let n = (1..10000).find(|n| !p.dir.join(format!("results/build-{n}")).exists()).unwrap_or(0);
+    let d = p.dir.join(format!("results/build-{n}"));
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    let _ = std::fs::write(d.join("result.json"), serde_json::to_string_pretty(&v["result"]).unwrap_or_default());
+    let _ = std::fs::write(d.join("build.log"), v["log"].as_str().unwrap_or(""));
+    let _ = std::fs::write(d.join("test.log"), v["test_log"].as_str().unwrap_or(""));
+    if let Some(c) = v["candidate"].as_str().and_then(|c| b64.decode(c).ok()) {
+        let _ = std::fs::write(d.join("candidate"), c);
+        let _ = std::fs::write(d.join("candidate.sig"), serde_json::to_string_pretty(&v["signature"]).unwrap_or_default());
+    }
+    Ok((d.display().to_string(), v["result"].clone()))
+}
+
+/// A build's result in a few lines (for the person, and for the model)
+pub fn build_summary(r: &Value, log: &str) -> String {
+    let mut out = String::new();
+    if r["built"] != json!(true) {
+        out.push_str("It did not build. The compiler's messages (the end of the log):\n");
+        let lines: Vec<&str> = log.lines().filter(|l| !l.trim().is_empty()).collect();
+        out.push_str(&lines[lines.len().saturating_sub(40)..].join("\n"));
+        return out;
+    }
+    let probs: Vec<String> = r["check"]["problems"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    if !probs.is_empty() {
+        return format!("It built, but failed the binary check: {}", probs.join("; "));
+    }
+    out.push_str(&format!("Built and checked (SDK {}). ", r["sdk"].as_str().unwrap_or("?")));
+    let t = &r["test"];
+    if let Some(s) = t["skipped"].as_str() {
+        out.push_str(&format!("No emulated test: {s}."));
+    } else if let Some(e) = t["error"].as_str() {
+        out.push_str(&format!("The emulated test did not complete: {e}."));
+    } else {
+        out.push_str(&format!("Emulated test in QEMU: {} passed, {} failed, {} skipped; the system's driver {}.\n", t["passed"], t["failed"], t["skipped"], if t["restored"] == json!(true) { "came back" } else { "did NOT come back" }));
+        for st in t["steps"].as_array().cloned().unwrap_or_default() {
+            out.push_str(&format!("- {} {}: {}{}\n", st["result"].as_str().unwrap_or(""), st["id"].as_str().unwrap_or(""), st["name"].as_str().unwrap_or(""), if st["result"] == "pass" { String::new() } else { format!(" ({})", st["detail"].as_str().unwrap_or("").lines().next().unwrap_or("")) }));
+        }
+        if let Some(l) = t["driver_lines"].as_str() {
+            let ls: Vec<&str> = l.lines().collect();
+            out.push_str(&format!("The driver's last lines:\n{}\n", ls[ls.len().saturating_sub(10)..].join("\n")));
+        }
+    }
+    out
 }

@@ -18,6 +18,9 @@
 //!   lab project new NAME (--base DRIVER | --template T) [--device ADDR] [--goal TEXT]
 //!   lab project list | show NAME | diff NAME | history NAME | undo NAME
 //!   lab profile check FILE          a test profile checked (AI5)
+//!   lab builder [set URL | forget]  the builder (AI6): its token on stdin
+//!   lab build NAME                  build and test a project on the builder;
+//!                                   kept in its results/build-N
 //!   lab ask [-p LABEL] [-r REPORT.tar.gz]... [--sent DIR] TEXT
 //!                                   one question; the tools it used, its answer,
 //!                                   the cost; --sent DIR keeps every request
@@ -37,7 +40,7 @@ fn die(m: &str) -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: lab [status] | key | forget | on | off | allow KIND... | deny KIND... | model NAME | budget month|project USD | usage | ask [-p LABEL] [-r REPORT]... [--sent DIR] [--project NAME [--accept|--reject]] TEXT | project new|list|show|diff|history|undo | profile check FILE");
+    eprintln!("usage: lab [status] | key | forget | on | off | allow KIND... | deny KIND... | model NAME | budget month|project USD | usage | ask [-p LABEL] [-r REPORT]... [--sent DIR] [--project NAME [--accept|--reject]] TEXT | project new|list|show|diff|history|undo | profile check FILE | builder [set URL|forget] | build NAME");
     std::process::exit(2);
 }
 
@@ -213,6 +216,41 @@ fn main() {
             );
         }
         "project" => project_cmd(&args[1..]),
+        "builder" => match args.get(1).map(|s| s.as_str()) {
+            None => {
+                let v = ok(lab::simple("status", json!({})));
+                println!("builder: {}", v["builder"].as_str().unwrap_or("none (lab builder set URL)"));
+            }
+            Some("set") => {
+                let url = args.get(2).cloned().unwrap_or_else(|| usage());
+                if atty() {
+                    eprint!("The builder's token (labbuildd.py token new NAME on the server): ");
+                }
+                let mut t = String::new();
+                let _ = std::io::stdin().lock().read_line(&mut t);
+                let v = ok(lab::simple("builder_set", json!({"url": url, "token": t.trim()})));
+                println!("The builder answers; its SDKs: {}", v["sdks"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" ")).unwrap_or_default());
+            }
+            Some("forget") => {
+                ok(lab::simple("builder_forget", json!({})));
+                println!("The builder is forgotten.");
+            }
+            _ => usage(),
+        },
+        "build" => {
+            let p = rustica_apps::project::Project::open(args.get(1).map(|s| s.as_str()).unwrap_or("")).unwrap_or_else(|e| die(&e));
+            match lab::build_project(&p, |s| println!("[build] {s}")) {
+                Err(e) => die(&e),
+                Ok((dir, r)) => {
+                    let log = std::fs::read_to_string(format!("{dir}/build.log")).unwrap_or_default();
+                    println!("{}", lab::build_summary(&r, &log));
+                    println!("[build] kept in {dir}{}", if std::path::Path::new(&format!("{dir}/candidate.sig")).exists() { " (the candidate signed with this computer's lab key)" } else { "" });
+                    if r["built"] != json!(true) || r["test"]["failed"].as_u64().unwrap_or(0) > 0 {
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
         "profile" => {
             let (Some(c), Some(f)) = (args.get(1), args.get(2)) else { usage() };
             if c != "check" {

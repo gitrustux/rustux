@@ -296,6 +296,21 @@ IMG="$TESTING/rustica-live-amd64-$V.img"
 SUM=$(sha256sum "$IMG" | cut -d' ' -f1)
 echo "$SUM  rustica-live-amd64-$V.img" > "$IMG.sha256"
 
+# --- 4b. the SDK for FoxLabs' builder (AI6, docs/LAB.md), when the builder
+# is installed (scripts/lab-builder/setup.sh): this build's SDK and system
+# for its emulated tests, the newest three kept; then its self-test (a
+# failure there does not undo the release)
+if [ -d /var/lib/labbuild/sdk ]; then
+    say "The SDK $V for FoxLabs' builder"
+    if scripts/make-sdk.sh --version "$V" --efi target/x86_64-unknown-uefi/release/rustux.efi /var/lib/labbuild/sdk; then
+        ls -d /var/lib/labbuild/sdk/rustica-sdk-*/ 2>/dev/null | sort -V | head -n -3 | xargs -r rm -rf
+        rm -f /var/lib/labbuild/sdk/rustica-sdk-*.tar.gz.old
+        bash /var/lib/labbuild/bin/setup.sh --self-test "$PROD" || echo "release: the builder's self-test failed (above); the release itself is fine"
+    else
+        echo "release: the SDK was not made (above); the release itself is fine"
+    fi
+fi
+
 # --- 5. the note
 printf '%s  %s  rustux %s  rustica %s  %s  sha256 %s\n' "$V" "$(date -u +%Y-%m-%dT%H:%MZ)" \
     "$(git -C "$PROD" rev-parse --short HEAD)" "$(git -C "$PROD/rustica" rev-parse --short HEAD 2>/dev/null || echo -)" \

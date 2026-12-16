@@ -470,6 +470,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -487,8 +493,11 @@ dependencies = [
 name = "rustica-apps"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "flate2",
  "lzma-rs",
+ "regex-lite",
+ "ring",
  "rustica-ui",
  "rustls",
  "ruzstd",

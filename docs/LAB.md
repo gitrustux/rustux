@@ -493,11 +493,91 @@ hardware tests in a Lab session), then AI7b (the IOMMU).
 Tested in `run-lb10-test.sh` (14 checks) and `run-lb10-gui-test.sh` (11).
 Next: AI6, the builder, and AI7, hardware tests.
 
+## AI6: builds and emulated tests (2026-12-16, `_stepLB11`)
+
+Candidate drivers are built and tested on a Linux server of the user's
+(the project's own on rustux.com), never on Rustica.
+
+- **The Rustica SDK** (`scripts/make-sdk.sh --version V [--efi KERNEL]
+  OUTDIR`): `rustica-sdk-V/` with the C library's headers, `libc.a`,
+  `crt0.o`, `rustux.ld`, `bin/rx-cc` and `bin/rxld` (gcc and ld set up for
+  Rustica, as `build.sh` and `build-rust.sh` use them), `cflags`, the
+  `rustica-driver` crate, `bin/rx-checkbin`, and with `--efi` the system
+  itself in `qemu/` for emulated tests. Every program built with it carries
+  a stamp, `RUSTICA-SDK-STAMP V`, in its read-only data. `release.sh`
+  makes one per release into `/var/lib/labbuild/sdk` when the builder is
+  installed (the newest three kept), then runs the builder's self-test.
+- **`rx-checkbin [--target V] FILE`**: an ELF64 x86-64 executable, static
+  (no `PT_INTERP`, no `PT_DYNAMIC`, not position-independent), no undefined
+  symbols, one SDK stamp not newer than the target system. (The plan's "no
+  system call instructions outside the C library" cannot be checked: the
+  C library inlines its system calls into every program. What a driver can
+  reach is what devmgr's handles give it.)
+- **`scripts/lab-builder/lab-build.sh PROJECT.tar.gz SDK OUT [TARGET]`**:
+  one build. C: every `src/*.c` with `rx-cc` and the system's flags. Rust:
+  `src/` is a crate whose only dependency is `rustica-driver` (no build
+  script, no other crate, no proc-macro: no code of the project's runs at
+  build time), built with `-Zbuild-std` against the SDK. Then
+  `rx-checkbin`, then, when QEMU has the device (`project.toml`'s `qemu`,
+  else its base: edu, e1000e, virtio-net, hda, nvme), the emulated test:
+  `qemu-run.py` boots the SDK's system with TCG (no KVM needed) and the
+  device, serves the candidate and `tests/profile.toml` to the guest, and
+  types `labtest ... --emulated`. Out: `result.json`, `build.log`,
+  `candidate`, `test.log`.
+- **`labtest`** (in the image): `labtest --profile FILE (--device ADDR |
+  --find VVVV:DDDD) --candidate PATH [--emulated] [--json FILE]` binds the
+  candidate (`devctl bind`), runs the steps (`status` and `line` by
+  pattern within a time; `command` from the test commands only, with
+  `expect`; `watch` checking no restart, no stop, no error status; `ask`
+  and `internet = true` steps skipped when emulated, `watch` at most 60 s),
+  then always `devctl restore`, and says whether the system's driver came
+  back. AI7's hardware tests will use it in a Lab session.
+- **The builder service** (`scripts/lab-builder/`, installed by
+  `setup.sh`): the system user `labbuild` with its own rootless Docker (a
+  build that broke out of its container would be `labbuild`, not root);
+  the image `rustica-builder` (Debian, QEMU, OVMF, gcc, Rust 1.91 with std
+  for the target prebuilt); `labbuildd.py` (systemd `labbuildd`) on
+  127.0.0.1:8740, which runs each build in a container with no network,
+  4 CPUs, 6 GB, no capabilities, `/work` in memory, the SDK read only, a
+  40-minute limit, two at a time, results kept a day.
+  `/root/keys` and `/var/www` are never mounted. Tokens: `sudo -u labbuild
+  python3 /var/lib/labbuild/bin/labbuildd.py token new NAME` (shown once;
+  `token list`, `token revoke NAME`). `web/lab-builder/api.php`
+  (`https://rustux.com/rustica/lab-builder/api.php?p=/v1/...`) forwards
+  HTTPS to it; the web server's user cannot start containers.
+- **labd**: `builder_set` (the URL and token checked against the
+  builder's list of SDKs and kept, the token 0600; https only, http only
+  when root writes `builder_http=yes` in `/etc/lab.conf`), `builder_forget`,
+  `build` (the project packed by the client, sent with the system's
+  version, waited for, its candidate fetched and signed with the
+  installation's **lab key**: Ed25519, made by labd at first use,
+  `/var/lib/lab/lab-key.pk8` 0600, the public half in `lab-key.pub`; the
+  signature covers the candidate's SHA-256 and says it is for this computer
+  only; AI7's `devctl try` checks it).
+- **The model's `build` tool** (Development mode): builds and tests the
+  project; it gets the compiler's messages, or the test's steps and the
+  driver's last lines. At most three per question by default
+  (`max_builds`), then the user decides.
+- **FoxLabs**: Projects > "Set the builder…" (address and token), "Build
+  and test" (its progress, then the summary; each run in
+  `results/build-N/`: `result.json`, `build.log`, `test.log`, `candidate`,
+  `candidate.sig`).
+- **`lab`**: `builder [set URL | forget]` (the token on stdin), `build
+  NAME`.
+
+Done-when, from the plan: `e1000e` changed (C) and a Rust driver for
+QEMU's edu device (`edu-rs` on rustica-driver) build, pass `rx-checkbin`
+and their profiles in QEMU, and come back signed for this computer; a
+broken change comes back with the compiler's messages (`run-lb11-test.sh`,
+and `setup.sh --self-test` on the server with the container).
+Next: AI7, hardware tests in a Lab session.
+
 ## Tests
 
 `scripts/run-lb1-test.sh`, `scripts/run-lb2-test.sh`,
 `scripts/run-lb3-test.sh`, `scripts/run-lb4-test.sh`,
 `scripts/run-lb4-review-test.sh`, `scripts/run-lb5-test.sh`,
 `scripts/run-lb7-test.sh`, `scripts/run-lb9-test.sh`,
-`scripts/run-lb9-gui-test.sh`, `scripts/run-lb10-test.sh` and
-`scripts/run-lb10-gui-test.sh` (`docs/TESTS.md`).
+`scripts/run-lb9-gui-test.sh`, `scripts/run-lb10-test.sh`,
+`scripts/run-lb10-gui-test.sh` and `scripts/run-lb11-test.sh`
+(`docs/TESTS.md`).

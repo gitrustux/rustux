@@ -135,6 +135,7 @@ fn tool_label(name: &str, i: &Value) -> String {
         "search_files" => format!("the project for “{}”", s("pattern")),
         "diff_base" => "the changes so far".into(),
         "edit_file" | "write_file" => format!("a change to {}", s("path")),
+        "build" => "a build of the project, tested in QEMU (a few minutes)".into(),
         n => n.to_string(),
     }
 }

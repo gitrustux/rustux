@@ -243,6 +243,157 @@ fn record_usage(uid: u32, project: &str, model: &str, u: &Value, cost: f64) {
     diag::set_mode(&p, 0o600);
 }
 
+// ---- the builder (AI6, LB11) and the installation's lab key ----
+
+/// The builder: (its URL, its token), set by the owner (lab builder set)
+fn builder() -> Option<(String, String)> {
+    let u = std::fs::read_to_string(format!("{STATE}/builder-url")).ok()?.trim().to_string();
+    let t = std::fs::read_to_string(format!("{STATE}/builder-token")).ok()?.trim().to_string();
+    (!u.is_empty() && !t.is_empty()).then_some((u, t))
+}
+
+/// A builder's path: through its PHP front (api.php?p=PATH) or straight
+fn burl(base: &str, path: &str) -> String {
+    if base.ends_with(".php") {
+        format!("{base}?p={path}")
+    } else {
+        format!("{}{path}", base.trim_end_matches('/'))
+    }
+}
+
+fn http_allowed() -> bool {
+    std::fs::read_to_string("/etc/lab.conf").unwrap_or_default().lines().any(|l| l.trim() == "builder_http=yes")
+}
+
+/// The installation's lab key (Ed25519), made at first use: it signs the
+/// candidates built for this computer, so a candidate cannot be passed off
+/// as one from elsewhere (AI7's devctl try checks it); never a driver
+/// package's signature (AI9: only the archive key)
+fn lab_key() -> Result<ring::signature::Ed25519KeyPair, String> {
+    use ring::signature::KeyPair;
+    let p = format!("{STATE}/lab-key.pk8");
+    let der = match std::fs::read(&p) {
+        Ok(d) => d,
+        Err(_) => {
+            let rng = ring::rand::SystemRandom::new();
+            let d = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).map_err(|_| "no random numbers for the lab key")?;
+            std::fs::write(&p, d.as_ref()).map_err(|e| e.to_string())?;
+            diag::set_mode(&p, 0o600);
+            d.as_ref().to_vec()
+        }
+    };
+    let k = ring::signature::Ed25519KeyPair::from_pkcs8(&der).map_err(|_| "the lab key is damaged")?;
+    let pubp = format!("{STATE}/lab-key.pub");
+    let _ = std::fs::write(&pubp, base64::Engine::encode(&base64::engine::general_purpose::STANDARD, k.public_key().as_ref()));
+    diag::set_mode(&pubp, 0o644);
+    Ok(k)
+}
+
+fn builder_set(who: &rx::Sender, req: &Value) -> Value {
+    let s = settings();
+    if s["owner_uid"].as_u64().map(|u| u as u32) != Some(who.uid) && who.euid != 0 {
+        return json!({"event": "error", "error": "only the assistant's owner can set the builder"});
+    }
+    let url = req["url"].as_str().unwrap_or("").trim().to_string();
+    let tok = req["token"].as_str().unwrap_or("").trim().to_string();
+    if !(url.starts_with("https://") || (url.starts_with("http://") && http_allowed())) || url.len() > 300 || url.contains(char::is_whitespace) {
+        return json!({"event": "error", "error": "the builder's address starts with https:// (like https://rustux.com/rustica/lab-builder/api.php)"});
+    }
+    if tok.len() < 10 || tok.len() > 200 || !tok.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {
+        return json!({"event": "error", "error": "that does not look like a builder token (labbuildd.py token new NAME on the server)"});
+    }
+    let r = agent().and_then(|a| a.get(&burl(&url, "/v1/sdk")).set("X-Lab-Token", &tok).call().map_err(builder_error));
+    let v: Value = match r.and_then(|r| r.into_string().map_err(|e| e.to_string())).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
+        Ok(v) => v,
+        Err(e) => return json!({"event": "error", "error": e}),
+    };
+    let tp = format!("{STATE}/builder-token");
+    let _ = std::fs::remove_file(&tp);
+    if std::fs::write(&tp, &tok).is_err() || std::fs::write(format!("{STATE}/builder-url"), &url).is_err() {
+        return json!({"event": "error", "error": "the builder could not be kept"});
+    }
+    diag::set_mode(&tp, 0o600);
+    println!("labd: the builder set by {}: {url}", user_name(who.uid));
+    json!({"event": "done", "ok": true, "sdks": v["sdks"], "emulated": v["emulated"]})
+}
+
+fn builder_error(e: ureq::Error) -> String {
+    match e {
+        ureq::Error::Status(code, r) => {
+            let body = r.into_string().unwrap_or_default();
+            let msg = serde_json::from_str::<Value>(&body).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_else(|| body.chars().take(200).collect());
+            format!("the builder answered {code}: {msg}")
+        }
+        ureq::Error::Transport(t) => format!("the builder could not be reached: {t}"),
+    }
+}
+
+/// Send a project to the builder, wait, fetch the candidate, sign it
+fn build(conn: &Conn, who: &rx::Sender, req: &Value) {
+    use base64::Engine;
+    let s = settings();
+    if s["owner_uid"].as_u64().map(|u| u as u32) != Some(who.uid) && who.euid != 0 {
+        return conn.error("only the assistant's owner can build");
+    }
+    let Some((url, tok)) = builder() else { return conn.error("no builder set: Projects > Builder, or lab builder set URL") };
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let Ok(body) = b64.decode(req["project_tgz"].as_str().unwrap_or("")) else { return conn.error("the project did not come") };
+    let target = os_version();
+    let a = match agent() {
+        Ok(a) => a,
+        Err(e) => return conn.error(&e),
+    };
+    let r = a.post(&burl(&url, "/v1/builds")).set("X-Lab-Token", &tok).set("X-Lab-Target", &target).set("Content-Type", "application/gzip").send_bytes(&body);
+    let v: Value = match r.map_err(builder_error).and_then(|r| r.into_string().map_err(|e| e.to_string())).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
+        Ok(v) => v,
+        Err(e) => return conn.error(&e),
+    };
+    let id = v["id"].as_str().unwrap_or("").to_string();
+    println!("labd: build {id} for {} ({} bytes, target {target})", user_name(who.uid), body.len());
+    conn.send(&json!({"event": "build", "state": "queued", "id": id, "position": v["position"], "sdk": v["sdk"]}));
+    let start = std::time::Instant::now();
+    let mut last = String::new();
+    let done = loop {
+        std::thread::sleep(Duration::from_secs(4));
+        if start.elapsed() > Duration::from_secs(3600) {
+            return conn.error("the build took more than an hour");
+        }
+        let st: Value = match a.get(&burl(&url, &format!("/v1/builds/{id}"))).set("X-Lab-Token", &tok).call().map_err(builder_error).and_then(|r| r.into_string().map_err(|e| e.to_string())).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
+            Ok(v) => v,
+            Err(_) => continue, // a blip: ask again
+        };
+        let state = st["state"].as_str().unwrap_or("").to_string();
+        if state == "done" {
+            break st;
+        }
+        if state != last {
+            if !conn.send(&json!({"event": "build", "state": state, "position": st["position"]})) {
+                return;
+            }
+            last = state;
+        }
+    };
+    let mut out = json!({"event": "done", "id": id, "result": done["result"], "log": done["log"], "test_log": done["test_log"]});
+    if done["candidate"] == json!(true) {
+        let cand = a.get(&burl(&url, &format!("/v1/builds/{id}/candidate"))).set("X-Lab-Token", &tok).call().map_err(builder_error).and_then(|r| {
+            let mut v = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), 64 << 20), &mut v).map(|_| v).map_err(|e| e.to_string())
+        });
+        match (cand, lab_key()) {
+            (Ok(bytes), Ok(k)) => {
+                use ring::signature::KeyPair;
+                let sum = ring::digest::digest(&ring::digest::SHA256, &bytes);
+                let sig = k.sign(sum.as_ref());
+                out["candidate"] = json!(b64.encode(&bytes));
+                out["signature"] = json!({"sha256": sum.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>(), "ed25519": b64.encode(sig.as_ref()), "key": b64.encode(k.public_key().as_ref()), "for": "candidate on this computer only"});
+            }
+            (Err(e), _) | (_, Err(e)) => out["candidate_error"] = json!(e),
+        }
+    }
+    println!("labd: build {id} done: built {}, {}", done["result"]["built"], if out["candidate"].is_string() { "signed for this computer" } else { "no candidate" });
+    conn.send(&out);
+}
+
 // ---- the provider ----
 
 #[allow(deprecated)] // (ring as curl uses it)
@@ -348,6 +499,7 @@ fn project_tools() -> Vec<Value> {
         tool("diff_base", "Your changes so far: src/ against base/ (the base driver as it was), a unified diff.", json!({}), &[]),
         tool("edit_file", "Propose replacing one exact piece of a file's text (it must occur once) by another. The user sees the diff and your reason and accepts or rejects it. Prefer this to write_file.", json!({"path": s("A file in src/, tests/ or docs/"), "old_text": s("The exact text to replace, enough of it to be unique"), "new_text": s("What replaces it"), "reason": s("Why, in a sentence or two: what it fixes and the evidence")}), &["path", "old_text", "new_text", "reason"]),
         tool("write_file", "Propose a whole file's content (a new file, or a rewrite). The user sees the diff and your reason and accepts or rejects it.", json!({"path": s("A file in src/, tests/ or docs/"), "content": s("The whole content"), "reason": s("Why")}), &["path", "content", "reason"]),
+        tool("build", "Build the project on the user's builder with the Rustica SDK of their system, check the program, and (when QEMU has the device: edu, e1000e, virtio-net, hda, nvme) run tests/profile.toml against it in QEMU. Returns the compiler's messages when it does not build, else the test's results and the driver's last lines. A few minutes each; a few per question at most.", json!({}), &[]),
     ]
 }
 
@@ -678,7 +830,7 @@ fn status(who: &rx::Sender) -> Value {
         "event": "done", "yours": owner == Some(who.uid), "admin": is_admin(who), "set_up": owner.is_some(),
         "key": key().is_some(), "owner": owner.map(user_name), "enabled": s["enabled"], "model": s["model"],
         "consents": s["consents"], "budget_month": s["budget_month"], "budget_project": s["budget_project"],
-        "month_cost": u.month, "prices": s["prices"], "provider": if api() == DEFAULT_API { "Anthropic".to_string() } else { api() },
+        "month_cost": u.month, "prices": s["prices"], "builder": builder().map(|b| b.0), "provider": if api() == DEFAULT_API { "Anthropic".to_string() } else { api() },
         "kinds": KINDS.iter().map(|k| json!({"kind": k, "label": kind_label(k)})).collect::<Vec<_>>(),
     })
 }
@@ -882,6 +1034,9 @@ fn ask(conn: &Conn, who: &rx::Sender, req: &Value) {
         sys.push(json!({"type": "text", "text": t}));
     }
     let mut new_msgs: Vec<Value> = Vec::new();
+    // builds per question (AI6): the user's limit, then they are asked
+    let max_builds = req["max_builds"].as_u64().unwrap_or(3).min(10);
+    let mut builds = 0u64;
     let mut exchanges: Vec<Value> = Vec::new();
     let mut total = 0.0;
     let mut tokens = (0u64, 0u64, 0u64, 0u64);
@@ -968,7 +1123,12 @@ fn ask(conn: &Conn, who: &rx::Sender, req: &Value) {
                 continue;
             }
             let name = b["name"].as_str().unwrap_or("");
-            let (text, err) = if dev && project_tools().iter().any(|t| t["name"] == name) {
+            if name == "build" && dev {
+                builds += 1;
+            }
+            let (text, err) = if name == "build" && dev && builds > max_builds {
+                (format!("not built: {max_builds} builds already for this question (the user's limit). Say what you would change next and stop; the user decides whether to go on."), true)
+            } else if dev && project_tools().iter().any(|t| t["name"] == name) {
                 match conn.client_tool(b["id"].as_str().unwrap_or(""), name, &b["input"]) {
                     Some(r) => r,
                     None => {
@@ -1047,13 +1207,28 @@ fn serve(ch: rx::Handle) {
     let op = req["op"].as_str().unwrap_or("");
     let reply = {
         // settings and the key change one at a time; asks run side by side
-        let _g = if op == "ask" { None } else { Some(LOCK.lock().unwrap_or_else(|e| e.into_inner())) };
+        let _g = if op == "ask" || op == "build" { None } else { Some(LOCK.lock().unwrap_or_else(|e| e.into_inner())) };
         match op {
             "status" => Some(status(&who)),
             "set_key" => Some(set_key(&who, &req)),
             "forget_key" => Some(forget(&who)),
             "settings" => Some(change_settings(&who, &req)),
             "usage" => Some(usage(&who)),
+            "builder_set" => Some(builder_set(&who, &req)),
+            "builder_forget" => {
+                let s = settings();
+                Some(if s["owner_uid"].as_u64().map(|u| u as u32) == Some(who.uid) || is_admin(&who) {
+                    let _ = std::fs::remove_file(format!("{STATE}/builder-token"));
+                    let _ = std::fs::remove_file(format!("{STATE}/builder-url"));
+                    json!({"event": "done", "ok": true})
+                } else {
+                    json!({"event": "error", "error": "only the owner or an administrator"})
+                })
+            }
+            "build" => {
+                build(&conn, &who, &req);
+                None
+            }
             "ask" => {
                 ask(&conn, &who, &req);
                 None

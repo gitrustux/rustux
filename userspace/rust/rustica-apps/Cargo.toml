@@ -56,6 +56,10 @@ path = "src/bin/labd.rs"
 name = "lab"
 path = "src/bin/lab.rs"
 
+[[bin]]
+name = "labtest"
+path = "src/bin/labtest.rs"
+
 [dependencies]
 rustica-ui = { path = "../rustica-ui" }
 # The Archive Manager (AP2, 2026-12-10): all in Rust
@@ -68,10 +72,15 @@ ruzstd = "0.8"
 serde_json = "1"
 # driver projects (AI5, LB10): project.toml and the test profiles
 toml = "0.9"
+# labtest (AI6, LB11): the profiles' patterns
+regex-lite = "0.1"
 # labd (AI3, LB9 2026-12-11): HTTPS to the AI provider, as curl does it
 ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 webpki-roots = "0.26"
+# labd (AI6, LB11): candidates signed with the installation's lab key; builds carried in base64
+ring = "0.17"
+base64 = "0.22"
 
 [profile.release]
 panic = "abort"

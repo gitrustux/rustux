@@ -72,6 +72,8 @@ USAGE
     changes, each shown as a diff with its reason, made only when you
     choose "Make this change". "Show the changes", "Undo the last change".
     Hardware's "Start a driver project for it" starts one for a device.
+    "Set the builder..." and "Build and test": the project built on your
+    builder and tested in QEMU there; the result in results/build-N.
 
     The beaker on the panel shows a red dot when a driver gave up, was
     restarted three times or more, or says it is in error (devctl status,

@@ -11,8 +11,14 @@
 //! Assistant in Development mode on it.
 
 use super::{home, wrapped};
+use rustica_apps::lab;
 use rustica_apps::project::{self, Project};
 use rustica_ui::{Control, Ui};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+
+/// A build running: its progress, then its result (the run's folder, the result)
+type Build = Arc<Mutex<Option<(String, Option<Result<(String, Value), String>>)>>>;
 
 pub enum Action {
     None,
@@ -32,6 +38,13 @@ pub struct Projects {
     diff: Option<String>,
     note: String,
     loaded: bool,
+    // AI6 (LB11): the builder and the last build
+    builder: Option<String>,
+    b_form: bool,
+    b_url: String,
+    b_tok: String,
+    build: Build,
+    summary: String,
 }
 
 impl Projects {
@@ -49,10 +62,17 @@ impl Projects {
             diff: None,
             note: String::new(),
             loaded: false,
+            builder: None,
+            b_form: false,
+            b_url: "https://rustux.com/rustica/lab-builder/api.php".into(),
+            b_tok: String::new(),
+            build: Arc::new(Mutex::new(None)),
+            summary: String::new(),
         }
     }
 
     fn reload(&mut self) {
+        self.builder = lab::simple("status", json!({})).ok().and_then(|v| v["builder"].as_str().map(String::from));
         self.names = project::list();
         self.loaded = true;
         if let Some(c) = &self.cur {
@@ -73,7 +93,6 @@ impl Projects {
     }
 
     pub fn ui(&mut self, ui: &mut Ui, ctl: &mut Control) -> Action {
-        let _ = ctl;
         let w = ui.available_width() - ui.u(8.0);
         if !self.loaded {
             self.reload();
@@ -101,6 +120,10 @@ impl Projects {
         ui.space(4.0);
         if self.form {
             self.form_ui(ui, w);
+            return act;
+        }
+        if self.b_form {
+            self.builder_ui(ui, w);
             return act;
         }
         if self.names.is_empty() {
@@ -150,6 +173,69 @@ impl Projects {
                 let _ = std::process::Command::new("/bin/files").arg(p.dir.display().to_string()).spawn();
             }
         });
+        // AI6: build and test on the builder
+        let running = self.build.lock().unwrap().as_ref().map(|b| b.0.clone());
+        let finished = {
+            let mut g = self.build.lock().unwrap();
+            if g.as_ref().is_some_and(|b| b.1.is_some()) { g.take().and_then(|b| b.1) } else { None }
+        };
+        if let Some(r) = finished {
+            self.summary = match r {
+                Ok((dir, res)) => {
+                    let log = std::fs::read_to_string(format!("{dir}/build.log")).unwrap_or_default();
+                    println!("foxlabs: project {}: build done: built {}, failed {}", p.name, res["built"], res["test"]["failed"]);
+                    format!("{}\n(kept in {})", lab::build_summary(&res, &log), dir.replace(&home(), "~"))
+                }
+                Err(e) => format!("The build did not run: {e}"),
+            };
+        }
+        ui.row(|ui| {
+            match (&self.builder, &running) {
+                (None, _) => {
+                    ui.dim_label("Builds and emulated tests need a builder (yours, on a Linux server).");
+                    if ui.button("Set the builder…") {
+                        self.b_form = true;
+                    }
+                }
+                (Some(_), Some(st)) => {
+                    ui.label(&format!("Building: {st}…"));
+                    ctl.wake_after = Some(std::time::Duration::from_millis(500));
+                }
+                (Some(b), None) => {
+                    if ui.button("Build and test") {
+                        let slot = self.build.clone();
+                        *slot.lock().unwrap() = Some(("starting".into(), None));
+                        self.summary.clear();
+                        let pp = p.clone();
+                        println!("foxlabs: project {}: build", p.name);
+                        std::thread::spawn(move || {
+                            let s2 = slot.clone();
+                            let r = lab::build_project(&pp, |st| {
+                                if let Some(b) = s2.lock().unwrap().as_mut() {
+                                    b.0 = st.to_string();
+                                }
+                            });
+                            if let Some(b) = slot.lock().unwrap().as_mut() {
+                                b.1 = Some(r);
+                            }
+                        });
+                    }
+                    ui.dim_label(&format!("on {}", b.split('/').nth(2).unwrap_or(b)));
+                    if ui.button("Builder…") {
+                        self.b_form = true;
+                    }
+                }
+            }
+        });
+        if !self.summary.is_empty() {
+            let lines: Vec<String> = self.summary.lines().map(String::from).collect();
+            let sw = w - ui.u(16.0);
+            ui.scroll_area("pbuild", ui.u(120.0), |ui| {
+                for l in &lines {
+                    ui.diff_line(l, sw);
+                }
+            });
+        }
         if !self.note.is_empty() {
             wrapped(ui, &self.note, w, true);
         }
@@ -176,6 +262,45 @@ impl Projects {
             }
         }
         act
+    }
+
+    fn builder_ui(&mut self, ui: &mut Ui, w: f32) {
+        ui.heading("The builder");
+        wrapped(ui, "Drivers are built and tested in QEMU on a Linux server of yours (the project's own builder on rustux.com, or another), never on this computer. On the server: sudo -u labbuild python3 /var/lib/labbuild/bin/labbuildd.py token new pc, then enter its address and the token here. The token is kept by labd, like the API key.", w, true);
+        let fw = ui.u(460.0);
+        ui.row(|ui| {
+            ui.label("Address");
+            ui.text_field("burl", &mut self.b_url, fw);
+        });
+        ui.row(|ui| {
+            ui.label("Token");
+            let _ = ui.password_field("btok", &mut self.b_tok, fw);
+        });
+        ui.row(|ui| {
+            if ui.primary_button("Check it and keep it") {
+                match lab::simple("builder_set", json!({"url": self.b_url.trim(), "token": self.b_tok.trim()})) {
+                    Ok(v) => {
+                        self.note = format!("The builder answers (SDKs: {}).", v["sdks"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default());
+                        println!("foxlabs: builder set");
+                        self.b_form = false;
+                        self.b_tok.clear();
+                        self.reload();
+                    }
+                    Err(e) => self.note = e,
+                }
+            }
+            if ui.button("Cancel") {
+                self.b_form = false;
+            }
+            if self.builder.is_some() && ui.button("Forget the builder") {
+                let _ = lab::simple("builder_forget", json!({}));
+                self.b_form = false;
+                self.reload();
+            }
+        });
+        if !self.note.is_empty() {
+            wrapped(ui, &self.note, w, true);
+        }
     }
 
     fn form_ui(&mut self, ui: &mut Ui, w: f32) {
