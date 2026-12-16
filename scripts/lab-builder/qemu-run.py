@@ -9,8 +9,17 @@
 import functools, http.server, json, os, re, shlex, socket, subprocess, sys, threading, time
 
 EFI, W, IDS, QARGS, LOGF, JSONF = sys.argv[1:7]
-OVMF = next((p for p in ('/usr/share/ovmf/OVMF.fd', '/usr/share/qemu/OVMF.fd', '/usr/share/OVMF/OVMF_CODE.fd', '/usr/share/edk2-ovmf/x64/OVMF_CODE.fd') if os.path.exists(p)), None)
-if not OVMF:
+# the firmware: one image (-bios), or code and variables (Debian trixie's 4M pair)
+OVMF = next((p for p in ('/usr/share/ovmf/OVMF.fd', '/usr/share/qemu/OVMF.fd') if os.path.exists(p)), None)
+FW = ['-bios', OVMF] if OVMF else None
+if not FW:
+    for code, vars_ in (('/usr/share/OVMF/OVMF_CODE_4M.fd', '/usr/share/OVMF/OVMF_VARS_4M.fd'), ('/usr/share/OVMF/OVMF_CODE.fd', '/usr/share/OVMF/OVMF_VARS.fd')):
+        if os.path.exists(code) and os.path.exists(vars_):
+            import shutil
+            shutil.copy(vars_, W + '/vars.fd')
+            FW = ['-drive', 'if=pflash,format=raw,readonly=on,file=' + code, '-drive', 'if=pflash,format=raw,file=%s/vars.fd' % W]
+            break
+if not FW:
     sys.exit('qemu-run: no OVMF firmware')
 NAMES = {' ': 'spc', '\n': 'ret', '-': 'minus', '/': 'slash', '.': 'dot', ';': 'semicolon', '>': 'shift-dot', '<': 'shift-comma',
          '&': 'shift-7', '=': 'equal', '|': 'shift-backslash', '_': 'shift-minus', '"': 'shift-apostrophe', "'": 'apostrophe',
@@ -34,7 +43,7 @@ for f in (mon_path, clog):
         os.unlink(f)
     except OSError:
         pass
-cmd = ['qemu-system-x86_64', '-machine', 'q35,accel=tcg', '-m', '1G', '-smp', '2', '-bios', OVMF,
+cmd = ['qemu-system-x86_64', '-machine', 'q35,accel=tcg', '-m', '1G', '-smp', '2'] + FW + [
        '-drive', 'file=%s,format=raw' % img, '-display', 'none', '-debugcon', 'file:' + clog, '-no-reboot',
        '-monitor', 'unix:%s,server,nowait' % mon_path, '-nic', 'none',
        '-device', 'virtio-net-pci,netdev=n0', '-netdev', 'user,id=n0'] + shlex.split(QARGS)
@@ -97,25 +106,33 @@ try:
         if 'READY42' in log()[n:]:
             break
     url = 'http://10.0.2.2:%d' % port
-    line = ('curl -s -o /tmp/cand %s/candidate; curl -s -o /tmp/profile.toml %s/profile.toml; chmod 755 /tmp/cand; '
-            'labtest --profile /tmp/profile.toml --find %s --candidate /tmp/cand --emulated --json /tmp/r.json; '
-            'echo LABRES""ULT-BEGIN; cat /tmp/r.json; echo; echo LABRES""ULT-END\n') % (url, url, IDS)
-    n = len(log())
-    type_(line)
-    end = time.time() + int(os.environ.get('LAB_TEST_TIME', '1200'))
-    while time.time() < end and 'LABRESULT-END' not in log()[n:].replace('LABRES""ULT-END', ''):
-        if q.poll() is not None:
-            raise Gone()
+    # the commands as a script fetched by a short line: keys typed through
+    # QEMU's monitor are sometimes lost when the guest is busy, so the line
+    # is short, and tried again (three times at most) when no result comes
+    open(W + '/serve/r.sh', 'w').write(
+        'curl -s -o /tmp/cand %s/candidate\ncurl -s -o /tmp/profile.toml %s/profile.toml\nchmod 755 /tmp/cand\n'
+        'labtest --profile /tmp/profile.toml --find %s --candidate /tmp/cand --emulated --json /tmp/r.json\n'
+        'echo LABRESULT-BEGIN\ncat /tmp/r.json\necho\necho LABRESULT-END\n' % (url, url, IDS))
+    for attempt in range(3):
+        mon('sendkey ctrl-c')
         time.sleep(1)
-    out = log()[n:]
-    m = re.search(r'\nLABRESULT-BEGIN\r?\n(.*?)LABRESULT-END', out, re.S)
-    if m:
-        try:
-            result = json.loads(m.group(1).replace('\r', ''))
-        except ValueError as e:
-            result = {'error': 'the result could not be read: %s' % e}
-    else:
-        result = {'error': 'no result within the time limit'}
+        n = len(log())
+        type_('curl -s -o /tmp/r.sh %s/r.sh; shell /tmp/r.sh\n' % url)
+        end = time.time() + int(os.environ.get('LAB_TEST_TIME', '1200'))
+        while time.time() < end and 'LABRESULT-END' not in log()[n:] and 'not found' not in log()[n:]:
+            if q.poll() is not None:
+                raise Gone()
+            time.sleep(1)
+        m = re.search(r'\nLABRESULT-BEGIN\r?\n(.*?)LABRESULT-END', log()[n:], re.S)
+        if m:
+            try:
+                result = json.loads(m.group(1).replace('\r', ''))
+                break
+            except ValueError as e:
+                result = {'error': 'the result could not be read: %s' % e}
+        else:
+            result = {'error': 'no result within the time limit'}
+        print('qemu-run: attempt %d: %s' % (attempt + 1, result['error']))
 except Gone:
     if result is None:
         qerr.flush()
