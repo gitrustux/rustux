@@ -87,6 +87,16 @@ chmod -R a+rX,go-w $H/bin
 touch $H/tokens && chown $U:$U $H/tokens && chmod 600 $H/tokens
 
 say "Rootless Docker for $U"
+# (docker-ce-rootless-extras comes from Docker's own repository: with
+# Ubuntu's docker.io it is added for that package alone, docker.io stays)
+if ! apt-cache show docker-ce-rootless-extras >/dev/null 2>&1; then
+    echo "  adding Docker's apt repository (for docker-ce-rootless-extras)"
+    . /etc/os-release
+    install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL "https://download.docker.com/linux/$ID/gpg" | gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg && chmod a+r /etc/apt/keyrings/docker.gpg
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" > /etc/apt/sources.list.d/docker.list
+    apt-get update -qq >/dev/null 2>&1
+fi
 need=""
 for p in uidmap dbus-user-session slirp4netns docker-ce-rootless-extras; do
     dpkg -s $p >/dev/null 2>&1 || need="$need $p"
@@ -100,6 +110,11 @@ UID_=$(id -u $U)
 for _ in $(seq 1 20); do [ -S /run/user/$UID_/bus ] && break; sleep 0.5; done
 RUN="sudo -u $U XDG_RUNTIME_DIR=/run/user/$UID_ DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$UID_/bus HOME=$H"
 SOCK=unix:///run/user/$UID_/docker.sock
+# builds run with --network none: no bridge, no iptables (a VPS guest has no
+# rights to them); the image's own build uses the daemon's network (--network host)
+mkdir -p $H/.config/docker
+echo '{"iptables": false, "ip6tables": false, "bridge": "none"}' > $H/.config/docker/daemon.json
+chown -R $U:$U $H/.config
 if ! $RUN DOCKER_HOST=$SOCK docker info >/dev/null 2>&1; then
     $RUN dockerd-rootless-setuptool.sh install --skip-iptables 2>&1 | tail -5 | sed 's/^/  /'
     $RUN systemctl --user enable --now docker >/dev/null 2>&1
@@ -108,7 +123,8 @@ $RUN DOCKER_HOST=$SOCK docker info 2>/dev/null | grep -q -i rootless || { bad "r
 echo "  rootless Docker runs for $U ($SOCK)"
 
 say "The image rustica-builder (the first time: several minutes)"
-$RUN DOCKER_HOST=$SOCK docker build -q -t rustica-builder $H/bin 2>&1 | tail -3 | sed 's/^/  /'
+$RUN systemctl --user restart docker >/dev/null 2>&1; sleep 2
+$RUN DOCKER_HOST=$SOCK docker build --network host -q -t rustica-builder $H/bin 2>&1 | tail -3 | sed 's/^/  /'
 $RUN DOCKER_HOST=$SOCK docker image inspect rustica-builder >/dev/null 2>&1 || { bad "the image did not build"; exit 1; }
 
 say "The service labbuildd (127.0.0.1:8740)"
