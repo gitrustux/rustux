@@ -119,7 +119,10 @@ try:
 except Gone:
     if result is None:
         qerr.flush()
-        err = open(W + '/qemu.err').read().strip()[-500:]
+        e = open(W + '/qemu.err').read().strip()
+        # QEMU's own message (before its register dump), else its last words
+        said = [l for l in e.splitlines() if l.startswith('qemu') or 'error' in l.lower() or 'assert' in l.lower()]
+        err = ' / '.join(said[:4]) if said else e[-300:]
         tail = log().strip().splitlines()[-3:]
         result = {'error': 'QEMU ended by itself (exit %s) before the test was done%s; the console ended: %s' % (q.poll(), ': ' + err if err else '', ' / '.join(tail))}
 finally:

@@ -1,7 +1,9 @@
 # rustica-builder: the image FoxLabs' builds run in (AI6, LB11 2026-12-16;
 # docs/LAB.md "AI6"; labbuildd.py starts a container of it per build, with
 # no network). Built by setup.sh as the user labbuild (rootless Docker).
-FROM debian:bookworm-slim
+# (trixie: QEMU 10; bookworm's QEMU 7.2 aborts with hw_error on the edu
+# device's DMA checks, 2026-12-16 on the server)
+FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
         qemu-system-x86 ovmf mtools python3 gcc libc6-dev binutils tar gzip curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
