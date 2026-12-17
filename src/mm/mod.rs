@@ -57,7 +57,7 @@ pub mod dma;
 pub mod allocator;
 
 // Re-export PAGE_SIZE explicitly from page_tables to avoid ambiguity
-pub use crate::arch::amd64::mm::page_tables::PAGE_SIZE;
+pub use crate::arch::types::PAGE_SIZE;
 
 // Re-export commonly used types and functions from pmm
 pub use pmm::{
@@ -126,7 +126,7 @@ pub use allocator::{
 };
 
 /// Memory management error type
-pub type Result<T> = crate::arch::amd64::mm::RxResult<T>;
+pub type Result<T> = crate::arch::types::RxResult<T>;
 
 /// Memory management status type
-pub type Status = crate::arch::amd64::mm::RxStatus;
+pub type Status = crate::arch::types::RxStatus;

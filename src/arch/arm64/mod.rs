@@ -17,6 +17,10 @@
 pub mod arch;
 #[cfg(target_arch = "aarch64")]
 pub mod cpu;
+#[cfg(target_arch = "aarch64")]
+pub mod mmu;
+#[cfg(target_arch = "aarch64")]
+pub mod exceptions;
 pub mod interrupt;
 pub mod mm;
 

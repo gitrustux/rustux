@@ -35,13 +35,7 @@
 //! let free = pmm::pmm_count_free_pages();
 //! ```
 
-use crate::arch::amd64::mm::{
-    PAddr,
-    VAddr,
-    RxStatus,
-    RxResult,
-    page_tables::PAGE_SIZE
-};
+use crate::arch::types::{PAddr, VAddr, RxStatus, RxResult, PAGE_SIZE};
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// Global PMM allocation call counter
@@ -270,7 +264,7 @@ impl Arena {
     /// The page records of this arena
     fn pages(&mut self) -> &mut [Page] {
         let ptr = if self.pages_phys != 0 {
-            crate::arch::amd64::mm::kernel_map::phys_to_virt(self.pages_phys) as *mut Page
+            crate::arch::mmu::phys_to_virt(self.pages_phys) as *mut Page
         } else {
             self.pages_ptr
         };
@@ -725,7 +719,7 @@ pub unsafe fn pmm_init_from_memory_map() -> bool {
         let name: &[u8] = if r.end <= FOUR_GIB { b"ram<4G" } else { b"ram>4G" };
 
         let pages = core::slice::from_raw_parts_mut(
-            crate::arch::amd64::mm::kernel_map::phys_to_virt(meta_next) as *mut Page,
+            crate::arch::mmu::phys_to_virt(meta_next) as *mut Page,
             page_count,
         );
         for (i, p) in pages.iter_mut().enumerate() {
@@ -1065,12 +1059,12 @@ pub fn paddr_to_page(paddr: PAddr) -> *mut Page {
 
 /// Kernel virtual address of a physical address (direct map)
 pub fn paddr_to_vaddr(paddr: PAddr) -> VAddr {
-    crate::arch::amd64::mm::kernel_map::phys_to_virt(paddr) as VAddr
+    crate::arch::mmu::phys_to_virt(paddr) as VAddr
 }
 
 /// Same as [`paddr_to_vaddr`] (kept for existing callers)
 pub fn paddr_to_vaddr_user_zone(paddr: PAddr) -> VAddr {
-    crate::arch::amd64::mm::kernel_map::phys_to_virt(paddr) as VAddr
+    crate::arch::mmu::phys_to_virt(paddr) as VAddr
 }
 
 /// Allocate a page from any arena

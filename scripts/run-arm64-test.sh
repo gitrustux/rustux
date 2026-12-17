@@ -1,0 +1,69 @@
+#!/bin/bash
+# The aarch64 kernel in QEMU (docs/PORTING.md, 2026-12-17): built for
+# aarch64-unknown-uefi, booted on the `virt` machine with EDK2 (AAVMF) from
+# a FAT directory, its serial console read. Checks what the port does so
+# far: A1 (firmware, ACPI, the debug console, ExitBootServices), A2 (the
+# page allocator, the kernel's page tables, the move to KERNEL_VBASE, the
+# exception vectors, the heap and their self-tests).
+#
+# Needs qemu-system-aarch64 and the AAVMF firmware (Debian/Ubuntu:
+# qemu-system-arm qemu-efi-aarch64).
+#
+# Usage: scripts/run-arm64-test.sh [KERNEL.efi]
+set -u
+cd "$(dirname "$0")/.." || exit 1
+EFI=${1:-target/aarch64-unknown-uefi/release/rustux.efi}
+CODE=/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd
+VARS=/usr/share/AAVMF/AAVMF_VARS.fd
+command -v qemu-system-aarch64 >/dev/null || { echo "run-arm64-test: no qemu-system-aarch64"; exit 2; }
+[ -f "$CODE" ] || { echo "run-arm64-test: no AAVMF firmware ($CODE)"; exit 2; }
+if [ "$#" -eq 0 ]; then
+  RUSTC_BOOTSTRAP=1 cargo build --release --bin rustux --features uefi_kernel \
+    --target aarch64-unknown-uefi -Zbuild-std=core,alloc,compiler_builtins \
+    -Zbuild-std-features=compiler-builtins-mem >/dev/null 2>&1 || { echo "run-arm64-test: the build failed"; exit 1; }
+fi
+W=$(mktemp -d)
+trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/esp/EFI/BOOT"
+cp "$EFI" "$W/esp/EFI/BOOT/BOOTAA64.EFI"
+cp "$CODE" "$W/code.fd"
+cp "$VARS" "$W/vars.fd"
+timeout 60 qemu-system-aarch64 -machine virt -cpu cortex-a72 -smp 2 -m 1024 -nographic \
+  -drive if=pflash,format=raw,readonly=on,file="$W/code.fd" \
+  -drive if=pflash,format=raw,file="$W/vars.fd" \
+  -drive format=raw,file=fat:rw:"$W/esp" -net none > "$W/serial.log" 2>&1
+LOG=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$W/serial.log" | tr -d '\r')
+
+fails=0
+check() {
+  if printf '%s\n' "$LOG" | grep -qE -- "$1"; then
+    echo "  ok   $2"
+  else
+    echo "  FAIL $2"
+    fails=$((fails + 1))
+  fi
+}
+check '^rustux: aarch64, EL1' 'A1: the kernel runs at EL1 under UEFI'
+check 'ACPI RSDP 0x0*[1-9a-f]' 'A1: ACPI found'
+check 'left the firmware' 'A1: ExitBootServices'
+check '^\[MM\] page allocator: [0-9]+ MiB free' 'A2: the page allocator, from the memory map'
+check 'kernel page tables on \(TTBR1\)' "A2: the kernel's page tables"
+check '^\[MM\] running at 0xffffffff8' 'A2: the kernel runs from KERNEL_VBASE on its own stack'
+check 'self-test breakpoint came back' 'A2: the exception vectors'
+check 'identity map dropped' "A2: the firmware's identity map dropped"
+check '^  ok   heap' 'A2: the heap'
+check '^  ok   pages' 'A2: pages allocated and freed'
+check '^  ok   direct map' 'A2: the direct map'
+check '^  ok   ACPI through' 'A2: ACPI through the direct map'
+if printf '%s\n' "$LOG" | grep -qE 'KERNEL EXCEPTION|PANIC|FATAL|  FAIL '; then
+  echo "  FAIL no exception, panic or failed self-test"
+  fails=$((fails + 1))
+else
+  echo "  ok   no exception, panic or failed self-test"
+fi
+if [ $fails -ne 0 ]; then
+  printf '%s\n' "$LOG" | grep -a -A60 'Rustux (aarch64)' | head -80
+  echo "run-arm64-test: $fails checks failed"
+  exit 1
+fi
+echo "run-arm64-test: all checks passed"

@@ -104,7 +104,6 @@ pub mod init;
 pub mod syscall;
 
 // Memory management
-#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod mm;
 
 // Synchronization primitives
@@ -187,7 +186,6 @@ pub use sched::{
 };
 
 // Re-export memory management types
-#[cfg(target_arch = "x86_64")]
 pub use mm::{
     // PMM types and functions
     PageState,

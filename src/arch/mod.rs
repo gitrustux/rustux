@@ -13,6 +13,8 @@
 #[cfg(target_arch = "x86_64")]
 pub mod amd64;
 pub mod cpu;
+pub mod types;
+pub mod mmu;
 pub mod arm64;
 pub mod riscv64;
 

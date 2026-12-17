@@ -307,7 +307,7 @@ pub fn heap_print_summary() {
     struct Out;
     impl Write for Out {
         fn write_str(&mut self, s: &str) -> core::fmt::Result {
-            crate::kobj::debugcon(s);
+            crate::klog::write(s.as_bytes());
             Ok(())
         }
     }

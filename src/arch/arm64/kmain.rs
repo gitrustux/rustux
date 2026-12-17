@@ -1,56 +1,64 @@
-//! The aarch64 kernel's boot flow (docs/PORTING.md; step A1, 2026-12-17):
-//! a UEFI application on QEMU's `virt` machine (EDK2) or any aarch64
-//! computer with UEFI. So far: what the CPU and firmware are, the debug
-//! console found (ACPI's SPCR, QEMU's PL011 otherwise), the firmware left
-//! (ExitBootServices), and the kernel stopped there. The portable kernel
-//! comes in step by step (A2: exceptions and page tables; A3: the GIC and
-//! the timer; A4: the other CPUs; A5: system calls and user programs).
+//! The aarch64 kernel's boot flow (docs/PORTING.md), a UEFI application on
+//! QEMU's `virt` machine (EDK2) or any aarch64 computer with UEFI:
+//!
+//! - A1 (2026-12-17): the CPU and firmware, the debug console (ACPI's
+//!   SPCR, QEMU's PL011 otherwise), ExitBootServices;
+//! - A2: the physical page allocator (the portable `mm::pmm`) from the UEFI
+//!   memory map, the kernel's own page tables (`mmu`: the direct map, the
+//!   device window), the kernel moved to `KERNEL_VBASE` on its own stack,
+//!   the firmware's identity map dropped, the exception vectors, the kernel
+//!   heap (`mm::allocator`), with self-tests of each.
+//!
+//! Next: A3 the GIC and the timer, A4 the other CPUs, A5 system calls and
+//! user programs.
 
 use core::arch::asm;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicU64, Ordering};
 use uefi::prelude::*;
 use uefi::table::cfg::ConfigTableEntry;
 
 use rustux::arch::arm64::cpu::DEBUG_UART;
+use rustux::arch::arm64::{exceptions, mmu};
+use rustux::mm::pmm;
 
 /// Where QEMU's `virt` machine puts its PL011 (when ACPI has no SPCR)
 const QEMU_VIRT_UART: u64 = 0x0900_0000;
+/// The kernel's stack (in the direct map)
+const STACK_PAGES: usize = 32;
+/// The kernel heap
+const HEAP_BYTES: usize = 32 << 20;
 
-// Until the kernel's own allocator comes in (A2): a small bump allocator
-// over a static arena; nothing is freed
-mod bump {
-    use core::alloc::{GlobalAlloc, Layout};
-    use core::sync::atomic::{AtomicUsize, Ordering};
+/// RAM as the firmware described it (start, length), for the direct map
+const MAX_RAM: usize = 128;
+struct Ram {
+    ranges: [(u64, u64); MAX_RAM],
+    n: usize,
+}
+static RAM: rustux::sync::BootCell<Ram> = rustux::sync::BootCell::new(Ram { ranges: [(0, 0); MAX_RAM], n: 0 });
+static UART_PHYS: AtomicU64 = AtomicU64::new(0);
+static RSDP: AtomicU64 = AtomicU64::new(0);
 
-    const SIZE: usize = 4 << 20;
-    #[repr(C, align(4096))]
-    struct Arena(core::cell::UnsafeCell<[u8; SIZE]>);
-    unsafe impl Sync for Arena {}
-    static ARENA: Arena = Arena(core::cell::UnsafeCell::new([0; SIZE]));
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
+// The page allocator's own records before the heap exists
+const BOOT_BUF: usize = 2 << 20;
+#[repr(C, align(4096))]
+struct BootBuf(core::cell::UnsafeCell<[u8; BOOT_BUF]>);
+unsafe impl Sync for BootBuf {}
+static BOOT_BUFFER: BootBuf = BootBuf(core::cell::UnsafeCell::new([0; BOOT_BUF]));
+static BOOT_NEXT: AtomicU64 = AtomicU64::new(0);
 
-    pub struct Bump;
-    unsafe impl GlobalAlloc for Bump {
-        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-            let base = ARENA.0.get() as *mut u8 as usize;
-            let mut cur = NEXT.load(Ordering::Relaxed);
-            loop {
-                let start = (base + cur + l.align() - 1) & !(l.align() - 1);
-                let end = start - base + l.size();
-                if end > SIZE {
-                    return core::ptr::null_mut();
-                }
-                match NEXT.compare_exchange(cur, end, Ordering::AcqRel, Ordering::Relaxed) {
-                    Ok(_) => return start as *mut u8,
-                    Err(c) => cur = c,
-                }
-            }
-        }
-        unsafe fn dealloc(&self, _p: *mut u8, _l: Layout) {}
+unsafe extern "C" fn boot_alloc(size: usize, align: usize) -> *mut u8 {
+    let base = BOOT_BUFFER.0.get() as u64;
+    let cur = BOOT_NEXT.load(Ordering::Relaxed);
+    let start = (base + cur + align as u64 - 1) & !(align as u64 - 1);
+    if start + size as u64 > base + BOOT_BUF as u64 {
+        return core::ptr::null_mut();
     }
+    BOOT_NEXT.store(start + size as u64 - base, Ordering::Relaxed);
+    start as *mut u8
+}
 
-    #[global_allocator]
-    static A: Bump = Bump;
+fn page() -> Option<u64> {
+    pmm::pmm_alloc_kernel_page().ok()
 }
 
 fn say(s: &str) {
@@ -66,6 +74,27 @@ fn say_hex(v: u64) {
         buf[2 + i] = if n < 10 { b'0' + n } else { b'a' + n - 10 };
     }
     rustux::klog::write(&buf);
+}
+
+fn say_dec(mut v: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (v % 10) as u8;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    rustux::klog::write(&buf[i..]);
+}
+
+fn fatal(what: &str) -> ! {
+    say("rustux: FATAL: ");
+    say(what);
+    say("\n");
+    rustux::arch::cpu::halt_forever()
 }
 
 fn sysreg_current_el() -> u64 {
@@ -93,18 +122,19 @@ fn find_rsdp() -> Option<u64> {
     found
 }
 
-/// An ACPI table by signature, through the XSDT (the firmware's identity
-/// map still covers it: UEFI on aarch64 runs with the MMU on, 1:1)
+/// An ACPI table by signature, through the XSDT (at physical addresses:
+/// the firmware's identity map, or `phys_to_virt` once the kernel's is up)
 unsafe fn acpi_table(rsdp: u64, sig: &[u8; 4]) -> Option<u64> {
-    let xsdt = core::ptr::read_unaligned((rsdp + 24) as *const u64);
+    let p = |a: u64| mmu::phys_to_virt(a);
+    let xsdt = core::ptr::read_unaligned(p(rsdp + 24) as *const u64);
     if xsdt == 0 {
         return None;
     }
-    let len = core::ptr::read_unaligned((xsdt + 4) as *const u32) as u64;
+    let len = core::ptr::read_unaligned(p(xsdt + 4) as *const u32) as u64;
     let n = (len.saturating_sub(36)) / 8;
     for i in 0..n {
-        let t = core::ptr::read_unaligned((xsdt + 36 + i * 8) as *const u64);
-        if t != 0 && core::ptr::read_unaligned(t as *const [u8; 4]) == *sig {
+        let t = core::ptr::read_unaligned(p(xsdt + 36 + i * 8) as *const u64);
+        if t != 0 && core::ptr::read_unaligned(p(t) as *const [u8; 4]) == *sig {
             return Some(t);
         }
     }
@@ -114,9 +144,8 @@ unsafe fn acpi_table(rsdp: u64, sig: &[u8; 4]) -> Option<u64> {
 /// The debug console's UART from ACPI's SPCR (Serial Port Console
 /// Redirection): its base address, if it is a PL011 in memory space
 unsafe fn spcr_uart(rsdp: u64) -> Option<u64> {
-    let t = acpi_table(rsdp, b"SPCR")?;
+    let t = mmu::phys_to_virt(acpi_table(rsdp, b"SPCR")?);
     let kind = core::ptr::read_unaligned((t + 36) as *const u8);
-    // the Generic Address Structure at 40: space 0 = memory
     let space = core::ptr::read_unaligned((t + 40) as *const u8);
     let addr = core::ptr::read_unaligned((t + 44) as *const u64);
     // interface types 0x03 (ARM PL011) and 0x0e (ARM SBSA generic UART)
@@ -127,16 +156,27 @@ unsafe fn spcr_uart(rsdp: u64) -> Option<u64> {
     }
 }
 
+/// Where the firmware loaded this image (for the move to KERNEL_VBASE)
+fn record_kernel_image() {
+    use uefi::proto::loaded_image::LoadedImage;
+    if let Ok(li) = uefi::boot::open_protocol_exclusive::<LoadedImage>(uefi::boot::image_handle()) {
+        let (base, size) = li.info();
+        mmu::set_kernel_image(base as u64, size);
+    }
+}
+
 #[entry]
 fn main() -> Status {
     uefi::system::with_stdout(|out| {
         let _ = out.output_string(uefi::cstr16!("Rustux (aarch64): starting\r\n"));
     });
     let rsdp = find_rsdp();
+    RSDP.store(rsdp.unwrap_or(0), Ordering::Relaxed);
     let uart = rsdp.and_then(|r| unsafe { spcr_uart(r) }).unwrap_or(QEMU_VIRT_UART);
+    UART_PHYS.store(uart, Ordering::Relaxed);
     DEBUG_UART.store(uart, Ordering::Relaxed);
     say("rustux: aarch64, EL");
-    rustux::klog::write(&[b'0' + sysreg_current_el() as u8]);
+    say_dec(sysreg_current_el());
     say(", MIDR ");
     say_hex(sysreg_midr());
     say("\nrustux: ACPI RSDP ");
@@ -144,19 +184,172 @@ fn main() -> Status {
     say(", debug console (PL011) at ");
     say_hex(uart);
     say("\n");
+    record_kernel_image();
 
     let map = unsafe { uefi::boot::exit_boot_services(None) };
-    use uefi::mem::memory_map::MemoryMap;
-    let mut usable = 0u64;
-    for d in map.entries() {
-        if d.ty == uefi::boot::MemoryType::CONVENTIONAL {
-            usable += d.page_count * 4096;
+    {
+        use uefi::boot::MemoryType;
+        use uefi::mem::memory_map::MemoryMap;
+        let ram = unsafe { RAM.boot_mut() };
+        for d in map.entries() {
+            if d.ty == MemoryType::CONVENTIONAL {
+                pmm::note_usable_memory(d.phys_start, d.page_count);
+            }
+            // everything but device memory is RAM (the direct map's)
+            if d.ty != MemoryType::MMIO && d.ty != MemoryType::MMIO_PORT_SPACE && d.ty != MemoryType::RESERVED {
+                pmm::note_ram(d.phys_start, d.page_count);
+                let (s, l) = (d.phys_start, d.page_count * 4096);
+                if ram.n > 0 && ram.ranges[ram.n - 1].0 + ram.ranges[ram.n - 1].1 == s {
+                    ram.ranges[ram.n - 1].1 += l;
+                } else if ram.n < MAX_RAM {
+                    ram.ranges[ram.n] = (s, l);
+                    ram.n += 1;
+                }
+            }
         }
     }
-    say("rustux: left the firmware (ExitBootServices); usable memory ");
-    say_hex(usable);
-    say("\nrustux: A1 done: the kernel stops here for now\n");
+    say("rustux: left the firmware (ExitBootServices)\n");
+    kernel_main()
+}
+
+fn kernel_main() -> ! {
+    // The page allocator, from the memory map (the portable mm::pmm)
+    unsafe {
+        pmm::set_boot_allocator(boot_alloc);
+        if !pmm::pmm_init_from_memory_map() {
+            fatal("no usable memory in the UEFI memory map");
+        }
+    }
+    say("[MM] page allocator: ");
+    say_dec(pmm::pmm_count_free_pages() * 4 / 1024);
+    say(" MiB free in ");
+    say_dec(pmm::pmm_arena_count() as u64);
+    say(" arenas\n");
+
+    // The kernel's half: the direct map of RAM
+    let ram = unsafe { RAM.get() };
+    if let Err(e) = unsafe { mmu::init(&ram.ranges[..ram.n], page) } {
+        fatal(e);
+    }
+    say("[MM] kernel page tables on (TTBR1): RAM mapped at ");
+    say_hex(mmu::HHDM_BASE);
+    say(" (");
+    say_dec(ram.n as u64);
+    say(" ranges)\n");
+    // the debug console through the device window, from now on
+    match unsafe { mmu::map_mmio(UART_PHYS.load(Ordering::Relaxed), 4096, page) } {
+        Ok(va) => DEBUG_UART.store(va, Ordering::Relaxed),
+        Err(e) => fatal(e),
+    }
+    say("[MM] debug console moved to the device window at ");
+    say_hex(DEBUG_UART.load(Ordering::Relaxed));
+    say("\n");
+
+    // The kernel image moves to KERNEL_VBASE
+    let delta = match unsafe { mmu::relocate_kernel(page) } {
+        Ok(d) => d,
+        Err(e) => fatal(e),
+    };
+    say("[MM] kernel image relocated to ");
+    say_hex(mmu::KERNEL_VBASE);
+    say("\n");
+
+    // Its own stack, in the direct map, and the jump to the high copy
+    let stack = match pmm::pmm_alloc_contiguous(STACK_PAGES, pmm::PMM_ALLOC_FLAG_KERNEL, 0) {
+        Ok(p) => p,
+        Err(_) => fatal("no pages for the kernel stack"),
+    };
+    let top = mmu::phys_to_virt(stack) + (STACK_PAGES as u64) * 4096;
+    let next = (kernel_main_high as usize as u64).wrapping_add(delta);
+    unsafe {
+        asm!(
+            "msr spsel, #1",
+            "mov sp, {top}",
+            "mov x29, xzr",
+            "mov x30, xzr",
+            "br {next}",
+            top = in(reg) top,
+            next = in(reg) next,
+            options(noreturn),
+        );
+    }
+}
+
+/// The rest of the boot, on the kernel's stack, from KERNEL_VBASE
+extern "C" fn kernel_main_high() -> ! {
+    let pc: u64;
+    unsafe { asm!("adr {}, .", out(reg) pc, options(nomem, nostack, preserves_flags)) };
+    say("[MM] running at ");
+    say_hex(pc);
+    say(" on the kernel stack\n");
+
+    // The exception vectors (at their high address); a breakpoint as the
+    // self-test: the handler sees it and steps over it
+    unsafe { exceptions::install() };
+    unsafe { asm!("brk #0x5254", options(nomem, nostack)) };
+    say("[EXC] vectors installed (VBAR_EL1)\n");
+
+    // Nothing low is used any more
+    unsafe { mmu::drop_identity_map() };
+    say("[MM] firmware identity map dropped (TTBR0 off)\n");
+
+    // The kernel heap (the portable mm::allocator), from contiguous pages
+    let pages = HEAP_BYTES / 4096;
+    let heap = match pmm::pmm_alloc_contiguous(pages, pmm::PMM_ALLOC_FLAG_KERNEL, 0) {
+        Ok(p) => p,
+        Err(_) => fatal("no contiguous block for the kernel heap"),
+    };
+    unsafe { rustux::mm::heap_init_aligned(mmu::phys_to_virt(heap) as usize, HEAP_BYTES) };
+    say("[MM] heap: ");
+    say_dec((HEAP_BYTES >> 20) as u64);
+    say(" MiB\n");
+
+    self_test();
+    say("rustux: A2 done: the kernel stops here for now\n");
     rustux::arch::cpu::halt_forever()
+}
+
+/// The pieces of A2 checked: the heap (a Vec and a Box), page allocation
+/// and freeing, the direct map translating back, ACPI through the direct map
+fn self_test() {
+    extern crate alloc;
+    use alloc::{boxed::Box, vec::Vec};
+    let mut v: Vec<u64> = Vec::new();
+    for i in 0..10_000u64 {
+        v.push(i * 3);
+    }
+    let sum: u64 = v.iter().sum();
+    let b = Box::new([7u8; 5000]);
+    let heap_ok = sum == 3 * 9_999 * 10_000 / 2 && b[4999] == 7;
+    drop(v);
+    drop(b);
+
+    let free0 = pmm::pmm_count_free_pages();
+    let p = pmm::pmm_alloc_kernel_page().ok();
+    let pages_ok = p.is_some() && pmm::pmm_count_free_pages() == free0 - 1;
+    let direct_ok = p.map_or(false, |p| unsafe { mmu::translate_kernel(mmu::phys_to_virt(p)) } == Some(p));
+    if let Some(p) = p {
+        unsafe {
+            let va = mmu::phys_to_virt(p) as *mut u64;
+            va.write_volatile(0x5254_5558);
+        }
+        let _ = pmm::pmm_free_page(p);
+    }
+    let pages_ok = pages_ok && pmm::pmm_count_free_pages() == free0;
+
+    let rsdp = RSDP.load(Ordering::Relaxed);
+    let acpi_ok = rsdp != 0 && unsafe { acpi_table(rsdp, b"APIC").is_some() };
+
+    for (ok, what) in [
+        (heap_ok, "heap: a 10 000-entry Vec and a 5000-byte Box"),
+        (pages_ok, "pages: allocated and freed"),
+        (direct_ok, "direct map: a page's address translates back"),
+        (acpi_ok, "ACPI through the direct map: the MADT found"),
+    ] {
+        say(if ok { "  ok   " } else { "  FAIL " });
+        say(what);
+        say("\n");
+    }
 }
 
 #[panic_handler]
@@ -165,7 +358,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     if let Some(l) = info.location() {
         say(l.file());
         say(":");
-        say_hex(l.line() as u64);
+        say_dec(l.line() as u64);
     }
     say("\n");
     rustux::arch::cpu::halt_forever()

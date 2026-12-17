@@ -20,7 +20,7 @@
 //! space) for the CPU. On x86 DMA is cache-coherent, so the normal
 //! write-back mapping is fine.
 
-use crate::arch::amd64::mm::{PAddr, RxResult, RxStatus};
+use crate::arch::types::{PAddr, RxResult, RxStatus};
 use crate::mm::pmm;
 
 const PAGE_SIZE: usize = 4096;
