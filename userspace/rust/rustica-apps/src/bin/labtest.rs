@@ -193,18 +193,35 @@ fn main() {
                             }
                         }
                     }
-                    "command" => match run(&s("run"), within) {
-                        Err(e) => ("fail", e),
-                        Ok((None, out)) => ("fail", format!("not done within {}s: {}", within.as_secs(), tail(&out, 3))),
-                        Ok((Some(c), out)) => {
-                            let ok_re = Regex::new(&s("expect")).map(|r| r.is_match(&out)).unwrap_or(false);
-                            if c == 0 && ok_re {
-                                ("pass", tail(&out, 2))
-                            } else {
-                                ("fail", format!("exit {c}{}: {}", if ok_re { "" } else { ", output did not match" }, tail(&out, 4)))
+                    // tried again every 3 s until it passes or `within` is
+                    // over: on real hardware the address, the DNS servers and
+                    // the routes come seconds apart after a driver change
+                    // (LB12 on the PC: names failed a moment after DHCP)
+                    "command" => {
+                        let mut tries = 0;
+                        loop {
+                            tries += 1;
+                            let left = within.saturating_sub(started.elapsed()).max(Duration::from_secs(5));
+                            let r = match run(&s("run"), left) {
+                                Err(e) => Err(("fail", e)),
+                                Ok((None, out)) => Err(("fail", format!("not done within {}s: {}", within.as_secs(), tail(&out, 3)))),
+                                Ok((Some(c), out)) => {
+                                    let ok_re = Regex::new(&s("expect")).map(|r| r.is_match(&out)).unwrap_or(false);
+                                    if c == 0 && ok_re {
+                                        Ok(tail(&out, 2))
+                                    } else {
+                                        Err(("fail", format!("exit {c}{}: {}", if ok_re { "" } else { ", output did not match" }, tail(&out, 4))))
+                                    }
+                                }
+                            };
+                            match r {
+                                Ok(d) => break ("pass", if tries > 1 { format!("(on try {tries}) {d}") } else { d }),
+                                Err((_, d)) if d.ends_with("not one of the test commands") => break ("fail", d),
+                                Err((_, d)) if started.elapsed() + Duration::from_secs(3) >= within => break ("fail", if tries > 1 { format!("{tries} tries in {}s; the last: {d}", within.as_secs()) } else { d }),
+                                Err(_) => std::thread::sleep(Duration::from_secs(3)),
                             }
                         }
-                    },
+                    }
                     "ask" => {
                         // a person at the console (the Lab session's)
                         if !s("before").is_empty() {
