@@ -1228,6 +1228,9 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
     let mut waiting_since: Option<Instant> = None;
     let mut last_still = Instant::now();
     let mut stats = Stats::default();
+    // (MSE, 2026-12-17) what the page was last told: the data for the
+    // current place held (Playing or Paused) or not (Buffering)
+    let mut ready_told: Option<bool> = Some(true);
     loop {
         sh.at(0);
         let (playing, seek, epoch, stop) = {
@@ -1290,6 +1293,28 @@ fn run(sh: Arc<Shared>, events: GenericCallback<PlayerEvent>, video: Option<Arc<
             } else {
                 started = None;
                 let _ = events.send(PlayerEvent::StateChanged(PlaybackState::Paused));
+            }
+            ready_told = Some(true);
+        }
+        // (MSE, 2026-12-17) Whether the data for the current place is
+        // held, told to the page as other browsers do: Buffering lowers
+        // its readyState (the 'waiting' event), Playing or Paused raises it
+        // again ('canplay', 'playing'). YouTube's player goes by these;
+        // without them it took a seek's wait for a stall, paused, and after
+        // 18 s threw the player away and made a new one, over and over
+        if store.mse {
+            let have = store.ended() || store.held_until(position) > position + 0.02;
+            if ready_told != Some(have) {
+                ready_told = Some(have);
+                let st = if !have {
+                    PlaybackState::Buffering
+                } else if playing {
+                    PlaybackState::Playing
+                } else {
+                    PlaybackState::Paused
+                };
+                crate::say(&format!("media #{}: {} at {position:.2}", sh.num, if have { "can play" } else { "no data" }));
+                let _ = events.send(PlayerEvent::StateChanged(st));
             }
         }
         // The picture of a seek whose data came later

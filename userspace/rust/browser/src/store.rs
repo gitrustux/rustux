@@ -167,6 +167,74 @@ pub fn save_site_zoom(z: &[(String, i32)]) {
     let _ = std::fs::write(data_dir().join("zoom.tsv"), text);
 }
 
+/// A page's error (page-errors.txt, for FoxLabs' browser report): TIME
+/// SITE: MESSAGE, a query string and fragment left out of addresses; the
+/// same line again counted, not repeated; the newest 64 KB kept
+pub fn page_error(site: &str, message: &str) {
+    use std::io::Write;
+    use std::sync::Mutex;
+    static LAST: Mutex<(String, u32)> = Mutex::new((String::new(), 0));
+    let mut m: String = message
+        .split_whitespace()
+        .map(|w| match w.find(|c| c == '?' || c == '#') {
+            Some(i) if w.contains("://") => &w[..i],
+            _ => w,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if m.len() > 400 {
+        let mut i = 400;
+        while !m.is_char_boundary(i) {
+            i -= 1;
+        }
+        m.truncate(i);
+        m.push_str("...");
+    }
+    let key = format!("{site}: {m}");
+    let mut last = LAST.lock().unwrap();
+    if last.0 == key {
+        last.1 += 1;
+        if !last.1.is_power_of_two() {
+            return;
+        }
+    } else {
+        *last = (key.clone(), 1);
+    }
+    let times = if last.1 > 1 { format!(" (x{})", last.1) } else { String::new() };
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let p = data_dir().join("page-errors.txt");
+    if std::fs::metadata(&p).map(|md| md.len() > 65536).unwrap_or(false) {
+        if let Ok(t) = std::fs::read_to_string(&p) {
+            let mut cut = t.len() / 2;
+            while !t.is_char_boundary(cut) {
+                cut += 1;
+            }
+            let rest = &t[cut..];
+            let rest = rest.split_once('\n').map(|x| x.1).unwrap_or("");
+            let _ = std::fs::write(&p, rest);
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        let _ = writeln!(f, "{} {key}{times}", crate::store::clock_text(secs));
+    }
+}
+
+/// UTC "YYYY-MM-DD HH:MM:SS" of seconds since 1970
+pub fn clock_text(secs: u64) -> String {
+    let (d, s) = (secs / 86400, secs % 86400);
+    // days to a civil date (Howard Hinnant's)
+    let z = d as i64 + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
+}
+
 /// The open tabs, kept while the browser runs (session.tsv): the first
 /// line "running" until it ends ("ended"), so a start after a crash knows;
 /// then the current tab's number, then an address a line

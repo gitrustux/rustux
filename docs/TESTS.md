@@ -332,6 +332,21 @@ it above the page, a click outside closes it; showPopover() from the
 page, :popover-open matching it and the toggle event (amber). About three
 minutes.
 
+`scripts/run-browser-b2-test.sh` (2026-12-17, `BROWSER.md` "B2"): Servo
+in the browser in QEMU. A `<textarea rows="1">` as Google's search box is
+`rows × line-height` high (36: green). Media Source Extensions as
+YouTube's player: a seek while playing to 146 s where nothing is held
+gives `waiting` (the page appends the data only then) and it plays on
+past 148.5 s; a seek while paused has `readyState` below 3 at `seeked`,
+then `canplay` once the data is appended, and `play()` plays on (blue;
+amber: stuck; purple: the events not so). A page's uncaught error is in
+`page-errors.txt` without its address's query. A cookie set, a page
+loaded 20 s later, the browser killed (`kill -9`) and started at once:
+the cookie is sent, the stale storage mark taken over. `svc stop
+desktop`: the desktop's log says it closes the windows, the browser's
+that it closed as from its close button (ended 0), and after `svc start
+desktop` its next start is not "after a crash". About eight minutes.
+
 `scripts/run-browser-extras-test.sh` (2026-12-09, `BROWSER.md`): Servo
 in the browser against servers on the host: a WOFF2 web font drawn, a
 WebSocket echo (text, binary, a long message, close), local storage kept

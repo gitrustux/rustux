@@ -22,6 +22,9 @@ rpg search greet
 rpg show hello
 rpg install -y hello
 cat /opt/hello/version
+echo "== where it came from (2026-12-17): the key that signed its source"
+rpg key show /tmp/p/test.pub.pem
+grep -A30 "^Package: hello$" /var/lib/rpg/status | grep -m1 "^Signed:"
 rpg policy libgreet
 rpg install -y tool
 rpg list

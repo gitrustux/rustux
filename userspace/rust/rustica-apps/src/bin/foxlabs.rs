@@ -528,6 +528,10 @@ struct App {
     // Sending (AI8-lite): only when the user asks, after the review
     saved_sel: Option<usize>,
     confirm_send: Option<String>,
+    /// Reports to take off this computer, asked first (2026-12-17)
+    confirm_clear: Option<Vec<String>>,
+    /// Deleting sent reports from rustux.com: what came of it
+    clearing: Arc<Mutex<Option<Option<String>>>>,
     sending: Arc<Mutex<Option<Option<(String, Result<diag::Receipt, String>)>>>>,
     send_status: String,
     // LB7: the system log without the password (adm)
@@ -1286,7 +1290,19 @@ impl App {
                 }
             };
         }
-        let busy = matches!(&*self.sending.lock().unwrap(), Some(None));
+        // deleting from rustux.com finished (Clear)
+        let cleared = {
+            let mut m = self.clearing.lock().unwrap();
+            if matches!(&*m, Some(Some(_))) {
+                m.take().and_then(|x| x)
+            } else {
+                None
+            }
+        };
+        if let Some(msg) = cleared {
+            self.send_status = msg;
+        }
+        let busy = matches!(&*self.sending.lock().unwrap(), Some(None)) || matches!(&*self.clearing.lock().unwrap(), Some(None));
         let names = diag::packed(&dir);
         let sent = diag::sent_list(&dir);
         ui.heading("Saved reports");
@@ -1343,6 +1359,20 @@ impl App {
                 ui.dim_label("Choose a report to send it.");
             }
         });
+        // Taking reports off this computer (2026-12-17): the one chosen, or
+        // every one; asked first (clear_dialog)
+        if !busy {
+            ui.row(|ui| {
+                if let Some(n) = &chosen {
+                    if ui.button("Delete this report…") {
+                        self.confirm_clear = Some(vec![n.clone()]);
+                    }
+                }
+                if ui.button(&format!("Clear all ({})…", names.len())) {
+                    self.confirm_clear = Some(names.clone());
+                }
+            });
+        }
         if let Some(n) = review_packed {
             self.review_saved(&dir, &n);
         }
@@ -1388,6 +1418,74 @@ impl App {
         let date = format!("{}{:02}{:02}-{:02}{:02}", tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min);
         println!("foxlabs: reviewing {name}");
         self.review = Some(Review { r, map, file: Some(0), lines: vec![], lines_of: None, line: None, changes: vec![], date });
+    }
+
+    /// Reports taken off this computer, asked first: those sent can be
+    /// deleted from rustux.com too (their delete links go with them)
+    fn clear_dialog(&mut self, ui: &mut Ui, ctl: &mut Control) {
+        let Some(names) = self.confirm_clear.clone() else { return };
+        let dir = format!("{}/Diagnostics", home());
+        let sent = diag::sent_list(&dir);
+        let links: Vec<String> = names.iter().filter_map(|n| sent.get(n).map(|s| s.2.clone())).collect();
+        let what = if names.len() == 1 { names[0].clone() } else { format!("{} reports", names.len()) };
+        let (msg, buttons): (String, Vec<&str>) = if links.is_empty() {
+            (format!("{what} will be deleted from this computer (~/Diagnostics).\nNone of them was sent."), vec!["Delete", "Cancel"])
+        } else {
+            (
+                format!(
+                    "{what} will be deleted from this computer (~/Diagnostics).\n\n{} of them {} sent to rustux.com. Delete {} there too?\nIf not, {} kept there for its 180 days, and the link that\ndeletes it is deleted here with the rest.",
+                    links.len(),
+                    if links.len() == 1 { "was" } else { "were" },
+                    if links.len() == 1 { "it" } else { "them" },
+                    if links.len() == 1 { "it is" } else { "each is" }
+                ),
+                vec!["Delete everywhere", "Only from this computer", "Cancel"],
+            )
+        };
+        let answer = ui.dialog(if names.len() == 1 { "Delete this report?" } else { "Clear every report?" }, &msg, &buttons);
+        let Some(a) = answer else { return };
+        self.confirm_clear = None;
+        let everywhere = !links.is_empty() && a == 0;
+        let here = (links.is_empty() && a == 0) || (!links.is_empty() && a <= 1);
+        if !here {
+            println!("foxlabs: nothing deleted");
+            return;
+        }
+        self.saved_sel = None;
+        if everywhere {
+            // rustux.com first: a report whose deletion failed stays here,
+            // with its link, to try again
+            println!("foxlabs: deleting {} sent reports from rustux.com", links.len());
+            let slot = self.clearing.clone();
+            *slot.lock().unwrap() = Some(None);
+            let d = dir.clone();
+            std::thread::spawn(move || {
+                let mut failed: Vec<String> = Vec::new();
+                let mut why = String::new();
+                for n in &names {
+                    if let Some((_, _, link)) = sent.get(n) {
+                        if let Err(e) = diag::delete_sent(link) {
+                            failed.push(n.clone());
+                            why = e;
+                        }
+                    }
+                }
+                let gone: Vec<String> = names.iter().filter(|n| !failed.contains(n)).cloned().collect();
+                let k = diag::forget_reports(&d, &gone);
+                println!("foxlabs: reports deleted {k}, from rustux.com {}, failed {}", links.len() - failed.len(), failed.len());
+                let msg = if failed.is_empty() {
+                    format!("Deleted {k} report{} here and on rustux.com.", if k == 1 { "" } else { "s" })
+                } else {
+                    format!("Deleted {k} report{}; {} could not be deleted on rustux.com ({why}) and stay{} here to try again.", if k == 1 { "" } else { "s" }, failed.len(), if failed.len() == 1 { "s" } else { "" })
+                };
+                *slot.lock().unwrap() = Some(Some(msg));
+            });
+            ctl.wake_after = Some(Duration::from_millis(300));
+        } else {
+            let k = diag::forget_reports(&dir, &names);
+            println!("foxlabs: reports deleted {k}");
+            self.send_status = format!("Deleted {k} report{} from this computer.", if k == 1 { "" } else { "s" });
+        }
     }
 
     /// Asked before anything leaves the computer (after the rest of the window)
@@ -1563,6 +1661,7 @@ impl App {
             }
         }
         self.send_dialog(ui, ctl);
+        self.clear_dialog(ui, ctl);
     }
 }
 
@@ -1611,6 +1710,8 @@ fn main() {
         review: None,
         saved_sel: None,
         confirm_send: None,
+        confirm_clear: None,
+        clearing: Arc::new(Mutex::new(None)),
         sending: Arc::new(Mutex::new(None)),
         send_status: String::new(),
         log_pending: None,

@@ -10,6 +10,8 @@
 #   - Send to Rustica's developers (AI8-lite, rustux.com's inbox from
 #     web/diag under the host's `php -S`): asked first, Cancel sends
 #     nothing, Send gives a receipt kept in sent.tsv and the inbox has it
+#   - Delete this report (2026-12-17): asked first; Delete everywhere
+#     takes it off rustux.com (its delete link) and off the computer
 #   - Overview's "Report a bug" opens Reports; Discard throws a report away
 #     (its folder and its private map)
 #   - the panel notifies once when a driver gives up (edu killed 5 times)
@@ -315,6 +317,20 @@ out = console('cut -f2,3 /root/Diagnostics/sent.tsv', 2)
 check(ms is not None and ms.group(2) in out, 'the receipt kept in ~/Diagnostics/sent.tsv')
 out = console('ls -l /root/.cache/foxlabs; grep -h labtest-host /root/.cache/foxlabs/*', 2)
 check(re.search(r'-rw-------', out) is not None and re.search(r'host1\s+labtest-host', out) is not None, 'the private map kept apart, 0600')
+# 2c. (2026-12-17) Delete this report...: asked first; Delete everywhere
+# deletes it on rustux.com (its delete link) and here (the file, its
+# folder, its line in sent.tsv)
+DELETE = (140, 667)          # Delete this report... (under Copy the delete link)
+n = len(log())
+click(*DELETE)
+time.sleep(1.5)
+keep('delete-ask')
+key('ret')                   # Delete everywhere (the dialog's first button)
+md = wait(r'foxlabs: reports deleted (\d+), from rustux.com (\d+), failed (\d+)', 30, n)
+left = [f for f in os.listdir(W_DIR + '/inbox') if f.endswith('.tar.gz')]
+check(md is not None and md.groups() == ('1', '1', '0') and not left, 'Delete this report, everywhere: gone from rustux.com\'s inbox and from here (%s; inbox %s)' % (md.groups() if md else '?', left))
+out = console('echo T$(ls /root/Diagnostics/*.tar.gz 2>/dev/null | wc -l) S$(grep -c delete.php /root/Diagnostics/sent.tsv)', 2)
+check('T0 S0' in out, 'no report left in ~/Diagnostics, its line gone from sent.tsv (%s)' % out.strip()[-12:])
 # 3. Report a bug from Overview; Discard
 click(99, 91)                # Overview
 time.sleep(1.5)

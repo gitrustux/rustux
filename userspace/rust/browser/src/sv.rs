@@ -137,6 +137,12 @@ impl WebViewDelegate for Delegate {
         if std::env::var_os("BROWSER_CONSOLE").is_some() {
             crate::say(&format!("console {message}"));
         }
+        // Pages' errors (uncaught exceptions, console.error), kept for a
+        // FoxLabs browser report (2026-12-17: Gmail stopped after a click
+        // and the report could not say why)
+        if matches!(_level, servo::ConsoleLogLevel::Error) {
+            crate::store::page_error(page.as_ref().and_then(|u| u.host_str()).unwrap_or("?"), &message);
+        }
     }
 }
 
@@ -386,16 +392,32 @@ fn stale_locks(dir: &std::path::Path) {
 fn storage_in_use(dir: &std::path::Path) -> bool {
     let f = dir.join("in-use");
     let me = std::process::id().to_string();
-    if let Ok(m) = std::fs::metadata(&f) {
-        let fresh = m.modified().ok().and_then(|t| t.elapsed().ok()).map(|e| e.as_secs() < 30).unwrap_or(false);
-        let theirs = std::fs::read_to_string(&f).map(|s| s.trim() != me).unwrap_or(true);
-        if fresh && theirs {
-            return true;
+    // (2026-12-17) Another browser's mark: alive if it is written again
+    // (every 3 s); stale once 8 s old. A browser killed and started again
+    // at once had kept none of its storage, cookies included, for 30 s.
+    let theirs = std::fs::read_to_string(&f).map(|s| s.trim() != me).unwrap_or(false);
+    if theirs {
+        let modified = || std::fs::metadata(&f).and_then(|m| m.modified()).ok();
+        if let Some(m0) = modified() {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(9);
+            loop {
+                if m0.elapsed().map(|e| e.as_secs() >= 8).unwrap_or(true) {
+                    break;
+                }
+                if modified() != Some(m0) {
+                    return true;
+                }
+                if std::time::Instant::now() >= until {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            crate::say("storage: the last browser's mark is stale (it ended without closing); taken over");
         }
     }
     let _ = std::fs::write(&f, &me);
     let _ = std::thread::Builder::new().name("storage-in-use".into()).spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(10));
+        std::thread::sleep(std::time::Duration::from_secs(3));
         let _ = std::fs::write(&f, &me);
     });
     false

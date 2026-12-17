@@ -743,6 +743,52 @@ results had a panel over them, Gmail froze after a click, YouTube's seeks.
   The saved page now lays out as in Chrome (the rail, then the results,
   the knowledge panel at the right).
 
+## B2: YouTube's seeks, Google's search box, cookies, reports (2026-12-17, Web Browser 4.1.0-14)
+
+From the PC's FoxLabs reports of 2026-12-17 (0.2.52):
+
+- **YouTube's seeks.** The report's media log showed a seek to 2:39, the
+  data there 3 s later, the page pausing, and 18 s later YouTube throwing
+  its player away and making a new one at the same place, over and over
+  (the spinner, "progress for a split second"). The page was never told
+  the player was waiting: Servo's media element kept `HAVE_ENOUGH_DATA`
+  from the first data on, and fired `waiting` only with an error (a
+  condition the wrong way round). Now the player (`media.rs`) tells the
+  page, for Media Source Extensions, whether it holds the data for the
+  current place: `Buffering` lowers `readyState` to `HAVE_CURRENT_DATA`
+  (`waiting` when playing), `Playing`/`Paused` raise it again (`canplay`,
+  `canplaythrough`, `playing`); servo-script is patched to do so
+  (`ports/servo/patch.py`). A seek while paused leaves `readyState` low
+  until the data comes, and `play()` waits for it, as in other browsers.
+- **Google's "Ask anything" cut off at the bottom.** Its search box is a
+  `<textarea rows="1">` with `line-height: 22px` and 14 px above; Servo
+  made rows into ems (16 px), so the words fell below the box, cut by its
+  overflow and fading mask. Rows are now lines (`rows × line-height`,
+  the standard's), servo-script patched.
+- **Cookies kept while the browser runs.** Servo wrote its cookies only
+  as it shut down, so a browser killed (a restart, a crash) lost every
+  cookie set since it started: YouTube showed its user signed out until a
+  reload signed them in again. servo-net now writes the jar at most every
+  15 s while there are requests (beside, then renamed over). And the
+  "storage in use" mark of a browser that was killed (written every 3 s)
+  is taken over once it stops changing, not after 30 s: a browser started
+  again at once had none of its storage.
+- **Not a crash: a restart.** The browser's "ended unexpectedly" crash
+  reports of 2026-12-16/17 were each the computer restarting with the
+  browser open (each made a minute after boot). The desktop now asks every
+  window to close, as its close button does, when the session ends (log
+  out, restart, power off: `desktop.svc`'s `stop_signal=TERM`); the
+  browser ends as when closed, keeping its tabs and cookies, and its next
+  start is not a crash (docs/SESSION.md).
+- **Pages' errors in reports.** The Gmail report could not say why Gmail
+  stopped after a click: the browser was idle, the page's own script had
+  failed, and pages' errors were thrown away. Uncaught exceptions and
+  `console.error` are kept now (`page-errors.txt` in the browser's data
+  folder: the time, the site, the message, an address's query and
+  fragment left out, a repeated line counted; the newest 64 KB), and a
+  FoxLabs browser report holds the newest 150 (reviewed before sending,
+  as all of it).
+
 ## Not yet
 
 - **Modern JavaScript** in NetSurf: Duktape is ES5.1 (above); Servo
@@ -754,6 +800,13 @@ results had a panel over them, Gmail froze after a click, YouTube's seeks.
 - SVG and WebP images in NetSurf.
 
 ## Test
+
+`scripts/run-browser-b2-test.sh` (B2): the textarea's rows as lines, a
+YouTube-like page's seeks while playing (it appends only on `waiting`)
+and while paused (`readyState` low until the data, then `canplay`), a
+page's error kept without its query, a cookie kept by a browser killed
+20 s later (and the stale mark taken over), the desktop stopped: the
+browser ends as when closed and its next start is no crash.
 
 `scripts/run-browser-test.sh`: QEMU with the desktop and web servers on
 the host (HTTP and HTTPS with a test CA): the app installed at start and

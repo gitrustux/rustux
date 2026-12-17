@@ -9,6 +9,8 @@ servo-paint 0.8.0
 servo-layout 0.8.0
 stylo 0.23.0
 swgl 0.70.0
+servo-script 0.8.0
+servo-net 0.8.0
 "
 D="$U/build/servo-crates"
 mkdir -p "$U/build/downloads" "$D.new"

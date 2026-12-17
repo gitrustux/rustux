@@ -437,6 +437,9 @@ pub fn plan(topic: &str) -> Plan {
             p.services.push(("browser-package", "/bin/rpg", vec!["show", "org.rustica.browser"]));
             p.services.push(("browser-threads", "/bin/threads", vec!["netsurf"]));
             p.services.push(("default-apps", "/bin/sh", vec!["-c", "cat ~/.config/rustica/defaults 2>/dev/null"]));
+            // (2026-12-17) pages' own errors, the newest 150: why a page
+            // stopped when the browser did not
+            p.services.push(("page-errors", "/bin/sh", vec!["-c", "cat ~/.local/share/apps/org.rustica.browser/page-errors.txt ~/.local/share/netsurf/page-errors.txt 2>/dev/null | tail -n 150"]));
         }
         _ => {}
     };
@@ -1096,6 +1099,61 @@ pub fn sent_list(diag_dir: &str) -> HashMap<String, (String, String, String)> {
             (f.len() >= 4).then(|| (f[1].to_string(), (f[0].to_string(), f[2].to_string(), f[3].to_string())))
         })
         .collect()
+}
+
+/// A sent report deleted from rustux.com with its delete link (only ever
+/// when the user asks): the link's own page, POSTed to, answering JSON
+pub fn delete_sent(link: &str) -> Result<(), String> {
+    if !link.starts_with("https://") && !link.starts_with("http://") {
+        return Err("no delete link".into());
+    }
+    let o = Command::new("/bin/curl")
+        .args(["-s", "-S", "-m", "60", "-X", "POST", "-H", "Accept: application/json", "-w", "\n%{http_code}", link])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("curl could not run: {e}"))?;
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    let (body, code) = out.rsplit_once('\n').unwrap_or(("", &out));
+    match code.trim().parse::<u32>().unwrap_or(0) {
+        200 => Ok(()),
+        // (gone already: deleted before, or kept its 180 days)
+        404 => Ok(()),
+        0 => Err("rustux.com could not be reached".into()),
+        c => Err(json_field(body, "error").map(|e| format!("rustux.com said: {e} ({c})")).unwrap_or(format!("rustux.com answered {c}"))),
+    }
+}
+
+/// Reports taken off this computer (2026-12-17, FoxLabs' Clear): each
+/// packed report, its unpacked folder beside it, its line in sent.tsv
+/// (its delete link with it) and in .crashes-not-sent. How many went.
+pub fn forget_reports(diag_dir: &str, names: &[String]) -> usize {
+    let mut n = 0;
+    for name in names {
+        if !name.starts_with("rustica-diag-") || !name.ends_with(".tar.gz") || name.contains('/') {
+            continue;
+        }
+        if std::fs::remove_file(format!("{diag_dir}/{name}")).is_ok() {
+            n += 1;
+        }
+        let folder = format!("{diag_dir}/{}", name.trim_end_matches(".tar.gz"));
+        if std::path::Path::new(&folder).is_dir() {
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+    }
+    for (file, keep_header) in [("sent.tsv", true), (".crashes-not-sent", false)] {
+        let path = format!("{diag_dir}/{file}");
+        let Ok(t) = std::fs::read_to_string(&path) else { continue };
+        let kept: Vec<&str> = t
+            .lines()
+            .filter(|l| (keep_header && l.starts_with('#')) || !names.iter().any(|n| l.split('\t').any(|f| f == n) || l.trim() == n))
+            .collect();
+        let mut text = kept.join("\n");
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        let _ = std::fs::write(&path, text);
+    }
+    n
 }
 
 /// The packed reports in a folder, newest first

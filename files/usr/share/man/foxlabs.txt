@@ -38,7 +38,9 @@ USAGE
                ~/Diagnostics) or Discard. Saved reports: Send to
                Rustica's developers (asked first: rustux.com, kept 180
                days, a receipt and a delete link in sent.tsv), Copy the
-               delete link; Review and Don't send for a crash report.
+               delete link; Review and Don't send for a crash report;
+               Delete this report... and Clear all... (asked first; a
+               sent one deleted on rustux.com too, or only here).
                Settings: Send crash reports without asking (off), Let
                my reports include the system log without asking (the
                adm group, the password once)

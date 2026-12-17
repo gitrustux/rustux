@@ -122,6 +122,44 @@ keeping an offline copy is worth it.
 Replacing it (later): the next key goes out in a `rustica-keyring` package
 signed with the current one, well before the current one is retired.
 
+## Official, test and custom builds (2026-12-17)
+
+What a build is comes from **the key that signed it**, not the address it
+came from (an address can be a mirror; a signature cannot be made without
+the key). rpg records, for each system package it installs from a source,
+`Signed: SUITE KEYID KEYNAME URL` (the key that signed that source's
+Release at its last `rpg update`). Settings > About, "Build":
+
+- signed by a key in `/usr/share/rpg/official-keys` (Rustux's archive key,
+  `65527118d2c1e504`): **Rustux's own build**, stable (suite `redfox`) or
+  a **test build** (suite `testing`);
+- signed by any other key: **not Rustux's**, with that key's name and ID;
+- nothing recorded (installed from the image, or updated before 0.2.53):
+  said so.
+
+Settings > Updates > Sources lists each source with whose key signs it,
+removes one, and adds one (an administrator's): its address, suite and
+sections, and its key's file (its ID and name shown before it is
+trusted; `rpg key show FILE`). The keys trusted are listed; Rustux's own
+cannot be removed there. A source's updates run as root, so the page says
+to add only one whose builder is trusted.
+
+Making builds of your own (a fork, a test of a change):
+
+    openssl genpkey -algorithm ed25519 -out me.key          # keep it private
+    openssl pkey -in me.key -pubout -out me.pub.pem
+    scripts/publish-repo.sh --key me.key --pub me.pub.pem \
+        --suite redfox --version 0.2.52+me.1 REPODIR
+
+Serve REPODIR over HTTPS, then on the Rustica: Settings > Updates > Add a
+source (its address, `redfox main`, `me.pub.pem`), or `sudo rpg key add
+me.pub.pem me && sudo rpg source add URL redfox main`. A version
+`0.2.52+me.1` sorts after Rustux's 0.2.52 and before 0.2.53 (Debian's
+order), so the next official build still replaces it unless the custom
+source is removed. Packages of the same name from two sources: the higher
+version wins, whoever signed it (rpg has no pinning yet); remove the
+other source to keep to one.
+
 ## The apps repository (FoxDen step FD3)
 
 `https://rustux.com/download/apps` (on the server

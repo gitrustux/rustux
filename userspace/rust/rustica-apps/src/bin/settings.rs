@@ -669,6 +669,14 @@ struct Settings {
     job: Option<(String, Arc<Mutex<Job>>)>,
     job_lines: Vec<String>,
     new_image: Option<String>,
+    /// Settings > Updates > Sources (2026-12-17): a source being added
+    /// (address, suite, sections, its key's file) and what the key is
+    src_add: bool,
+    src_url: String,
+    src_suite: String,
+    src_sections: String,
+    src_key: String,
+    src_key_info: Option<String>,
     up_sel: Option<usize>,
 }
 
@@ -761,6 +769,12 @@ impl Settings {
             job: None,
             job_lines: Vec::new(),
             new_image: None,
+            src_add: false,
+            src_url: String::new(),
+            src_suite: String::new(),
+            src_sections: "main".into(),
+            src_key: String::new(),
+            src_key_info: None,
             up_sel: None,
         };
         s.reload();
@@ -851,6 +865,7 @@ impl Settings {
         let mut a = Vec::new();
         a.push(("Operating system".into(), unq(os.get("PRETTY_NAME").map(|s| s.as_str()).unwrap_or("Rustica"))));
         a.push(("Codename".into(), unq(os.get("VERSION_CODENAME").map(|s| s.as_str()).unwrap_or("blackfox"))));
+        a.push(("Build".into(), build_origin(&unq(os.get("VERSION_ID").map(|s| s.as_str()).unwrap_or("")))));
         let kernel = sys::run("/bin/uname", &["-srv"]).or_else(|_| sys::run("/bin/coreutils", &["uname", "-srv"])).unwrap_or_default();
         a.push(("Kernel".into(), kernel.trim().to_string()));
         a.push(("Computer name".into(), read_first_line("/etc/hostname")));
@@ -2017,11 +2032,7 @@ impl Settings {
             }
         }
         ui.space(8.0);
-        ui.label("Sources");
-        let src = std::fs::read_to_string("/etc/rpg/sources.list").unwrap_or_default();
-        for l in src.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-            ui.dim_label(l);
-        }
+        self.sources_part(ui);
         ui.dim_label("The system checks once a day (/etc/rpg/updates.conf); updates in a terminal: man updates.");
     }
 
@@ -2309,6 +2320,142 @@ impl Settings {
         }
     }
 
+    /// Settings > Updates > Sources (2026-12-17): where the system's
+    /// updates come from, whose key signs each, added and removed here (an
+    /// administrator's); the keys trusted
+    fn sources_part(&mut self, ui: &mut Ui) {
+        ui.label("Sources");
+        let official = official_keys();
+        let list = sys::run("/bin/rpg", &["source", "list"]).unwrap_or_default();
+        let mut remove: Option<(String, String)> = None;
+        for l in list.lines() {
+            // "  N  URL SUITE SECTION...    (FILE)"
+            let t = l.trim();
+            let Some((n, rest)) = t.split_once(char::is_whitespace) else { continue };
+            if n.parse::<usize>().is_err() {
+                continue;
+            }
+            let text = rest.split("    (").next().unwrap_or(rest).trim().to_string();
+            let w: Vec<&str> = text.split_whitespace().collect();
+            let (url, suite) = if w.first() == Some(&"apps") { (w.get(1).copied().unwrap_or(""), "apps") } else { (w.first().copied().unwrap_or(""), w.get(1).copied().unwrap_or("")) };
+            let who = signer_of(url, if suite == "apps" { w.get(2).copied().unwrap_or("platform") } else { suite }, suite == "apps", w.get(3).copied().unwrap_or("1"));
+            let whose = match &who {
+                Some((id, name)) if official.iter().any(|o| o == id) => format!("Rustux's own ({name})"),
+                Some((id, name)) => format!("signed by {name} ({id}): not Rustux's"),
+                None => "not checked yet".to_string(),
+            };
+            ui.push_id(&format!("src{n}"));
+            ui.row(|ui| {
+                ui.dim_label(&format!("{text}  —  {whose}"));
+                if ui.button("Remove") {
+                    remove = Some((n.to_string(), text.clone()));
+                }
+            });
+            ui.pop_id();
+        }
+        if let Some((n, text)) = remove {
+            self.admin(&format!("removing the source {text}"), vec![(vec!["/bin/rpg".into(), "source".into(), "remove".into(), n], String::new())]);
+        }
+        if !self.src_add {
+            if ui.button("Add a source…") {
+                self.src_add = true;
+                self.src_key_info = None;
+                if self.src_suite.is_empty() {
+                    self.src_suite = if updates_conf("channel").as_deref() == Some("testing") { "testing".into() } else { "redfox".into() };
+                }
+            }
+        } else {
+            ui.dim_label("A source's updates run with full control of this computer: add only one whose builder you trust.");
+            ui.dim_label("Its packages must be signed with a key you trust here; its builds then say they are not Rustux's.");
+            ui.row(|ui| {
+                ui.column(ui.u(110.0), |ui| ui.dim_label("Address"));
+                ui.text_field("src-url", &mut self.src_url, ui.u(380.0));
+            });
+            ui.row(|ui| {
+                ui.column(ui.u(110.0), |ui| ui.dim_label("Suite"));
+                ui.text_field("src-suite", &mut self.src_suite, ui.u(120.0));
+                ui.dim_label("Sections");
+                ui.text_field("src-sections", &mut self.src_sections, ui.u(140.0));
+            });
+            let mut changed = false;
+            ui.row(|ui| {
+                ui.column(ui.u(110.0), |ui| ui.dim_label("Its key (file)"));
+                changed = ui.text_field("src-key", &mut self.src_key, ui.u(380.0)).0;
+            });
+            if changed {
+                self.src_key_info = None;
+            }
+            let key = self.src_key.trim().to_string();
+            if !key.is_empty() && self.src_key_info.is_none() {
+                self.src_key_info = Some(match sys::run("/bin/rpg", &["key", "show", &key]) {
+                    Ok(o) => {
+                        let w: Vec<&str> = o.split_whitespace().collect();
+                        let (id, name) = (w.first().copied().unwrap_or("?"), w.get(1).copied().unwrap_or("-"));
+                        let mark = if official.iter().any(|o| o == id) { ", Rustux's own" } else if o.contains("trusted") { ", trusted already" } else { ", not trusted yet: Add trusts it" };
+                        format!("Key {id} ({name}{mark})")
+                    }
+                    Err(e) => format!("Not a key rpg can use: {}", e.trim()),
+                });
+            }
+            if let Some(i) = &self.src_key_info {
+                ui.dim_label(i);
+            }
+            let url = self.src_url.trim().to_string();
+            let ok_url = url.starts_with("https://") || url.starts_with("http://") || url.starts_with("file:/");
+            let key_ok = key.is_empty() || self.src_key_info.as_deref().is_some_and(|i| i.starts_with("Key "));
+            ui.row(|ui| {
+                if ui.primary_button("Add") {
+                    if !ok_url {
+                        self.status = "The address starts with https://, http:// or file:/".into();
+                    } else if !key_ok {
+                        self.status = "That key file cannot be used (see above).".into();
+                    } else {
+                        let mut cmds: Vec<(Vec<String>, String)> = Vec::new();
+                        if !key.is_empty() && !self.src_key_info.as_deref().unwrap_or("").contains("trusted already") && !self.src_key_info.as_deref().unwrap_or("").contains("Rustux's own") {
+                            cmds.push((vec!["/bin/rpg".into(), "key".into(), "add".into(), key.clone()], String::new()));
+                        }
+                        let mut argv: Vec<String> = vec!["/bin/rpg".into(), "source".into(), "add".into(), url.clone(), self.src_suite.trim().to_string()];
+                        argv.extend(self.src_sections.split_whitespace().map(str::to_string));
+                        cmds.push((argv, String::new()));
+                        self.admin(&format!("adding the source {url}"), cmds);
+                        self.src_add = false;
+                        self.src_url.clear();
+                        self.src_key.clear();
+                        self.src_key_info = None;
+                    }
+                }
+                ui.push_id("src-add");
+                let c = ui.button("Cancel");
+                ui.pop_id();
+                if c {
+                    self.src_add = false;
+                }
+            });
+        }
+        // The keys trusted: Rustux's own can not be removed here
+        ui.space(4.0);
+        ui.label("Keys trusted");
+        let keys = sys::run("/bin/rpg", &["key", "list"]).unwrap_or_default();
+        let mut forget: Option<String> = None;
+        for l in keys.lines() {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            let (Some(id), Some(name)) = (w.first(), w.get(1)) else { continue };
+            let apps = l.ends_with("(apps)");
+            let own = official.iter().any(|o| o == id) || (apps && name.starts_with("rustux-apps-"));
+            ui.push_id(&format!("key{id}"));
+            ui.row(|ui| {
+                ui.dim_label(&format!("{id}  {name}{}{}", if apps { "  (apps)" } else { "" }, if own { "  — Rustux's own" } else { "" }));
+                if !own && ui.button("Remove") {
+                    forget = Some(id.to_string());
+                }
+            });
+            ui.pop_id();
+        }
+        if let Some(id) = forget {
+            self.admin(&format!("no longer trusting the key {id}"), vec![(vec!["/bin/rpg".into(), "key".into(), "remove".into(), id], String::new())]);
+        }
+    }
+
     fn about_section(&mut self, ui: &mut Ui) {
         ui.heading("About");
         for (k, v) in self.about.clone() {
@@ -2327,15 +2474,29 @@ impl Settings {
         let w = ui.available_width();
         let names: Vec<String> = SECTIONS.iter().map(|s| s.to_string()).collect();
         let before = self.section;
+        // What is drawn under the page, room kept for it (2026-12-17: the
+        // password bar's field was below the bottom of the window, so a
+        // password was typed into a field nobody could see)
+        let below = {
+            let lh = ui.line_h() / ui.scale;
+            let mut b = 0.0;
+            if !self.status.is_empty() {
+                b += lh + 8.0;
+            }
+            if self.pending.is_some() {
+                b += lh + ui.row_h() / ui.scale + 28.0;
+            }
+            b
+        };
         ui.row(|ui| {
             ui.column(ui.u(170.0).min(w * 0.3), |ui| {
-                let h = (ui.remaining_height() - ui.line_h() * 2.0) / ui.scale;
-                ui.list("sections", &names, &mut self.section, h);
+                let h = (ui.remaining_height() - ui.line_h() * 2.0) / ui.scale - below;
+                ui.list("sections", &names, &mut self.section, h.max(60.0));
             });
             // The section's page scrolls when the window is too small
             ui.column(0.0, |ui| {
                 let sec = self.section.unwrap_or(0);
-                ui.scroll_page(&format!("page{sec}"), 30.0, |ui| match sec {
+                ui.scroll_page(&format!("page{sec}"), 30.0 + below, |ui| match sec {
                     S_DISPLAY => self.display(ui),
                     S_APPEARANCE => self.appearance(ui),
                     S_PANEL => self.panel_section(ui),
@@ -2536,5 +2697,55 @@ fn main() {
     if let Err(e) = rustica_ui::run("Settings", 820, 560, None, |ui, ctl| s.frame(ui, ctl)) {
         eprintln!("settings: {e}");
         std::process::exit(1);
+    }
+}
+
+/// The keys Rustux's own builds are signed with (their IDs: rpg key list)
+fn official_keys() -> Vec<String> {
+    std::fs::read_to_string("/usr/share/rpg/official-keys")
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_whitespace().next().map(str::to_string))
+        .collect()
+}
+
+/// The key that signed a source at its last check (rpg's lists:
+/// PREFIX_Signer, "ID NAME"); the prefix as rpg makes it
+fn signer_of(url: &str, suite: &str, apps: bool, level: &str) -> Option<(String, String)> {
+    let u = url.split_once("://").map_or(url, |(_, r)| r);
+    let u = u.trim_end_matches('/');
+    let mut p: String = u.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
+    p.push('_');
+    p.push_str(if apps { level } else { suite });
+    let t = std::fs::read_to_string(format!("/var/lib/rpg/lists/{p}_Signer")).ok()?;
+    let mut w = t.split_whitespace();
+    Some((w.next()?.to_string(), w.next()?.to_string()))
+}
+
+/// Where the running system came from (2026-12-17): its package's Signed
+/// (SUITE KEYID KEYNAME URL, which rpg records since 0.2.53): Rustux's own
+/// stable or test build, or one signed by another key
+fn build_origin(version: &str) -> String {
+    let status = std::fs::read_to_string("/var/lib/rpg/status").unwrap_or_default();
+    let want = format!("rustica-system-{version}");
+    let signed = status
+        .split("\n\n")
+        .find(|st| st.lines().any(|l| l.strip_prefix("Package:").map(str::trim) == Some(want.as_str())))
+        .and_then(|st| st.lines().find_map(|l| l.strip_prefix("Signed:").map(|v| v.trim().to_string())));
+    let Some(sig) = signed else {
+        return "Not recorded (the install image, or updated before 0.2.53)".into();
+    };
+    let w: Vec<&str> = sig.split_whitespace().collect();
+    let (suite, id, name, url) = (w.first().copied().unwrap_or(""), w.get(1).copied().unwrap_or(""), w.get(2).copied().unwrap_or(""), w.get(3).copied().unwrap_or(""));
+    let host = url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or(url);
+    if official_keys().iter().any(|o| o == id) {
+        if suite == "testing" {
+            format!("Rustux's own test build ({host})")
+        } else {
+            format!("Rustux's own build (stable, {host})")
+        }
+    } else {
+        format!("Not Rustux's: signed by {name} ({id}), {host}")
     }
 }

@@ -25,10 +25,17 @@
 // The first session starts without the login when /etc/autologin names a
 // user (the live image: root), as on the console.
 //
+// Ending the session (Log out, or the service stopped: restart and
+// power-off send TERM, desktop.svc's stop_signal) first asks every window
+// to close, as its close button does, and waits for that (up to 6 s), so
+// programs end as their user would end them: the browser keeps its
+// session and does not take the restart for a crash (2026-12-17).
+//
 // The console stays on Ctrl+Alt+F1 throughout. If the compositor ends,
 // so does desktop --run (the service manager starts it again).
 
 #include <errno.h>
+#include <pthread.h>
 #include <rustux/auth.h>
 #include <rustux/process.h>
 #include <rustux/service.h>
@@ -46,6 +53,39 @@ static rx_handle_t comp_proc, comp_ctl;
 
 static void tell_compositor(const char *msg) {
     rx_channel_write(comp_ctl, 0, msg, (uint32_t)strlen(msg), 0, 0);
+}
+
+// Every window asked to close; back when they have, or after 6 s
+static pthread_mutex_t closing = PTHREAD_MUTEX_INITIALIZER;
+static void close_windows(void) {
+    pthread_mutex_lock(&closing);
+    if (comp_ctl) {
+        char msg[32];
+        uint32_t nb = 0;
+        while (rx_channel_read(comp_ctl, 0, msg, 0, sizeof msg, 0, &nb, 0) == RX_OK) {}
+        tell_compositor("close-all");
+        uint64_t until = rx_clock_get_monotonic() + 6000000000ull;
+        for (;;) {
+            uint32_t pend = 0;
+            rx_object_wait_one(comp_ctl, RX_CHANNEL_READABLE | RX_PEER_CLOSED, until, &pend);
+            if (!(pend & RX_CHANNEL_READABLE)) break;
+            if (rx_channel_read(comp_ctl, 0, msg, 0, sizeof msg - 1, 0, &nb, 0) != RX_OK) break;
+            msg[nb] = 0;
+            if (!strcmp(msg, "closed")) break;
+        }
+    }
+    pthread_mutex_unlock(&closing);
+}
+
+// TERM (the service stopped: restart, power-off): the windows close, then
+// the session's programs are ended with us
+static void *on_term(void *arg) {
+    sigset_t *set = arg;
+    int sig = 0;
+    while (sigwait(set, &sig) != 0 || sig != SIGTERM) {}
+    printf("desktop: stopping: closing the windows\n");
+    close_windows();
+    exit(0);
 }
 
 static int start_compositor(void) {
@@ -180,7 +220,9 @@ static void session(const char *name) {
         rx_object_wait_many(items, 2, RX_TIME_INFINITE);
         rx_handle_close(proc);
     }
-    // Everything the session started goes with it
+    // Everything the session started goes with it: its windows asked to
+    // close first
+    if (compositor_alive()) close_windows();
     rx_task_kill(job);
     // A password remembered for the session is forgotten (2026-12-04)
     {
@@ -231,7 +273,15 @@ int main(int argc, char **argv) {
             return 1;
         }
         setvbuf(stdout, 0, _IONBF, 0);
+        // TERM is taken by a thread of its own (on_term); blocked in
+        // every other thread, the programs started inherit it unblocked
+        static sigset_t term;
+        sigemptyset(&term);
+        sigaddset(&term, SIGTERM);
+        pthread_sigmask(SIG_BLOCK, &term, 0);
         if (start_compositor() < 0) return 1;
+        pthread_t tt;
+        pthread_create(&tt, 0, on_term, &term);
         char auto_user[64] = "";
         FILE *f = fopen("/etc/autologin", "r");
         if (f) {

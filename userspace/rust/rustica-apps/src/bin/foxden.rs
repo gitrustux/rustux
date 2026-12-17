@@ -951,10 +951,20 @@ impl FoxDen {
             }
         }
         if !done.is_empty() {
+            // Each app once, at its newest version (2026-12-17: a week of
+            // test builds listed the browser eight times)
             ui.label("Updated in the background");
-            for (id, to) in done.iter().take(8) {
-                let name = self.app(id).map(|a| a.name.clone()).unwrap_or(id.clone());
-                ui.dim_label(&format!("    {name} {to}"));
+            let mut seen: Vec<(&String, &String, usize)> = Vec::new();
+            for (id, to) in &done {
+                match seen.iter_mut().find(|x| x.0 == id) {
+                    Some(x) => x.2 += 1,
+                    None => seen.push((id, to, 1)),
+                }
+            }
+            for (id, to, n) in seen.iter().take(8) {
+                let name = self.app(id).map(|a| a.name.clone()).unwrap_or(id.to_string());
+                let times = if *n > 1 { format!("  (updated {n} times lately)") } else { String::new() };
+                ui.dim_label(&format!("    {name} {to}{times}"));
             }
         }
         if !sys.is_empty() {

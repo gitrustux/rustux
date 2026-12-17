@@ -560,8 +560,13 @@ impl Ctx {
         }
         // Where an app came from (FoxDen step FD7c)
         control.remove("Origin");
+        control.remove("Signed");
         if c.kind() == "app" {
             control.set("Origin", origin.unwrap_or("file"));
+        } else if let Some(sig) = origin.and_then(|o| o.strip_prefix("signed ")) {
+            // (2026-12-17) a system package: its source's suite, the key
+            // that signed it, the source (SUITE KEYID KEYNAME URL)
+            control.set("Signed", sig);
         }
         let mut op = Op {
             op: "install".into(),

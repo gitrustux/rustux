@@ -31,8 +31,16 @@ Ctrl+Alt+F1 throughout.
   checks them against `/etc/shadow` (as `login` does: a locked account is
   refused) and answers; then the session: a job of its own, the panel
   started in it as the user (`rx_spawn_as`: the user's uid, groups, HOME,
-  USER, PATH, in the home directory). When the panel ends (Log out), the
-  job is killed with everything in it, and the greeter comes back. The
+  USER, PATH, in the home directory). When the panel ends (Log out), every
+  window is first asked to close, as its close button does (the
+  compositor's control message `close-all`; it answers `closed` once they
+  have, or after the 5 s each is given), then the job is killed with
+  everything in it, and the greeter comes back. The same happens when the
+  desktop service is stopped (a restart or power-off: `desktop.svc`'s
+  `stop_signal=TERM`, `stop_timeout=8`; a thread of `desktop --run` waits
+  for TERM): programs end as their user would end them, so the browser
+  keeps its tabs and cookies and does not take the restart for a crash
+  (2026-12-17). The
   first session starts without the login if `/etc/autologin` names a user
   (the live image: root). If the compositor ends, so does desktop --run,
   and the service manager starts it again.

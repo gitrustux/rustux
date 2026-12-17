@@ -33,7 +33,11 @@
 // and the screen can be locked (the session's user's password unlocks
 // it). The desktop program (desktop --run) starts the compositor with a
 // control channel on which it names the session's user ("user NAME", or
-// "user" for none: no lock then).
+// "user" for none: no lock then). "close-all" (2026-12-17, at log out,
+// restart and power-off): every window but the panel's and the desktop's
+// is asked to close, as its close button does; "closed" goes back when
+// they have (or after the 5 s they are given), so programs end as their
+// user would end them (the browser then knows it was not a crash).
 //
 //   compositor [-v]     -v: print what happens (for the tests)
 //
@@ -154,6 +158,7 @@ typedef struct {
 } window_t;
 
 static window_t wins[MAX_WINDOWS];
+static int closing_all;   // "close-all" from the desktop: "closed" when done
 static int order[MAX_WINDOWS], norder;  // z-order, bottom first (indexes into wins)
 static int focus = -1;
 
@@ -2885,13 +2890,19 @@ int main(int argc, char **argv) {
         load_appearance(0);
 
         if (i_ctl >= 0 && items[i_ctl].pending) {
-            // The desktop: "user NAME" or "user"; when it ends, so do we
+            // The desktop: "user NAME" or "user", "close-all"; when it
+            // ends, so do we
             char msg[80];
             uint32_t nb = 0;
             rx_status_t cs;
             while ((cs = rx_channel_read(control, 0, msg, 0, sizeof msg - 1, 0, &nb, 0)) == RX_OK) {
                 msg[nb] = 0;
-                if (!strncmp(msg, "user", 4)) {
+                if (!strcmp(msg, "close-all")) {
+                    closing_all = 1;
+                    for (int k = 0; k < MAX_WINDOWS; k++)
+                        if (wins[k].used && !wins[k].panel && !wins[k].desktop) request_close(k);
+                    vlog("closing every window\n");
+                } else if (!strncmp(msg, "user", 4)) {
                     set_session_user(msg[4] == ' ' ? msg + 5 : "");
                     vlog("session user \"%s\"\n", session_user);
                     if (!session_user[0] && locked) {
@@ -2953,6 +2964,16 @@ int main(int argc, char **argv) {
         for (int k = 0; k < MAX_WINDOWS; k++)
             if (wins[k].used && wins[k].close_deadline && now >= wins[k].close_deadline)
                 remove_window(k, "it did not close when asked");
+        if (closing_all && control) {
+            int left = 0;
+            for (int k = 0; k < MAX_WINDOWS; k++)
+                if (wins[k].used && !wins[k].panel && !wins[k].desktop) left++;
+            if (!left) {
+                closing_all = 0;
+                rx_channel_write(control, 0, "closed", 6, 0, 0);
+                vlog("every window closed\n");
+            }
+        }
         update_cursor_shape();
         compose();
     }

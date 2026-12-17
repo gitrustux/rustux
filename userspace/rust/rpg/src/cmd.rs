@@ -161,6 +161,8 @@ fn carry_out(ctx: &Ctx, plan: Plan, files: Vec<Package>) -> Result<(), String> {
         let origin = match (&s.avail, s.file) {
             (_, Some(_)) => Some(if ctx.preinstalled { "system".to_string() } else { "file".to_string() }),
             (Some(a), None) if a.source.kind == Kind::App => Some(a.origin()),
+            // (2026-12-17) the system's: the key that signed its source
+            (Some(a), None) => repo::signed(&ctx.db, &a.source).map(|t| format!("signed {t}")),
             _ => None,
         };
         let p = match (&s.avail, s.file) {
@@ -750,7 +752,18 @@ pub fn key(ctx: &Ctx, args: &[String]) -> Result<(), String> {
             }
             Err(format!("{w}: no such key (rpg key list)"))
         }
-        Some(x) => Err(format!("key {x}: list, add or remove")),
+        // (2026-12-17) a key file's ID and name, trusted or not: what
+        // Settings shows before an administrator trusts it
+        Some("show") => {
+            let f = args.get(1).ok_or("show which key file? (rpg key show FILE)")?;
+            let t = std::fs::read_to_string(f.as_str()).map_err(|e| format!("{f}: {e}"))?;
+            let (k, n) = keys::parse(&t).map_err(|e| format!("{f}: {e}"))?;
+            let key = keys::Key { name: n.unwrap_or_default(), key: k, file: f.as_str().into() };
+            let trusted = [Kind::System, Kind::App].iter().any(|kind| keys::load(&ctx.db, *kind).iter().any(|o| o.key == k));
+            println!("{} {}{}", key.id(), if key.name.is_empty() { "-" } else { &key.name }, if trusted { " trusted" } else { "" });
+            Ok(())
+        }
+        Some(x) => Err(format!("key {x}: list, show, add or remove")),
     }
 }
 

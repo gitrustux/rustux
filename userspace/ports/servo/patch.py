@@ -312,3 +312,98 @@ edit(C, 'flow/inline/shaping_queue.rs',
         }""")
 
 print("servo patch: done")
+
+# servo-script (2026-12-17, B2): a media element's readyState follows the
+# player: PlaybackState::Buffering (the player has no data for the current
+# place: an MSE page has not appended it yet) lowers it to
+# HAVE_CURRENT_DATA, firing 'waiting'; Playing or Paused raise it again,
+# firing 'canplay' and, if playing, 'playing'. Servo kept HAVE_ENOUGH_DATA
+# from the first data on, and fired 'waiting' only with an error (a
+# condition the wrong way round), so YouTube's player, waiting for those
+# events after a seek, took the wait for a stall and made a new player.
+C = 'servo-script-0.8.0'
+M = 'dom/html/embedded_content/htmlmediaelement.rs'
+edit(C, M,
+     """                    !self.ended_playback(LoopCondition::Included) &&
+                    !self.error.get().is_none() &&""",
+     """                    !self.ended_playback(LoopCondition::Included) &&
+                    self.error.get().is_none() &&""")
+edit(C, M,
+     """            PlaybackState::Paused => {
+                media_session_playback_state = MediaSessionPlaybackState::Paused;
+                if self.ready_state.get() == ReadyState::HaveMetadata {""",
+     """            PlaybackState::Paused => {
+                media_session_playback_state = MediaSessionPlaybackState::Paused;
+                if self.ready_state.get() == ReadyState::HaveMetadata ||
+                    self.ready_state.get() == ReadyState::HaveCurrentData
+                {""")
+edit(C, M,
+     """            PlaybackState::Playing => {
+                media_session_playback_state = MediaSessionPlaybackState::Playing;
+                if self.ready_state.get() == ReadyState::HaveMetadata {""",
+     """            PlaybackState::Playing => {
+                media_session_playback_state = MediaSessionPlaybackState::Playing;
+                if self.ready_state.get() == ReadyState::HaveMetadata ||
+                    self.ready_state.get() == ReadyState::HaveCurrentData
+                {""")
+edit(C, M,
+     """            PlaybackState::Buffering => {
+                // Do not send the media session playback state change event
+                // in this case as a None_ state is expected to clean up the
+                // session.
+                return;""",
+     """            PlaybackState::Buffering => {
+                // (Rustux) no data for the current place: HAVE_CURRENT_DATA
+                if self.ready_state.get() >= ReadyState::HaveFutureData {
+                    self.change_ready_state(cx, ReadyState::HaveCurrentData);
+                }
+                // Do not send the media session playback state change event
+                // in this case as a None_ state is expected to clean up the
+                // session.
+                return;""")
+
+# servo-net (2026-12-17, B2): the cookies written now and then (at most
+# every 15 s, while there are requests), not only as Servo shuts down: a
+# browser killed (a restart before B2 closed the windows, a crash) lost
+# every cookie set since it started, and YouTube showed its user signed
+# out. Written beside and renamed over, so a kill mid-write keeps the old.
+C = 'servo-net-0.8.0'
+R = 'resource_thread.rs'
+edit(C, R,
+     """        let mut selector = rx_set.selector();
+
+        loop {""",
+     """        let mut selector = rx_set.selector();
+        let mut last_cookie_save = std::time::Instant::now();
+
+        loop {""")
+edit(C, R,
+     """                            if !self.process_msg(msg, group, Arc::clone(&protocols)) {
+                                return;
+                            }""",
+     """                            if !self.process_msg(msg, group, Arc::clone(&protocols)) {
+                                return;
+                            }
+                            if id == public_id &&
+                                last_cookie_save.elapsed() >= std::time::Duration::from_secs(15)
+                            {
+                                last_cookie_save = std::time::Instant::now();
+                                if let Some(dir) = self.config_dir.as_deref().filter(|d| d.is_dir()) {
+                                    let jar = public_http_state.cookie_jar.read();
+                                    servo_base::write_json_to_file(&*jar, dir, "cookie_jar.json.new");
+                                    drop(jar);
+                                    let _ = std::fs::rename(
+                                        dir.join("cookie_jar.json.new"),
+                                        dir.join("cookie_jar.json"),
+                                    );
+                                }
+                            }""")
+
+C = 'servo-script-0.8.0'
+# servo-script (2026-12-17, B2): a textarea's rows are lines, not ems (the
+# textarea's effective height: rows x line-height). Google's search box
+# (rows="1", line-height 22px, 16px font) was 16px tall: its words fell
+# 6px below it, cut off at the bottom by its overflow and fading mask.
+edit(C, 'dom/element/element.rs',
+     """                let value = specified::NoCalcLength::from_em(rows as CSSFloat);""",
+     """                let value = specified::NoCalcLength::new(specified::LengthUnit::Lh, rows as CSSFloat);""")

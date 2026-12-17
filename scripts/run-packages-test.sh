@@ -305,6 +305,10 @@ expect "  libgreet 1.0-1, for hello"
 expect "libgreet 1.0-1: installed (1 files)"
 expect "hello 1.0-1: installed (1 files)"
 expect "hello 1.0-1"
+# (2026-12-17) the key that signed its source, recorded at install
+expect " - trusted"   # (a PEM key file names no key: -)
+expect "Signed: redfox "
+expect " rpg-test https://10.0.2.2:8443/live"
 expect "  Installed for another package (rpg autoremove removes it once nothing needs it)"
 expect "https://10.0.2.2:8443/live redfox: 7 packages"
 expect "3 packages can be upgraded (rpg list --upgradable; rpg upgrade)"

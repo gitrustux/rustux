@@ -50,6 +50,8 @@ mozjs_sys = { path = "../../build/mozjs_sys" }
 servo-fonts = { path = "../../build/servo-crates/servo-fonts-0.8.0" }
 servo-paint = { path = "../../build/servo-crates/servo-paint-0.8.0" }
 servo-layout = { path = "../../build/servo-crates/servo-layout-0.8.0" }
+servo-script = { path = "../../build/servo-crates/servo-script-0.8.0" }
+servo-net = { path = "../../build/servo-crates/servo-net-0.8.0" }
 stylo = { path = "../../build/servo-crates/stylo-0.23.0" }
 swgl = { path = "../../build/servo-crates/swgl-0.70.0" }
 

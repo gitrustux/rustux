@@ -17,7 +17,8 @@ USAGE
     download NAME...             a package file into the current folder
     clean                        empty the download cache
     source list | add [apps] URL SUITE SECTION... | remove N
-    key list | add [--apps] FILE [NAME] | remove ID
+    key list | show FILE | add [--apps] FILE [NAME] | remove ID
+                                 show: a key file's ID and name, trusted or not
     files NAME | owner PATH... | verify [NAME...]
     boot list | boot status | boot update
                                  the system images, how each one started;

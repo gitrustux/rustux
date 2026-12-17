@@ -219,7 +219,14 @@ it, never in the background.
   `~/Diagnostics`, sent or not (with the receipt). **Send to Rustica's
   developers...** asks first: the file, its size, where it goes, how long
   it is kept, that a delete link comes back. **Copy the delete link** for
-  one already sent.
+  one already sent. **Delete this report...** and **Clear all (N)...**
+  (2026-12-17) take reports off the computer (the packed report, its
+  unpacked folder, its lines in `sent.tsv` and `.crashes-not-sent`),
+  asked first; for one that was sent the question offers **Delete
+  everywhere** (its delete link POSTed first, `diag::delete_sent`; one
+  that could not be deleted on rustux.com stays here, with its link, to
+  try again) or **Only from this computer** (it stays on rustux.com for
+  its 180 days, its link deleted with the rest).
 - **`diagreport --send FILE.tar.gz`** says the same and asks (`--yes`
   does not); **`diagreport --sent`** lists what was sent.
 - Where: `url=` in `/etc/foxlabs/upload.conf`

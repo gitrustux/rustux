@@ -1,0 +1,4 @@
+# The keys Rustux's own builds are signed with (rpg key list shows
+# their IDs): Settings calls builds signed by these "Rustux's own" and any
+# other key's "not Rustux's" (docs/RELEASES.md "Custom builds")
+65527118d2c1e504 rustux-archive-2026

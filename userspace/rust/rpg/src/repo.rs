@@ -208,6 +208,15 @@ impl Avail {
     }
 }
 
+/// What a package from source s records of where it came from (the
+/// database's Signed: SUITE KEYID KEYNAME URL), from its last rpg update
+pub fn signed(db: &Db, s: &Source) -> Option<String> {
+    let t = std::fs::read_to_string(lists_dir(db).join(format!("{}_Signer", s.prefix()))).ok()?;
+    let mut w = t.split_whitespace();
+    let (id, name) = (w.next()?, w.next()?);
+    Some(format!("{} {id} {name} {}", s.suite, s.base()))
+}
+
 /// Where a source's Release is: dists/SUITE, or platform/LEVEL for apps
 pub fn dist_base(s: &Source) -> String {
     match s.kind {
@@ -331,7 +340,10 @@ fn update_one(db: &Db, f: &mut Fetcher, s: &Source) -> Result<usize, String> {
     for (n, d) in got {
         db::write_atomic(&dir.join(n), &d, 0o644)?;
     }
-    let _ = signer;
+    // (2026-12-17) Whose key signed it: installed packages record it
+    // (Signed), so a build says where it came from (official, test,
+    // someone's own)
+    db::write_atomic(&dir.join(format!("{}_Signer", s.prefix())), format!("{} {}\n", signer.id(), signer.name).as_bytes(), 0o644)?;
     Ok(count)
 }
 

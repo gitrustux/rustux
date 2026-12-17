@@ -188,7 +188,13 @@ list`, `rpg source add URL SUITE SECTION...`, `rpg source remove N`.
 for app sources (a key is trusted only for its kind): a line
 `rpg-ed25519 HEX NAME`. `rpg key add [--apps] FILE [NAME]` also takes OpenSSL's
 PEM public key; `rpg key list` shows each key's ID (the first 8 bytes of
-the SHA-256 of the public key); `rpg key remove ID|NAME`.
+the SHA-256 of the public key); `rpg key remove ID|NAME`; `rpg key show
+FILE` (2026-12-17) a key file's ID and name, and whether it is trusted,
+trusting nothing. Since 2026-12-17 `rpg update` keeps whose key signed each
+source (`lists/PREFIX_Signer`: ID NAME), and a system package installed
+from a source records it in the database: `Signed: SUITE KEYID KEYNAME
+URL` (Settings > About's "Build", docs/RELEASES.md "Official, test and
+custom builds").
 
 **Trust: one signature covers everything.** `rpg update` fetches each
 source's `Release` and `Release.sig` and refuses the source unless a

@@ -9,7 +9,11 @@ USAGE
     servers of your own (netcfg).
     Date & Time: the clock and the time zone (timedatectl). Users: add,
     remove, make administrator (useradd, userdel, usermod, chpasswd).
-    Disks: what lsblk shows. About: the system and the hardware.
+    Disks: what lsblk shows. About: the system and the hardware, and
+    where the build came from (Rustux's own, a test build, or signed by
+    another key). Updates > Sources: each source and whose key signs it;
+    Add a source (its address, suite, sections and key file) and Remove,
+    the keys trusted (an administrator's password).
 
     What is the system's is root's: another user types their password
     and the change is made with sudo -S (they must be in group sudo).
