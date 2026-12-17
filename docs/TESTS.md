@@ -324,7 +324,10 @@ through its dialog; `--scale 2` gives a window twice the size.
 in the browser in QEMU. A contenteditable box as Froala makes one: a
 click, "hello worlx", Backspace, "d", Enter, "again": its text "hello
 world" and "again" in two paragraphs, input events seen (the page turns
-green). A popover: not drawn while closed, its popovertarget button opens
+green). Container queries (B1c): a grid whose columns come from
+`@container` rules (on the `container` shorthand) puts a 600-wide content
+right of a fixed rail, a query that should not match does not, `50cqi`
+is half the page, with two frames (one 0x0) on the page. A popover: not drawn while closed, its popovertarget button opens
 it above the page, a click outside closes it; showPopover() from the
 page, :popover-open matching it and the toggle event (amber). About three
 minutes.

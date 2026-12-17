@@ -303,6 +303,10 @@ pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
     // editing hosts, and Servo types into them through its execCommand
     // implementation, which is behind this preference (off by default)
     prefs.dom_exec_command_enabled = true;
+    // Container queries (B1c): Google's results lay their columns out only
+    // in @container rules; a container is taken as the viewport's size
+    // (ports/servo/patch.py: Servo's layout does not measure containers)
+    prefs.layout_css_container_queries_enabled = true;
     let mut opts = servo::Opts::default();
     opts.certificate_path = Some("/etc/ssl/certs/ca-certificates.crt".into());
     if !private {

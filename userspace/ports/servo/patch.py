@@ -63,6 +63,124 @@ edit(C, 'painter.rs',
                     .starts_with("Software WebRender"),
                 ..Default::default()""")
 
+# stylo: container queries (B1c, 2026-12-17). Servo 0.8 has them off: its
+# layout never measures a container (query_container_size is todo!()), so
+# every @container rule was left out. Google's results lay their columns
+# out only in @container srp (...) rules: without them the results ran
+# under the fixed rail at the left. Here a container is taken to be as big
+# as the viewport (the page's own container, as Google's "srp", nearly
+# is); with layout.css.container-queries.enabled set (sv.rs). A smaller
+# container (a card) is wrong by that: its wide rules apply.
+C = 'stylo-0.23.0'
+edit(C, 'device/servo.rs',
+     """impl Device {
+    /// Trivially construct a new `Device`.
+    pub fn new(""",
+     """/// Rustux: the last viewport size seen (Au, width << 32 | height), the
+/// size of every query container (container_rule.rs)
+pub static RUSTUX_VIEWPORT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn rustux_note_viewport(s: Size2D<f32, CSSPixel>) {
+    let w = Au::from_f32_px(s.width).0.max(0) as u64;
+    let h = Au::from_f32_px(s.height).0.max(0) as u64;
+    RUSTUX_VIEWPORT.store(w << 32 | (h & 0xFFFF_FFFF), std::sync::atomic::Ordering::Relaxed);
+}
+
+thread_local! {
+    static RUSTUX_CURRENT: std::cell::Cell<u64> = std::cell::Cell::new(0);
+}
+
+/// Rustux: the document being styled on this thread: its viewport is the
+/// size of its query containers (a page's frames each have their own
+/// Device: a hidden 0x0 frame must not make Google's results narrow)
+pub fn rustux_set_current(d: &Device) {
+    let s = d.au_viewport_size();
+    let v = (s.width.0.max(0) as u64) << 32 | (s.height.0.max(0) as u64 & 0xFFFF_FFFF);
+    RUSTUX_CURRENT.with(|c| c.set(v));
+}
+
+/// Rustux: a query container's size: the viewport's (Servo's layout does
+/// not measure containers); none for an element not displayed
+pub fn rustux_container_size(display: &crate::values::computed::Display) -> UntypedSize2D<Option<Au>> {
+    if *display == crate::values::computed::Display::None {
+        return UntypedSize2D::new(None, None);
+    }
+    // the document being styled (its Device, set by rustux_set_current);
+    // else the last viewport seen
+    let mut v = RUSTUX_CURRENT.with(|c| c.get());
+    if v == 0 {
+        v = RUSTUX_VIEWPORT.load(std::sync::atomic::Ordering::Relaxed);
+    }
+    if v == 0 {
+        return UntypedSize2D::new(None, None);
+    }
+    UntypedSize2D::new(Some(Au((v >> 32) as i32)), Some(Au((v & 0xFFFF_FFFF) as i32)))
+}
+
+impl Device {
+    /// Trivially construct a new `Device`.
+    pub fn new(""")
+edit(C, 'device/servo.rs',
+     """        media_data: MediaData,
+    ) -> Device {
+        let root_style = RwLock::new(Arc::clone(&default_values));""",
+     """        media_data: MediaData,
+    ) -> Device {
+        rustux_note_viewport(media_data.viewport_size);
+        let root_style = RwLock::new(Arc::clone(&default_values));""")
+edit(C, 'device/servo.rs',
+     """    pub fn set_viewport_size(&mut self, viewport_size: Size2D<f32, CSSPixel>) {
+        self.extra.media_data.viewport_size = viewport_size;""",
+     """    pub fn set_viewport_size(&mut self, viewport_size: Size2D<f32, CSSPixel>) {
+        rustux_note_viewport(viewport_size);
+        self.extra.media_data.viewport_size = viewport_size;""")
+edit(C, 'stylesheets/container_rule.rs',
+     """        let size = potential_container.query_container_size(box_style.get_display());""",
+     """        #[cfg(feature = "servo")]
+        let size = crate::device::servo::rustux_container_size(box_style.get_display());
+        #[cfg(not(feature = "servo"))]
+        let size = potential_container.query_container_size(box_style.get_display());""")
+edit(C, 'stylesheets/container_rule.rs',
+     """        let result = self.find_container(element, originating_element_style);""",
+     """        #[cfg(feature = "servo")]
+        crate::device::servo::rustux_set_current(stylist.device());
+        let result = self.find_container(element, originating_element_style);""")
+edit(C, 'values/computed/mod.rs',
+     """    pub fn get_container_size_query(&self) -> ContainerSizeQueryResult {""",
+     """    pub fn get_container_size_query(&self) -> ContainerSizeQueryResult {
+        #[cfg(feature = "servo")]
+        crate::device::servo::rustux_set_current(self.device());""")
+# (the @container rule itself is parsed for Gecko only)
+edit(C, 'stylesheets/rule_parser.rs',
+     """            "container" if cfg!(feature = "gecko") => Self::Container,""",
+     """            "container" => Self::Container,""")
+# (and the container shorthand, which Google's results use for theirs:
+# .srp { container: srp / inline-size }; Gecko's only, behind the same
+# preference here)
+edit(C, 'properties/shorthands.toml',
+     """[container]
+engine = "gecko"
+sub_properties""",
+     """[container]
+servo_pref = "layout.css.container-queries.enabled"
+sub_properties""")
+edit(C, 'properties/shorthands.rs',
+     """#[cfg(feature = "gecko")]
+pub mod container {""",
+     """pub mod container {""")
+# (and the container query lengths, cqw, cqh, cqi, cqb, cqmin, cqmax:
+# Google's results size their columns with 100cqi)
+for u, v in [('cqw', 'Cqw'), ('cqh', 'Cqh'), ('cqi', 'Cqi'), ('cqb', 'Cqb'), ('cqmin', 'Cqmin'), ('cqmax', 'Cqmax')]:
+    edit(C, 'values/specified/length.rs',
+         '            "%s" if !in_page_rule && cfg!(feature = "gecko") => Self::%s,' % (u, v),
+         '            "%s" if !in_page_rule => Self::%s,' % (u, v))
+edit(C, 'stylesheets/container_rule.rs',
+     """        let size = e.query_container_size(box_style.get_display());""",
+     """        #[cfg(feature = "servo")]
+        let size = crate::device::servo::rustux_container_size(box_style.get_display());
+        #[cfg(not(feature = "servo"))]
+        let size = e.query_container_size(box_style.get_display());""")
+
 # stylo: Servo draws no CSS masks, so an icon drawn as its background
 # colour under a mask (Wikipedia's: background-color: currentColor;
 # mask-image: url(icon.svg)) was a solid black box. The mask's picture is

@@ -703,7 +703,7 @@ using storage (YouTube's, Wikipedia's) crawled. Now:
   second one started meanwhile keeps no storage on disk (`storage: another
   browser has the sites' storage` in the log).
 
-## B1: rich editors and popovers (2026-12-17, Web Browser 4.1.0-12)
+## B1: rich editors, popovers, container queries (2026-12-17, Web Browser 4.1.0-12 and -13)
 
 The PC's list (2026-12-16): rustux.com's reply box took no typing, Google's
 results had a panel over them, Gmail froze after a click, YouTube's seeks.
@@ -726,11 +726,22 @@ results had a panel over them, Gmail froze after a click, YouTube's seeks.
   `closest()` and `querySelector*()`). An open popover carries
   `data-rx-popover-open`; the page's own `:popover-open` rules do not
   apply (Servo's selectors never match it).
-- **Google's panel** (not fixed yet): it is not a popover. The body the PC
-  sent shows the AI Mode side panel (`aim-lhs-panel-container`) inside a
-  fixed container of no width (`.LZ2xrf{position:fixed; inline-size:0}`)
-  whose rules (in the page's head) were not in it. Next: the whole page,
-  then the page recorder.
+- **Google's results under their left rail** (B1c, Web Browser 4.1.0-13):
+  not a popover. The PC saved the results page (Chrome, a single .mhtml);
+  turned into a page served to QEMU it showed the same: the rail (fixed,
+  64 px) over the results. Google's results are a grid whose columns
+  (64 px or more first, for the rail) are set only in container queries,
+  `@container srp (min-width: ...)`, on `.srp { container: srp /
+  inline-size }`. Servo 0.8 has them for Gecko only: the `@container`
+  rule, the `container` shorthand and the `cq*` units are not parsed for
+  Servo, and its layout never measures a container (`todo!()`). So
+  (`ports/servo/patch.py`, `layout.css.container-queries.enabled` in
+  `sv.rs`): all three parsed, and a query container is taken as the size
+  of its document's viewport (each frame its own: a hidden 0x0 frame in
+  Google's page first made every query fail). That is right for page-wide
+  containers as Google's; a smaller one (a card) gets the wide rules.
+  The saved page now lays out as in Chrome (the rail, then the results,
+  the knowledge panel at the right).
 
 ## Not yet
 

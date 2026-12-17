@@ -6,6 +6,9 @@
 #      Froala makes rustux.com's reply box): a click in it, typing, a
 #      Backspace, Enter (a new paragraph), more typing: its text is
 #      "hello world" and "again", the page told by input events;
+#   3. container queries (B1c): a page laid out as Google's results (a
+#      fixed rail at the left, the columns of a grid set only in
+#      @container rules): the content starts right of the rail;
 #   2. popovers: a panel marked popover is not drawn until it is opened
 #      (Google's results had one over them); its button (popovertarget)
 #      opens it, above the page; a click outside closes it; showPopover()
@@ -68,6 +71,34 @@ setInterval(() => {
 HTML
 # 2. Popovers: a red panel (popover) and its button (blue); amber once the
 # page's script saw it open through showPopover() and :popover-open
+# 3. Container queries: a green rail fixed at the left (64 px); the page's
+# grid has its columns (64 px for the rail, then the content, blue) only
+# in an @container rule, as Google's results
+cat > "$W/www/cq.html" <<'HTML'
+<!doctype html><html><head><title>Container</title><style>
+html, body { margin: 0; background: #ffffff; }
+body { container: srp / inline-size; }
+#rail { position: fixed; inset-inline-start: 0; inset-block-start: 0; inline-size: 64px; block-size: 100%; background: #30c030; opacity: 0.5; }
+#grid { display: grid; grid-template-columns: 1fr; }
+#content { background: #2050d0; height: 400px; }
+@container srp (min-width: 500px) {
+  #grid { grid-template-columns: 64px 600px 1fr; }
+  #content { grid-column: 2; }
+}
+@container srp (max-width: 499.98px) {
+  #content { background: #d02050; }
+}
+#mark { width: 50cqi; height: 50px; background: #e0a000; }
+</style></head><body>
+<div id="rail"></div>
+<div id="grid"><div id="content"></div></div>
+<div id="mark"></div>
+<!-- frames have their own viewport: a hidden one (0x0) and a small one
+     must not change the page's containers (Google's results have both) -->
+<iframe src="about:blank" style="width: 0; height: 0; border: 0"></iframe>
+<iframe src="about:blank" style="width: 200px; height: 40px; border: 0"></iframe>
+</body></html>
+HTML
 cat > "$W/www/pop.html" <<'HTML'
 <!doctype html><html><head><title>Popover</title><style>
 html, body { margin: 0; background: #20304a; }
@@ -366,6 +397,20 @@ if box:
     o = count(0xE08020)
     snap('edit-1')
     check(g >= 100000, 'typing, Backspace and Enter in a contenteditable box: "hello world", then "again" in a new paragraph, the page told by input events (%d pixels of green; %d of orange: the text without the events)' % (g, o))
+
+# 3. Container queries
+mon('sendkey ctrl-l'); time.sleep(1)
+type_('10.0.2.2:%s/cq.html\n' % HP)
+b = wait_colour(0x2050D0, 50000, 30)
+time.sleep(2)
+snap('cq-0')
+pg = find(0x2050D0, (0, 100, SW, SH), tol=8, run=100)
+# the rail is half see-through: blue under it would show as a mix; the
+# content's left edge is where its blue run starts
+check(200000 <= b <= 260000 and pg is not None and pg[0] >= 60, 'the grid has its columns from @container rules: the content, 600 wide, starts right of the rail (at x=%s; %d pixels of blue)' % (pg[0] if pg else '?', b))
+check(count(0xD02050) < 1000, 'a container query that should not match does not (%d pixels of red)' % count(0xD02050))
+am = count(0xE0A000)
+check(20000 <= am <= 45000, 'container query units: 50cqi is half the page (%d pixels of amber, 50 high)' % am)
 
 # 2. Popovers
 mon('sendkey ctrl-l'); time.sleep(1)
