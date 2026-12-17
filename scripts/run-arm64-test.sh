@@ -5,7 +5,8 @@
 # far: A1 (firmware, ACPI, the debug console, ExitBootServices), A2 (the
 # page allocator, the kernel's page tables, the move to KERNEL_VBASE, the
 # exception vectors, the heap and their self-tests), A3 (the GIC, version
-# 2 and 3 in two boots, and the generic timer: 100 ticks in about 1 s).
+# 2 and 3 in two boots, and the generic timer: 100 ticks in about 1 s),
+# A4 (four CPUs started through PSCI, each one's own timer ticking).
 #
 # Needs qemu-system-aarch64 and the AAVMF firmware (Debian/Ubuntu:
 # qemu-system-arm qemu-efi-aarch64).
@@ -40,7 +41,7 @@ check() {
 }
 boot() {
   cp "$VARS" "$W/vars.fd"
-  timeout 60 qemu-system-aarch64 -machine virt,gic-version=$1 -cpu cortex-a72 -smp 2 -m 1024 -nographic \
+  timeout 60 qemu-system-aarch64 -machine virt,gic-version=$1 -cpu cortex-a72 -smp 4 -m 1024 -nographic \
     -drive if=pflash,format=raw,readonly=on,file="$W/code.fd" \
     -drive if=pflash,format=raw,file="$W/vars.fd" \
     -drive format=raw,file=fat:rw:"$W/esp" -net none > "$W/serial.log" 2>&1
@@ -65,6 +66,9 @@ check "^\\[IRQ\\] GICv$GV" "A3: the GIC found (version $GV)"
 check '^\[TIMER\] generic timer at [0-9]+ Hz' 'A3: the generic timer'
 check '^  ok   timer: 100 ticks' 'A3: 100 ticks in about a second'
 check '^  ok   interrupts: none without a handler \(0 spurious\)' 'A3: no interrupt unhandled or spurious'
+check '^\[SMP\] PSCI [0-9]' 'A4: PSCI found'
+check '^\[SMP\] CPUs online: 4 of 4' 'A4: four CPUs online'
+check "^  ok   every CPU's own timer ticks" "A4: every CPU's own timer ticks"
 if printf '%s\n' "$LOG" | grep -qE 'KERNEL EXCEPTION|PANIC|FATAL|  FAIL '; then
   echo "  FAIL no exception, panic or failed self-test"
   fails=$((fails + 1))

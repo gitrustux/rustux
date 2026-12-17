@@ -27,6 +27,8 @@ pub mod acpi;
 pub mod gic;
 #[cfg(target_arch = "aarch64")]
 pub mod timer;
+#[cfg(target_arch = "aarch64")]
+pub mod smp;
 pub mod interrupt;
 pub mod mm;
 

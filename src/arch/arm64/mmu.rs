@@ -114,6 +114,11 @@ fn attrs(kind: Kind) -> u64 {
     }
 }
 
+/// Attributes of kernel code (RAM, executable at EL1 only)
+pub fn code_attrs() -> u64 {
+    attrs(Kind::KernelCode)
+}
+
 unsafe fn table(paddr: u64) -> *mut u64 {
     phys_to_virt(paddr) as *mut u64
 }

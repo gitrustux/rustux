@@ -50,6 +50,10 @@ fn arm(interval: u64) {
 fn on_tick(_intid: u32) {
     arm(frequency() / HZ);
     TICKS.fetch_add(1, Ordering::Relaxed);
+    let me = super::smp::cpu_number();
+    if me < super::smp::MAX_CPUS {
+        super::smp::CPU_TICKS[me].fetch_add(1, Ordering::Relaxed);
+    }
     let h = TICK_HOOK.load(Ordering::Acquire);
     if h != 0 {
         let f: fn() = unsafe { core::mem::transmute(h as usize) };

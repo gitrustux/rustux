@@ -12,13 +12,14 @@
 //! Next: A3 the GIC and the timer, A4 the other CPUs, A5 system calls and
 //! user programs.
 
+extern crate alloc;
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 use uefi::prelude::*;
 use uefi::table::cfg::ConfigTableEntry;
 
 use rustux::arch::arm64::cpu::DEBUG_UART;
-use rustux::arch::arm64::{acpi, exceptions, gic, mmu, timer};
+use rustux::arch::arm64::{acpi, exceptions, gic, mmu, smp, timer};
 use rustux::mm::pmm;
 
 /// Where QEMU's `virt` machine puts its PL011 (when ACPI has no SPCR)
@@ -306,7 +307,53 @@ extern "C" fn kernel_main_high() -> ! {
     say("interrupts: none without a handler (");
     say_dec(spurious);
     say(" spurious)\n");
-    say("rustux: A3 done: the kernel stops here for now\n");
+
+    // A4: the other CPUs
+    match unsafe { smp::psci_version() } {
+        Some((maj, min)) => {
+            say("[SMP] PSCI ");
+            say_dec(maj as u64);
+            say(".");
+            say_dec(min as u64);
+            say(if unsafe { acpi::psci() } == Some(true) { " (HVC)\n" } else { " (SMC)\n" });
+        }
+        None => say("[SMP] no PSCI: one CPU\n"),
+    }
+    let want = unsafe { acpi::madt() }.map_or(1, |m| m.cpus[..m.ncpus].iter().filter(|c| c.enabled).count());
+    let ram = unsafe { RAM.get() };
+    let n = match unsafe { smp::start_others(&ram.ranges[..ram.n], intid, page) } {
+        Ok(n) => n,
+        Err(e) => {
+            say("[SMP] ");
+            say(e);
+            say("\n");
+            1
+        }
+    };
+    say("[SMP] CPUs online: ");
+    say_dec(n as u64);
+    say(" of ");
+    say_dec(want as u64);
+    say("\n");
+    // every CPU's own timer ticks
+    let before: alloc::vec::Vec<u64> = (0..n as usize).map(|i| smp::CPU_TICKS[i].load(Ordering::Relaxed)).collect();
+    let k0 = timer::ticks();
+    while timer::ticks() < k0 + timer::HZ * n as u64 / 2 {
+        rustux::arch::cpu::wait_for_interrupt();
+    }
+    let all_tick = (0..n as usize).all(|i| smp::CPU_TICKS[i].load(Ordering::Relaxed) > before[i] + 10);
+    say(if n as usize == want { "  ok   " } else { "  FAIL " });
+    say("every CPU the MADT lists is online\n");
+    say(if all_tick { "  ok   " } else { "  FAIL " });
+    say("every CPU's own timer ticks (");
+    for i in 0..n as usize {
+        if i > 0 {
+            say(" ");
+        }
+        say_dec(smp::CPU_TICKS[i].load(Ordering::Relaxed) - before[i]);
+    }
+    say(")\n");
+    say("rustux: A4 done: the kernel stops here for now\n");
     rustux::arch::cpu::halt_forever()
 }
 
