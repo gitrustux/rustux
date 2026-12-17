@@ -10,12 +10,14 @@
 //! Each architecture (amd64, arm64, riscv64) has its own subdirectory
 //! with architecture-specific implementations of common interfaces.
 
+#[cfg(target_arch = "x86_64")]
 pub mod amd64;
 pub mod cpu;
 pub mod arm64;
 pub mod riscv64;
 
 // Re-export the interrupt controllers for each architecture
+#[cfg(target_arch = "x86_64")]
 pub use amd64::X86_64InterruptController;
 pub use arm64::arch::Arm64InterruptController;
 pub use riscv64::arch::RiscvInterruptController as Riscv64InterruptController;

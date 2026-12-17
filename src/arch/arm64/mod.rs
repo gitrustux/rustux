@@ -15,6 +15,8 @@
 //! - [`mm`] - Memory management unit (MMU) and page tables
 
 pub mod arch;
+#[cfg(target_arch = "aarch64")]
+pub mod cpu;
 pub mod interrupt;
 pub mod mm;
 

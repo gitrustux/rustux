@@ -61,7 +61,7 @@
 //! ```
 
 #![no_std]
-#![feature(abi_x86_interrupt)]
+#![cfg_attr(target_arch = "x86_64", feature(abi_x86_interrupt))]
 // No `static mut`: globals are locked, per-CPU, boot-once or atomic (see
 // sync::irq). build.rs also rejects new `static mut` declarations.
 #![deny(static_mut_refs)]
@@ -76,9 +76,11 @@ pub mod traits;
 pub mod arch;
 
 // Generic interrupt handling
+#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod interrupt;
 
 // ACPI table parsing
+#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod acpi;
 
 // Testing infrastructure
@@ -90,21 +92,26 @@ pub mod testing;
 pub mod test_entry;
 
 // Scheduler and thread management
+#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod sched;
 
 // Kernel initialization
+#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod init;
 
 // System call interface
+#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod syscall;
 
 // Memory management
+#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod mm;
 
 // Synchronization primitives
 pub mod sync;
 
 // Process management
+#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod process;
 
 /// Kernel log (debug port and ring buffer for dmesg)
@@ -113,13 +120,15 @@ pub mod klog;
 // Filesystem
 
 // Device drivers
+#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod drivers;
 
 /// Kernel objects reached through handles (events, timers, channels, ...)
+#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod kobj;
 
 /// UEFI runtime services: the firmware's variables (step 19)
-#[cfg(feature = "uefi")]
+#[cfg(all(feature = "uefi", target_arch = "x86_64"))]
 pub mod efi;
 
 // Re-export commonly used types
@@ -131,6 +140,7 @@ pub use traits::{
 };
 
 // Re-export architecture-specific controllers
+#[cfg(target_arch = "x86_64")]
 pub use arch::{
     X86_64InterruptController,
     Arm64InterruptController,
@@ -138,6 +148,7 @@ pub use arch::{
 };
 
 // Re-export interrupt handler
+#[cfg(target_arch = "x86_64")]
 pub use interrupt::{
     InterruptHandler,
     X86_64InterruptHandler,
@@ -146,6 +157,7 @@ pub use interrupt::{
 };
 
 // Re-export ACPI types
+#[cfg(target_arch = "x86_64")]
 pub use acpi::{
     Rsdp,
     find_rsdp,
@@ -163,6 +175,7 @@ pub use testing::{
 };
 
 // Re-export scheduler types
+#[cfg(target_arch = "x86_64")]
 pub use sched::{
     Thread,
     ThreadId,
@@ -174,6 +187,7 @@ pub use sched::{
 };
 
 // Re-export memory management types
+#[cfg(target_arch = "x86_64")]
 pub use mm::{
     // PMM types and functions
     PageState,
@@ -223,6 +237,7 @@ pub use sync::{
 };
 
 // Re-export driver types
+#[cfg(target_arch = "x86_64")]
 pub use drivers::{
     Uart16550, COM1_PORT, COM2_PORT, COM3_PORT, COM4_PORT, init_com1, with_com1,
 };

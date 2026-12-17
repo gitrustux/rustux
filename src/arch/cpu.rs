@@ -12,3 +12,5 @@
 
 #[cfg(target_arch = "x86_64")]
 pub use super::amd64::cpu::*;
+#[cfg(target_arch = "aarch64")]
+pub use super::arm64::cpu::*;

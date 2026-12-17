@@ -17,13 +17,16 @@ required-features = ["uefi_kernel"]
 
 [dependencies]
 # Core dependencies (always enabled)
-x86_64 = "0.14"
 spin = "0.9"
 bitflags = "2.4"
 
 # UEFI support (only for binary target, optional)
 uefi = { version = "0.36", features = ["alloc"], optional = true }
 uefi-raw = { version = "0.13", optional = true }
+
+# The x86-64 crate only for x86-64 (docs/PORTING.md: the aarch64 port)
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+x86_64 = "0.14"
 
 [features]
 default = []
