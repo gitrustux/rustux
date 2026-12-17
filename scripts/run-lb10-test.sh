@@ -139,7 +139,7 @@ P = '/root/Lab/projects/alc298-hp'
 o = boot('', ['-device', 'edu,dma_mask=0xffffffff'], [
     'A=$(devctl status | grep " edu " | cut -d" " -f1); devctl bind $A /bin/edu-rs; sleep 3; edutest; devctl status $A | tail -4; devctl restore $A; sleep 3; edutest | tail -1',
     'for f in /usr/share/lab/profiles/*.toml; do lab profile check $f; done; printf "class = \\"basic\\"\\ntime_limit = \\"5m\\"\\n[[step]]\\nid = \\"x\\"\\nname = \\"x\\"\\nkind = \\"command\\"\\nrun = \\"rm -rf /\\"\\n" > /tmp/bad.toml; lab profile check /tmp/bad.toml; echo EXIT=$?',
-    'lab project new alc298-hp --base hda --device 00:1b.0 --goal "headphone switching on the ALC298"; ls ' + P + '; ls -l ' + P + '/base; lab profile check ' + P + '/tests/profile.toml; lab project new t1 --template pci-rust; grep name /root/Lab/projects/t1/src/Cargo.toml; ls /root/Lab/projects/t1/src/src; lab project new t1 --base hda',
+    'lab project new alc298-hp --base hda --device 00:1b.0 --goal "headphone switching on the ALC298"; ls ' + P + '; ls -l ' + P + '/base; echo SRC:; ls -l ' + P + '/src; lab profile check ' + P + '/tests/profile.toml; lab project new t1 --template pci-rust; grep name /root/Lab/projects/t1/src/Cargo.toml; ls /root/Lab/projects/t1/src/src; lab project new t1 --base hda',
     'echo api=http://10.0.2.2:' + PP + ' > /etc/lab.conf; echo ' + GOOD + ' | lab key; lab allow hardware drivers source; lab ask --project alc298-hp --accept "CALL list_files"',
     'lab allow project; ln -s /etc ' + P + '/src/etc; lab ask --project alc298-hp --accept "CALL edit_file b64=' + b64({'path': 'src/hda.c', 'old_text': OLD, 'new_text': NEW, 'reason': 'note the unsolicited response'}) +
       ' CALL write_file b64=' + b64({'path': '../../evil', 'content': 'x', 'reason': 'out'}) +
@@ -159,6 +159,7 @@ check('edu-rs: 7 passed, 0 failed' in o[0] and 'edu-rs' in o[0] and 'ready (Rust
 check(o[1].count(': good (') == 5 and 'rm is not one of the test commands' in o[1] and 'EXIT=1' in o[1], 'the shipped profiles are good; a command outside the list is refused', o[1])
 check('project alc298-hp made' in o[2] and all(d in o[2] for d in ('base', 'src', 'tests', 'docs', 'history', 'project.toml')) and re.search(r'-r--r--r-- .* hda\.c', o[2]) and 'good (audio' in o[2],
       'a project from hda: base/ read only, the audio profile', o[2])
+check(re.search(r'SRC:[\s\S]*-rw-r--r-- .* hda\.c', o[2]) is not None, 'src/ is the person\'s to change: writable (LB13b)', o[2])
 check('name = "t1"' in o[2] and 'main.rs' in o[2] and 'already a project t1' in o[2], 'a project from the pci-rust template; names are not reused', o[2])
 check('project\'s files are not allowed' in o[3], 'Development mode needs the "project" consent', o[3])
 res = o[4].split('RESULTS')[-1]

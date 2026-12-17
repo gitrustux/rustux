@@ -102,9 +102,22 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
             copy_dir(&p, &to.join(e.file_name()))?;
         } else {
             std::fs::copy(&p, to.join(e.file_name()))?;
+            make_writable(&to.join(e.file_name()));
         }
     }
     Ok(())
+}
+
+/// A file of src/ the person's to change: the system's sources are read
+/// only and fs::copy keeps that (LB13b: on the PC the assistant's first
+/// accepted change failed with "Permission denied"); projects made before
+/// are mended when a change is written
+fn make_writable(p: &Path) {
+    if let Ok(m) = std::fs::metadata(p) {
+        if m.permissions().readonly() {
+            crate::diag::set_mode(&p.display().to_string(), 0o644);
+        }
+    }
 }
 
 fn set_readonly(p: &Path) {
@@ -150,6 +163,7 @@ impl Project {
         crate::diag::set_mode(&format!("{}/Lab", home()), 0o700);
         for (from, rel) in &files {
             std::fs::copy(from, dir.join("src").join(rel)).map_err(|e| e.to_string())?;
+            make_writable(&dir.join("src").join(rel));
             std::fs::copy(from, dir.join("base").join(rel)).map_err(|e| e.to_string())?;
             set_readonly(&dir.join("base").join(rel));
         }
@@ -390,6 +404,7 @@ impl Project {
             if let Some(d) = p.parent() {
                 std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
             }
+            make_writable(&p);
             std::fs::write(&p, &c.after).map_err(|e| format!("{}: {e}", c.path))?;
         }
         Ok(n)
@@ -426,6 +441,7 @@ impl Project {
         let path = last["path"].as_str().unwrap_or("").to_string();
         let p = self.resolve(&path, true)?;
         let now = std::fs::read_to_string(&p).unwrap_or_default();
+        make_writable(&p);
         match last["before"].as_str() {
             Some(b) => std::fs::write(&p, b).map_err(|e| e.to_string())?,
             None => std::fs::remove_file(&p).map_err(|e| e.to_string())?,
