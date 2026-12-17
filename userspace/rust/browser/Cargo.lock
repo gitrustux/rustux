@@ -504,6 +504,7 @@ dependencies = [
  "rustica-ui",
  "servo",
  "servo-base",
+ "servo-embedder-traits",
  "servo-media",
  "servo-media-dummy",
  "stylo_static_prefs",

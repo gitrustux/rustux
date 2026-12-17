@@ -298,6 +298,11 @@ pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
     prefs.network_https_proxy_uri = String::new();
     // (no GPU: WebGL would need far more of OpenGL than SWGL gives)
     prefs.dom_webgl2_enabled = false;
+    // Typing in contenteditable (B1, 2026-12-17): rich editors (rustux.com's
+    // reply box, Gmail's compose, every Froala/ProseMirror/Quill page) are
+    // editing hosts, and Servo types into them through its execCommand
+    // implementation, which is behind this preference (off by default)
+    prefs.dom_exec_command_enabled = true;
     let mut opts = servo::Opts::default();
     opts.certificate_path = Some("/etc/ssl/certs/ca-certificates.crt".into());
     if !private {
@@ -1616,6 +1621,12 @@ fn user_content(servo: &Servo) -> Rc<servo::UserContentManager> {
                 let m = Rc::new(servo::UserContentManager::new(servo));
                 m.add_script(Rc::new(servo::UserScript::new(crate::media::MSE_SHIM.to_string(), None)));
                 m.add_script(Rc::new(servo::UserScript::new(crate::passwords::SCRIPT.to_string(), None)));
+                // popovers (B1): Servo has neither the API nor the rule
+                // that hides a closed one
+                m.add_script(Rc::new(servo::UserScript::new(include_str!("popover.js").to_string(), None)));
+                if let Ok(u) = url::Url::parse("rustica://browser/popover.css") {
+                    m.add_stylesheet(Rc::new(embedder_traits::user_contents::UserStyleSheet::new(include_str!("popover.css").to_string(), u)));
+                }
                 m
             })
             .clone()

@@ -703,6 +703,35 @@ using storage (YouTube's, Wikipedia's) crawled. Now:
   second one started meanwhile keeps no storage on disk (`storage: another
   browser has the sites' storage` in the log).
 
+## B1: rich editors and popovers (2026-12-17, Web Browser 4.1.0-12)
+
+The PC's list (2026-12-16): rustux.com's reply box took no typing, Google's
+results had a panel over them, Gmail froze after a click, YouTube's seeks.
+
+- **Rich editors.** A reply box such as rustux.com's (Froala), Gmail's
+  compose, ProseMirror's and Quill's editors are `contenteditable`
+  elements, not text fields. Servo 0.8 types into them through its
+  execCommand implementation (inserttext, delete, insertparagraph...),
+  which is behind a preference, off by default:
+  `dom_exec_command_enabled` is now on (`sv.rs`). Clicking places the
+  caret; typing, Backspace, Delete and Enter (a new paragraph) work, with
+  the `beforeinput` and `input` events editors listen to.
+- **Popovers.** Servo 0.8 has no popover API and no rule hiding a closed
+  popover, so a page's menus and panels marked `popover` were drawn in the
+  page. `popover.css` (a user stylesheet: the standard's rules, a closed
+  popover not drawn, an open one fixed and above everything) and
+  `popover.js` (a user script: `popover`, `showPopover()`,
+  `hidePopover()`, `togglePopover()`, `beforetoggle` and `toggle`,
+  `popovertarget` buttons, light dismiss, `:popover-open` in `matches()`,
+  `closest()` and `querySelector*()`). An open popover carries
+  `data-rx-popover-open`; the page's own `:popover-open` rules do not
+  apply (Servo's selectors never match it).
+- **Google's panel** (not fixed yet): it is not a popover. The body the PC
+  sent shows the AI Mode side panel (`aim-lhs-panel-container`) inside a
+  fixed container of no width (`.LZ2xrf{position:fixed; inline-size:0}`)
+  whose rules (in the page's head) were not in it. Next: the whole page,
+  then the page recorder.
+
 ## Not yet
 
 - **Modern JavaScript** in NetSurf: Duktape is ES5.1 (above); Servo

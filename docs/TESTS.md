@@ -320,6 +320,15 @@ through its dialog; `--scale 2` gives a window twice the size.
 
 ## Desktop session test (step F6)
 
+`scripts/run-browser-b1-test.sh` (2026-12-17, `BROWSER.md` "B1"): Servo
+in the browser in QEMU. A contenteditable box as Froala makes one: a
+click, "hello worlx", Backspace, "d", Enter, "again": its text "hello
+world" and "again" in two paragraphs, input events seen (the page turns
+green). A popover: not drawn while closed, its popovertarget button opens
+it above the page, a click outside closes it; showPopover() from the
+page, :popover-open matching it and the toggle event (amber). About three
+minutes.
+
 `scripts/run-browser-extras-test.sh` (2026-12-09, `BROWSER.md`): Servo
 in the browser against servers on the host: a WOFF2 web font drawn, a
 WebSocket echo (text, binary, a long message, close), local storage kept

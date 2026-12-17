@@ -1,0 +1,22 @@
+/* The browser's own rules for popovers (B1, 2026-12-17; popover.js), as
+   the HTML standard's user agent stylesheet has them: a closed popover is
+   not drawn; an open one is fixed in the middle of the window, above the
+   page. A user stylesheet: the page's own rules still win. */
+[popover] {
+  position: fixed;
+  inset: 0;
+  width: fit-content;
+  height: fit-content;
+  margin: auto;
+  border: solid;
+  padding: 0.25em;
+  overflow: auto;
+  color: CanvasText;
+  background-color: Canvas;
+}
+[popover]:not([data-rx-popover-open]):not(dialog[open]) {
+  display: none;
+}
+[popover][data-rx-popover-open] {
+  z-index: 2147483647;
+}
