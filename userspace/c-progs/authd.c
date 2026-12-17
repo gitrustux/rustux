@@ -102,26 +102,47 @@ static void say(struct term *t, const char *s) {
     if (t->out >= 0) write(t->out, s, strlen(s));
 }
 
-// One line from the caller's stdin, without echo when it is a terminal
+// One line from the caller's stdin, without echo when it is a terminal.
+// A password shows a * for each character typed (B1b, 2026-12-17: with
+// nothing shown, "you type and hope"); Backspace takes one back, Ctrl+U
+// all of them. Read a character at a time for that.
 static int ask(struct term *t, const char *prompt, char *buf, size_t cap, int echo) {
     struct termios old, quiet;
     int tty = t->in >= 0 && tcgetattr(t->in, &old) == 0;
     if (prompt) say(t, prompt);
     if (tty && !echo) {
         quiet = old;
-        quiet.c_lflag &= ~(tcflag_t)ECHO;
+        quiet.c_lflag &= ~(tcflag_t)(ECHO | ICANON);
+        quiet.c_cc[VMIN] = 1;
+        quiet.c_cc[VTIME] = 0;
         tcsetattr(t->in, TCSAFLUSH, &quiet);
     }
+    int stars = tty && !echo;
     size_t n = 0;
     char ch;
     ssize_t r = -1;
-    while (t->in >= 0 && (r = read(t->in, &ch, 1)) == 1 && ch != '\n' && ch != '\r')
-        if (n + 1 < cap) buf[n++] = ch;
+    while (t->in >= 0 && (r = read(t->in, &ch, 1)) == 1 && ch != '\n' && ch != '\r') {
+        if (stars && (ch == 0x7f || ch == 0x08)) {
+            if (n) { n--; say(t, "\b \b"); }
+        } else if (stars && ch == 0x15) {
+            while (n) { n--; say(t, "\b \b"); }
+        } else if (stars && ch == 0x03) {
+            n = 0;
+            r = -1;
+            break;
+        } else if ((unsigned char)ch >= 0x20 || !stars) {
+            if (n + 1 < cap) {
+                buf[n++] = ch;
+                if (stars) say(t, "*");
+            }
+        }
+    }
     buf[n] = 0;
     if (tty && !echo) {
         tcsetattr(t->in, TCSAFLUSH, &old);
         say(t, "\n");
     }
+    if (r < 0 && stars) return -1;
     return r == 1 || n ? 0 : -1;
 }
 

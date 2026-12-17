@@ -104,6 +104,10 @@ working directory, environment and terminal (stdin, stdout, stderr);
 authd knows who asks from the kernel, asks for a password on that
 terminal, and runs the program as the target user in a job of its own.
 The client waits; if it is ended (Ctrl+C), authd ends the program.
+A password typed at a terminal (authd's prompts, and `getpass()` for
+`login`, `updates`, the installer) shows a `*` for each character
+(2026-12-17: with nothing shown you typed and hoped); Backspace takes one
+back, Ctrl+U all of them. The characters themselves are never shown.
 
 - `su [-] [USER] [-c CMD]`: the target's password (none when root asks),
   then its shell. `-` gives a login environment.

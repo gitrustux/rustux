@@ -302,7 +302,9 @@ int putspent(const struct spwd *sp, FILE *f) {
     return ferror(f) ? -1 : 0;
 }
 
-// ---- getpass: a line read without echo ----
+// ---- getpass: a line read without echo, a * for each character ----
+// (B1b, 2026-12-17: with nothing shown, "you type and hope"; Backspace
+// takes one back, Ctrl+U all of them)
 
 char *getpass(const char *prompt) {
     static char buf[256];
@@ -312,14 +314,31 @@ char *getpass(const char *prompt) {
     fflush(stderr);
     if (tty) {
         quiet = old;
-        quiet.c_lflag &= ~(tcflag_t)ECHO;
+        quiet.c_lflag &= ~(tcflag_t)(ECHO | ICANON);
+        quiet.c_cc[VMIN] = 1;
+        quiet.c_cc[VTIME] = 0;
         tcsetattr(fd, TCSAFLUSH, &quiet);
     }
     size_t n = 0;
     char ch;
     ssize_t r;
-    while ((r = read(fd, &ch, 1)) == 1 && ch != '\n' && ch != '\r')
-        if (n + 1 < sizeof buf) buf[n++] = ch;
+    while ((r = read(fd, &ch, 1)) == 1 && ch != '\n' && ch != '\r') {
+        if (tty && (ch == 0x7f || ch == 0x08)) {
+            if (n) { n--; fputs("\b \b", stderr); }
+        } else if (tty && ch == 0x15) {
+            while (n) { n--; fputs("\b \b", stderr); }
+        } else if (tty && ch == 0x03) {
+            n = 0;
+            r = -1;
+            break;
+        } else if (!tty || (unsigned char)ch >= 0x20) {
+            if (n + 1 < sizeof buf) {
+                buf[n++] = ch;
+                if (tty) fputc('*', stderr);
+            }
+        }
+        if (tty) fflush(stderr);
+    }
     buf[n] = 0;
     if (tty) tcsetattr(fd, TCSAFLUSH, &old);
     fputs("\n", stderr);
