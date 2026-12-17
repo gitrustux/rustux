@@ -1220,6 +1220,7 @@ static int bind_op(uint32_t op, const char *where, const char *prog) {
             return 0;
         }
         p->pending = 1;
+        quiesce(p);         // no DMA from the device while its driver's memory goes
         rx_task_kill(p->proc);
         return 0;
     }
@@ -1229,6 +1230,7 @@ static int bind_op(uint32_t op, const char *where, const char *prog) {
     p->info.restarts = 0;   // a fresh start by hand: counted again from 0
     if (p->proc) {
         p->pending = 2;     // driver_ended starts the new one
+        quiesce(p);         // no DMA from the device while its driver's memory goes
         rx_task_kill(p->proc);
     } else if (p->prog[0]) {
         start_driver(p);

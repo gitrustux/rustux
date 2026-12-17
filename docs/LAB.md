@@ -673,8 +673,13 @@ remapping, PCI segments other than 0.
 Done-when here: `run-lb13-test.sh` (edu's stray DMA blocked when
 confined, reaching memory when not; the IOMMU found but off by default)
 and `run-lb12-test.sh` with QEMU's amd-iommu (e1000e confined, 3 passed).
-On the PC: the next hardware test says "DMA: confined by the IOMMU" if its
-firmware has the IOMMU on.
+On the PC (2026-12-16): "DMA: confined by the IOMMU"; at once it refused 8
+reads of 0x110a166a0 by the RTL8126 and stopped the test: the first real
+find. rtl8125 (and e1000e, igc) turned bus mastering on before resetting
+the card, which still held the previous driver's rings: the card went on
+fetching (and, for received frames, writing) memory that driver had given
+back. LB13b: reset first, bus mastering after; devmgr clears bus mastering
+before it stops a driver, not after.
 
 ## Tests
 

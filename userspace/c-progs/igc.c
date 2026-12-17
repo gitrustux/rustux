@@ -439,8 +439,12 @@ int main(int argc, char **argv) {
     regs = rx_drv_map_bar(dev, 0, 0);
     if (!regs) return fail("cannot map BAR 0");
     if (rx_drv_bti(dev, &bti) < 0) return fail("no BTI");
-    rx_drv_bus_master(dev, 1);
+    // Reset first, bus mastering after (LB13b, found by the IOMMU on the
+    // PC): the card still holds the previous driver's rings, and with bus
+    // mastering on before the reset it goes on reading (and receiving
+    // into) memory that driver has given back
     if (reset() < 0) return fail("the card did not come out of reset");
+    rx_drv_bus_master(dev, 1);
     read_mac();
     if (rings() < 0) return fail("cannot allocate the rings");
     uint32_t used = 0;

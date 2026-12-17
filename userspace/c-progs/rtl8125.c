@@ -607,11 +607,15 @@ int main(int argc, char **argv) {
     if (!regs) regs = rx_drv_map_bar(dev, 1, 0);
     if (!regs) return fail("cannot map the registers (BAR 2)");
     if (rx_drv_bti(dev, &bti) < 0) return fail("no BTI");
-    rx_drv_bus_master(dev, 1);
     aspm_off();
     xid = (rd32(TX_CONFIG) >> 20) & 0xFCF;
     if (xid == 0xFCF) return fail("the registers read as all ones (the card is not answering)");
+    // Reset first, bus mastering after (LB13b, found by the IOMMU on the
+    // PC): the card still holds the previous driver's rings, and with bus
+    // mastering on before the reset it goes on reading (and receiving
+    // into) memory that driver has given back
     if (reset() < 0) return fail("the card did not come out of reset");
+    rx_drv_bus_master(dev, 1);
     read_mac();
     if (start() < 0) return fail("cannot allocate the rings");
     phy_up();
