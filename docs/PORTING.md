@@ -88,6 +88,32 @@ These are checked, so the work above stays done:
   portable name, with the other architectures' versions or an `#error`
   that names what is missing.
 
+## aarch64: where it is (2026-12-17)
+
+`src/arch/arm64/kmain.rs` boots a UEFI application on QEMU's `virt`
+machine (EDK2/AAVMF); `scripts/run-arm64-test.sh` checks it (GICv3 and
+GICv2, four CPUs). Build: `cargo build --release --bin rustux --features
+uefi_kernel --target aarch64-unknown-uefi` with `-Zbuild-std` as for
+x86-64.
+
+- **A1** the firmware, ACPI (`arm64/acpi.rs`: SPCR, MADT, GTDT, FADT), the
+  PL011 debug console, ExitBootServices.
+- **A2** the portable page allocator (`mm::pmm`) from the UEFI map;
+  `arm64/mmu.rs`: TTBR1 with the x86-64 layout (direct map of RAM only,
+  device window, the image moved to `KERNEL_VBASE` by its PE relocations),
+  the firmware's identity map dropped; `arm64/exceptions.rs`: the vectors
+  and a full register frame; the portable heap.
+- **A3** `arm64/gic.rs` (GICv2 and v3) and `arm64/timer.rs` (CNTV, 100 Hz).
+- **A4** `arm64/smp.rs`: the other CPUs through PSCI CPU_ON.
+- **A5 (next)** the portable kernel (scheduler, processes, kernel objects,
+  system calls, drivers) still builds for x86-64 only (`lib.rs` marks
+  them); bringing them in means their x86 uses behind `arch::` names, a
+  context switch and `svc` entry for aarch64, then userspace.
+
+Shared names the port added: `arch::types` (PAddr, VAddr, PAGE_SIZE,
+RxStatus, RxResult) and `arch::mmu` (phys_to_virt, virt_to_phys); the
+x86-64 boot flow moved from `src/main.rs` to `src/arch/amd64/kmain.rs`.
+
 ## What a port still has to do
 
 In the order of the aarch64 step:
