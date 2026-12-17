@@ -7,5 +7,3 @@
 # src/arch/cpu.rs; see docs/PORTING.md.
 #
 # path                        count  what is left
-src/process/run.rs              1    the user-entry and context-switch stubs (global_asm)
-src/drivers/keyboard/ps2.rs     7    port I/O and delay loops of the PS/2 controller, an x86-only device

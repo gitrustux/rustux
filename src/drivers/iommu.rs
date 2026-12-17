@@ -34,7 +34,7 @@
 //! (2.2.3), the command buffer (2.4), the event log (2.5), the IVRS table
 //! (5.2).
 
-use crate::arch::amd64::mm::kernel_map;
+use crate::arch::mmu as kernel_map;
 use crate::mm::pmm;
 use crate::sync::IrqMutex;
 use alloc::collections::BTreeMap;
@@ -356,7 +356,7 @@ impl State {
 /// At boot, after the ACPI tables and the memory manager: find the IOMMUs
 /// (IVRS) and, when `enable`, turn them on with every device untranslated
 pub fn init(enable: bool) {
-    let Some(t) = (unsafe { crate::arch::amd64::smp::find_table(b"IVRS") }) else {
+    let Some(t) = (unsafe { crate::arch::smp::find_table(b"IVRS") }) else {
         if enable {
             log("iommu: none found (no IVRS table: not an AMD system, or the IOMMU is off in the firmware's setup)\n");
         }

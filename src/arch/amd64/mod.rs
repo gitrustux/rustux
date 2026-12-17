@@ -12,6 +12,7 @@
 // APIC and interrupt controller
 pub mod apic;
 pub mod cpu;
+pub mod context;
 pub mod controller;
 
 // Descriptor tables (GDT, IDT)

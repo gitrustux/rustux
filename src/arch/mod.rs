@@ -15,6 +15,10 @@ pub mod amd64;
 pub mod cpu;
 pub mod types;
 pub mod mmu;
+pub mod percpu;
+pub mod smp;
+pub mod platform;
+pub mod context;
 pub mod arm64;
 pub mod riscv64;
 

@@ -22,7 +22,7 @@
 //! uart.write_str("Hello, World!\n");
 //! ```
 
-use crate::arch::amd64::ioport::{inb, outb};
+use crate::arch::cpu::{inb, outb};
 
 /// Base I/O port for COM1
 pub const COM1_PORT: u16 = 0x3F8;

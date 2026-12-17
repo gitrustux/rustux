@@ -21,9 +21,13 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use super::{acpi, mmu};
 
-pub const MAX_CPUS: usize = acpi::MAX_CPUS;
+pub const MAX_CPUS: usize = super::percpu::MAX_CPUS;
 
 static ONLINE: AtomicU32 = AtomicU32::new(1);
+/// PSCI's conduit: 0 none found yet, 1 SMC, 2 HVC
+static CONDUIT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// The software interrupt that wakes an idle CPU
+pub const WAKE_SGI: u32 = 1;
 static TIMER_INTID: AtomicU32 = AtomicU32::new(27);
 /// Ticks seen by each CPU's own timer
 pub static CPU_TICKS: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
@@ -52,6 +56,11 @@ global_asm!(
 rx_secondary_entry:
     // x0: the BootArgs block (physical); MMU and caches off
     msr daifset, #0xf
+    // FP/SIMD on (CPACR_EL1.FPEN): a CPU comes out of reset with it off,
+    // and the kernel's code and exception entry use those registers
+    mov x1, #(3 << 20)
+    msr cpacr_el1, x1
+    isb
     ldr x1, [x0, #0]
     msr mair_el1, x1
     ldr x1, [x0, #8]
@@ -133,9 +142,57 @@ pub fn set_cpu_number(n: usize) {
     MPIDRS[n].store(mpidr(), Ordering::Relaxed);
 }
 
+/// A PSCI call with no arguments beyond the function (SYSTEM_OFF, ...)
+pub unsafe fn psci_call(func: u64) -> i64 {
+    match CONDUIT.load(Ordering::Relaxed) {
+        1 => psci(false, func, 0, 0, 0),
+        2 => psci(true, func, 0, 0, 0),
+        _ => match acpi::psci() {
+            Some(hvc) => psci(hvc, func, 0, 0, 0),
+            None => -1,
+        },
+    }
+}
+
+/// ACPI tables (physical addresses), as x86-64's smp module gives them
+pub unsafe fn find_table(sig: &[u8; 4]) -> Option<u64> {
+    acpi::table(sig)
+}
+
+/// The `n`th table with this signature
+pub unsafe fn find_table_nth(sig: &[u8; 4], n: usize) -> Option<u64> {
+    if n == 0 {
+        acpi::table(sig)
+    } else {
+        None
+    }
+}
+
+/// Every CPU's TLB entries for user address spaces flushed (one broadcast
+/// instruction reaches them all: no IPIs, unlike x86-64)
+pub fn tlb_shootdown(_root: u64) {
+    unsafe { asm!("dsb ishst", "tlbi vmalle1is", "dsb ish", "isb", options(nostack, preserves_flags)) };
+}
+
+/// Wake idle CPUs (one bit per CPU number) with a software interrupt
+pub fn wake_cpus(mask: u32) {
+    let me = cpu_number();
+    for i in 0..MAX_CPUS.min(32) {
+        if mask & (1 << i) != 0 && i != me {
+            let m = MPIDRS[i].load(Ordering::Relaxed);
+            if m != u64::MAX {
+                unsafe { super::gic::send_sgi(WAKE_SGI, i, m) };
+            }
+        }
+    }
+}
+
+fn on_wake(_intid: u32) {}
+
 /// The PSCI version, if there is PSCI
 pub unsafe fn psci_version() -> Option<(u32, u32)> {
     let hvc = acpi::psci()?;
+    CONDUIT.store(if hvc { 2 } else { 1 }, Ordering::Relaxed);
     let v = psci(hvc, PSCI_VERSION, 0, 0, 0) as u64;
     Some(((v >> 16) as u32, (v & 0xffff) as u32))
 }
@@ -146,6 +203,8 @@ pub unsafe fn start_others(ram: &[(u64, u64)], timer_intid: u32, alloc: mmu::All
     let m = acpi::madt().ok_or("smp: no MADT")?;
     TIMER_INTID.store(timer_intid, Ordering::Relaxed);
     set_cpu_number(0);
+    super::percpu::register_boot_cpu();
+    super::gic::enable(WAKE_SGI, on_wake);
 
     // the identity map of RAM, executable, for the instant the MMU comes on
     let ident = alloc().ok_or("smp: out of pages")?;
@@ -212,7 +271,9 @@ extern "C" fn secondary_main(cpu: u64) -> ! {
             crate::klog::write(b"smp: a CPU without its GIC interface\n");
         }
         super::timer::init_cpu(TIMER_INTID.load(Ordering::Relaxed));
+        super::gic::enable(WAKE_SGI, on_wake);
     }
+    super::percpu::mark_online_index(cpu as usize);
     ONLINE.fetch_add(1, Ordering::AcqRel);
     crate::arch::cpu::irq_enable();
     loop {

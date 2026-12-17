@@ -12,7 +12,7 @@
 //! closes it).
 
 use super::{signals, KObject, Rights, SignalState};
-use crate::arch::amd64::mm::RxStatus;
+use crate::arch::types::RxStatus;
 use crate::sync::SpinMutex;
 use alloc::collections::VecDeque;
 use alloc::sync::{Arc, Weak};

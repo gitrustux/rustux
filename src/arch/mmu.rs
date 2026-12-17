@@ -7,9 +7,13 @@
 //! The kernel's address space as the portable kernel sees it: physical
 //! memory through the direct map (docs/PORTING.md). Each architecture keeps
 //! the same layout: the direct map at 0xffff_8000_0000_0000, device
-//! registers above it, the kernel image at 0xffff_ffff_8000_0000.
+//! registers above it, the kernel image at 0xffff_ffff_8000_0000; and the
+//! same user page-table calls (`new_user_pml4`, `map_4k`, `unmap_4k`,
+//! `protect_4k`, `user_access_ok`, ...) with the same flag bits
+//! (`PTE_WRITABLE`, `PTE_USER`, `PTE_NO_EXECUTE`, the cache bits 0x18),
+//! which aarch64 translates to its own descriptors.
 
 #[cfg(target_arch = "x86_64")]
-pub use super::amd64::mm::kernel_map::{phys_to_virt, virt_to_phys, hhdm_ready, HHDM_BASE};
+pub use super::amd64::mm::kernel_map::*;
 #[cfg(target_arch = "aarch64")]
-pub use super::arm64::mmu::{phys_to_virt, virt_to_phys, hhdm_ready, HHDM_BASE};
+pub use super::arm64::mmu::*;

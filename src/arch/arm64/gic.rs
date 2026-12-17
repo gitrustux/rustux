@@ -203,6 +203,11 @@ pub unsafe fn init_cpu() -> Result<(), &'static str> {
         }
         w32(c + GICC_PMR, 0xff);
         w32(c + GICC_CTLR, 1);
+        // this CPU's own target bit (ITARGETSR0 reads back as it)
+        let me = r32(d + GICD_ITARGETSR) as u8;
+        if let Some(m) = CPU_IF_MASK.get(super::smp::cpu_number()) {
+            m.store(me, Ordering::Relaxed);
+        }
     }
     Ok(())
 }
@@ -271,6 +276,25 @@ pub fn handle_irq(_frame: &mut Frame) {
             UNHANDLED.fetch_add(1, Ordering::Relaxed);
         }
         unsafe { end(iar) };
+    }
+}
+
+/// GICv2: each CPU's own bit in the target lists (by CPU number)
+static CPU_IF_MASK: [AtomicU8; super::smp::MAX_CPUS] = [const { AtomicU8::new(0) }; super::smp::MAX_CPUS];
+
+/// Send software interrupt `intid` (0-15) to CPU number `cpu`
+pub unsafe fn send_sgi(intid: u32, cpu: usize, mpidr: u64) {
+    if version() >= 3 {
+        let aff0 = mpidr & 0xff;
+        let v = ((mpidr >> 32) & 0xff) << 48 | ((mpidr >> 16) & 0xff) << 32 | ((mpidr >> 8) & 0xff) << 16
+            | (intid as u64 & 0xf) << 24 | (1u64 << (aff0 & 0xf));
+        asm!("dsb ishst", "msr S3_0_C12_C11_5, {}", "isb", in(reg) v, options(nostack)); // ICC_SGI1R_EL1
+    } else {
+        let mask = CPU_IF_MASK.get(cpu).map_or(0, |m| m.load(Ordering::Relaxed)) as u32;
+        if mask != 0 {
+            asm!("dsb ishst", options(nostack, preserves_flags));
+            w32(GICD.load(Ordering::Relaxed) + 0xf00, (mask << 16) | (intid & 0xf));
+        }
     }
 }
 

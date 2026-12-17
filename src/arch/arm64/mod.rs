@@ -29,6 +29,12 @@ pub mod gic;
 pub mod timer;
 #[cfg(target_arch = "aarch64")]
 pub mod smp;
+#[cfg(target_arch = "aarch64")]
+pub mod percpu;
+#[cfg(target_arch = "aarch64")]
+pub mod platform;
+#[cfg(target_arch = "aarch64")]
+pub mod context;
 pub mod interrupt;
 pub mod mm;
 

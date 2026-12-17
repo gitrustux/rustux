@@ -9,8 +9,8 @@
 
 use super::object::{current_process, install, lookup, ret, R};
 use super::{user, SyscallArgs, SyscallRet};
-use crate::arch::amd64::descriptor::{self, IO_MAP_BYTES};
-use crate::arch::amd64::mm::RxStatus;
+use crate::arch::cpu::IO_MAP_BYTES;
+use crate::arch::types::RxStatus;
 use crate::kobj::interrupt::Interrupt;
 use crate::kobj::{KObject, Rights};
 use alloc::sync::Arc;
@@ -230,7 +230,7 @@ fn set_ports(res: u32, port: u64, len: u64, allow: bool) -> R<usize> {
     // The caller is running: reload its bitmap now
     let enabled = crate::arch::cpu::irq_save();
     unsafe {
-        descriptor::load_io_map(p.koid, m.as_deref(), true);
+        crate::arch::cpu::load_io_map(p.koid, m.as_deref(), true);
     }
     crate::arch::cpu::irq_restore(enabled);
     Ok(0)
@@ -369,8 +369,8 @@ pub fn sys_acpi_table_read(args: SyscallArgs) -> SyscallRet {
     ret((|| {
         require_resource(res)?;
         let sig = sig.to_le_bytes();
-        let t = unsafe { crate::arch::amd64::smp::find_table_nth(&sig, index) }.ok_or(RxStatus::ERR_NOT_FOUND)?;
-        let virt = crate::arch::amd64::mm::kernel_map::phys_to_virt(t);
+        let t = unsafe { crate::arch::smp::find_table_nth(&sig, index) }.ok_or(RxStatus::ERR_NOT_FOUND)?;
+        let virt = crate::arch::mmu::phys_to_virt(t);
         let tlen = unsafe { core::ptr::read_unaligned((virt + 4) as *const u32) } as usize;
         let n = tlen.min(len);
         if n > 0 {

@@ -10,7 +10,7 @@
 //! in the system. It implements the Phase 5B requirements for process
 //! management and context switching.
 
-use crate::arch::amd64::mm::page_tables::PAddr;
+use crate::arch::types::PAddr;
 use crate::sync::SpinMutex;
 
 /// ============================================================================
@@ -384,12 +384,12 @@ impl ProcessTable {
 
     /// Set the thread running on this CPU
     pub fn set_current(&mut self, pid: u32) {
-        crate::arch::amd64::percpu::this().set_current(Some(pid));
+        crate::arch::percpu::this().set_current(Some(pid));
     }
 
     /// The thread running on this CPU
     pub fn current_pid(&self) -> Option<u32> {
-        crate::arch::amd64::percpu::this().current()
+        crate::arch::percpu::this().current()
     }
 
     /// Remove a process from the table
@@ -400,7 +400,7 @@ impl ProcessTable {
 
         // If this is the current process, clear current
         if self.current_pid() == Some(pid) {
-            crate::arch::amd64::percpu::this().set_current(None);
+            crate::arch::percpu::this().set_current(None);
         }
 
         self.processes.get_mut(pid as usize)?.take().map(|b| *b)

@@ -231,8 +231,7 @@ impl KObject {
 
 /// Monotonic clock in nanoseconds (TSC based)
 pub fn now_ns() -> u64 {
-    use crate::arch::amd64::tsc;
-    tsc::tsc_to_ns(unsafe { tsc::rdtsc() })
+    crate::arch::cpu::now_ns()
 }
 
 /// Write to the QEMU debug console (port 0xE9; ignored on hardware)

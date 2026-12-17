@@ -50,14 +50,7 @@ pub const INPUT_BUFFER_SIZE: usize = 256;
 /// Read controller status register (port 0x64)
 #[inline]
 pub unsafe fn controller_status() -> u8 {
-    let status: u8;
-    core::arch::asm!(
-        "in al, dx",
-        inlateout("dx") PS2_CMD_PORT => _,
-        out("al") status,
-        options(nomem, nostack)
-    );
-    status
+    crate::arch::cpu::inb(PS2_CMD_PORT)
 }
 
 /// Write command to controller command port (0x64)
@@ -71,30 +64,18 @@ pub unsafe fn controller_write(cmd: u8) {
         }
         timeout -= 1;
         for _ in 0..100 {
-            core::arch::asm!("nop", options(nomem, nostack));
+            core::hint::spin_loop();
         }
     }
 
     // Write command
-    core::arch::asm!(
-        "out dx, al",
-        in("al") cmd,
-        in("dx") PS2_CMD_PORT,
-        options(nomem, nostack)
-    );
+    crate::arch::cpu::outb(PS2_CMD_PORT, cmd);
 }
 
 /// Read byte from keyboard data port (0x60)
 #[inline]
 pub unsafe fn read_data_port() -> u8 {
-    let value: u8;
-    core::arch::asm!(
-        "in al, dx",
-        inlateout("dx") PS2_DATA_PORT => _,
-        out("al") value,
-        options(nomem, nostack)
-    );
-    value
+    crate::arch::cpu::inb(PS2_DATA_PORT)
 }
 
 /// Write byte to keyboard data port (for device commands)
@@ -108,17 +89,12 @@ pub unsafe fn write_data_port(cmd: u8) {
         }
         timeout -= 1;
         for _ in 0..100 {
-            core::arch::asm!("nop", options(nomem, nostack));
+            core::hint::spin_loop();
         }
     }
 
     // Write command to data port
-    core::arch::asm!(
-        "out dx, al",
-        in("al") cmd,
-        in("dx") PS2_DATA_PORT,
-        options(nomem, nostack)
-    );
+    crate::arch::cpu::outb(PS2_DATA_PORT, cmd);
 }
 
 /// Flush output buffer (read any pending data)
@@ -152,7 +128,7 @@ pub unsafe fn keyboard_read_timeout() -> Option<u8> {
         }
         timeout -= 1;
         for _ in 0..100 {
-            core::arch::asm!("nop", options(nomem, nostack));
+            core::hint::spin_loop();
         }
     }
     None

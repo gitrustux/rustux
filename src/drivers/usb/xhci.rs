@@ -15,8 +15,8 @@
 
 use super::ring::{dma_page, EventRing, Ring, Trb};
 use super::{log, log_dec, log_hex, Result, UsbError};
-use crate::arch::amd64::mm::kernel_map;
-use crate::arch::amd64::tsc::{delay_ms, Deadline};
+use crate::arch::mmu as kernel_map;
+use crate::arch::cpu::{delay_ms, Deadline};
 use crate::mm::dma::DmaBuffer;
 
 // Capability registers

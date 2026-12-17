@@ -12,8 +12,8 @@
 //! of a kernel page fault. A page of a mapping not touched yet (demand
 //! paging) is committed and mapped here first.
 
-use crate::arch::amd64::mm::kernel_map;
-use crate::arch::amd64::mm::RxStatus;
+use crate::arch::mmu as kernel_map;
+use crate::arch::types::RxStatus;
 
 fn current_pml4() -> u64 {
     crate::arch::cpu::page_table_root()

@@ -28,7 +28,8 @@
 //! device registers).
 
 use super::SignalState;
-use crate::arch::amd64::mm::{kernel_map, RxStatus};
+use crate::arch::types::RxStatus;
+use crate::arch::mmu as kernel_map;
 use crate::mm::pmm;
 use crate::sync::SpinMutex;
 use alloc::sync::Arc;

@@ -10,8 +10,8 @@
 use super::driver::{require_resource, require_resource_kind};
 use super::object::{ret, R};
 use super::{user, SyscallArgs, SyscallRet};
-use crate::arch::amd64::mm::RxStatus;
-use crate::arch::amd64::platform;
+use crate::arch::types::RxStatus;
+use crate::arch::platform;
 use core::sync::atomic::Ordering;
 
 /// Clocks for clock_get
@@ -64,7 +64,7 @@ pub fn sys_system_get_version(args: SyscallArgs) -> SyscallRet {
 pub fn sys_system_get_stats(args: SyscallArgs) -> SyscallRet {
     let (buf, len) = (args.arg(0), args.arg(1));
     ret((|| -> R<usize> {
-        use crate::arch::amd64::percpu;
+        use crate::arch::percpu;
         let page = 4096u64;
         let total = crate::mm::pmm::pmm_count_total_pages() * page;
         let free = crate::mm::pmm::pmm_count_free_pages() * page;

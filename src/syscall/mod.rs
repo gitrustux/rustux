@@ -38,7 +38,7 @@ pub mod system;
 pub mod task;
 pub mod user;
 
-use crate::arch::amd64::mm::RxStatus;
+use crate::arch::types::RxStatus;
 
 // ============================================================================
 // Common Syscall Types
@@ -384,9 +384,9 @@ pub extern "C" fn syscall_dispatch(args: SyscallArgs) -> SyscallRet {
         // Debug (0x50-0x5F)
         0x50 => sys_debug_write(args),
         // debug_cpu(): index of the CPU running the caller (tests)
-        0x51 => ok_to_ret(crate::arch::amd64::percpu::this().index),
+        0x51 => ok_to_ret(crate::arch::percpu::this().index),
         // debug_cpu_count(): CPUs running the scheduler
-        0x52 => ok_to_ret(crate::arch::amd64::percpu::online_count()),
+        0x52 => ok_to_ret(crate::arch::percpu::online_count()),
         0x53 => driver::sys_debuglog_create(args),
         0x54 => driver::sys_debuglog_write(args),
         0x55 => driver::sys_debuglog_read(args),

@@ -12,7 +12,8 @@
 //! new process and starts it with a bootstrap channel, like Zircon's
 //! userboot. Every other program is loaded by the C library from a file.
 
-use crate::arch::amd64::mm::{kernel_map, RxStatus};
+use crate::arch::types::RxStatus;
+use crate::arch::mmu as kernel_map;
 use crate::kobj::task::{Job, Process, Thread};
 use crate::kobj::vmar::{opts, ROOT_BASE, ROOT_END};
 use crate::kobj::{Channel, KObject, Rights, Vmar, Vmo};

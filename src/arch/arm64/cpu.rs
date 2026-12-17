@@ -172,3 +172,50 @@ pub fn debug_out(b: u8) {
         core::ptr::write_volatile(base as *mut u32, b as u32);
     }
 }
+
+/// The monotonic clock in nanoseconds (the generic timer's counter)
+pub fn now_ns() -> u64 {
+    super::timer::now_ns()
+}
+
+/// x86-64's I/O port bitmap size (aarch64 has no I/O ports: the map is
+/// kept but never loaded)
+pub const IO_MAP_BYTES: usize = 8192;
+
+/// A process's I/O port permissions: nothing to do on aarch64
+pub unsafe fn load_io_map(_owner: u64, _map: Option<&[u8; IO_MAP_BYTES]>, _force: bool) {}
+
+/// The kernel stack for traps from EL0: SP_EL1 is already the thread's
+/// (it returns to EL0 with SP_EL1 at its kernel stack's top)
+pub unsafe fn set_kernel_stack(_top: u64) {}
+
+/// No I/O ports on aarch64: reads find no device
+pub unsafe fn inb(_port: u16) -> u8 {
+    0xff
+}
+pub unsafe fn inl(_port: u16) -> u32 {
+    0xffff_ffff
+}
+pub unsafe fn outb(_port: u16, _v: u8) {}
+pub unsafe fn outl(_port: u16, _v: u32) {}
+
+/// Wait `ms` milliseconds (busy)
+pub fn delay_ms(ms: u64) {
+    let end = now_ns() + ms * 1_000_000;
+    while now_ns() < end {
+        core::hint::spin_loop();
+    }
+}
+
+/// A point in time for timeouts
+#[derive(Clone, Copy)]
+pub struct Deadline(u64);
+
+impl Deadline {
+    pub fn after_ms(ms: u64) -> Self {
+        Deadline(now_ns() + ms * 1_000_000)
+    }
+    pub fn expired(&self) -> bool {
+        now_ns() >= self.0
+    }
+}

@@ -57,8 +57,9 @@ static REDIRECT: SpinMutex<Option<alloc::sync::Arc<super::vmo::Vmo>>> = SpinMute
 
 /// Redirect the console into a contiguous VMO at least the framebuffer's
 /// size (None: back to the framebuffer)
-pub fn redirect_console(vmo: Option<alloc::sync::Arc<super::vmo::Vmo>>) -> Result<(), crate::arch::amd64::mm::RxStatus> {
-    use crate::arch::amd64::mm::{kernel_map, RxStatus};
+pub fn redirect_console(vmo: Option<alloc::sync::Arc<super::vmo::Vmo>>) -> Result<(), crate::arch::types::RxStatus> {
+    use crate::arch::types::RxStatus;
+use crate::arch::mmu as kernel_map;
     let base = match &vmo {
         Some(v) => {
             let fb = boot_framebuffer().ok_or(RxStatus::ERR_NOT_FOUND)?;

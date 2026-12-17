@@ -19,7 +19,7 @@
 //! Lock order: process table, then a process's `inner`, then its handles.
 
 use super::{signals, Aspace, HandleTable, KObject, SignalState};
-use crate::arch::amd64::mm::RxStatus;
+use crate::arch::types::RxStatus;
 use crate::sync::SpinMutex;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
@@ -221,7 +221,7 @@ pub struct Process {
     /// Its program's name (exec changes it: SV2b)
     name: SpinMutex<alloc::string::String>,
     /// I/O ports this process may use (`ioports_request`); None = none
-    pub io_map: SpinMutex<Option<alloc::boxed::Box<[u8; crate::arch::amd64::descriptor::IO_MAP_BYTES]>>>,
+    pub io_map: SpinMutex<Option<alloc::boxed::Box<[u8; crate::arch::cpu::IO_MAP_BYTES]>>>,
     /// CPU time used by all its threads, ns
     pub runtime_ns: AtomicU64,
     /// Who it acts as (step 17)
@@ -385,7 +385,7 @@ impl Drop for Process {
         // No thread can be running on these tables: each thread's table entry
         // holds a reference to this process until it has been reaped
         unsafe {
-            crate::arch::amd64::mm::kernel_map::free_user_tables(self.pml4, |p| {
+            crate::arch::mmu::free_user_tables(self.pml4, |p| {
                 crate::mm::pmm::pmm_free_page(p);
             })
         };

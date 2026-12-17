@@ -8,7 +8,7 @@
 
 use super::object::{install, lookup, ret, R};
 use super::{user, SyscallArgs, SyscallRet};
-use crate::arch::amd64::mm::RxStatus;
+use crate::arch::types::RxStatus;
 use crate::kobj::vmar::opts;
 use crate::kobj::{KObject, Rights, Vmar, Vmo};
 use alloc::sync::Arc;
@@ -214,7 +214,7 @@ pub fn sys_vmo_create_physical(args: SyscallArgs) -> SyscallRet {
             return Err(RxStatus::ERR_INVALID_ARGS);
         }
         let end = paddr.checked_add(size).ok_or(RxStatus::ERR_OUT_OF_RANGE)?;
-        let (kbase, ksize) = crate::arch::amd64::mm::kernel_map::kernel_image();
+        let (kbase, ksize) = crate::arch::mmu::kernel_image();
         if crate::mm::pmm::overlaps_ram(paddr, end) || (paddr < kbase + ksize && kbase < end) {
             return Err(RxStatus::ERR_ACCESS_DENIED);
         }

@@ -22,7 +22,7 @@ use super::xhci::{
     SPEED_SUPER, TRB_NORMAL, MAX_CONTROLLERS,
 };
 use super::{log, log_dec, log_hex, Result, UsbError};
-use crate::arch::amd64::tsc::delay_ms;
+use crate::arch::cpu::delay_ms;
 use crate::mm::dma::DmaBuffer;
 
 /// Keyboards and pointing devices (mice, tablets) together

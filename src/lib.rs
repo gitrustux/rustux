@@ -92,7 +92,6 @@ pub mod testing;
 pub mod test_entry;
 
 // Scheduler and thread management
-#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod sched;
 
 // Kernel initialization
@@ -100,7 +99,6 @@ pub mod sched;
 pub mod init;
 
 // System call interface
-#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod syscall;
 
 // Memory management
@@ -110,7 +108,6 @@ pub mod mm;
 pub mod sync;
 
 // Process management
-#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod process;
 
 /// Kernel log (debug port and ring buffer for dmesg)
@@ -119,15 +116,13 @@ pub mod klog;
 // Filesystem
 
 // Device drivers
-#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod drivers;
 
 /// Kernel objects reached through handles (events, timers, channels, ...)
-#[cfg(target_arch = "x86_64")] // (aarch64: not yet, docs/PORTING.md)
 pub mod kobj;
 
 /// UEFI runtime services: the firmware's variables (step 19)
-#[cfg(all(feature = "uefi", target_arch = "x86_64"))]
+#[cfg(feature = "uefi")]
 pub mod efi;
 
 // Re-export commonly used types
@@ -174,7 +169,6 @@ pub use testing::{
 };
 
 // Re-export scheduler types
-#[cfg(target_arch = "x86_64")]
 pub use sched::{
     Thread,
     ThreadId,
@@ -235,7 +229,6 @@ pub use sync::{
 };
 
 // Re-export driver types
-#[cfg(target_arch = "x86_64")]
 pub use drivers::{
     Uart16550, COM1_PORT, COM2_PORT, COM3_PORT, COM4_PORT, init_com1, with_com1,
 };

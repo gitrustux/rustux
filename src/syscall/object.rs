@@ -8,7 +8,7 @@
 //! Signatures are in docs/SYSCALL.md.
 
 use super::{err_to_ret, ok_to_ret, user, SyscallArgs, SyscallRet};
-use crate::arch::amd64::mm::RxStatus;
+use crate::arch::types::RxStatus;
 use crate::kobj::{self, channel, signals, Channel, Event, EventPair, KObject, Rights, Timer};
 use crate::process::run;
 use crate::process::table::PROCESS_TABLE;

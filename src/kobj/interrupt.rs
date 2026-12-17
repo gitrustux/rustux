@@ -20,7 +20,7 @@
 //! holds locks.
 
 use super::SignalState;
-use crate::arch::amd64::mm::RxStatus;
+use crate::arch::types::RxStatus;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
@@ -146,7 +146,7 @@ impl Interrupt {
         if !self.msi {
             return None;
         }
-        let apic = crate::arch::amd64::percpu::get(0).map(|c| c.apic_id()).unwrap_or(0);
+        let apic = crate::arch::percpu::get(0).map(|c| c.apic_id()).unwrap_or(0);
         Some(MsiInfo { address: 0xFEE0_0000 | ((apic as u64 & 0xFF) << 12), data: self.vector, vector: self.vector })
     }
 

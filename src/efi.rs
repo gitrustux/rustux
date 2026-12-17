@@ -20,8 +20,8 @@
 //! interrupts off, and keep the caller's FPU/SSE registers (fxsave), since
 //! firmware code may use SSE.
 
-use crate::arch::amd64::mm::kernel_map;
-use crate::arch::amd64::mm::RxStatus;
+use crate::arch::mmu as kernel_map;
+use crate::arch::types::RxStatus;
 use crate::sync::BootCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 use uefi::mem::memory_map::{MemoryAttribute, MemoryDescriptor, MemoryType};

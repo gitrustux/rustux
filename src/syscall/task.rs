@@ -9,7 +9,7 @@
 
 use super::object::{current_process, install, lookup, ret, take, R};
 use super::{user, SyscallArgs, SyscallRet};
-use crate::arch::amd64::mm::RxStatus;
+use crate::arch::types::RxStatus;
 use crate::kobj::task::{self, Job, Process, Thread};
 use crate::kobj::{KObject, Rights, Vmar};
 use crate::process::{launch, run};

@@ -197,6 +197,9 @@ pub unsafe fn init(ram: &[(u64, u64)], alloc: AllocFn) -> Result<(), &'static st
         }
     };
     let device = mair_index(mair, &[0x00, 0x04]).ok_or("mmu: no device MAIR index")?;
+    if let Some(nc) = mair_index(mair, &[0x44]) {
+        NC_IDX.store(nc, Ordering::Relaxed);
+    }
     NORMAL_IDX.store(normal, Ordering::Relaxed);
     DEVICE_IDX.store(device, Ordering::Relaxed);
 
@@ -334,22 +337,251 @@ pub unsafe fn relocate_kernel(alloc: AllocFn) -> Result<u64, &'static str> {
     Ok(delta)
 }
 
-/// Stop walking TTBR0 (the firmware's identity map) once nothing runs or
-/// points low: a stray low access faults from now on. User address spaces
-/// turn it back on with their own tables (A5).
+/// The user half with nothing in it: TTBR0 of a CPU running only kernel
+/// code (x86-64's "kernel PML4" for the same purpose)
+static EMPTY_ROOT: AtomicU64 = AtomicU64::new(0);
+
+/// The root to load when no process runs (an empty user half)
+pub fn kernel_pml4() -> u64 {
+    EMPTY_ROOT.load(Ordering::Acquire)
+}
+
+/// Replace the firmware's identity map in TTBR0 with the empty user half
+/// once nothing runs or points low: a stray low access faults from now on.
+/// Processes load their own tables there.
 pub unsafe fn drop_identity_map() {
+    let mut root = EMPTY_ROOT.load(Ordering::Acquire);
+    if root == 0 {
+        // made once by the boot CPU (alloc is the page allocator)
+        root = match crate::mm::pmm::pmm_alloc_kernel_page() {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        zero_page(root);
+        EMPTY_ROOT.store(root, Ordering::Release);
+    }
     let mut tcr: u64;
     asm!("mrs {}, tcr_el1", out(reg) tcr, options(nomem, nostack, preserves_flags));
-    tcr |= 1 << 7; // EPD0
+    tcr &= !(1 << 7); // EPD0 off: user tables walked
     asm!(
+        "msr ttbr0_el1, {root}",
         "msr tcr_el1, {tcr}",
         "isb",
         "tlbi vmalle1",
         "dsb ish",
         "isb",
+        root = in(reg) root,
         tcr = in(reg) tcr,
         options(nostack, preserves_flags),
     );
+}
+
+// ---------------------------------------------------------------------
+// User address spaces: the calls and flag bits of x86-64's kernel_map, so
+// the portable VMAR/VMO code is the same; the flags are translated here.
+
+/// Flag bits as the portable code passes them (x86-64's PTE bits)
+pub const PTE_PRESENT: u64 = 1 << 0;
+pub const PTE_WRITABLE: u64 = 1 << 1;
+pub const PTE_USER: u64 = 1 << 2;
+pub const PTE_PWT: u64 = 1 << 3;
+pub const PTE_PCD: u64 = 1 << 4;
+pub const PTE_NO_EXECUTE: u64 = 1 << 63;
+
+/// No-execute is always there on aarch64
+pub fn nx_flag() -> u64 {
+    PTE_NO_EXECUTE
+}
+
+pub fn kernel_image() -> (u64, u64) {
+    (KERNEL_IMAGE_BASE.load(Ordering::Relaxed), KERNEL_IMAGE_SIZE.load(Ordering::Relaxed))
+}
+
+pub fn direct_map_end() -> u64 {
+    MMIO_BASE - HHDM_BASE
+}
+
+/// Normal non-cacheable (MAIR 0x44), for the portable "write-through only"
+/// cache bit; the firmware's index if it has one
+static NC_IDX: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// A user page's descriptor from the portable flags
+fn user_leaf(pa: u64, flags: u64) -> u64 {
+    let mut d = pa | VALID | TABLE | AF | PXN;
+    let attr = match flags & (PTE_PCD | PTE_PWT) {
+        x if x & PTE_PCD != 0 => DEVICE_IDX.load(Ordering::Relaxed),
+        x if x & PTE_PWT != 0 => {
+            let nc = NC_IDX.load(Ordering::Relaxed);
+            if nc != u64::MAX { nc } else { DEVICE_IDX.load(Ordering::Relaxed) }
+        }
+        _ => NORMAL_IDX.load(Ordering::Relaxed),
+    };
+    d |= attr << 2;
+    if attr == NORMAL_IDX.load(Ordering::Relaxed) {
+        d |= SH_INNER;
+    }
+    if flags & PTE_USER != 0 {
+        d |= AP_EL0 | NG;
+    } else {
+        d |= UXN;
+    }
+    if flags & PTE_WRITABLE == 0 {
+        d |= AP_RO;
+    }
+    if flags & PTE_NO_EXECUTE != 0 {
+        d |= UXN;
+    }
+    d
+}
+
+/// A new user address space: an empty root (the kernel's half is TTBR1)
+pub unsafe fn new_user_pml4(alloc: AllocFn) -> Result<u64, &'static str> {
+    let root = alloc().ok_or("mmu: out of pages (user root)")?;
+    zero_page(root);
+    Ok(root)
+}
+
+const USER_TOP: u64 = 0x0000_8000_0000_0000;
+
+/// Map one 4 KiB user page (flags as on x86-64)
+pub unsafe fn map_4k(root: u64, vaddr: u64, paddr: u64, flags: u64, alloc: AllocFn) -> Result<(), &'static str> {
+    if vaddr >= USER_TOP {
+        return Err("mmu: map_4k only maps the user half");
+    }
+    if vaddr & (PAGE - 1) != 0 || paddr & (PAGE - 1) != 0 {
+        return Err("mmu: unaligned address");
+    }
+    let l1 = next_table(table(root), ((vaddr >> 39) & 511) as usize, alloc)?;
+    let l2 = next_table(l1, ((vaddr >> 30) & 511) as usize, alloc)?;
+    let l3 = next_table(l2, ((vaddr >> 21) & 511) as usize, alloc)?;
+    let e = l3.add(((vaddr >> 12) & 511) as usize);
+    if *e & VALID != 0 && *e & ADDR_MASK != paddr {
+        return Err("mmu: address already mapped");
+    }
+    if is_user_code(flags) {
+        sync_icache(paddr);
+    }
+    *e = user_leaf(paddr, flags);
+    asm!("dsb ishst", options(nostack, preserves_flags));
+    Ok(())
+}
+
+fn is_user_code(flags: u64) -> bool {
+    flags & PTE_USER != 0 && flags & PTE_NO_EXECUTE == 0
+}
+
+/// A page about to be executable: the code the kernel wrote into it
+/// (through the direct map) cleaned to the point of unification and the
+/// instruction caches emptied (x86-64 keeps them coherent itself)
+unsafe fn sync_icache(paddr: u64) {
+    let va = phys_to_virt(paddr);
+    let mut a = va;
+    while a < va + PAGE {
+        asm!("dc cvau, {}", in(reg) a, options(nostack, preserves_flags));
+        a += 64;
+    }
+    asm!("dsb ish", "ic ialluis", "dsb ish", "isb", options(nostack, preserves_flags));
+}
+
+unsafe fn user_pte(root: u64, vaddr: u64) -> Option<*mut u64> {
+    if vaddr >= USER_TOP {
+        return None;
+    }
+    let mut t = table(root);
+    for shift in [39u64, 30, 21] {
+        let e = *t.add(((vaddr >> shift) & 511) as usize);
+        if e & VALID == 0 || e & TABLE == 0 {
+            return None;
+        }
+        t = table(e & ADDR_MASK);
+    }
+    Some(t.add(((vaddr >> 12) & 511) as usize))
+}
+
+unsafe fn flush_page(vaddr: u64) {
+    // every CPU's TLB (inner shareable broadcast), no ASIDs yet
+    asm!(
+        "dsb ishst",
+        "tlbi vaae1is, {}",
+        "dsb ish",
+        "isb",
+        in(reg) (vaddr >> 12) & 0xfff_ffff_ffff,
+        options(nostack, preserves_flags),
+    );
+}
+
+pub unsafe fn unmap_4k(root: u64, vaddr: u64) -> Option<u64> {
+    let pte = user_pte(root, vaddr)?;
+    let old = *pte;
+    if old & VALID == 0 {
+        return None;
+    }
+    *pte = 0;
+    flush_page(vaddr);
+    Some(old & ADDR_MASK)
+}
+
+pub unsafe fn protect_4k(root: u64, vaddr: u64, flags: u64) -> bool {
+    let Some(pte) = user_pte(root, vaddr) else { return false };
+    let old = *pte;
+    if old & VALID == 0 {
+        return false;
+    }
+    if is_user_code(flags) {
+        sync_icache(old & ADDR_MASK);
+    }
+    *pte = user_leaf(old & ADDR_MASK, flags);
+    flush_page(vaddr);
+    true
+}
+
+/// Whether user code may access `vaddr` (write: and write it)
+pub unsafe fn user_access_ok(root: u64, vaddr: u64, write: bool) -> bool {
+    let Some(pte) = user_pte(root, vaddr) else { return false };
+    let e = *pte;
+    e & VALID != 0 && e & AP_EL0 != 0 && (!write || e & AP_RO == 0)
+}
+
+/// Exchange two address spaces' contents (exec in place) and flush
+pub unsafe fn swap_user_halves(a: u64, b: u64) {
+    let (ta, tb) = (table(a), table(b));
+    for i in 0..ENTRIES {
+        let x = *ta.add(i);
+        *ta.add(i) = *tb.add(i);
+        *tb.add(i) = x;
+    }
+    asm!("dsb ishst", "tlbi vmalle1is", "dsb ish", "isb", options(nostack, preserves_flags));
+}
+
+/// Free an address space's tables (not the pages they map)
+pub unsafe fn free_user_tables(root: u64, free: fn(u64)) {
+    unsafe fn free_tree(t: u64, level: u32, free: fn(u64)) {
+        if level > 1 {
+            for i in 0..ENTRIES {
+                let e = *table(t).add(i);
+                if e & VALID != 0 && e & TABLE != 0 {
+                    free_tree(e & ADDR_MASK, level - 1, free);
+                }
+            }
+        }
+        free(t);
+    }
+    for i in 0..ENTRIES {
+        let e = *table(root).add(i);
+        if e & VALID != 0 && e & TABLE != 0 {
+            free_tree(e & ADDR_MASK, 3, free);
+        }
+    }
+    free(root);
+}
+
+/// The physical address of a user address (a debugging aid)
+pub unsafe fn translate(root: u64, vaddr: u64) -> Option<u64> {
+    let pte = user_pte(root, vaddr)?;
+    if *pte & VALID == 0 {
+        return None;
+    }
+    Some((*pte & ADDR_MASK) | (vaddr & (PAGE - 1)))
 }
 
 /// The physical address `va` maps to in the kernel's half, if any
@@ -370,7 +602,3 @@ pub unsafe fn translate_kernel(va: u64) -> Option<u64> {
     None
 }
 
-#[allow(dead_code)]
-const _: u64 = NG | AP_EL0 | AP_RO;
-#[allow(dead_code)]
-const _ENTRIES: usize = ENTRIES;

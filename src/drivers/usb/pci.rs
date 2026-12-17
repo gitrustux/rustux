@@ -19,16 +19,16 @@ fn address(bus: u8, dev: u8, func: u8, reg: u8) -> u32 {
 /// Read a 32-bit configuration register
 pub fn read32(bus: u8, dev: u8, func: u8, reg: u8) -> u32 {
     unsafe {
-        crate::arch::amd64::ioport::outl(CONFIG_ADDRESS, address(bus, dev, func, reg));
-        crate::arch::amd64::ioport::inl(CONFIG_DATA)
+        crate::arch::cpu::outl(CONFIG_ADDRESS, address(bus, dev, func, reg));
+        crate::arch::cpu::inl(CONFIG_DATA)
     }
 }
 
 /// Write a 32-bit configuration register
 pub fn write32(bus: u8, dev: u8, func: u8, reg: u8, value: u32) {
     unsafe {
-        crate::arch::amd64::ioport::outl(CONFIG_ADDRESS, address(bus, dev, func, reg));
-        crate::arch::amd64::ioport::outl(CONFIG_DATA, value);
+        crate::arch::cpu::outl(CONFIG_ADDRESS, address(bus, dev, func, reg));
+        crate::arch::cpu::outl(CONFIG_DATA, value);
     }
 }
 

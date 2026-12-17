@@ -25,7 +25,8 @@
 //! there is room, away from where programs are linked.
 
 use super::{vmo::PAGE, SignalState, Vmo};
-use crate::arch::amd64::mm::{kernel_map, RxStatus};
+use crate::arch::types::RxStatus;
+use crate::arch::mmu as kernel_map;
 use crate::sync::SpinMutex;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
@@ -156,7 +157,7 @@ impl Aspace {
             r = self.map_locked(&mut inner, lo, hi, Some(addr), vmo, vmo_offset, len, perms, max_perms, fork_share);
         }
         if !removed.is_empty() {
-            crate::arch::amd64::smp::tlb_shootdown(self.pml4);
+            crate::arch::smp::tlb_shootdown(self.pml4);
         }
         // (on a failure the range is left empty, as Linux's mmap leaves it)
         r.map(|a| (a, removed))
@@ -257,7 +258,7 @@ impl Aspace {
         drop(inner);
         // Other CPUs running this address space must stop using the old
         // translations before the caller frees the pages
-        crate::arch::amd64::smp::tlb_shootdown(self.pml4);
+        crate::arch::smp::tlb_shootdown(self.pml4);
         Ok(removed)
     }
 
@@ -315,7 +316,7 @@ impl Aspace {
             }
         }
         drop(inner);
-        crate::arch::amd64::smp::tlb_shootdown(pml4);
+        crate::arch::smp::tlb_shootdown(pml4);
         // Pages of a mapping that had no access were never put in the page
         // tables: those already committed go in now, the rest on first touch
         for (va, vmo, off) in remap {
@@ -375,7 +376,7 @@ impl Aspace {
         if r.is_ok() && replaced {
             // (the old page's translation out of every CPU's, outside the lock)
             drop(inner);
-            crate::arch::amd64::smp::tlb_shootdown(self.pml4);
+            crate::arch::smp::tlb_shootdown(self.pml4);
         }
         r
     }
@@ -423,7 +424,7 @@ impl Aspace {
         // (outside the lock: a CPU taking a fault waits for it with
         // interrupts off, and could not answer the shootdown)
         if changed {
-            crate::arch::amd64::smp::tlb_shootdown(self.pml4);
+            crate::arch::smp::tlb_shootdown(self.pml4);
         }
         Ok(copies)
     }
