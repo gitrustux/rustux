@@ -172,6 +172,27 @@ static void run_checks(void) {
         check(pinned == 1 && after == 0, "the BTI counts pinned ranges (1, then 0 after pmt_unpin)");
     }
     if (vmo) rx_handle_close(vmo);
+
+    // A stray DMA (AI7b): a page pinned, its address kept, unpinned, then
+    // written by the device. Confined by the IOMMU, the write is refused
+    // and the page keeps its bytes; without, it is overwritten (our own
+    // page: no harm). Told, not counted: either is right for its setting.
+    vmo = pmt = 0;
+    ok = rx_vmo_create_contiguous(bti, 4096, RX_VMO_CONTIGUOUS_LOW, &vmo) == RX_OK &&
+         rx_bti_pin(bti, RX_BTI_PERM_READ | RX_BTI_PERM_WRITE | RX_BTI_CONTIGUOUS, vmo, 0, 4096, &pa, &pmt) == RX_OK &&
+         rx_vmar_map(rx_vmar_root, RX_VM_PERM_READ | RX_VM_PERM_WRITE, 0, vmo, 0, 4096, &va) == RX_OK;
+    if (ok && pa < (1ull << 32)) {
+        uint8_t *b = (uint8_t *)va;
+        memset(b, 0x11, 4096);
+        rx_pmt_unpin(pmt);
+        dma(0x40000, pa, 4096, 1);
+        int same = 1;
+        for (int k = 0; k < 4096; k++) same &= b[k] == 0x11;
+        printf("edu: a DMA write to a page no longer pinned: %s\n", same ? "blocked (the IOMMU confines this device)" : "reached memory (not confined)");
+        fflush(stdout);
+        rx_vmar_unmap(rx_vmar_root, va, 4096);
+    }
+    if (vmo) rx_handle_close(vmo);
     say("edu: %d passed, %d failed\n", passed, failed);
 }
 

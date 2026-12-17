@@ -260,17 +260,35 @@ fn bti_of(h: u32, right: u32) -> R<Arc<crate::kobj::bti::Bti>> {
     Ok(b)
 }
 
+/// bti_create option (Rustica's, AI7b): the device's DMA confined by the
+/// IOMMU to the pages pinned through this BTI; ERR_NOT_SUPPORTED without
+/// an IOMMU in use
+pub const BTI_CONFINED: u64 = 1;
+
 /// bti_create(resource, options, bti_id, *out) — a BTI for one device
-/// (the device manager passes bus:device.function as the id)
+/// (the device manager passes bus:device.function as the id). An ordinary
+/// BTI for a device that was confined makes it untranslated again.
 pub fn sys_bti_create(args: SyscallArgs) -> SyscallRet {
-    let (res, options, id, out) = (args.arg_u32(0), args.arg(1), args.arg_u64(2), args.arg(3));
+    let (res, options, id, out) = (args.arg_u32(0), args.arg(1) as u64, args.arg_u64(2), args.arg(3));
     ret((|| {
         require_resource(res)?;
-        if options != 0 {
+        if options & !BTI_CONFINED != 0 || (options & BTI_CONFINED != 0 && id > 0xFFFF) {
             return Err(RxStatus::ERR_INVALID_ARGS);
         }
         user::check(out, 4, true)?;
-        let v = install(KObject::Bti(crate::kobj::bti::Bti::new(id)), Rights::BTI)?;
+        let bti = if options & BTI_CONFINED != 0 {
+            let gen = crate::drivers::iommu::confine(id as u16);
+            if gen == 0 {
+                return Err(RxStatus::ERR_NOT_SUPPORTED);
+            }
+            crate::kobj::bti::Bti::new_confined(id, gen)
+        } else {
+            if id <= 0xFFFF {
+                crate::drivers::iommu::release(id as u16);
+            }
+            crate::kobj::bti::Bti::new(id)
+        };
+        let v = install(KObject::Bti(bti), Rights::BTI)?;
         user::write_u32(out, v)?;
         Ok(0)
     })())
@@ -319,7 +337,7 @@ pub fn sys_bti_pin(args: SyscallArgs) -> SyscallRet {
         for (i, p) in pages.iter().take(n).enumerate() {
             user::write_u64(addrs + i * 8, *p)?;
         }
-        let pmt = crate::kobj::bti::Pmt::new(bti, vmo, offset, size);
+        let pmt = crate::kobj::bti::Pmt::new(bti, vmo, offset, size, &pages, options & BTI_PERM_WRITE != 0).ok_or(RxStatus::ERR_NO_MEMORY)?;
         let v = install(KObject::Pmt(pmt), Rights::PMT)?;
         user::write_u32(out, v)?;
         Ok(0)

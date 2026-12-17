@@ -405,6 +405,10 @@ static inline rx_status_t rx_vmo_set_cache_policy(rx_handle_t vmo, uint32_t poli
 static inline rx_status_t rx_vmo_create_contiguous(rx_handle_t bti, uint64_t size, uint32_t options, rx_handle_t *out) {
     return RX_SYS(0x1B, bti, size, options, out);
 }
+// bti_create option (Rustica's, AI7b): the device's DMA confined by the
+// IOMMU to what is pinned through this BTI (RX_ERR_NOT_SUPPORTED without one)
+#define RX_BTI_CONFINED 1u
+
 static inline rx_status_t rx_bti_create(rx_handle_t resource, uint32_t options, uint64_t bti_id, rx_handle_t *out) {
     return RX_SYS(0x87, resource, options, bti_id, out);
 }

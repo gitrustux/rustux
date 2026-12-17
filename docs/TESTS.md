@@ -469,7 +469,16 @@ tab at the video's time).
 0.7 s runs 20 s without a stuck player (the deadlock of `BROWSER.md`
 "4.1.0-11"; it failed with 4.1.0-10).
 
-`scripts/run-lb12-test.sh` (2026-12-16, LB12, `docs/LAB.md` "AI7"):
+`scripts/run-lb13-test.sh` (2026-12-16, LB13, `docs/LAB.md` "AI7b"): the
+IOMMU. QEMU's amd-iommu and edu (whose self-test ends with a stray DMA to a
+page it no longer pins). With `iommu=on` every device works untranslated
+(the network's address), edu bound by hand is confined: its checks pass,
+the stray write is blocked; restored, it reaches memory again. Without the
+option the IOMMU is found, not turned on, and edu bound by hand is told
+"not confined". About a minute.
+
+`scripts/run-lb12-test.sh` (2026-12-16, LB12, `docs/LAB.md` "AI7"; with
+QEMU's amd-iommu since LB13: the candidate confined):
 hardware tests across restarts. QEMU with OVMF's variables kept, an
 e1000e card, rboot on an ESP whose entry has `root=` (so it adds
 `rustica-lab`), and a FAT disk with a project and candidates signed with a

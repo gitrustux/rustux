@@ -13,6 +13,8 @@
 #         ends at once), build-3 = a candidate changed after signing),
 #         signed on the host with a test lab key (its public half goes to
 #         /var/lib/lab in each normal boot)
+# QEMU's AMD IOMMU is there (AI7b): the Lab session turns it on and the
+# candidate's DMA is confined to what it pins.
 # Boots:
 #   1. normal: the tampered candidate refused; build-1 prepared: on the
 #      ESP, LabTest set, the next boot rustica-lab (bootctl's one-shot);
@@ -119,7 +121,7 @@ log() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$W/dbg.log" 2>/dev/null; }
 start_qemu() {
     keep_log
     rm -f "$W/dbg.log" "$W/mon.sock"
-    qemu-system-x86_64 -machine q35 -m 1G -smp 2 \
+    qemu-system-x86_64 -machine q35 -m 1G -smp 2 -device amd-iommu \
         -drive if=pflash,format=raw,readonly=on,file="$CODE" -drive if=pflash,format=raw,file="$W/vars.fd" \
         -drive file="$W/esp.img",if=none,id=e,format=raw -device virtio-blk-pci,drive=e \
         -drive file="$W/data.fat",if=none,id=d,format=raw -device virtio-blk-pci,drive=d \
@@ -188,6 +190,9 @@ refuse "nvme=rw lab"
 expect_re "blockdev: .* write-locked \(the Lab session\)"
 expect "init: the lab target"
 expect "Device:    00:05.0 (its driver here: e1000e)"
+expect "DMA:       confined by the IOMMU (only the memory the candidate pins)"
+expect "devmgr: DMA confined by the IOMMU: only the memory the driver pins"
+expect "iommu: 00:05.0: no longer confined"
 expect "labtest: ok   ready: The driver says it is ready"
 expect "labtest: ok   dhcp: An address from DHCP"
 expect "labtest: ok   light: The card's light"

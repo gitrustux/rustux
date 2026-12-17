@@ -12,10 +12,9 @@
 //! - **pin** pages of a VMO (`bti_pin`), which returns the addresses the
 //!   device must use and keeps the pages in place until `pmt_unpin`.
 //!
-//! Without an IOMMU the device addresses are the physical addresses. With
-//! one (later), the BTI would select the device's translation tables and
-//! pinning would map the pages there, so drivers already do the right
-//! thing.
+//! The device addresses are the physical addresses. A **confined** BTI
+//! (AI7b, `drivers/iommu.rs`) also maps each pinned page in the IOMMU's
+//! tables for its device, and only those: its DMA reaches nothing else.
 
 use super::{SignalState, Vmo};
 use crate::sync::SpinMutex;
@@ -28,11 +27,32 @@ pub struct Bti {
     pub bti_id: u64,
     /// PMTs not unpinned yet
     pub pinned: AtomicUsize,
+    /// Its device's DMA goes through the IOMMU (only pinned pages)
+    pub confined: bool,
+    gen: u64,
 }
 
 impl Bti {
     pub fn new(bti_id: u64) -> Arc<Self> {
-        Arc::new(Self { signals: SignalState::new(0), bti_id, pinned: AtomicUsize::new(0) })
+        Arc::new(Self { signals: SignalState::new(0), bti_id, pinned: AtomicUsize::new(0), confined: false, gen: 0 })
+    }
+
+    pub fn new_confined(bti_id: u64, gen: u64) -> Arc<Self> {
+        Arc::new(Self { signals: SignalState::new(0), bti_id, pinned: AtomicUsize::new(0), confined: true, gen })
+    }
+
+    fn rid(&self) -> u16 {
+        self.bti_id as u16
+    }
+}
+
+impl Drop for Bti {
+    /// The last handle of a confined BTI (its driver ended): the device
+    /// is blocked until it gets a driver again
+    fn drop(&mut self) {
+        if self.confined {
+            crate::drivers::iommu::block(self.rid(), self.gen);
+        }
     }
 }
 
@@ -44,17 +64,33 @@ pub struct Pmt {
     vmo: SpinMutex<Option<Arc<Vmo>>>,
     pub offset: u64,
     pub size: u64,
+    /// The pages mapped for a confined BTI
+    mapped: alloc::vec::Vec<u64>,
 }
 
 impl Pmt {
-    pub fn new(bti: Arc<Bti>, vmo: Arc<Vmo>, offset: u64, size: u64) -> Arc<Self> {
+    /// `pages`: the physical pages pinned; on a confined BTI they are
+    /// mapped for the device (None: the IOMMU could not)
+    pub fn new(bti: Arc<Bti>, vmo: Arc<Vmo>, offset: u64, size: u64, pages: &[u64], write: bool) -> Option<Arc<Self>> {
+        let mut mapped = alloc::vec::Vec::new();
+        if bti.confined {
+            if !crate::drivers::iommu::map(bti.rid(), pages, write) {
+                crate::drivers::iommu::unmap(bti.rid(), pages);
+                return None;
+            }
+            mapped = pages.to_vec();
+        }
         bti.pinned.fetch_add(1, Ordering::AcqRel);
-        Arc::new(Self { signals: SignalState::new(0), bti, vmo: SpinMutex::new(Some(vmo)), offset, size })
+        Some(Arc::new(Self { signals: SignalState::new(0), bti, vmo: SpinMutex::new(Some(vmo)), offset, size, mapped }))
     }
 
-    /// Release the pages (also done when the last handle goes)
+    /// Release the pages (also done when the last handle goes): first out
+    /// of the device's view, then free to move on
     pub fn unpin(&self) {
         if self.vmo.lock().take().is_some() {
+            if self.bti.confined {
+                crate::drivers::iommu::unmap(self.bti.rid(), &self.mapped);
+            }
             self.bti.pinned.fetch_sub(1, Ordering::AcqRel);
         }
     }

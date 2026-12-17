@@ -300,6 +300,10 @@ extern "C" fn kernel_main_on_new_stack() -> ! {
 
     // USB keyboards (xHCI, hubs), after the console so the log is visible.
     // (The TSC was calibrated with the timer.)
+    // The IOMMU (AI7b): found always, turned on for the Lab session or
+    // iommu=on (devices stay untranslated until one is confined)
+    rustux::drivers::iommu::init(cmdline_value("iommu") != Some("off") && (cmdline_has("lab") || cmdline_value("iommu") == Some("on")));
+
     boot_step("[boot] USB\n");
     rustux::drivers::usb::init();
 
@@ -790,6 +794,11 @@ pub extern "x86-interrupt" fn timer_handler(frame: InterruptFrame) {
     // USB keyboards (polled) -> kernel input channel; CPU 0 only
     if rustux::arch::amd64::percpu::this().index == 0 {
         rustux::drivers::keyboard::tick();
+        // the IOMMU's event log, about once a second
+        static N: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+        if N.fetch_add(1, core::sync::atomic::Ordering::Relaxed) % 100 == 50 {
+            rustux::drivers::iommu::tick();
+        }
     }
     // Preempt only user mode: kernel code may hold spin locks that the next
     // process would need.

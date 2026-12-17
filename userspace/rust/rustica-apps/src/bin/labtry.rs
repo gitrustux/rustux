@@ -304,6 +304,8 @@ fn run() {
     println!("Device:    {dev} (its driver here: {})", test["system_driver"].as_str().unwrap_or("?"));
     println!("Candidate: {} (SHA-256 {}…)", test["run"].as_str().unwrap_or(""), &test["sha256"].as_str().unwrap_or("")[..12.min(test["sha256"].as_str().unwrap_or("").len())]);
     println!("Profile:   {}", test["profile"].as_str().unwrap_or(""));
+    let iommu = std::process::Command::new("/bin/dmesg").output().map(|o| String::from_utf8_lossy(&o.stdout).contains("iommu: AMD-Vi at")).unwrap_or(false);
+    println!("DMA:       {}", if iommu { "confined by the IOMMU (only the memory the candidate pins)" } else { "NOT confined (no IOMMU in use): the candidate can reach all memory" });
     println!("\nThe system's driver comes back at the end, whatever happens; a crash or a hang of the whole computer is told at the next start.");
     // (no reading of the console here: the test's questions read it)
     println!("Starting in 10 s");

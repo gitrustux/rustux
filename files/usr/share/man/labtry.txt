@@ -22,7 +22,9 @@ USAGE
 
     run is the Lab session's console unit (lab on the kernel command line:
     the system from memory, every disk write-locked, the lab target). It
-    takes the test, reads it from the ESP read only, runs labtest on the
+    takes the test, reads it from the ESP read only, says whether the
+    device's DMA is confined by the IOMMU (AMD-Vi, turned on in the Lab
+    session; a refused DMA stops the test), runs labtest on the
     device (questions answered y or n at the console; a watchdog stops the
     test when the candidate ends, restarts or reports an error, or at the
     profile's time limit), writes each step to LabRunning first, puts the

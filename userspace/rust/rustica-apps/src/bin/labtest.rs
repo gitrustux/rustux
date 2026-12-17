@@ -130,6 +130,13 @@ fn main() {
     let b = devctl(&["bind", &addr, &cand]);
     let t0 = Instant::now();
     let base = state(&addr).map(|s| (s.3, s.4)).unwrap_or((0, 0));
+    // DMA the IOMMU refused for this device (AI7b): kernel log lines
+    // "iommu: ADDR: blocked a DMA ..."; those before the test do not count
+    let blocked = |a: &str| -> Vec<String> {
+        let o = Command::new("/bin/dmesg").stdin(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+        o.lines().filter(|l| l.contains(&format!("iommu: {a}: blocked"))).map(String::from).collect()
+    };
+    let blocked0 = blocked(&addr).len();
     let mut results: Vec<Value> = Vec::new();
     let (mut passed, mut failed, mut skipped) = (0, 0, 0);
     let limit = Duration::from_secs(duration(v.get("time_limit").and_then(|x| x.as_str()).unwrap_or("30m")).unwrap_or(1800));
@@ -308,6 +315,12 @@ fn main() {
                     }
                 }
                 None => stopped = Some("devmgr lost the device".into()),
+            }
+            if stopped.is_none() {
+                let b = blocked(&addr);
+                if b.len() > blocked0 {
+                    stopped = Some(format!("the IOMMU refused its DMA {} time(s): {}", b.len() - blocked0, b[blocked0].trim()));
+                }
             }
             if stopped.is_none() && t0.elapsed() > limit {
                 stopped = Some(format!("the profile's time limit ({} s)", limit.as_secs()));

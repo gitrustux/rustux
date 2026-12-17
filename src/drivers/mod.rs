@@ -21,6 +21,8 @@ pub mod display;
 /// USB host (xHCI), hubs and HID boot keyboards
 pub mod usb;
 
+pub mod iommu;
+
 // Re-exports
 pub use uart::{Uart16550, COM1_PORT, COM2_PORT, COM3_PORT, COM4_PORT, init_com1, with_com1};
 pub use keyboard::{KeyEvent, ModifierState, SpecialKey};

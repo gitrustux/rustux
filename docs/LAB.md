@@ -629,7 +629,52 @@ Done-when here: `run-lb12-test.sh`: a tampered candidate refused; e1000e
 on QEMU's card across the boots, the question answered at the console,
 3 passed, imported; a wrong driver stopped by the watchdog; a hang at the
 question reported at the next start with its step.
+Done on the PC (LB12c, 2026-12-16): rtl8126-baseline, the rtl8125 driver
+unchanged on the RTL8126 5 GbE card: 6 passed in 635 s (the ten-minute
+soak included), the system's driver back, imported. Two fixes it took:
+the Lab session waits for the ESP's disk (90 s; no `mounts` there), and a
+command step is tried again every 3 s until its `within` (the DNS
+servers come a moment after the address).
 Next: AI7b, the IOMMU.
+
+## AI7b: the IOMMU (2026-12-16, `_stepLB13`)
+
+The candidate's DMA confined: it reaches only the memory its driver pins.
+
+- **The kernel** (`src/drivers/iommu.rs`, AMD-Vi): the IVRS table read
+  at every start ("iommu: AMD-Vi found, not turned on"); turned on for the
+  Lab session (`lab`) or `iommu=on` (`iommu=off` wins). Turned on, every
+  device stays untranslated (an empty device-table entry), interrupts not
+  remapped: nothing changes for the system's drivers.
+- **Confined BTIs**: `bti_create(..., BTI_CONFINED, ...)` gives the
+  device its own domain: 4-level I/O page tables holding each pinned page
+  at its own address (so `bti_pin`'s addresses and every driver are
+  unchanged), plus the firmware's unity ranges (IVMD) for it. `pmt_unpin`
+  takes the pages out (invalidated before they are free). When the
+  confined driver goes, the device is blocked until a driver gets an
+  ordinary BTI for it, which makes it untranslated again.
+- **devmgr**: a driver bound by hand (`devctl bind`: a FoxLabs
+  candidate) gets a confined BTI when the IOMMU is on; its lines say
+  "devmgr: DMA confined by the IOMMU" or "DMA not confined (no IOMMU in
+  use)".
+- **Refused DMA**: real IOMMUs log a page fault; the kernel reads the
+  event log about once a second: "iommu: 10:00.0: blocked a DMA write to
+  0x... (not pinned by its driver)". labtest's watchdog stops the test on
+  such a line for its device. (QEMU's amd-iommu refuses without logging.)
+- **labtry / FoxLabs** say whether the DMA will be confined ("DMA:
+  confined by the IOMMU" in the Lab session; the approval says whether
+  this computer has an IOMMU, or to turn it on in the firmware's setup).
+- Still refused: display controllers (the screen) and storage controllers
+  (an IOMMU keeps DMA in bounds, not the commands a storage driver sends
+  to its disks).
+
+Not yet: Intel's VT-d (DMAR; the PC and the server are AMD), interrupt
+remapping, PCI segments other than 0.
+Done-when here: `run-lb13-test.sh` (edu's stray DMA blocked when
+confined, reaching memory when not; the IOMMU found but off by default)
+and `run-lb12-test.sh` with QEMU's amd-iommu (e1000e confined, 3 passed).
+On the PC: the next hardware test says "DMA: confined by the IOMMU" if its
+firmware has the IOMMU on.
 
 ## Tests
 
@@ -639,4 +684,4 @@ Next: AI7b, the IOMMU.
 `scripts/run-lb7-test.sh`, `scripts/run-lb9-test.sh`,
 `scripts/run-lb9-gui-test.sh`, `scripts/run-lb10-test.sh`,
 `scripts/run-lb10-gui-test.sh`, `scripts/run-lb11-test.sh` and
-`scripts/run-lb12-test.sh` (`docs/TESTS.md`).
+`scripts/run-lb12-test.sh` and `scripts/run-lb13-test.sh` (`docs/TESTS.md`).

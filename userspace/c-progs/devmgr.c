@@ -1028,7 +1028,19 @@ static void device_request(struct pci *p) {
     case RX_DEV_OP_GET_BTI: {
         rx_handle_t bti;
         uint64_t id = (uint64_t)i->bus << 8 | (uint64_t)i->dev << 3 | i->func;
-        rx_status_t st = rx_bti_create(resource, 0, id, &bti);
+        rx_status_t st = RX_ERR_NOT_SUPPORTED;
+        // A driver bound by hand (a FoxLabs candidate, devctl bind) gets its
+        // device confined by the IOMMU when one is on (AI7b): its DMA
+        // reaches only the pages it pins; told in its lines either way
+        if (p->by_hand) {
+            char w[16], line[160];
+            bdf_name(i, w, sizeof w);
+            st = rx_bti_create(resource, RX_BTI_CONFINED, id, &bti);
+            snprintf(line, sizeof line, "devmgr: %s", st == RX_OK ? "DMA confined by the IOMMU: only the memory the driver pins"
+                                                                    : "DMA not confined (no IOMMU in use): the driver can reach all memory");
+            out_line(&p->out, w, p->info.driver, line);
+        }
+        if (st != RX_OK) st = rx_bti_create(resource, 0, id, &bti);
         reply(p->chan, hdr.txid, st == RX_OK ? 0 : -rx_status_to_errno(st), 0, 0, st == RX_OK ? bti : 0);
         break;
     }
