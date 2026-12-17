@@ -21,6 +21,12 @@ pub mod cpu;
 pub mod mmu;
 #[cfg(target_arch = "aarch64")]
 pub mod exceptions;
+#[cfg(target_arch = "aarch64")]
+pub mod acpi;
+#[cfg(target_arch = "aarch64")]
+pub mod gic;
+#[cfg(target_arch = "aarch64")]
+pub mod timer;
 pub mod interrupt;
 pub mod mm;
 

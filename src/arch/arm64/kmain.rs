@@ -18,7 +18,7 @@ use uefi::prelude::*;
 use uefi::table::cfg::ConfigTableEntry;
 
 use rustux::arch::arm64::cpu::DEBUG_UART;
-use rustux::arch::arm64::{exceptions, mmu};
+use rustux::arch::arm64::{acpi, exceptions, gic, mmu, timer};
 use rustux::mm::pmm;
 
 /// Where QEMU's `virt` machine puts its PL011 (when ACPI has no SPCR)
@@ -36,7 +36,6 @@ struct Ram {
 }
 static RAM: rustux::sync::BootCell<Ram> = rustux::sync::BootCell::new(Ram { ranges: [(0, 0); MAX_RAM], n: 0 });
 static UART_PHYS: AtomicU64 = AtomicU64::new(0);
-static RSDP: AtomicU64 = AtomicU64::new(0);
 
 // The page allocator's own records before the heap exists
 const BOOT_BUF: usize = 2 << 20;
@@ -122,40 +121,6 @@ fn find_rsdp() -> Option<u64> {
     found
 }
 
-/// An ACPI table by signature, through the XSDT (at physical addresses:
-/// the firmware's identity map, or `phys_to_virt` once the kernel's is up)
-unsafe fn acpi_table(rsdp: u64, sig: &[u8; 4]) -> Option<u64> {
-    let p = |a: u64| mmu::phys_to_virt(a);
-    let xsdt = core::ptr::read_unaligned(p(rsdp + 24) as *const u64);
-    if xsdt == 0 {
-        return None;
-    }
-    let len = core::ptr::read_unaligned(p(xsdt + 4) as *const u32) as u64;
-    let n = (len.saturating_sub(36)) / 8;
-    for i in 0..n {
-        let t = core::ptr::read_unaligned(p(xsdt + 36 + i * 8) as *const u64);
-        if t != 0 && core::ptr::read_unaligned(p(t) as *const [u8; 4]) == *sig {
-            return Some(t);
-        }
-    }
-    None
-}
-
-/// The debug console's UART from ACPI's SPCR (Serial Port Console
-/// Redirection): its base address, if it is a PL011 in memory space
-unsafe fn spcr_uart(rsdp: u64) -> Option<u64> {
-    let t = mmu::phys_to_virt(acpi_table(rsdp, b"SPCR")?);
-    let kind = core::ptr::read_unaligned((t + 36) as *const u8);
-    let space = core::ptr::read_unaligned((t + 40) as *const u8);
-    let addr = core::ptr::read_unaligned((t + 44) as *const u64);
-    // interface types 0x03 (ARM PL011) and 0x0e (ARM SBSA generic UART)
-    if space == 0 && addr != 0 && (kind == 0x03 || kind == 0x0e) {
-        Some(addr)
-    } else {
-        None
-    }
-}
-
 /// Where the firmware loaded this image (for the move to KERNEL_VBASE)
 fn record_kernel_image() {
     use uefi::proto::loaded_image::LoadedImage;
@@ -171,8 +136,8 @@ fn main() -> Status {
         let _ = out.output_string(uefi::cstr16!("Rustux (aarch64): starting\r\n"));
     });
     let rsdp = find_rsdp();
-    RSDP.store(rsdp.unwrap_or(0), Ordering::Relaxed);
-    let uart = rsdp.and_then(|r| unsafe { spcr_uart(r) }).unwrap_or(QEMU_VIRT_UART);
+    acpi::set_rsdp(rsdp.unwrap_or(0));
+    let uart = unsafe { acpi::spcr_uart() }.unwrap_or(QEMU_VIRT_UART);
     UART_PHYS.store(uart, Ordering::Relaxed);
     DEBUG_UART.store(uart, Ordering::Relaxed);
     say("rustux: aarch64, EL");
@@ -305,7 +270,43 @@ extern "C" fn kernel_main_high() -> ! {
     say(" MiB\n");
 
     self_test();
-    say("rustux: A2 done: the kernel stops here for now\n");
+
+    // A3: the interrupt controller and the timer
+    match unsafe { gic::init(page) } {
+        Ok(v) => {
+            say("[IRQ] GICv");
+            say_dec(v as u64);
+            say(", ");
+            say_dec(gic::lines() as u64);
+            say(" interrupt lines\n");
+        }
+        Err(e) => fatal(e),
+    }
+    let intid = unsafe { timer::init() };
+    say("[TIMER] generic timer at ");
+    say_dec(timer::frequency());
+    say(" Hz, interrupt ");
+    say_dec(intid as u64);
+    say(", ");
+    say_dec(timer::HZ);
+    say(" ticks a second\n");
+    rustux::arch::cpu::irq_enable();
+    let t0 = timer::now_ns();
+    let k0 = timer::ticks();
+    while timer::ticks() < k0 + timer::HZ {
+        rustux::arch::cpu::wait_for_interrupt();
+    }
+    let ms = (timer::now_ns() - t0) / 1_000_000;
+    let (spurious, unhandled) = gic::counts();
+    say(if ms >= 900 && ms <= 1300 { "  ok   " } else { "  FAIL " });
+    say("timer: 100 ticks in ");
+    say_dec(ms);
+    say(" ms by the counter\n");
+    say(if unhandled == 0 { "  ok   " } else { "  FAIL " });
+    say("interrupts: none without a handler (");
+    say_dec(spurious);
+    say(" spurious)\n");
+    say("rustux: A3 done: the kernel stops here for now\n");
     rustux::arch::cpu::halt_forever()
 }
 
@@ -337,8 +338,7 @@ fn self_test() {
     }
     let pages_ok = pages_ok && pmm::pmm_count_free_pages() == free0;
 
-    let rsdp = RSDP.load(Ordering::Relaxed);
-    let acpi_ok = rsdp != 0 && unsafe { acpi_table(rsdp, b"APIC").is_some() };
+    let acpi_ok = unsafe { acpi::table(b"APIC").is_some() };
 
     for (ok, what) in [
         (heap_ok, "heap: a 10 000-entry Vec and a 5000-byte Box"),

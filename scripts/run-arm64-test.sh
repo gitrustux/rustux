@@ -4,7 +4,8 @@
 # a FAT directory, its serial console read. Checks what the port does so
 # far: A1 (firmware, ACPI, the debug console, ExitBootServices), A2 (the
 # page allocator, the kernel's page tables, the move to KERNEL_VBASE, the
-# exception vectors, the heap and their self-tests).
+# exception vectors, the heap and their self-tests), A3 (the GIC, version
+# 2 and 3 in two boots, and the generic timer: 100 ticks in about 1 s).
 #
 # Needs qemu-system-aarch64 and the AAVMF firmware (Debian/Ubuntu:
 # qemu-system-arm qemu-efi-aarch64).
@@ -28,12 +29,6 @@ mkdir -p "$W/esp/EFI/BOOT"
 cp "$EFI" "$W/esp/EFI/BOOT/BOOTAA64.EFI"
 cp "$CODE" "$W/code.fd"
 cp "$VARS" "$W/vars.fd"
-timeout 60 qemu-system-aarch64 -machine virt -cpu cortex-a72 -smp 2 -m 1024 -nographic \
-  -drive if=pflash,format=raw,readonly=on,file="$W/code.fd" \
-  -drive if=pflash,format=raw,file="$W/vars.fd" \
-  -drive format=raw,file=fat:rw:"$W/esp" -net none > "$W/serial.log" 2>&1
-LOG=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$W/serial.log" | tr -d '\r')
-
 fails=0
 check() {
   if printf '%s\n' "$LOG" | grep -qE -- "$1"; then
@@ -43,6 +38,17 @@ check() {
     fails=$((fails + 1))
   fi
 }
+boot() {
+  cp "$VARS" "$W/vars.fd"
+  timeout 60 qemu-system-aarch64 -machine virt,gic-version=$1 -cpu cortex-a72 -smp 2 -m 1024 -nographic \
+    -drive if=pflash,format=raw,readonly=on,file="$W/code.fd" \
+    -drive if=pflash,format=raw,file="$W/vars.fd" \
+    -drive format=raw,file=fat:rw:"$W/esp" -net none > "$W/serial.log" 2>&1
+  LOG=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$W/serial.log" | tr -d '\r')
+}
+for GV in 3 2; do
+echo "== QEMU virt, GICv$GV"
+boot $GV
 check '^rustux: aarch64, EL1' 'A1: the kernel runs at EL1 under UEFI'
 check 'ACPI RSDP 0x0*[1-9a-f]' 'A1: ACPI found'
 check 'left the firmware' 'A1: ExitBootServices'
@@ -55,12 +61,17 @@ check '^  ok   heap' 'A2: the heap'
 check '^  ok   pages' 'A2: pages allocated and freed'
 check '^  ok   direct map' 'A2: the direct map'
 check '^  ok   ACPI through' 'A2: ACPI through the direct map'
+check "^\\[IRQ\\] GICv$GV" "A3: the GIC found (version $GV)"
+check '^\[TIMER\] generic timer at [0-9]+ Hz' 'A3: the generic timer'
+check '^  ok   timer: 100 ticks' 'A3: 100 ticks in about a second'
+check '^  ok   interrupts: none without a handler \(0 spurious\)' 'A3: no interrupt unhandled or spurious'
 if printf '%s\n' "$LOG" | grep -qE 'KERNEL EXCEPTION|PANIC|FATAL|  FAIL '; then
   echo "  FAIL no exception, panic or failed self-test"
   fails=$((fails + 1))
 else
   echo "  ok   no exception, panic or failed self-test"
 fi
+done
 if [ $fails -ne 0 ]; then
   printf '%s\n' "$LOG" | grep -a -A60 'Rustux (aarch64)' | head -80
   echo "run-arm64-test: $fails checks failed"
