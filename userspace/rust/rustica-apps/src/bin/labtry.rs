@@ -62,6 +62,11 @@ fn status(cmd: &str, args: &[&str]) -> bool {
     Command::new(cmd).args(args).stdin(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
 }
 
+/// The same, its messages dropped (tried again and again while disks come up)
+fn status_quiet(cmd: &str, args: &[&str]) -> bool {
+    Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+}
+
 fn var_get(name: &str) -> Option<Value> {
     let o = Command::new("/bin/labvar").args(["get", name]).output().ok()?;
     if !o.status.success() {
@@ -119,7 +124,7 @@ fn esp(ro: bool) -> Option<PathBuf> {
     let at = format!("{RUN_DIR}/esp");
     let _ = std::fs::create_dir_all(&at);
     let opts = if ro { "ro" } else { "rw" };
-    if status("/bin/mount", &["-o", opts, "EFI", &at]) {
+    if status_quiet("/bin/mount", &["-o", opts, "EFI", &at]) {
         return Some(PathBuf::from(at));
     }
     // (no LoaderDevicePartUUID: started without rboot) any FAT filesystem
@@ -130,7 +135,7 @@ fn esp(ro: bool) -> Option<PathBuf> {
             continue;
         }
         let dev = l.split(':').next().unwrap_or("").trim().trim_start_matches("/dev/");
-        if dev.is_empty() || !status("/bin/mount", &["-o", opts, dev, &at]) {
+        if dev.is_empty() || !status_quiet("/bin/mount", &["-o", opts, dev, &at]) {
             continue;
         }
         if !ro || Path::new(&at).join(ESP_TEST).join("test.json").is_file() {
@@ -255,7 +260,22 @@ fn run() {
     var_del("LabTest");
     println!("Reading the test from the EFI system partition…");
     let id = t["id"].as_str().unwrap_or("").to_string();
-    let Some(e) = esp(true) else {
+    // The Lab session starts no `mounts` (which waits for the disks at a
+    // normal start): on a real computer the NVMe and USB disks come up
+    // seconds after this unit; up to 90 s for the ESP (LB12 on the PC: the
+    // first try found no disk yet)
+    let mut found = esp(true);
+    if found.is_none() {
+        println!("Waiting for the disks (the EFI system partition)…");
+        for _ in 0..45 {
+            std::thread::sleep(Duration::from_secs(2));
+            found = esp(true);
+            if found.is_some() {
+                break;
+            }
+        }
+    }
+    let Some(e) = found else {
         println!("labtry: the EFI system partition with the test was not found");
         let _ = var_set("LabResult", &json!({"id": id, "error": "the Lab session could not read the test from the ESP"}));
         pause(60, "Restarting");
