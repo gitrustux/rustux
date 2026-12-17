@@ -41,7 +41,7 @@ The first is `packagesd`, the installer service.
 | `needs` | units started first; it fails if one of them fails; they are started even if not enabled |
 | `after` | units it waits for if they are starting anyway (ordering only) |
 | `ready` | a service path (`/svc/log`): the unit counts as up once it can be connected to (10 s at most); without it, as soon as the program runs |
-| `target` | `multi-user`, `rescue`, `install`, `graphical`, or several (multi-user) |
+| `target` | `multi-user`, `rescue`, `install`, `graphical`, `lab` (FoxLabs' hardware tests: `lab` on the kernel command line, `LAB.md` "AI7"), or several (multi-user) |
 | `env` | `NAME=VALUE`, repeatable; besides PATH, HOME, USER, LOGNAME, SHELL, PWD, SERVICE |
 | `dir` | the working directory (`/`) |
 | `log` | `console`: stdout and stderr to the screen instead of the log |
@@ -80,6 +80,8 @@ The image's units:
 | `emergency` | built in, never in a file: a root shell when nothing else can hold the console | none |
 | `packagesd` | the installer service, `/svc/packages`: updates for the desktop and the daily check (package step E6, `man updates`); from `/usr/lib/svc`, `enabled=yes` | multi-user |
 | `labd` | FoxLabs' AI service, `/svc/lab` (`LAB.md` "AI3"): as root to publish, then the system user `lab`; from `/usr/lib/svc`, `enabled=yes` | multi-user |
+| `labtry` | the Lab session's hardware test on the console (`labtry run`, `LAB.md` "AI7"); from `/usr/lib/svc` | lab |
+| `labtry-import` | oneshot: the last hardware test's result into its project (`labtry import`); from `/usr/lib/svc` | multi-user |
 | `timesync` | `timesyncd`, the clock set from the internet (SNTP), after netd; from `/usr/lib/svc`, `enabled=yes` (below) | multi-user |
 | `boot-complete` | built in, never in a file (package step E4): `bootctl bless` once a multi-user or graphical boot has started everything (nothing waiting or starting): rboot's boot counter goes, the image is good | started by init |
 

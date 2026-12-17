@@ -13,7 +13,8 @@
 //!   (a boot image for the Rustux kernel), `sort-key`;
 //! - for each Rustica entry (its program is `rustux.efi` or `rustux-VERSION.efi`) a recovery entry
 //!   (the rescue target) and, for the first one with `root=` set, a live
-//!   entry (`root=live`: the system from memory, disks untouched);
+//!   entry (`root=live`: the system from memory, disks untouched) and a
+//!   Lab entry (`root=live lab`: FoxLabs' hardware tests, AI7);
 //! - Windows Boot Manager and Linux loaders (shim, GRUB, systemd-boot)
 //!   found on any EFI partition, and the firmware setup;
 //! - boot counting (package step E4), as systemd-boot's: an entry file
@@ -398,6 +399,16 @@ fn add_rustica_extras(entries: Vec<Entry>) -> Vec<Entry> {
             l.title = format!("{} (live, in memory)", e.title);
             l.options = format!("{} root=live", without_word(&opts, "root")).trim().to_string();
             out.push(l);
+            // (FoxLabs AI7, LB12 2026-12-16) the Lab session: the same system
+            // from memory, every disk write-locked, the console's lab target
+            // running a prepared hardware test (docs/LAB.md "AI7")
+            let mut k = e.clone();
+            k.file = None;
+            k.tries = None;
+            k.id = format!("{}-lab", e.id);
+            k.title = format!("{} (Lab: hardware tests)", e.title);
+            k.options = format!("{} root=live lab", ["root", "desktop", "autologin", "quiet", "nvme=rw"].iter().fold(opts.clone(), |o, w| without_word(&o, w))).trim().to_string();
+            out.push(k);
             live_done = true;
         }
     }

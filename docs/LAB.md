@@ -572,6 +572,65 @@ broken change comes back with the compiler's messages (`run-lb11-test.sh`,
 and `setup.sh --self-test` on the server with the container).
 Next: AI7, hardware tests in a Lab session.
 
+## AI7: hardware tests in a Lab session (2026-12-16, `_stepLB12`)
+
+A candidate that passed in QEMU is tried on the computer's own device.
+Until the IOMMU (AI7b) a driver can write any memory by DMA, so it never
+runs with a disk writable: the test crosses three boots.
+
+- **The Lab entry** (rboot): next to an installed system's entry (one
+  with `root=`), `ID-lab`, "(Lab: hardware tests)": the same kernel with
+  `root=live lab` (no `root=`, `desktop`, `autologin`, `quiet`, `nvme=rw`).
+  The system runs from memory.
+- **`lab` on the command line**: every disk is write-locked, whatever its
+  driver asks (the C library's `rx_blockdev_publish`; RAM disks aside;
+  the installer's unlock is refused there, even to root), and
+  init starts the **lab target**: logd, netd, sound, and `labtry run` on
+  the console; no mounts, no login, no desktop. (init now writes
+  `/run/cmdline` before devmgr starts, so no disk driver can miss it.)
+- **`labvar`** (root for changes): FoxLabs' UEFI variables under Rustica's
+  own vendor GUID: `LabTest` (the test to run), `LabRunning` (the marker:
+  the step a test is at, the time, the driver's last lines), `LabResult`
+  (the result, at most 16 KB). They survive a restart and a hung machine.
+- **`labtry prepare --user U --project DIR --run RUN --device ADDR`**
+  (root; FoxLabs asks for the password): the candidate's signature checked
+  against this computer's lab key (another computer's, or a changed
+  candidate, is refused), the profile checked, display controllers refused
+  (the screen would go) and storage controllers refused until AI7b (the
+  Lab session needs its disk to start); the candidate, the profile and
+  `test.json` copied to the ESP (`\rustica\lab\test`), `LabTest` set,
+  the project's `results/try-N/test.json` made, the next boot set to the
+  Lab entry of the entry this boot came from (`bootctl set-oneshot`), and
+  the computer restarted. Through sudo, only one's own projects.
+- **`labtry run`** (the Lab session): `LabTest` taken (a crash does not
+  start it again), the test read from the ESP mounted read only, the ESP
+  unmounted, the test shown, then `labtest --marker`: on hardware `ask`
+  steps run their `before` command and ask at the console (y or n, five
+  minutes); after each step a **watchdog** stops the test on a candidate
+  that ended or restarted, is not running, says `error`, or passed the
+  profile's time limit (the rest skipped); `LabRunning` is written before
+  each step; the system's driver always comes back. Then `LabResult`, and
+  a restart into the system.
+- **`labtry import`** (each normal boot, unit `labtry-import`): the result
+  into the project's `results/try-N/result.json`, or after a hang or a
+  power cut the marker: "did not finish", the step and the driver's last
+  lines. A project that is not there keeps it in the firmware for a later
+  import (`--discard` drops it into `/var/lib/lab-tries`).
+- **FoxLabs**: Projects > "Test on this computer…" (when a build has a
+  signed candidate and the project has a device): what will happen and
+  what can go wrong (the computer may hang; disks locked; save your work),
+  the password, "Approve and restart". The newest try's result is shown
+  under the project.
+
+Not yet (LB13, with the PC): the model's hardware-test tool, interrupt
+and DMA counters for the watchdog, function-level reset before and after,
+and the plan's done-when on the PC's rtl8125.
+Done-when here: `run-lb12-test.sh`: a tampered candidate refused; e1000e
+on QEMU's card across the boots, the question answered at the console,
+3 passed, imported; a wrong driver stopped by the watchdog; a hang at the
+question reported at the next start with its step.
+Next: AI7b, the IOMMU.
+
 ## Tests
 
 `scripts/run-lb1-test.sh`, `scripts/run-lb2-test.sh`,
@@ -579,5 +638,5 @@ Next: AI7, hardware tests in a Lab session.
 `scripts/run-lb4-review-test.sh`, `scripts/run-lb5-test.sh`,
 `scripts/run-lb7-test.sh`, `scripts/run-lb9-test.sh`,
 `scripts/run-lb9-gui-test.sh`, `scripts/run-lb10-test.sh`,
-`scripts/run-lb10-gui-test.sh` and `scripts/run-lb11-test.sh`
-(`docs/TESTS.md`).
+`scripts/run-lb10-gui-test.sh`, `scripts/run-lb11-test.sh` and
+`scripts/run-lb12-test.sh` (`docs/TESTS.md`).

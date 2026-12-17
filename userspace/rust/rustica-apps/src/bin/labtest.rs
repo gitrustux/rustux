@@ -9,7 +9,15 @@
 //! (`--emulated`); AI7's hardware tests will run it in a Lab session.
 //!
 //!   labtest --profile FILE (--device ADDR | --find VVVV:DDDD) --candidate PATH
-//!           [--emulated] [--json FILE]
+//!           [--emulated] [--json FILE] [--marker ID]
+//!
+//! On hardware (AI7, LB12: labtry runs it in the Lab session): `ask` steps
+//! run their `before` command and ask the person at the console (y/n, five
+//! minutes); after every step the watchdog looks at the driver: an ending,
+//! a restart, an error status or the profile's time limit stops the test
+//! there (the rest not run) and the system's driver is put back. --marker:
+//! each step is written to the firmware variable LabRunning first (labvar),
+//! so a hang of the whole machine still says where it happened.
 //!
 //! It binds the candidate to the device (devctl bind), runs the profile's
 //! steps, then always puts the system's driver back (devctl restore), and
@@ -99,6 +107,7 @@ fn main() {
         std::process::exit(2);
     };
     let emulated = args.iter().any(|a| a == "--emulated");
+    let marker = arg(&args, "--marker");
     let fail = |m: String| -> ! {
         println!("labtest: cannot run: {m}");
         std::process::exit(2)
@@ -123,6 +132,22 @@ fn main() {
     let base = state(&addr).map(|s| (s.3, s.4)).unwrap_or((0, 0));
     let mut results: Vec<Value> = Vec::new();
     let (mut passed, mut failed, mut skipped) = (0, 0, 0);
+    let limit = Duration::from_secs(duration(v.get("time_limit").and_then(|x| x.as_str()).unwrap_or("30m")).unwrap_or(1800));
+    let mut stopped: Option<String> = None;
+    let mut answers: Option<std::sync::mpsc::Receiver<String>> = None;
+    let mark = |step: &str| {
+        if let Some(id) = &marker {
+            let l = devctl(&["lines", &addr]);
+            let j = json!({"test": id, "device": addr, "step": step, "elapsed": t0.elapsed().as_secs(), "lines": tail(&l, 8)});
+            if let Ok(mut c) = Command::new("/bin/labvar").args(["set", "LabRunning", "-"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+                use std::io::Write;
+                if let Some(mut i) = c.stdin.take() {
+                    let _ = i.write_all(j.to_string().as_bytes());
+                }
+                let _ = c.wait();
+            }
+        }
+    };
     if b.contains("cannot") || b.contains("refuse") || b.contains("error") {
         println!("labtest: the candidate was not bound: {}", b.trim());
         failed += 1;
@@ -132,6 +157,13 @@ fn main() {
             let t = st.as_table().cloned().unwrap_or_default();
             let s = |k: &str| t.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
             let (id, name, kind) = (s("id"), s("name"), s("kind"));
+            if let Some(why) = &stopped {
+                skipped += 1;
+                println!("labtest: skip {id}: {name} (stopped: {why})");
+                results.push(json!({"id": id, "name": name, "kind": kind, "result": "skipped", "detail": format!("not run: the test was stopped ({why})")}));
+                continue;
+            }
+            mark(&id);
             let within = Duration::from_secs(duration(&s("within")).unwrap_or(30));
             let internet = t.get("internet").and_then(|x| x.as_bool()).unwrap_or(false);
             let started = Instant::now();
@@ -173,7 +205,35 @@ fn main() {
                             }
                         }
                     },
-                    "ask" => ("skipped", "asking a person comes with the hardware tests (AI7)".into()),
+                    "ask" => {
+                        // a person at the console (the Lab session's)
+                        if !s("before").is_empty() {
+                            let _ = run(&s("before"), Duration::from_secs(60));
+                        }
+                        use std::io::{BufRead, Write};
+                        print!("\n  >>> {}\n  >>> answer y (yes) or n (no), then Enter: ", s("question"));
+                        let _ = std::io::stdout().flush();
+                        // one reader of the console for all the questions (a
+                        // question not answered in time leaves no thread behind
+                        // to take the next answer); what was typed before is dropped
+                        let rx = answers.get_or_insert_with(|| {
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            std::thread::spawn(move || loop {
+                                let mut l = String::new();
+                                if std::io::stdin().lock().read_line(&mut l).unwrap_or(0) == 0 || tx.send(l).is_err() {
+                                    break;
+                                }
+                            });
+                            rx
+                        });
+                        while rx.try_recv().is_ok() {}
+                        match rx.recv_timeout(Duration::from_secs(300)) {
+                            Ok(l) if l.trim().eq_ignore_ascii_case("y") || l.trim().eq_ignore_ascii_case("yes") => ("pass", "the person said yes".into()),
+                            Ok(l) if l.trim().eq_ignore_ascii_case("n") || l.trim().eq_ignore_ascii_case("no") => ("fail", "the person said no".into()),
+                            Ok(l) => ("skipped", format!("no clear answer ({})", l.trim())),
+                            Err(_) => ("skipped", "no answer within five minutes".into()),
+                        }
+                    }
                     "watch" => {
                         let mut d = Duration::from_secs(duration(&s("duration")).unwrap_or(60));
                         if emulated {
@@ -218,9 +278,31 @@ fn main() {
             }
             println!("labtest: {} {id}: {name}{}", match result { "pass" => "ok  ", "fail" => "FAIL", _ => "skip" }, if result == "pass" { String::new() } else { format!(" ({})", detail.lines().next().unwrap_or("")) });
             results.push(json!({"id": id, "name": name, "kind": kind, "result": result, "detail": detail, "seconds": started.elapsed().as_secs()}));
+            // the watchdog, between steps: the rest is not run on a driver
+            // that ended, restarted or says it is in error, nor past the limit
+            match state(&addr) {
+                Some((_, st, status, r, e)) => {
+                    if (r, e) != base {
+                        stopped = Some(format!("the candidate ended or restarted (restarts {r}, endings {e})"));
+                    } else if st != "running" {
+                        stopped = Some(format!("the candidate is {st}"));
+                    } else if status.starts_with("error") {
+                        stopped = Some(format!("its status says error: {status}"));
+                    }
+                }
+                None => stopped = Some("devmgr lost the device".into()),
+            }
+            if stopped.is_none() && t0.elapsed() > limit {
+                stopped = Some(format!("the profile's time limit ({} s)", limit.as_secs()));
+            }
+            if let Some(w) = &stopped {
+                println!("labtest: STOPPED: {w}");
+                failed += (result != "fail") as i32;
+            }
         }
     }
     // what the candidate printed, then the system's driver back
+    mark("restoring");
     let lines = devctl(&["lines", &addr]);
     let st = state(&addr);
     devctl(&["restore", &addr]);
@@ -228,7 +310,7 @@ fn main() {
     let back = state(&addr).map(|s| s.0).unwrap_or_default();
     println!("labtest: {passed} passed, {failed} failed, {skipped} skipped; {}s; the system's driver ({}) is back: {}", t0.elapsed().as_secs(), system_driver, if back == system_driver { "yes" } else { "NO" });
     if let Some(f) = arg(&args, "--json") {
-        let out = json!({"device": addr, "candidate": cand, "emulated": emulated, "profile": summary, "passed": passed, "failed": failed, "skipped": skipped,
+        let out = json!({"device": addr, "candidate": cand, "emulated": emulated, "profile": summary, "passed": passed, "failed": failed, "skipped": skipped, "stopped": stopped,
             "steps": results, "driver_lines": lines, "final_state": st.map(|s| json!({"state": s.1, "status": s.2, "restarts": s.3, "endings": s.4})), "restored": back == system_driver});
         let _ = std::fs::write(&f, serde_json::to_string_pretty(&out).unwrap_or_default());
     }

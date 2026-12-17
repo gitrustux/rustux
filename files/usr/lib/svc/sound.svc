@@ -7,5 +7,5 @@ exec=/bin/soundd
 after=logd
 ready=/svc/sound
 restart=always
-target=multi-user
+target=multi-user lab
 enabled=yes

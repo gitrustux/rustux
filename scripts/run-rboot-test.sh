@@ -61,7 +61,7 @@ if [ -n "$BOOTFS" ]; then
 fi
 cp $RB/fakeos.efi "$W/other/EFI/Microsoft/Boot/bootmgfw.efi"
 cp $RB/fakeos.efi "$W/other/EFI/debian/shimx64.efi"
-truncate -s 192M "$W/esp.fat"; mkfs.fat -F 32 -n ESP "$W/esp.fat" >/dev/null; mcopy -i "$W/esp.fat" -s "$W/esp/EFI" "$W/esp/loader" ::
+truncate -s 420M "$W/esp.fat"; mkfs.fat -F 32 -n ESP "$W/esp.fat" >/dev/null; mcopy -i "$W/esp.fat" -s "$W/esp/EFI" "$W/esp/loader" ::
 truncate -s 40M "$W/other.fat"; mkfs.fat -F 32 "$W/other.fat" >/dev/null; mcopy -i "$W/other.fat" -s "$W/other/EFI" ::
 python3 scripts/gpt-wrap.py --disk 1 "$W/esp.img" esp:"$W/esp.fat"
 python3 scripts/gpt-wrap.py --disk 2 "$W/other.img" esp:"$W/other.fat"
@@ -163,7 +163,7 @@ expect "rboot: booting rustica-recovery (\\EFI\\Rustica\\rustux.efi rescue)"
 expect "init: rescue mode"
 expect "Current entry: rustica-recovery"
 expect "Default entry: rustica-recovery (set with bootctl set-default)"
-log | sed -n '/reboot-to-firmware yes/,$p' | grep -aq "^yes" || { echo "FAIL: reboot-to-firmware did not read back yes"; fail=1; }
+log | sed -n '/efibootmgr | head/,$p' | grep -aq "^yes" || { echo "FAIL: reboot-to-firmware did not read back yes"; fail=1; }
 
 if [ -n "$BOOTFS" ]; then
     echo "== boot 6: the boot image from the ESP (bootfs=)"

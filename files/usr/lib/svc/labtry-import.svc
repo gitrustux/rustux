@@ -1,0 +1,8 @@
+# FoxLabs AI7 (LB12): the last hardware test's result (or, after a hang,
+# where it stopped) from the firmware into its project's results/try-N.
+description=FoxLabs: the last hardware test's result into its project
+type=oneshot
+exec=/bin/labtry import
+after=mounts
+enabled=yes
+target=multi-user

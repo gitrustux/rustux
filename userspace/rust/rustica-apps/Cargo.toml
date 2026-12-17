@@ -60,6 +60,10 @@ path = "src/bin/lab.rs"
 name = "labtest"
 path = "src/bin/labtest.rs"
 
+[[bin]]
+name = "labtry"
+path = "src/bin/labtry.rs"
+
 [dependencies]
 rustica-ui = { path = "../rustica-ui" }
 # The Archive Manager (AP2, 2026-12-10): all in Rust

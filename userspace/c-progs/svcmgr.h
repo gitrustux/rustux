@@ -39,6 +39,7 @@
 #define TGT_RESCUE 2
 #define TGT_INSTALL 4  // step 20: the installer on the console
 #define TGT_GRAPHICAL 8  // DESKTOP.md step F6: multi-user and the desktop
+#define TGT_LAB 16       // FoxLabs AI7 (LB12): a prepared hardware test on the console
 
 // A unit belongs to target t (graphical takes everything multi-user has)
 static int in_target(int targets, int t) { return (targets & t) || (t == TGT_GRAPHICAL && (targets & TGT_MULTI)); }
@@ -100,12 +101,16 @@ static int64_t mono_ns(void) { return (int64_t)rx_clock_get_monotonic(); }
 
 // Built in: used when there is no /etc/svc (the files in the image are the same)
 static const char *const builtin_units[][2] = {
-    { "logd", "description=System log (/svc/log)\nexec=/bin/logd\nready=/svc/log\nrestart=always\nlog=console\ntarget=multi-user rescue install\n" },
+    { "logd", "description=System log (/svc/log)\nexec=/bin/logd\nready=/svc/log\nrestart=always\nlog=console\ntarget=multi-user rescue install lab\n" },
     { "authd", "description=Authentication: su, sudo, passwd (/svc/auth)\nexec=/bin/authd\nafter=logd\nrestart=always\nsystem_job=yes\ntarget=multi-user\n" },
     { "mounts", "description=Mount the filesystems in /etc/fstab\ntype=oneshot\nexec=/bin/mount -a\nafter=logd\nkeep_processes=yes\ntarget=multi-user rescue install\n" },
     { "console", "description=Login on the console\nexec=/bin/login\nafter=logd authd\nconsole=yes\nrestart=always\nrestart_delay=0\nstart_limit=0\ntarget=multi-user\n" },
     { "rescue-shell", "description=Root shell on the console (rescue mode)\nexec=/bin/shell\nafter=logd\nconsole=yes\nrestart=always\nrestart_delay=0\nstart_limit=0\ntarget=rescue\n" },
     { "installer", "description=The installer on the console (install mode)\nexec=/bin/rustica-install\nafter=logd mounts\nconsole=yes\nsystem_job=yes\ntarget=install\n" },
+    // FoxLabs AI7 (LB12): the Lab session runs the prepared hardware test on
+    // the console; a normal boot takes its result into the project
+    { "labtry", "description=FoxLabs: the prepared hardware test (the Lab session)\nexec=/bin/labtry run\nafter=logd netd sound\nconsole=yes\nsystem_job=yes\ntarget=lab\n" },
+    { "labtry-import", "description=FoxLabs: the last hardware test's result into its project\ntype=oneshot\nexec=/bin/labtry import\nafter=mounts\ntarget=multi-user\n" },
 };
 // Never in a file: what init falls back to when nothing else holds the console
 // Built in too (package step E4): once a multi-user or graphical boot has
@@ -275,6 +280,7 @@ static void unit_parse(ucfg_t *c, const char *name, const char *text, const char
             if (strstr(v, "rescue")) c->targets |= TGT_RESCUE;
             if (strstr(v, "install")) c->targets |= TGT_INSTALL;
             if (strstr(v, "graphical")) c->targets |= TGT_GRAPHICAL;
+            if (strstr(v, "lab")) c->targets |= TGT_LAB;
         } else if (!strcmp(k, "console")) c->console = yes;
         else if (!strcmp(k, "system_job")) c->system_job = yes;
         else if (!strcmp(k, "keep_processes")) c->keep_processes = yes;
@@ -894,7 +900,7 @@ static uint64_t svc_deadline(void) {
 }
 
 static const char *target_name(int t) {
-    return t == TGT_RESCUE ? "rescue" : t == TGT_INSTALL ? "install" : t == TGT_GRAPHICAL ? "graphical" : "multi-user";
+    return t == TGT_RESCUE ? "rescue" : t == TGT_INSTALL ? "install" : t == TGT_GRAPHICAL ? "graphical" : t == TGT_LAB ? "lab" : "multi-user";
 }
 
 static int target_of_cmdline(int argc, char **argv) {
@@ -906,6 +912,9 @@ static int target_of_cmdline(int argc, char **argv) {
         else if (!strcmp(argv[i], "installer") || !strcmp(argv[i], "target=install")) t = TGT_INSTALL;
         else if (!strcmp(argv[i], "desktop") || !strcmp(argv[i], "target=graphical")) t = TGT_GRAPHICAL;
     }
+    // the Lab session (AI7) whatever else the line says
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "lab") || !strcmp(argv[i], "target=lab")) t = TGT_LAB;
     return t;
 }
 
@@ -916,6 +925,8 @@ static void svc_boot(int argc, char **argv) {
     if (svc_target == TGT_RESCUE)
         printf("init: rescue mode: the system log, the mounts and a root shell on the console\n"
                "init: (`svc isolate multi-user` starts the rest, or reboot)\n");
+    if (svc_target == TGT_LAB)
+        printf("init: the lab target: FoxLabs' hardware test on the console; every disk is write-locked\n");
     for (int i = 0; i < nunits; i++)
         if (units[i].enabled && in_target(units[i].c.targets, svc_target)) units[i].state = U_WAITING;
     svc_schedule();
@@ -978,6 +989,7 @@ static void unit_line(const unit_t *u) {
     if (u->c.targets & TGT_MULTI) strcat(tg, "multi-user");
     if (u->c.targets & TGT_RESCUE) strcat(tg, tg[0] ? ",rescue" : "rescue");
     if (u->c.targets & TGT_INSTALL) strcat(tg, tg[0] ? ",install" : "install");
+    if (u->c.targets & TGT_LAB) strcat(tg, tg[0] ? ",lab" : "lab");
     if (u->c.targets & TGT_GRAPHICAL) strcat(tg, tg[0] ? ",graphical" : "graphical");
     const char *en = !strcmp(u->c.name, "emergency") || !strcmp(u->c.name, "boot-complete") ? "static" : u->builtin ? "builtin" : u->enabled ? "enabled" : "disabled";
     char code[24] = "-";
@@ -1059,6 +1071,7 @@ static void svc_request(const rx_svc_req_t *rq, uint32_t len, const rx_sender_t 
     } else if (cmd == RX_SVC_ISOLATE) {
         if (!strcmp(name, "rescue") || !strcmp(name, "rescue.target")) svc_isolate(TGT_RESCUE);
         else if (!strcmp(name, "install")) svc_isolate(TGT_INSTALL);
+        else if (!strcmp(name, "lab")) svc_isolate(TGT_LAB);
         else if (!strcmp(name, "multi-user") || !strcmp(name, "multi-user.target") || !strcmp(name, "default")) svc_isolate(TGT_MULTI);
         else if (!strcmp(name, "graphical") || !strcmp(name, "graphical.target")) svc_isolate(TGT_GRAPHICAL);
         else {

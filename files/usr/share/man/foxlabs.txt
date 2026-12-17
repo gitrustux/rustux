@@ -74,6 +74,10 @@ USAGE
     Hardware's "Start a driver project for it" starts one for a device.
     "Set the builder..." and "Build and test": the project built on your
     builder and tested in QEMU there; the result in results/build-N.
+    "Test on this computer...": the signed candidate tried on the device
+    itself after a restart into the Lab session (disks write-locked), once
+    you have read what can happen and given your password; the result in
+    results/try-N and under the project (labtry).
 
     The beaker on the panel shows a red dot when a driver gave up, was
     restarted three times or more, or says it is in error (devctl status,
@@ -93,4 +97,4 @@ USAGE
     --project NAME      the Assistant in Development mode on that project
 
 SEE ALSO
-    diagreport, lab, labd, hwinfo, devctl, lsusb, lspci, logviewer
+    diagreport, lab, labd, labtry, hwinfo, devctl, lsusb, lspci, logviewer

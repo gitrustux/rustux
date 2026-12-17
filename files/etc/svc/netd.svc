@@ -6,4 +6,4 @@ exec=/bin/netd
 after=logd
 ready=/svc/net
 restart=always
-target=multi-user
+target=multi-user lab

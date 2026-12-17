@@ -469,6 +469,19 @@ tab at the video's time).
 0.7 s runs 20 s without a stuck player (the deadlock of `BROWSER.md`
 "4.1.0-11"; it failed with 4.1.0-10).
 
+`scripts/run-lb12-test.sh` (2026-12-16, LB12, `docs/LAB.md` "AI7"):
+hardware tests across restarts. QEMU with OVMF's variables kept, an
+e1000e card, rboot on an ESP whose entry has `root=` (so it adds
+`rustica-lab`), and a FAT disk with a project and candidates signed with a
+test lab key made on the host. Seven boots: a changed candidate refused
+and build-1 prepared (ESP, `LabTest`, the one-shot); the Lab session (every
+disk write-locked, the lab target, the test with its question answered y
+at the console, 3 passed, the driver back); the result kept while its
+project is not mounted, then imported into `results/try-1`; the edu driver
+on the card stopped by the watchdog, the rest skipped; a hang at the
+question (QEMU killed) reported at the next start with its step. About
+eight minutes.
+
 `scripts/run-lb11-test.sh` (2026-12-16, LB11, `docs/LAB.md` "AI6"): the
 builder. On the host an SDK of the kernel under test, `labbuildd.py
 --no-container` and the provider's stand-in; in QEMU `lab builder set`

@@ -1,0 +1,45 @@
+labtry - a candidate driver tried on this computer's hardware (and labvar)
+
+USAGE
+    labtry prepare --user USER --project DIR --run RUN --device ADDR
+                   [--no-reboot]
+    labtry run
+    labtry import [--discard]
+    labvar get NAME | set NAME FILE|- | del NAME | entries | selected
+
+    FoxLabs' hardware tests (AI7, docs/LAB.md). A driver under test controls
+    real hardware and, until the IOMMU, can write any memory, so it never
+    runs with a disk writable: a test crosses three boots.
+
+    prepare (root; FoxLabs' "Test on this computer..." asks for the
+    password) checks the build's candidate against this computer's lab key
+    (/var/lib/lab/lab-key.pub; a changed candidate or another computer's is
+    refused) and the project's tests/profile.toml, refuses display and
+    storage controllers, copies the test to the EFI system partition
+    (\rustica\lab\test), notes it in the firmware (LabTest), makes the
+    project's results/try-N, sets the next boot to rboot's
+    "(Lab: hardware tests)" entry and restarts.
+
+    run is the Lab session's console unit (lab on the kernel command line:
+    the system from memory, every disk write-locked, the lab target). It
+    takes the test, reads it from the ESP read only, runs labtest on the
+    device (questions answered y or n at the console; a watchdog stops the
+    test when the candidate ends, restarts or reports an error, or at the
+    profile's time limit), writes each step to LabRunning first, puts the
+    system's driver back, keeps the result in LabResult and restarts.
+
+    import runs at each normal boot (unit labtry-import): the result, or
+    after a hang or a power cut the step it stopped at, into the project's
+    results/try-N/result.json. When the project is not there it stays in
+    the firmware; --discard puts it in /var/lib/lab-tries instead.
+
+    labvar reads and changes the variables (Rustica's own vendor GUID;
+    changes need root; 16 KB at most); entries and selected print rboot's
+    menu ids and the entry this boot came from.
+
+FILES
+    \rustica\lab\test on the ESP     the prepared test
+    /run/lab/                        the Lab session's copy and result
+
+SEE ALSO
+    lab, labd, foxlabs, bootctl, devctl

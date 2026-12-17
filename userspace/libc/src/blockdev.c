@@ -193,7 +193,29 @@ static void publish_partitions(struct disk *dk) {
 
 // Several calls publish several disks (each with its own ops and ctx), all
 // served by rx_blockdev_run
+// The Lab session (FoxLabs AI7, LB12 2026-12-16): `lab` on the kernel
+// command line write-locks every disk, whatever its driver asks, so a
+// driver under test that writes memory it should not cannot reach a disk
+static int lab_locked; // this driver's disks were locked for the Lab session: for good
+static int lab_session(void) {
+    FILE *f = fopen("/run/cmdline", "r");
+    if (!f) return 0;
+    char line[1024] = "";
+    int yes = 0;
+    if (fgets(line, sizeof line, f))
+        for (char *save = 0, *w = strtok_r(line, " \n", &save); w; w = strtok_r(0, " \n", &save))
+            if (!strcmp(w, "lab") || !strcmp(w, "target=lab")) yes = 1;
+    fclose(f);
+    return yes;
+}
+
 int rx_blockdev_publish(const rx_blockdev_ops_t *o, void *ctx, rx_block_info_t *info, uint32_t max_blocks, unsigned flags) {
+    // (a RAM disk is no disk: memory, gone at the restart)
+    if (lab_session() && !(flags & RX_BLOCKDEV_WRITE_LOCKED) && strcmp(info->driver, "ramdisk")) {
+        flags |= RX_BLOCKDEV_WRITE_LOCKED;
+        lab_locked = 1;
+        fprintf(stderr, "blockdev: %s write-locked (the Lab session)\n", info->driver);
+    }
     if (!o || !o->read || !info || info->block_size < 512 || (info->block_size & (info->block_size - 1)) || !info->block_count) return -EINVAL;
     if (ndisks >= MAX_DISKS) return -ENOSPC;
     if (!buf && !(buf = malloc(BUF_SIZE))) return -ENOMEM;
@@ -363,7 +385,7 @@ static int serve(struct conn *c) {
         int r = 0;
         size_t wl = strlen(RX_BLOCK_ALLOW_WRITE_WORDS);
         if (!(dk->flags & RX_BLOCKDEV_WRITE_LOCKED) || !dk->ops->write) r = (devs[dk->dev].info.flags & RX_BLOCK_FLAG_READONLY) ? -EROFS : 0;
-        else if (who.euid != 0) r = -EPERM;
+        else if (who.euid != 0 || lab_locked) r = -EPERM; // (not even root in the Lab session)
         else if (dlen != wl || memcmp(data, RX_BLOCK_ALLOW_WRITE_WORDS, wl)) r = -EINVAL;
         else {
             for (int k = 0; k < ndevs; k++) if (devs[k].used && devs[k].disk == d->disk) devs[k].info.flags &= ~RX_BLOCK_FLAG_READONLY;

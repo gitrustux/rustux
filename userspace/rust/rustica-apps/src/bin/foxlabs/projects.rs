@@ -8,7 +8,10 @@
 //! projects in ~/Lab/projects (rustica_apps::project): a new one from a
 //! base driver or a template, each one's device, goal, changes against its
 //! base, history and undo; "Work on it with the assistant" opens the
-//! Assistant in Development mode on it.
+//! Assistant in Development mode on it. AI7 (LB12): "Test on this
+//! computer…" shows what a hardware test is and can do, and with the
+//! person's approval and password (labtry prepare) restarts into the Lab
+//! session; the results come back as results/try-N.
 
 use super::{home, wrapped};
 use rustica_apps::lab;
@@ -45,6 +48,50 @@ pub struct Projects {
     b_tok: String,
     build: Build,
     summary: String,
+    // AI7 (LB12): a hardware test, asked for
+    t_form: bool,
+    t_pw: String,
+}
+
+/// The newest build of a project with a signed candidate: its run's name
+fn last_candidate(p: &Project) -> Option<String> {
+    let mut runs: Vec<(std::time::SystemTime, String)> = std::fs::read_dir(p.dir.join("results"))
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().join("candidate.sig").is_file())
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.file_name().to_string_lossy().to_string())))
+        .collect();
+    runs.sort();
+    runs.pop().map(|r| r.1)
+}
+
+/// The newest hardware test's result, in a line
+fn last_try(p: &Project) -> Option<String> {
+    let mut tries: Vec<(u32, std::path::PathBuf)> = std::fs::read_dir(p.dir.join("results"))
+        .ok()?
+        .flatten()
+        .filter_map(|e| Some((e.file_name().to_string_lossy().strip_prefix("try-")?.parse().ok()?, e.path())))
+        .collect();
+    tries.sort();
+    let (n, d) = tries.pop()?;
+    let r: Value = std::fs::read_to_string(d.join("result.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    Some(if r.is_null() {
+        format!("Hardware test try-{n}: prepared, not run yet (it runs in the Lab session, after a restart)")
+    } else if r["finished"] == json!(true) {
+        let x = &r["result"];
+        if x.is_null() {
+            format!("Hardware test try-{n}: did not run: {}", r["error"].as_str().unwrap_or("?"))
+        } else {
+            format!(
+                "Hardware test try-{n}: {} passed, {} failed, {} skipped{}; the system's driver back: {}",
+                x["passed"], x["failed"], x["skipped"],
+                x["stopped"].as_str().map(|s| format!(" (stopped: {s})")).unwrap_or_default(),
+                if x["restored"] == json!(true) { "yes" } else { "no" }
+            )
+        }
+    } else {
+        format!("Hardware test try-{n}: did NOT finish (the computer hung, crashed or was switched off) at step {}", r["last_step"].as_str().unwrap_or("?"))
+    })
 }
 
 impl Projects {
@@ -68,6 +115,8 @@ impl Projects {
             b_tok: String::new(),
             build: Arc::new(Mutex::new(None)),
             summary: String::new(),
+            t_form: false,
+            t_pw: String::new(),
         }
     }
 
@@ -125,6 +174,13 @@ impl Projects {
         if self.b_form {
             self.builder_ui(ui, w);
             return act;
+        }
+        if self.t_form {
+            if let Some(p) = self.cur.clone() {
+                self.try_ui(ui, w, &p);
+                return act;
+            }
+            self.t_form = false;
         }
         if self.names.is_empty() {
             ui.dim_label("No projects yet: New project…, or Hardware > a device > Start a driver project for it.");
@@ -224,9 +280,17 @@ impl Projects {
                     if ui.button("Builder…") {
                         self.b_form = true;
                     }
+                    if last_candidate(&p).is_some() && !p.device.is_empty() && ui.button("Test on this computer…") {
+                        self.t_form = true;
+                        self.t_pw.clear();
+                        self.note.clear();
+                    }
                 }
             }
         });
+        if let Some(t) = last_try(&p) {
+            ui.dim_label(&t);
+        }
         if !self.summary.is_empty() {
             let lines: Vec<String> = self.summary.lines().map(String::from).collect();
             let sw = w - ui.u(16.0);
@@ -262,6 +326,62 @@ impl Projects {
             }
         }
         act
+    }
+
+    /// The approval of a hardware test: what it is, what can happen, the password
+    fn try_ui(&mut self, ui: &mut Ui, w: f32, p: &Project) {
+        let run = last_candidate(p).unwrap_or_default();
+        let profile = std::fs::read_to_string(p.dir.join("tests/profile.toml")).unwrap_or_default();
+        let (bad, summary) = project::check_profile(&profile);
+        ui.heading("Test on this computer");
+        wrapped(ui, &format!("The candidate driver of {} ({run}, built and signed for this computer) is tried on the device {} in place of its driver, with the test profile: {summary}.", p.name, p.device), w, false);
+        ui.space(4.0);
+        wrapped(
+            ui,
+            "What happens: the computer restarts into the Lab session, which runs this system from memory with every disk locked against writing. The test runs on the screen; some steps ask you a question there (answer y or n). The system's driver is put back at the end and the computer restarts into your system, where the result is in the project (results/try-N).",
+            w,
+            false,
+        );
+        ui.space(4.0);
+        wrapped(
+            ui,
+            "What can go wrong: a driver under test controls real hardware. Until the IOMMU (AI7b) it can write to any memory, so it can crash or hang the computer; then switch it off and on: the next start says where the test stopped. Your disks cannot be written in the Lab session. Save your work and close your applications first: the restart is immediate.",
+            w,
+            true,
+        );
+        if !bad.is_empty() {
+            wrapped(ui, &format!("The test profile has problems: {}", bad.join("; ")), w, true);
+        }
+        ui.space(4.0);
+        let fw = ui.u(300.0);
+        ui.row(|ui| {
+            ui.label("Your password");
+            let _ = ui.password_field("tpw", &mut self.t_pw, fw);
+        });
+        ui.row(|ui| {
+            if bad.is_empty() && ui.primary_button("Approve and restart") {
+                let user = std::env::var("USER").unwrap_or_default();
+                let dir = p.dir.display().to_string();
+                println!("foxlabs: project {}: hardware test of {run} on {} approved", p.name, p.device);
+                let pw = if self.t_pw.is_empty() { None } else { Some(self.t_pw.as_str()) };
+                let r = rustica_apps::diag::run_admin(pw, "/bin/labtry", &["prepare", "--user", &user, "--project", &dir, "--run", &run, "--device", &p.device]);
+                self.t_pw.clear();
+                self.note = match r {
+                    None => "The password was not accepted.".into(),
+                    Some(o) => o.trim().to_string(),
+                };
+                if !self.note.contains("restarting") {
+                    self.t_form = false;
+                }
+            }
+            if ui.button("Cancel") {
+                self.t_form = false;
+                self.t_pw.clear();
+            }
+        });
+        if !self.note.is_empty() {
+            wrapped(ui, &self.note, w, true);
+        }
     }
 
     fn builder_ui(&mut self, ui: &mut Ui, w: f32) {

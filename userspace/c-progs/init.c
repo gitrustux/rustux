@@ -197,6 +197,23 @@ static void start_devmgr(void) {
     }
 }
 
+// For programs: /run/cmdline (as Linux's /proc/cmdline). Before devmgr
+// starts: the disk drivers read it (nvme=rw; `lab` write-locks every disk,
+// FoxLabs AI7), and a driver must never see a missing file as "no lab"
+static void write_cmdline(int argc, char **argv) {
+    char line[600] = "";
+    for (int i = 1; i < argc; i++)
+        if (strlen(line) + strlen(argv[i]) + 2 < sizeof line) {
+            if (line[0]) strcat(line, " ");
+            strcat(line, argv[i]);
+        }
+    FILE *f = fopen("/run/cmdline", "w");
+    if (f) {
+        fprintf(f, "%s\n", line);
+        fclose(f);
+    }
+}
+
 // The root filesystem (step 15): root=SPEC on the kernel command line
 // (UUID=..., LABEL=..., a device name; "live" or none: stay in memory),
 // rootfstype=TYPE, ro. mount does it (it waits for the disk) and init waits
@@ -204,22 +221,11 @@ static void start_devmgr(void) {
 static void mount_root(int argc, char **argv) {
     const char *spec = 0, *type = 0;
     int ro = 0;
-    char line[600] = "";
     for (int i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "root=", 5)) spec = argv[i] + 5;
         else if (!strncmp(argv[i], "rootfstype=", 11)) type = argv[i] + 11;
         else if (!strcmp(argv[i], "ro")) ro = 1;
         else if (!strcmp(argv[i], "rw")) ro = 0;
-        if (strlen(line) + strlen(argv[i]) + 2 < sizeof line) {
-            if (line[0]) strcat(line, " ");
-            strcat(line, argv[i]);
-        }
-    }
-    // For programs: /run/cmdline (as Linux's /proc/cmdline)
-    FILE *f = fopen("/run/cmdline", "w");
-    if (f) {
-        fprintf(f, "%s\n", line);
-        fclose(f);
     }
     if (!spec || !*spec || !strcmp(spec, "live")) return;
     char *av[8];
@@ -453,6 +459,7 @@ int main(int argc, char **argv) {
     printf("Init process (PID 1) starting...\n");
     rx_handle_t bootfs = rx_take_startup_handle(RX_PA_VMO_BOOTFS);
     if (bootfs) start_fsd(bootfs);
+    write_cmdline(argc, argv);
     start_devmgr();
     mount_root(argc, argv);
     // (after the root is mounted: an installed system's /etc/adjtime, not

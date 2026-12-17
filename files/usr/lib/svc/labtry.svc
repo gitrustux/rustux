@@ -1,0 +1,10 @@
+# FoxLabs AI7 (LB12, docs/LAB.md "AI7"): the Lab session (`lab` on the
+# kernel command line, rboot's "(Lab: hardware tests)" entry) runs the
+# prepared hardware test on the console, then restarts.
+description=FoxLabs: the prepared hardware test (the Lab session)
+exec=/bin/labtry run
+after=logd netd sound
+console=yes
+system_job=yes
+enabled=yes
+target=lab

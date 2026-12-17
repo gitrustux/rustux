@@ -76,7 +76,9 @@ Linux), which rboot's log line leaves out.
 rboot adds **ID-recovery** ("(recovery)": the options without `quiet` and
 `autologin`, plus `rescue`: the rescue target, a root shell) and, for the
 first one with a `root=` other than `live`, **ID-live** ("(live, in
-memory)": `root=live`, the disks untouched). Without any Rustica entry, an
+memory)": `root=live`, the disks untouched) and **ID-lab** ("(Lab:
+hardware tests)": `root=live lab`, every disk write-locked, the lab target
+running a test FoxLabs prepared; `LAB.md` "AI7"). Without any Rustica entry, an
 `\EFI\Rustica\rustux.efi` on rboot's partition is offered as "Rustica".
 
 Found on every FAT partition the firmware sees: `\EFI\Microsoft\Boot\
