@@ -113,6 +113,9 @@ pub mod process;
 /// Kernel log (debug port and ring buffer for dmesg)
 pub mod klog;
 
+/// Calendar arithmetic for the boot clocks
+pub mod time;
+
 // Filesystem
 
 // Device drivers

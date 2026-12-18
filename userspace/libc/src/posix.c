@@ -42,8 +42,7 @@ static int fail(int e) {
 
 // A file mapped (2026-12-07, W4c: Rust's memmap2, fonts, databases read
 // in place): its bytes copied into fresh memory at mapping time. Right for
-// MAP_PRIVATE, and for MAP_SHARED mappings that are only read; a shared
-// writable mapping of a file (changes going back to the file) is refused
+// MAP_PRIVATE, and for MAP_SHARED mappings that are only read.
 // Writable shared file mappings (2026-12-09, SV3: MariaDB's transaction
 // coordinator log): a copy, as the others, written back to the file by
 // msync and munmap. Seen by this process only (another process mapping

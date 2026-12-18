@@ -9,8 +9,9 @@
 //
 // Each thread has one mapping holding its stack, its copy of the
 // program's thread-local storage (the PT_TLS template) and its control
-// block (struct __pthread); the thread pointer (FS base, set with
-// object_set_property) points at the control block. The kernel has no
+// block (struct __pthread); the thread pointer (FS base on x86-64,
+// TPIDR_EL0 on aarch64, set with object_set_property) points at the
+// control block or just above it (libc.h, __self). The kernel has no
 // futex call: futexes are kept here, as queues of waiting threads per
 // address, each thread waiting on an event of its own. Mutexes and
 // condition variables are built on them, as is Rust's std, which calls
@@ -42,11 +43,12 @@ typedef struct {
 extern const char __ehdr_start[] __attribute__((weak));
 
 static const void *tls_image;
-// The TLS block sits tls_offset bytes below the thread pointer: the
-// segment's size rounded up to its own alignment, as the linker assumes
-// when it computes offsets (variant II). The control block is aligned to
-// tcb_align (at least 16).
-static size_t tls_filesz, tls_memsz, tls_align = 1, tls_offset, tcb_align = 16;
+// Where the TLS block sits, as the linker assumes when it computes
+// offsets: variant II (x86-64), tls_offset bytes below the thread pointer
+// (the segment's size rounded up to its alignment); variant I (aarch64,
+// riscv64), tls_start bytes above it (the ABI's gap rounded up to the
+// alignment). The thread pointer is aligned to tcb_align (at least 16).
+static size_t tls_filesz, tls_memsz, tls_align = 1, tls_offset, tls_start, tcb_align = 16;
 static int tls_ready;
 static int errno_early;
 static struct __pthread main_thread_fallback;
@@ -70,12 +72,19 @@ static size_t align_up(size_t v, size_t a) { return (v + a - 1) & ~(a - 1); }
 
 ssize_t getrandom(void *buf, size_t len, unsigned flags);
 
-// Set up a TLS block and control block at `tcb` (aligned to tcb_align)
-static struct __pthread *init_block(char *tcb) {
-    char *block = tcb - tls_offset;
+// Set up a TLS block and control block around thread pointer `tp`
+// (aligned to tcb_align); the control block comes back
+static struct __pthread *init_block(char *tp) {
+#if RX_ARCH_TLS_VARIANT == 2
+    char *block = tp - tls_offset;
     memset(block, 0, tls_offset);
+    struct __pthread *t = (struct __pthread *)tp;
+#else
+    char *block = tp + tls_start;
+    memset(tp, 0, tls_start + tls_memsz);
+    struct __pthread *t = (struct __pthread *)(tp - __PTHREAD_SPACE);
+#endif
     if (tls_filesz) memcpy(block, tls_image, tls_filesz);
-    struct __pthread *t = (struct __pthread *)tcb;
     memset(t, 0, sizeof *t);
     t->self = t;
     // A value for code built with -fstack-protector (SpiderMonkey); its
@@ -94,12 +103,19 @@ void __stack_chk_fail(void) {
 __attribute__((weak, alias("__stack_chk_fail"))) void __stack_chk_fail_local(void);
 
 static int set_thread_pointer(rx_handle_t thread, struct __pthread *t) {
-    uint64_t v = (uint64_t)t;
+    uint64_t v = (uint64_t)__tp_of(t);
     return rx_object_set_property(thread, RX_PROP_REGISTER_FS, &v, sizeof v);
 }
 
-// Space for TLS and the control block at the top of a mapping
+// Space for TLS and the control block at the top of a mapping, and where
+// the thread pointer goes in such space starting at `area`
+#if RX_ARCH_TLS_VARIANT == 2
 static size_t tls_space(void) { return tls_offset + sizeof(struct __pthread) + tcb_align; }
+static char *tp_in(char *area) { return (char *)align_up((size_t)area + tls_offset, tcb_align); }
+#else
+static size_t tls_space(void) { return __PTHREAD_SPACE + tcb_align + tls_start + tls_memsz; }
+static char *tp_in(char *area) { return (char *)align_up((size_t)area + __PTHREAD_SPACE, tcb_align); }
+#endif
 
 extern uint32_t __rx_commit_now; // rx_malloc_commit (malloc.c)
 static void *map_pages(uint64_t size) {
@@ -123,6 +139,7 @@ void __init_tls(void) {
         }
     }
     tls_offset = align_up(tls_memsz, tls_align);
+    tls_start = align_up(RX_ARCH_TLS_GAP, tls_align);
     if (tls_align > tcb_align) tcb_align = tls_align;
     char *area = main_tls_area;
     size_t size = sizeof main_tls_area;
@@ -132,7 +149,7 @@ void __init_tls(void) {
     }
     struct __pthread *t;
     if (area) {
-        t = init_block((char *)align_up((size_t)area + tls_offset, tcb_align));
+        t = init_block(tp_in(area));
     } else {
         t = &main_thread_fallback; // no room for TLS: errno and keys still work
         t->self = t;
@@ -431,7 +448,7 @@ int pthread_create(pthread_t *restrict out, const pthread_attr_t *restrict attr,
     char *map = map_pages(size);
     if (!map) return EAGAIN;
     rx_vmar_protect(rx_vmar_root, 0, (uint64_t)map, GUARD);
-    struct __pthread *t = init_block((char *)align_up((size_t)map + GUARD + stack + tls_offset, tcb_align));
+    struct __pthread *t = init_block(tp_in(map + GUARD + stack));
     t->map = map;
     t->map_size = size;
     t->stack = map + GUARD;

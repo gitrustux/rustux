@@ -17,4 +17,3 @@ wint_t towctrans(wint_t wc, wctrans_t trans)
 
 
 
-weak_alias(__towctrans_l, towctrans_l);

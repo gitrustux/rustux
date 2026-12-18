@@ -127,6 +127,9 @@ rx_exception_common:
     bl arm64_exception
 .global rx_exception_return
 rx_exception_return:
+    // interrupts masked: one taken between the ELR/SPSR writes and eret
+    // would overwrite them (an idle wait may have left them unmasked)
+    msr daifset, #2
     add x3, sp, #784
     ldp x1, x2, [x3]
     msr fpcr, x1

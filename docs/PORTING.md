@@ -125,9 +125,37 @@ x86-64.
   off through PSCI. Two lessons: CPUs started by PSCI have FP/SIMD off
   (CPACR_EL1) until the trampoline enables it, and the firmware's TCR
   T0SZ is not 48 bits, so the kernel sets the user half's size itself.
-- **A5c (next)** libc and the userspace (init, the shell, the command
-  tests) built for aarch64 with clang; then the drivers (virtio over PCI
-  ECAM, the framebuffer), rboot for aarch64 and an image.
+- **A5c** the C library and the C programs for aarch64: `ARCH=aarch64
+  userspace/build.sh` (clang, lld, the cross libgcc; output in
+  `userspace/build/aarch64/`, not committed), which `build.rs` puts in an
+  aarch64 kernel's boot image. After the test programs the kernel starts
+  `/bin/init` as on x86-64; the services, `devmgr` (PCI through ECAM from
+  ACPI's MCFG), the drivers it finds (virtio-blk) and the shell run. The
+  kernel's own PCI access (`drivers/usb/pci.rs`) uses ECAM off x86-64,
+  mapping a bus at a time and following bridges, so QEMU's xHCI and a
+  USB keyboard work, polled on CPU 0's tick. `libctest`, `objtest`,
+  `ipctest`, `threadtest`, `systest` and `smptest` pass. What it took:
+  - `<rustux/arch.h>` gained the ELF machine, the first stack pointer
+    (16-byte aligned off x86-64, in the kernel's loader too) and the TLS
+    layout: aarch64 is variant I (thread pointer, 16 reserved bytes,
+    then the TLS block), so the control block sits below the thread
+    pointer (`__self`, `__tp_of` in libc.h).
+  - The kernel lets programs read the virtual counter (CNTKCTL_EL1),
+    reads UEFI's clock at boot, and masks interrupts before every
+    exception return: an idle CPU's `wfi` had left them on, and an
+    interrupt between the ELR/SPSR writes and `eret` sent a thread to a
+    kernel address (`smptest` found it).
+  - `free()` read the block's size class after overwriting it with the
+    free-list link: on x86-64 (heap below 4 GiB) every freed block went
+    to the 32-byte list, wasting space; on aarch64 (heap above 4 GiB)
+    blocks were handed out overlapping. Fixed for both.
+  - clang found what gcc's `-w` hid in the musl files (an alias macro not
+    included, aliases of functions removed); atomics are built inline
+    (`-mno-outline-atomics`: libgcc's ask Linux's getauxval).
+- **A5d (next)** Rust: the standard library's target and the Rust
+  programs (coreutils, `rpg`, the services in Rust) for aarch64, so the
+  command tests (`runtests`) run there; then a framebuffer (virtio-gpu
+  over PCI or UEFI's GOP), rboot for aarch64 and a disk image.
 
 Shared names the port added: `arch::types` (PAddr, VAddr, PAGE_SIZE,
 RxStatus, RxResult) and `arch::mmu` (phys_to_virt, virt_to_phys); the

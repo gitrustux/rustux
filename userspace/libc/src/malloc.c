@@ -127,10 +127,15 @@ void free(void *p) {
         rx_vmar_unmap(rx_vmar_root, (uint64_t)h, h->size);
         return;
     }
+    // The class is read before the link overwrites the header (`next`
+    // takes magic and cls): reading h->cls after it filed the block under
+    // the pointer's high half (0 on x86-64, where it only wasted space; 1
+    // on aarch64, whose heap is above 4 GiB: blocks handed out overlapping)
+    uint32_t cls = h->cls;
     struct free_block *b = (struct free_block *)h;
     __lock(&lock);
-    b->next = free_list[h->cls];
-    free_list[h->cls] = b;
+    b->next = free_list[cls];
+    free_list[cls] = b;
     __unlock(&lock);
 }
 

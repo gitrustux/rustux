@@ -70,6 +70,7 @@ rustux_switch_stacks:
 rustux_enter_user:
     // first run of a thread: sp is the top of its kernel stack
     bl rustux_finish_switch
+    msr daifset, #2 // (as in rx_exception_return: nothing between ELR and eret)
     msr elr_el1, x19
     msr sp_el0, x20
     msr spsr_el1, xzr

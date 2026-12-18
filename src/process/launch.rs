@@ -191,7 +191,7 @@ fn rd64(b: &[u8], o: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(o..o + 8)?.try_into().ok()?))
 }
 
-/// Load a static x86-64 ELF executable into `process`'s address space and
+/// Load a static ELF executable of this architecture into `process`'s address space and
 /// return its entry point. All PT_LOAD segments go into one VMO; each page
 /// is mapped with the union of the permissions of the segments covering it.
 pub fn load_elf(process: &Process, elf: &[u8]) -> Result<u64, &'static str> {
@@ -275,14 +275,16 @@ pub fn load_elf(process: &Process, elf: &[u8]) -> Result<u64, &'static str> {
 }
 
 /// Map a fresh stack below [`STACK_TOP`]; returns the initial stack
-/// pointer. As in Fuchsia, it is 8 below a 16-byte boundary, as if the
-/// entry point had been called: compilers treat `_start` as an ordinary
-/// function and align SSE spills on that assumption.
+/// pointer. On x86-64, as in Fuchsia, it is 8 below a 16-byte boundary,
+/// as if the entry point had been called: compilers treat `_start` as an
+/// ordinary function and align SSE spills on that assumption. Elsewhere
+/// SP is 16-byte aligned always (the C library's RX_ARCH_START_SP_GAP).
 pub fn map_stack(process: &Process) -> Result<u64, RxStatus> {
     let vmo = Vmo::new(STACK_SIZE)?;
     let rw = opts::PERM_READ | opts::PERM_WRITE;
     process.aspace.map(ROOT_BASE, ROOT_END, Some(STACK_TOP - STACK_SIZE), vmo, 0, STACK_SIZE, rw, rw)?;
-    Ok(STACK_TOP - 8)
+    const GAP: u64 = if cfg!(target_arch = "x86_64") { 8 } else { 16 };
+    Ok(STACK_TOP - GAP)
 }
 
 /// Find `name` in a boot image (the layout `build.rs` writes and

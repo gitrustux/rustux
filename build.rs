@@ -267,13 +267,20 @@ fn main() {
             }
         }
     }
-    let mut programs: Vec<(String, String)> = fs::read_dir("userspace/bin")
-        .expect("userspace/bin/ is missing (run userspace/build.sh)")
+    // The programs for the kernel's architecture: x86-64's committed in
+    // userspace/bin/; aarch64's built by `ARCH=aarch64 userspace/build.sh`
+    // into userspace/build/aarch64/bin/ (PORTING.md, A5c; C programs only so
+    // far, so no preinstalled apps and no boot manager yet)
+    let x86 = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64");
+    let bin_dir = if x86 { "userspace/bin" } else { "userspace/build/aarch64/bin" };
+    println!("cargo:rerun-if-changed={}", bin_dir);
+    let mut programs: Vec<(String, String)> = fs::read_dir(bin_dir)
+        .unwrap_or_else(|_| panic!("{}/ is missing (run userspace/build.sh, with ARCH= for another architecture)", bin_dir))
         .filter_map(|e| e.ok())
         .filter(|e| e.path().is_file())
         .map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            (format!("userspace/bin/{}", name), format!("bin/{}", name))
+            (format!("{}/{}", bin_dir, name), format!("bin/{}", name))
         })
         .collect();
     programs.sort();
@@ -282,7 +289,7 @@ fn main() {
     // been built first (build.sh does): /usr/lib/rboot/rboot.efi
     let rboot = "rboot/target/x86_64-unknown-uefi/release/rboot.efi";
     println!("cargo:rerun-if-changed={}", rboot);
-    if std::path::Path::new(rboot).is_file() {
+    if x86 && std::path::Path::new(rboot).is_file() {
         files.push((rboot.to_string(), "usr/lib/rboot/rboot.efi".to_string()));
     }
 
@@ -293,7 +300,8 @@ fn main() {
     // installs it once
     println!("cargo:rerun-if-changed=userspace/apps");
     println!("cargo:rerun-if-changed=userspace/apps/prebuilt");
-    for id in fs::read_to_string("userspace/apps/preinstalled").unwrap_or_default().lines().map(str::trim) {
+    let preinstalled = if x86 { fs::read_to_string("userspace/apps/preinstalled").unwrap_or_default() } else { String::new() };
+    for id in preinstalled.lines().map(str::trim) {
         if id.is_empty() || id.starts_with('#') {
             continue;
         }

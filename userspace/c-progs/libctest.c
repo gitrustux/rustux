@@ -176,7 +176,8 @@ static void environment(int argc, char **argv) {
     check("unsetenv", getenv("RX_TEST") == 0);
     check("setenv rejects bad names", setenv("A=B", "x", 1) == -1 && errno == EINVAL);
     check("startup handles", rx_proc_self && rx_vmar_root && rx_job_default && rx_thread_self);
-    check("stdio is the console", isatty(0) && isatty(1) && isatty(2));
+    // (stdout and stderr may be redirected: runtests' programs test reads them)
+    check("stdio passed in: stdin the console, stdout and stderr open", isatty(0) && fcntl(1, F_GETFD) >= 0 && fcntl(2, F_GETFD) >= 0);
     check("write to a closed fd fails", write(40, "x", 1) == -1 && errno == EBADF);
 }
 
@@ -258,7 +259,8 @@ static void ioctls(void) {
 }
 
 // mmap of a file (2026-12-07, W4b): its bytes copied in; private writes
-// stay in memory; shared writable mappings refused
+// stay in memory; shared writable ones (2026-12-09, SV3) reach the file
+// at msync and munmap
 static void map_files(void) {
     int fd = open("/tmp/libctest-map", O_RDWR | O_CREAT | O_TRUNC, 0644);
     char text[6000];
@@ -276,7 +278,18 @@ static void map_files(void) {
         check("a private mapping's writes do not reach the file", b == text[4096]);
         munmap(p, 8192);
     }
-    check("a shared writable mapping of a file is refused", mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) == MAP_FAILED);
+    p = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p != MAP_FAILED) {
+        p[1] = '#';
+        char b = 0;
+        int synced = msync(p, 4096, MS_SYNC) == 0 && pread(fd, &b, 1, 1) == 1;
+        check("a shared mapping's writes reach the file at msync", synced && b == '#');
+        p[2] = '%';
+        munmap(p, 4096);
+        check("... and at munmap", pread(fd, &b, 1, 2) == 1 && b == '%');
+    } else {
+        check("a shared writable mapping of a file", 0);
+    }
     close(fd);
     unlink("/tmp/libctest-map");
 }

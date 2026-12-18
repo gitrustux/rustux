@@ -16,11 +16,14 @@
 //   rx_arch_thread_pointer()     the thread pointer's value
 //   rx_arch_cycles()             a cycle or time counter (for entropy)
 //   rx_arch_hw_random(&v)        1 and a random number, or 0
+//   RX_ARCH_ELF_MACHINE          the ELF e_machine of its programs
+//   RX_ARCH_TLS_VARIANT, _GAP    where thread-local storage sits
+//   RX_ARCH_START_SP_GAP         a program's first SP, below its stack's top
 //   RX_ARCH_HAS_PORT_IO          x86 only: rx_inb() and the like exist
 //
-// Only x86-64 runs today; the others are written to the calling
-// convention docs/SYSCALL.md plans for them, so that the library and
-// what uses it compile for them (scripts/check-ports.sh).
+// x86-64 runs, aarch64 runs under QEMU (docs/PORTING.md); riscv64 is
+// written to the calling convention docs/SYSCALL.md plans for it, so that
+// the library and what uses it compile for it (scripts/check-ports.sh).
 #pragma once
 
 #if defined(__x86_64__)

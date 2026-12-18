@@ -57,15 +57,6 @@ unsafe fn cmos(reg: u8) -> u8 {
 }
 
 /// Days from 1970-01-01 to `y-m-d` (proleptic Gregorian)
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
 
 /// Read the RTC (assumed to hold UTC) as seconds since 1970
 pub fn rtc_read() -> i64 {
@@ -106,7 +97,7 @@ pub fn rtc_read() -> i64 {
         if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
             return 0;
         }
-        days_from_civil(year, month, day) * 86400 + hour * 3600 + min * 60 + sec
+        crate::time::unix_seconds(year, month, day, hour, min, sec)
     }
 }
 

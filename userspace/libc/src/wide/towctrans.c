@@ -72,4 +72,3 @@ wint_t towupper(wint_t wc)
 
 
 
-weak_alias(__towlower_l, towlower_l);

@@ -122,6 +122,9 @@ fn find_rsdp() -> Option<u64> {
     found
 }
 
+/// UEFI's clock at boot (seconds since 1970, UTC; 0 if it gave none)
+static BOOT_UTC_S: AtomicU64 = AtomicU64::new(0);
+
 /// Where the firmware loaded this image (for the move to KERNEL_VBASE)
 fn record_kernel_image() {
     use uefi::proto::loaded_image::LoadedImage;
@@ -151,6 +154,14 @@ fn main() -> Status {
     say_hex(uart);
     say("\n");
     record_kernel_image();
+    // The firmware's clock, for the wall clock once the timer runs
+    if let Ok(t) = uefi::runtime::get_time() {
+        // (a time zone given: local time = UTC + that many minutes, as
+        // UEFI 2.8 defines it; QEMU and most firmware give none)
+        let tz = t.time_zone().map(|m| m as i64 * 60).unwrap_or(0);
+        let s = rustux::time::unix_seconds(t.year() as i64, t.month() as i64, t.day() as i64, t.hour() as i64, t.minute() as i64, t.second() as i64);
+        BOOT_UTC_S.store((s - tz).max(0) as u64, Ordering::Relaxed);
+    }
 
     let map = unsafe { uefi::boot::exit_boot_services(None) };
     {
@@ -284,6 +295,10 @@ extern "C" fn kernel_main_high() -> ! {
         Err(e) => fatal(e),
     }
     let intid = unsafe { timer::init() };
+    let utc = BOOT_UTC_S.load(Ordering::Relaxed);
+    if utc > 0 {
+        rustux::arch::arm64::platform::set_boot_utc(utc as i64 * 1_000_000_000);
+    }
     say("[TIMER] generic timer at ");
     say_dec(timer::frequency());
     say(" Hz, interrupt ");
@@ -425,6 +440,62 @@ fn self_test() {
 
 /// `svc #0` from EL0: the portable system call dispatch (number in x8,
 /// arguments x0-x5, result in x0), as x86-64's `int 0x80` entry does
+/// The boot image (build.rs: the programs of `ARCH=aarch64
+/// userspace/build.sh`, files/), page aligned so its pages become a VMO
+/// without a copy, as on x86-64
+#[repr(C, align(4096))]
+struct PageAligned<B: ?Sized>(B);
+static BOOT_PAGES: &PageAligned<[u8]> = &PageAligned(*include_bytes!(concat!(env!("OUT_DIR"), "/bootfs.img")));
+
+/// Start /bin/init from the boot image with the handles x86-64 gives it
+/// (A5c): the root resource, the kernel's input channel, the boot image
+fn start_init() {
+    use rustux::kobj::{KObject, Rights};
+    use rustux::process::launch::{self, pa};
+    let image: &[u8] = &BOOT_PAGES.0;
+    // USB keyboards (xHCI over PCI ECAM), polled on CPU 0's tick as on x86-64
+    rustux::drivers::usb::init();
+    timer::TICK_HOOK.store(on_tick_work as usize as u64, Ordering::Release);
+    let Some(elf) = launch::boot_image_find(image, "bin/init") else {
+        say("[INIT] no bin/init in the boot image (ARCH=aarch64 userspace/build.sh)\n");
+        return;
+    };
+    let base = mmu::virt_to_phys(image.as_ptr() as u64);
+    // SAFETY: the image is whole pages inside the kernel image (build.rs
+    // pads it), never freed, and only read through the VMO's mappings
+    let bootfs = match unsafe { rustux::kobj::Vmo::new_wired(base, image.len() as u64) } {
+        Ok(v) => v,
+        Err(_) => {
+            say("[INIT] no VMO for the boot image\n");
+            return;
+        }
+    };
+    let read_only = Rights::BASIC | Rights::READ | Rights::MAP | Rights::GET_PROPERTY;
+    let extra = alloc::vec![
+        (pa::ROOT_RESOURCE, KObject::Resource(rustux::kobj::interrupt::Resource::root()), Rights(Rights::RESOURCE)),
+        (pa::KERNEL_INPUT, KObject::Channel(rustux::drivers::keyboard::take_input_channel()), Rights(Rights::CHANNEL)),
+        (pa::VMO_BOOTFS, KObject::Vmo(bootfs), Rights(read_only)),
+    ];
+    let mut args = launch::ProcArgs::default();
+    args.args.extend_from_slice(b"/bin/init\0");
+    args.argc = 1;
+    match launch::spawn_init("/bin/init", elf, &rustux::kobj::task::Job::root(), extra, args) {
+        Ok(_) => {
+            say("[INIT] init started\n");
+            rustux::drivers::keyboard::start_polling();
+        }
+        Err(_) => say("[INIT] could not start /bin/init\n"),
+    }
+}
+
+/// Work on CPU 0's timer tick (in the interrupt, which comes only in user
+/// mode or while a CPU idles: no kernel lock is held): the USB keyboards
+fn on_tick_work() {
+    if smp::cpu_number() == 0 {
+        rustux::drivers::keyboard::tick();
+    }
+}
+
 /// Copies of the EL0 test program started (A5b)
 const ELTEST_COPIES: usize = 6;
 static ELTEST_EXITS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -456,13 +527,13 @@ fn on_svc(f: &mut exceptions::Frame) {
         f.x[0] = rustux::syscall::err_to_ret(rustux::arch::types::RxStatus::ERR_NOT_SUPPORTED) as u64;
         return;
     }
-    // the test programs' exits are counted: after the last, power off
+    // the test programs' exits are counted: after the last, /bin/init
+    // (only they run until then, so the sixth exit is theirs)
     if num == 0x06 && ELTEST_EXITS.fetch_add(1, Ordering::AcqRel) + 1 == ELTEST_COPIES as u64 {
         say("[USER] all ");
         say_dec(ELTEST_COPIES as u64);
-        say(" test programs exited: powering off\n");
-        rustux::arch::cpu::delay_ms(50);
-        rustux::arch::platform::power_off();
+        say(" test programs exited\n");
+        start_init();
     }
     let args = SyscallArgs::new(num, [f.x[0] as usize, f.x[1] as usize, f.x[2] as usize, f.x[3] as usize, f.x[4] as usize, f.x[5] as usize]);
     rustux::process::run::syscall_enter(args.number);

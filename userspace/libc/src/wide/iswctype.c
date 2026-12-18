@@ -63,4 +63,3 @@ wctype_t wctype(const char *s)
 
 
 
-weak_alias(__wctype_l, wctype_l);

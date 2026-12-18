@@ -39,11 +39,14 @@ pub fn irq_enable() {
     unsafe { asm!("msr daifclr, #2", options(nomem, nostack, preserves_flags)) };
 }
 
-/// Interrupts on and wait for one (as x86's `sti; hlt`: `wfi` wakes on a
-/// pending interrupt even while masked, so the order does not lose one)
+/// Wait for an interrupt and let it be handled, then mask interrupts
+/// again (`wfi` wakes on a pending interrupt even while masked, so the
+/// order does not lose one; the interrupt is taken right after `wfi`).
+/// Masked afterwards because the code after an idle wait goes on to an
+/// exception return, whose ELR/SPSR then `eret` must not be interrupted.
 #[inline(always)]
 pub fn wait_for_interrupt() {
-    unsafe { asm!("msr daifclr, #2", "wfi", options(nomem, nostack, preserves_flags)) };
+    unsafe { asm!("msr daifclr, #2", "wfi", "msr daifset, #2", options(nomem, nostack, preserves_flags)) };
 }
 
 /// Wait for an interrupt as they are

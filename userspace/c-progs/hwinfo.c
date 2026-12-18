@@ -18,7 +18,9 @@
 // LABS.md); this program puts them together with the rest.
 
 #include "hwclient.h"
+#if defined(__x86_64__)
 #include <cpuid.h>
+#endif
 #include <rustux/service.h>
 #include <rustux/sound.h>
 #include <sys/ioctl.h>
@@ -181,10 +183,17 @@ static void gather(void) {
 
 // ---- the rest of the machine ----
 
+// The processor's maker, name and model: CPUID on x86-64; other
+// architectures keep their ID registers to the kernel (empty here until
+// it passes them on)
 static void cpu(char *vendor, size_t vn, char *brand, size_t bn, unsigned *fam, unsigned *model, unsigned *step) {
-    unsigned a, b, c, d;
     vendor[0] = brand[0] = 0;
     *fam = *model = *step = 0;
+#if !defined(__x86_64__)
+    (void)vn;
+    (void)bn;
+#else
+    unsigned a, b, c, d;
     if (!__get_cpuid(0, &a, &b, &c, &d)) return;
     char v[13];
     memcpy(v, &b, 4);
@@ -210,6 +219,7 @@ static void cpu(char *vendor, size_t vn, char *brand, size_t bn, unsigned *fam, 
         while (*p == ' ') p++;
         snprintf(brand, bn, "%s", p);
     }
+#endif
 }
 
 // netd's "links" answer (one line a card), without exiting if netd is away

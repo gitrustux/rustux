@@ -122,7 +122,18 @@ struct __pthread {
 
 _Static_assert(__builtin_offsetof(struct __pthread, canary) == 0x28, "the stack protector reads %fs:0x28");
 
+// The control block and the thread pointer (<rustux/arch.h>): at it with
+// TLS variant II (x86-64), just below it with variant I (aarch64, riscv64)
+#define __PTHREAD_SPACE ((sizeof(struct __pthread) + 15) & ~(size_t)15)
+#if RX_ARCH_TLS_VARIANT == 2
 static inline struct __pthread *__self(void) { return (struct __pthread *)rx_arch_thread_pointer(); }
+static inline void *__tp_of(struct __pthread *t) { return t; }
+#else
+static inline struct __pthread *__self(void) {
+    return (struct __pthread *)((char *)rx_arch_thread_pointer() - __PTHREAD_SPACE);
+}
+static inline void *__tp_of(struct __pthread *t) { return (char *)t + __PTHREAD_SPACE; }
+#endif
 
 // A spin lock for the library's internals (malloc, filesystem calls,
 // futex queues): spins briefly, then yields the CPU

@@ -1,0 +1,7 @@
+libctest: ok
+objtest: ok
+ipctest: ok
+systest: ok
+fstest: ok
+smptest: ok
+spawntest: ok

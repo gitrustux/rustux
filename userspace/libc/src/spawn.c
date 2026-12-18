@@ -41,7 +41,7 @@ static uint64_t rd(const unsigned char *p, int n) {
 // that are not writable are mapped from it directly instead of copied:
 // programs in the boot image start without copying their code.
 static uint64_t load_elf(rx_handle_t vmar, const unsigned char *elf, size_t len, rx_handle_t src, uint64_t src_off) {
-    if (len < 64 || memcmp(elf, "\177ELF", 4) || elf[4] != 2 || rd(elf + 18, 2) != 0x3E) return 0;
+    if (len < 64 || memcmp(elf, "\177ELF", 4) || elf[4] != 2 || rd(elf + 18, 2) != RX_ARCH_ELF_MACHINE) return 0;
     uint64_t entry = rd(elf + 24, 8), phoff = rd(elf + 32, 8);
     uint64_t phentsize = rd(elf + 54, 2), phnum = rd(elf + 56, 2);
     if (phoff + phnum * phentsize > len || phentsize < 56) return 0;
@@ -216,7 +216,8 @@ static rx_status_t spawn_image(rx_handle_t job, const char *name, const void *el
     uint64_t entry = load_elf(vmar, elf, len, src, src_off);
     if (!entry) { r = RX_ERR_NOT_SUPPORTED; errno = ENOEXEC; goto fail_errno; }
 
-    // Stack at the top of the address space; RSP as if _start were called
+    // Stack at the top of the address space; the first SP as the
+    // architecture wants it (<rustux/arch.h>)
     rx_handle_t stack;
     uint64_t addr;
     if ((r = rx_vmo_create(STACK_SIZE, 0, &stack)) != RX_OK) goto fail;
@@ -293,10 +294,10 @@ static rx_status_t spawn_image(rx_handle_t job, const char *name, const void *el
     if (r != RX_OK) goto fail;
     if (exec) {
         // Returns only if it failed
-        r = (rx_status_t)rx_syscall(0x3A, (int64_t)proc, (int64_t)boot1, (int64_t)entry, (int64_t)(ROOT_END - 8), 0, 0);
+        r = (rx_status_t)rx_syscall(0x3A, (int64_t)proc, (int64_t)boot1, (int64_t)entry, (int64_t)(ROOT_END - RX_ARCH_START_SP_GAP), 0, 0);
         goto fail;
     }
-    r = rx_process_start(proc, thread, entry, ROOT_END - 8, boot1, 0); // boot1 moves
+    r = rx_process_start(proc, thread, entry, ROOT_END - RX_ARCH_START_SP_GAP, boot1, 0); // boot1 moves
     boot1 = 0;
     if (r != RX_OK) goto fail;
     rx_handle_close(thread);

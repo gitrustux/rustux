@@ -11,6 +11,16 @@
 #include <stdint.h>
 
 #define RX_ARCH "x86_64"
+// The ELF e_machine of this architecture's programs
+#define RX_ARCH_ELF_MACHINE 0x3E
+// A program's first stack pointer, this far below the top of its stack:
+// 8 below a 16-byte boundary, as if _start had been called (compilers
+// align SSE spills on that)
+// TLS variant II: the TLS block below the thread pointer, the control
+// block at it (%fs:0 is its own address)
+#define RX_ARCH_TLS_VARIANT 2
+#define RX_ARCH_TLS_GAP 0
+#define RX_ARCH_START_SP_GAP 8
 
 static inline int64_t rx_syscall(int64_t n, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f) {
     register int64_t r10 __asm__("r10") = d;

@@ -61,12 +61,20 @@ fn on_tick(_intid: u32) {
     }
 }
 
+/// Programs may read the virtual counter (CNTVCT_EL0: the C library's
+/// clock and entropy, as RDTSC on x86-64); the physical counter and the
+/// timers stay the kernel's (CNTKCTL_EL1.EL0VCTEN only)
+unsafe fn allow_user_counter() {
+    asm!("msr cntkctl_el1, {}", "isb", in(reg) 1u64 << 1, options(nomem, nostack, preserves_flags));
+}
+
 /// The frequency, the interrupt on, the first tick armed; this CPU's
 /// interrupt ID comes back
 pub unsafe fn init() -> u32 {
     let f: u64;
     asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack, preserves_flags));
     FREQ.store(f, Ordering::Relaxed);
+    allow_user_counter();
     let intid = super::acpi::virtual_timer_intid();
     super::gic::enable(intid, on_tick);
     arm(f / HZ);
@@ -75,6 +83,7 @@ pub unsafe fn init() -> u32 {
 
 /// Another CPU's timer (A4): same interrupt, its own PPI
 pub unsafe fn init_cpu(intid: u32) {
+    allow_user_counter();
     super::gic::enable(intid, on_tick);
     arm(frequency() / HZ);
 }

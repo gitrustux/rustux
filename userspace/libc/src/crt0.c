@@ -5,7 +5,8 @@
 // https://opensource.org/licenses/MIT
 
 // Program entry point. The kernel starts the first thread at _start with
-// the bootstrap channel in RDI and the stack as if _start had been called.
+// the bootstrap channel in the first argument register (RDI, x0) and the
+// stack as the architecture's ABI wants it at a function's entry.
 
 #include <rustux/syscalls.h>
 

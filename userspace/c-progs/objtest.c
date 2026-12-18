@@ -137,8 +137,9 @@ static void memory_tests(rx_handle_t root) {
     check("untouched memory reads as zero", buf[0] == 0 && buf[3] == 0, buf[0]);
     r = rx_vmo_read(vmo, buf, 12280, 16);
     check("read past the end -> OUT_OF_RANGE", r == RX_ERR_OUT_OF_RANGE, r);
-    r = rx_vmo_create(1ull << 31, 0, &tmp);
-    check("2 GiB VMO -> OUT_OF_RANGE", r == RX_ERR_OUT_OF_RANGE, r);
+    // (the limit is 64 GiB, kobj/vmo.rs MAX_SIZE, since W6 2026-12-08)
+    r = rx_vmo_create(1ull << 37, 0, &tmp);
+    check("128 GiB VMO -> OUT_OF_RANGE", r == RX_ERR_OUT_OF_RANGE, r);
 
     r = rx_vmar_map(root, RX_VM_PERM_READ | RX_VM_PERM_WRITE, 0, vmo, 0, 12288, &addr);
     check("vmar_map read/write (placed at or above 4 GiB)", r == RX_OK && addr >= RX_VM_ALLOC_HINT, r);

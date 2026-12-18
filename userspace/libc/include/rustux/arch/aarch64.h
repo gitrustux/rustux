@@ -11,6 +11,16 @@
 #include <stdint.h>
 
 #define RX_ARCH "aarch64"
+// The ELF e_machine of this architecture's programs
+#define RX_ARCH_ELF_MACHINE 0xB7
+// A program's first stack pointer, this far below the top of its stack:
+// 16-byte aligned, as the ABI requires of SP
+// at all times
+// TLS variant I: the thread pointer, 16 bytes the ABI reserves, then the
+// TLS block (the control block goes below the thread pointer)
+#define RX_ARCH_TLS_VARIANT 1
+#define RX_ARCH_TLS_GAP 16
+#define RX_ARCH_START_SP_GAP 16
 
 static inline int64_t rx_syscall(int64_t n, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f) {
     register int64_t x8 __asm__("x8") = n;

@@ -20,12 +20,15 @@ programs in `RUST.md`, the commands in `/bin` in `COMMANDS.md`.
 
 Build after changing C code: `userspace/build.sh` (needs any x86-64 `gcc`
 and `ar`), then rebuild the kernel. A new program is just a new `.c` file
-in `c-progs/` with a `main`.
+in `c-progs/` with a `main`. `ARCH=aarch64 userspace/build.sh` builds the
+same for aarch64 with clang and lld into `userspace/build/aarch64/bin/`
+(not committed; `docs/PORTING.md`).
 
 ## Program start
 
 The kernel starts a program at `_start` (`libc/src/crt0.c`) with the
-bootstrap channel in RDI. The library reads the one message on it
+bootstrap channel in the first argument register (RDI on x86-64, x0 on
+aarch64). The library reads the one message on it
 (processargs format, see `SYSCALL.md`), then:
 
 - keeps the standard handles in `rx_proc_self`, `rx_thread_self`,

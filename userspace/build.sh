@@ -5,23 +5,55 @@
 # kernel does not need this script; run it after changing C code.
 #
 # Needs: gcc for x86-64 (any Linux distribution's gcc works), ar.
+#
+# ARCH=aarch64 (docs/PORTING.md, step A5c): the same library and programs
+# for aarch64, with clang and lld (no cross gcc needed) and the cross
+# libgcc (Debian/Ubuntu: libgcc-13-dev-arm64-cross), into build/aarch64/
+# (bin/ there; not committed). Programs in X86-ONLY are left out.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-CC=${CC:-gcc}
-AR=${AR:-ar}
-OUT=build
-GCCINC=$($CC -print-file-name=include)
-LIBGCC=$($CC -print-libgcc-file-name)
+ARCH=${ARCH:-x86_64}
+case $ARCH in
+x86_64)
+    CC=${CC:-gcc}
+    AR=${AR:-ar}
+    LD=$CC
+    LDFLAGS=""
+    OUT=build
+    BIN=bin
+    LIBGCC=$($CC -print-libgcc-file-name)
+    INCS="-isystem $($CC -print-file-name=include) -isystem libc/include"
+    ;;
+aarch64)
+    CC="${CC:-clang} --target=aarch64-linux-gnu"
+    AR=${AR:-llvm-ar}
+    LD=$CC
+    LDFLAGS="-fuse-ld=lld"
+    OUT=build/aarch64
+    BIN=$OUT/bin
+    # the library's headers before clang's (its limits.h would hide ours)
+    INCS="-isystem libc/include -isystem $(clang -print-resource-dir)/include"
+    # atomics inline (LL/SC, every ARMv8 CPU): libgcc's out-of-line ones
+    # ask Linux's getauxval which CPU this is
+    INCS="$INCS -mno-outline-atomics"
+    LIBGCC=$(ls /usr/lib/gcc-cross/aarch64-linux-gnu/*/libgcc.a 2>/dev/null | sort -V | tail -1)
+    [ -n "$LIBGCC" ] || { echo "build.sh: no aarch64 libgcc.a (libgcc-13-dev-arm64-cross)" >&2; exit 1; }
+    ;;
+*)
+    echo "build.sh: ARCH is x86_64 or aarch64" >&2
+    exit 1
+    ;;
+esac
 CFLAGS="-std=gnu11 -O2 -Wall -Wextra -ffreestanding -fno-stack-protector -fno-pie -fno-pic
-        -fno-asynchronous-unwind-tables -nostdinc -isystem $GCCINC -isystem libc/include"
+        -fno-asynchronous-unwind-tables -nostdinc $INCS"
 
-mkdir -p "$OUT/libc" bin
+mkdir -p "$OUT/libc" "$BIN"
 
 # The library
 objs=()
-# (libc/src/arch/: x86_64.c, this architecture's part; docs/PORTING.md)
-for src in libc/src/*.c libc/src/arch/x86_64.c; do
+# (libc/src/arch/: this architecture's part; docs/PORTING.md)
+for src in libc/src/*.c libc/src/arch/$ARCH.c; do
     obj="$OUT/libc/$(basename "${src%.c}").o"
     [[ $src == */arch/* ]] && obj="$OUT/libc/arch-$(basename "${src%.c}").o"
     $CC $CFLAGS -c "$src" -o "$obj"
@@ -52,11 +84,15 @@ $AR rcs "$OUT/libc.a" "${objs[@]}"
 # outside developer's app: FoxDen step FD7a)
 [ "${LIBC_ONLY:-}" = 1 ] && exit 0
 
-# The programs: one per .c file in c-progs/
+# The programs: one per .c file in c-progs/ (on other architectures, not
+# the ones X86-ONLY names)
+x86_only=" $(sed 's/#.*//' X86-ONLY | awk 'NF {print $1}' | tr '\n' ' ') "
 for src in c-progs/*.c; do
     name=$(basename "${src%.c}")
+    [ "$ARCH" != x86_64 ] && [[ $x86_only == *" $name "* ]] && continue
     $CC $CFLAGS -Ic-progs -c "$src" -o "$OUT/$name.o"
-    $CC -static -nostdlib -no-pie -Wl,--build-id=none -Wl,-z,noseparate-code -T libc/rustux.ld \
-        "$OUT/libc/crt0.o" "$OUT/$name.o" "$OUT/libc.a" "$LIBGCC" -o "bin/$name"
+    # shellcheck disable=SC2086
+    $LD $LDFLAGS -static -nostdlib -no-pie -Wl,--build-id=none -Wl,-z,noseparate-code -T libc/rustux.ld \
+        "$OUT/libc/crt0.o" "$OUT/$name.o" "$OUT/libc.a" "$LIBGCC" -o "$BIN/$name"
 done
-echo "built: $(ls bin | tr '\n' ' ')"
+echo "built ($ARCH): $(ls "$BIN" | tr '\n' ' ')"

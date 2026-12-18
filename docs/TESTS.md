@@ -53,6 +53,12 @@ To add a test: write `NAME.sh`, run it with `bash --posix` on Linux to make
 `NAME.out` (the commands behave like GNU's), check that output by eye, and
 run `runtests NAME` on Rustux.
 
+`programs` (2026-12-17) runs the C test programs no other test ran
+(`libctest`, `objtest`, `ipctest`, `systest`, `fstest`, `smptest`,
+`spawntest`): two of them had gone stale unnoticed. Each passes when it
+ends `NAME: N passed, 0 failed`; only failures are printed, so adding
+checks to a program does not change `programs.out`.
+
 ## Device tests (step 12)
 
 The command tests boot QEMU with `-device edu,dma_mask=0xffffffff`, QEMU's
@@ -807,6 +813,18 @@ the Rust programs, on a C program that does not build (except those in
 `userspace/X86-ONLY`) and on one in that list that does. The kernel's
 side, no `asm!` outside `src/arch` beyond `src/arch/NOT-YET-MOVED`, is
 checked by `build.rs` on every build. docs/PORTING.md.
+
+## aarch64 test (port steps A1-A5c)
+
+`scripts/run-arm64-test.sh` (QEMU `virt` with AAVMF, GICv3 then GICv2,
+four CPUs; needs `qemu-system-aarch64`, clang, lld, the aarch64 libgcc,
+`socat`, `python3`). It runs `check-ports.sh --quick` and `ARCH=aarch64
+userspace/build.sh` first, then checks the boot (firmware, memory, the
+interrupt controller, the timer, the CPUs), six copies of the EL0 test
+program, `/bin/init` up to the shell with a USB keyboard on QEMU's xHCI
+(PCI through ECAM), and `libctest`, `objtest`, `ipctest`, `threadtest`,
+`systest` and `smptest` typed at the shell. About 5 minutes.
+docs/PORTING.md.
 
 ## Apps from outside FoxDen test (FoxDen step FD7c)
 

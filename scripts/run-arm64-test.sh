@@ -9,10 +9,17 @@
 # A4 (four CPUs started through PSCI, each one's own timer ticking), A5b
 # (the portable kernel's scheduler and system calls: six copies of an EL0
 # test program, src/arch/arm64/eltest.c, demand-paged BSS, FP/SIMD state
-# kept across preemption and moves between CPUs, then power-off).
+# kept across preemption and moves between CPUs), A5c (/bin/init from the
+# boot image, built by `ARCH=aarch64 userspace/build.sh`: the services,
+# PCI through ECAM, a USB keyboard on QEMU's xHCI, the shell; the C test
+# programs typed at it through QEMU's monitor, as the x86-64 tests do).
+#
+# Before it the portable code is compiled for every port
+# (scripts/check-ports.sh --quick), so x86-only code cannot creep back.
 #
 # Needs qemu-system-aarch64 and the AAVMF firmware (Debian/Ubuntu:
-# qemu-system-arm qemu-efi-aarch64).
+# qemu-system-arm qemu-efi-aarch64), clang, lld, the aarch64 libgcc
+# (libgcc-13-dev-arm64-cross), socat and python3.
 #
 # Usage: scripts/run-arm64-test.sh [KERNEL.efi]
 set -u
@@ -22,7 +29,9 @@ CODE=/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd
 VARS=/usr/share/AAVMF/AAVMF_VARS.fd
 command -v qemu-system-aarch64 >/dev/null || { echo "run-arm64-test: no qemu-system-aarch64"; exit 2; }
 [ -f "$CODE" ] || { echo "run-arm64-test: no AAVMF firmware ($CODE)"; exit 2; }
+bash scripts/check-ports.sh --quick || { echo "run-arm64-test: portable code no longer builds for every port"; exit 1; }
 if [ "$#" -eq 0 ]; then
+  ARCH=aarch64 bash userspace/build.sh >/dev/null 2>&1 || { echo "run-arm64-test: userspace/build.sh failed for aarch64"; exit 1; }
   RUSTC_BOOTSTRAP=1 cargo build --release --bin rustux --features uefi_kernel \
     --target aarch64-unknown-uefi -Zbuild-std=core,alloc,compiler_builtins \
     -Zbuild-std-features=compiler-builtins-mem >/dev/null 2>&1 || { echo "run-arm64-test: the build failed"; exit 1; }
@@ -42,12 +51,40 @@ check() {
     fails=$((fails + 1))
   fi
 }
+# The C test programs typed at the shell (A5c); each ends "NAME: N passed,
+# 0 failed". (fstest and spawntest need /bin/true: Rust's coreutils, not
+# built for aarch64 yet.)
+TESTS="libctest objtest ipctest threadtest systest smptest"
+keys() { # text -> QEMU key names
+  python3 - "$1" <<'PY'
+import sys
+m={' ':'spc','\n':'ret','-':'minus','/':'slash','.':'dot'}
+print(' '.join('shift-'+c.lower() if c.isupper() else c if c.isalnum() else m[c] for c in sys.argv[1]))
+PY
+}
+type_line() {
+  for k in $(keys "$1"$'\n'); do echo "sendkey $k" | socat - UNIX-CONNECT:"$W/mon" >/dev/null; sleep 0.05; done
+}
 boot() {
   cp "$VARS" "$W/vars.fd"
-  timeout 60 qemu-system-aarch64 -machine virt,gic-version=$1 -cpu cortex-a72 -smp 4 -m 1024 -nographic \
+  rm -f "$W/mon" "$W/serial.log"
+  qemu-system-aarch64 -machine virt,gic-version=$1 -cpu cortex-a72 -smp 4 -m 1024 -nographic \
     -drive if=pflash,format=raw,readonly=on,file="$W/code.fd" \
     -drive if=pflash,format=raw,file="$W/vars.fd" \
-    -drive format=raw,file=fat:rw:"$W/esp" -net none > "$W/serial.log" 2>&1
+    -drive format=raw,file=fat:rw:"$W/esp" -net none -device qemu-xhci -device usb-kbd \
+    -monitor unix:"$W/mon",server,nowait -serial file:"$W/serial.log" >/dev/null 2>&1 &
+  local q=$!
+  local t
+  for t in $(seq 120); do grep -aq 'rustux:/root > ' "$W/serial.log" 2>/dev/null && break; sleep 1; done
+  for t in $TESTS; do
+    type_line "$t"
+    local n
+    for n in $(seq 60); do grep -aqE "^$t: [0-9]+ passed" "$W/serial.log" && break; sleep 1; done
+  done
+  echo quit | socat - UNIX-CONNECT:"$W/mon" >/dev/null 2>&1
+  sleep 1
+  kill $q 2>/dev/null
+  wait $q 2>/dev/null
   LOG=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$W/serial.log" | tr -d '\r')
 }
 for GV in 3 2; do
@@ -80,8 +117,15 @@ set_all=0
 for v in $(printf '%s\n' "$LOG" | sed -nE 's/^eltest: .*\(set ([0-9]+)\), done$/\1/p'); do set_all=$((set_all | v)); done
 cpus=0; for i in 0 1 2 3; do [ $(((set_all >> i) & 1)) -eq 1 ] && cpus=$((cpus + 1)); done
 if [ "$cpus" -ge 2 ]; then echo "  ok   A5b: the programs ran on $cpus CPUs"; else echo "  FAIL A5b: the programs ran on $cpus CPU"; fails=$((fails + 1)); fi
-check '^\[USER\] all 6 test programs exited: powering off' 'A5b: every program exited; PSCI power-off'
-if printf '%s\n' "$LOG" | grep -qE 'KERNEL EXCEPTION|PANIC|FATAL|\[FAULT\]|WRONG|  FAIL '; then
+check '^\[USER\] all 6 test programs exited' 'A5b: every program exited'
+check '^\[USB\]   00:[0-9a-f]+\.[0-9a-f] 1B36:000D xHCI' 'A5c: PCI through ECAM: the xHCI controller'
+check '^\[USB\] 1 keyboard' 'A5c: a USB keyboard'
+check '^Init process \(PID 1\) starting' 'A5c: /bin/init runs'
+check 'rustux:/root > ' 'A5c: init started the services and the shell'
+for t in $TESTS; do
+  check "^$t: [0-9]+ passed, 0 failed" "A5c: $t typed at the shell passes"
+done
+if printf '%s\n' "$LOG" | grep -qE 'KERNEL EXCEPTION|PANIC|FATAL|\[FAULT\]|BSS WRONG|FP WRONG|  FAIL '; then
   echo "  FAIL no exception, panic or failed self-test"
   fails=$((fails + 1))
 else
