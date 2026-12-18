@@ -252,6 +252,11 @@ FAT12, FAT16 and FAT32, read and write, as Windows writes them:
   directory cluster, shadow a reused one, or be written back over new
   data; an upgrade's 160 MB kernel image on the EFI partition then
   sometimes could not be found again right after writing it).
+- Writing is linear in the file's size: each write reserves its clusters
+  and then writes from its start, walking the cluster chain only from the
+  file's last position (2026-12-18: the reservation moved that position
+  to the end, so every write walked the chain from the file's first
+  cluster; a 168 MB file took 399 s under QEMU, now 33 s, as on ext4).
 - `statfs` gives cluster size and counts; `df` shows them.
 
 `mkfs.fat` makes FAT filesystems as Windows' format does, `fsck.fat`

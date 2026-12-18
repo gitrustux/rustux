@@ -249,8 +249,13 @@ x86-64.
     right after writing it (about 1 run in 3 of `run-install-test.sh`
     A2; transient: the file is there and removable a moment later, the
     filesystem is clean; rpg stops with "nothing was changed", a retry
-    works; its errors now name the step). `run-fat-test.sh` does not
-    finish within its 10 minutes here, with or without these fixes.
+    works; its errors now name the step). Found 2026-12-18: every FAT
+    write walked the file's cluster chain from its start (quadratic;
+    FS.md); fixed, a 168 MB copy takes 33 s instead of 399 s (ext4: 34 s),
+    `run-fat-test.sh` finishes in 75 s (it never did within its 10
+    minutes), and 12 upgrade-like rounds (write, chmod, read back, rename,
+    remove; 2 GB) show no failure. The transient "not found" has not come
+    back since; its window was those minutes-long writes.
   - Next: the boot partition (XBOOTLDR) architecture: kernels, system
     images and entries off the EFI partition (BOOT.md, to come).
 - **A9 (next)** the ports (libc++, then the browser's) for aarch64; the

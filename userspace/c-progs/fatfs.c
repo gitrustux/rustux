@@ -949,7 +949,18 @@ static void chain_trim(struct fnode *n) {
 static int file_reserve(struct fnode *n, uint64_t end) {
     if (!end) return 0;
     uint32_t last = (uint32_t)((end - 1) / csz);
-    return file_cluster(n, last, 1) ? 0 : -ENOSPC;
+    // The walk to the end moves the file's memo there; the write that
+    // follows starts before it and would walk the chain from the file's
+    // first cluster, on every write (quadratic: 0.4 MB/s for a 168 MB file,
+    // 2026-12-18). So the memo goes back to where it was, at or before
+    // the write's start.
+    uint32_t mk = n->memo_k, mc = n->memo_c;
+    int ok = file_cluster(n, last, 1) != 0;
+    if (mc && mk <= last && valid_cluster(mc)) {
+        n->memo_k = mk;
+        n->memo_c = mc;
+    }
+    return ok ? 0 : -ENOSPC;
 }
 
 static int file_truncate(struct fnode *n, uint64_t size) {
