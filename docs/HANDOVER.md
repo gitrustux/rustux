@@ -1,0 +1,220 @@
+# Handover: continuing Rustux development
+
+For a Claude Code session (or a person) picking up the work. Written
+2026-12-18 at the move from Anthropic's cloud container to the server
+(`rxdev`, Remote Control). Read this first, then `docs/README.md` (the
+map of every document) and the documents named below for the part you
+work on.
+
+## What this is
+
+**Rustux** is a capability-based microkernel in Rust (Zircon-like:
+handles, rights, kernel objects; drivers, filesystems, network and the
+desktop in user mode). **Rustica** is the operating system on it: C
+library, services, shell, desktop, browser (NetSurf with Servo), package
+manager `rpg`, installer, boot manager `rboot`, FoxLabs (diagnostics),
+FoxDen (apps). x86-64 is the shipped architecture; aarch64 runs in QEMU
+(`docs/PORTING.md`); riscv64 comes after aarch64.
+
+`docs/ARCHITECTURE.md` is the kernel's map; `docs/BOOT.md` the boot
+chain and the new boot partition layout; `docs/TESTS.md` every test.
+
+## Repositories and where they are
+
+| Repository | Holds | Production checkout on the server |
+|---|---|---|
+| rustux | the kernel, userspace, rboot, scripts, docs (the main one) | `/var/www/rustux.com/prod` |
+| rustica | the OS repository; `repo/kernel` is a submodule pointing at rustux | `/var/www/rustux.com/prod/rustica` |
+| apps | Rustica's own apps | `/var/www/rustux.com/prod/apps` |
+| foxden-apps | outside developers' apps (FoxDen) | `/var/www/rustux.com/prod/foxden-apps` |
+
+All are on GitHub (pushed only by the owner's `apply.sh`, below).
+Development clones belong in the `rxdev` account (`~/work/…`, see
+`docs/DEV-SERVER.md`), never in `/var/www`.
+
+Server paths that matter:
+
+- `/var/www/rustux.com/step/_stepXX/`: handoffs (`apply.sh` and git
+  bundles); the owner's PC mirrors it at `H:\SERVER\netCup\www\rustux.com\step`
+- `/var/www/rustux.com/html/download/rustica`: the signed system
+  repository; `…/download/apps`: FoxDen's
+- `/var/www/rustux.com/html/rustica/{testing,stable}`: live images
+- `/var/www/rustux.com/diag-inbox`: FoxLabs reports sent by users
+  (private: only PHP's user reads it)
+- `/root/keys/rustux-archive-2026.key`, `/root/keys/rustux-apps-2026.key`:
+  the signing keys. Never in git, never under `/var/www`, never readable
+  by `rxdev`.
+
+## How changes reach production (do not change this)
+
+1. Development commits go into the development clones only. Nobody but
+   the owner pushes, and nothing is published from a development session.
+2. When the owner says so, a **handoff** is prepared:
+   `step/_stepXX/` with `rustux.bundle` (git bundle of the new commits on
+   top of what production has), `rustica.bundle` (the submodule bump
+   commit) and `apply.sh` (copied from the previous step's, with the new
+   name, bundle SHA-256, expected commits, release number and the list of
+   things to check on the PC). From `rxdev` it goes to `~/handoff/_stepXX`
+   and the owner copies it to `/var/www/rustux.com/step` (or runs it with
+   `RX_STEPS=~rxdev/handoff`), after reading it.
+3. The owner runs `bash /var/www/rustux.com/step/_stepXX/apply.sh --yes`
+   (checks, fast-forward, build, push to GitHub, publish apps), then
+   `cd /var/www/rustux.com/prod && scripts/release.sh` (the next 0.2.N in
+   the testing channel; `--promote` later makes it stable).
+4. Versions stay `0.2.N` until the public 0.3.0. The last handoff was
+   `_stepA7` (release 0.2.54).
+
+**Never package or hand off until the owner gives the word.**
+
+## The owner's standing rules
+
+- `changes.txt` holds an earlier analysis: never touch it.
+- No GitHub account is linked to development: changes travel only as
+  handoff bundles.
+- FoxLabs: nothing is sent in the background (except the user-chosen
+  "Send crash reports without asking", off by default); reports are
+  reviewed and redacted before they leave; only `labd` holds the AI key;
+  the AI is opt-in with the user's own key; approvals only from user
+  clicks.
+- The builder token once pasted in a chat must be considered revoked;
+  never paste tokens or keys into chats.
+- Don't install Rustica on the owner's work laptop.
+- The owner likes pushback: if a request is a bad idea or much more work
+  than it looks, say so and ask, with the reasons.
+- Commit as `gitrustux <gitrustux@users.noreply.github.com>` with the
+  trailers `Co-Authored-By: Claude …` and `Claude-Session: …` (the
+  session's link).
+
+## Building
+
+Rust: the system is built with Rust 1.91 (production; the lab builder's
+image pins it). Newer works too; the cloud container used 1.97 with
+`RUSTC_BOOTSTRAP=1 … -Zbuild-std=core,alloc,compiler_builtins
+-Zbuild-std-features=compiler-builtins-mem` because it had no UEFI std
+installed. With rustup, add the targets instead (`docs/DEV-SERVER.md`).
+
+```
+# the kernel (x86-64; aarch64: --target aarch64-unknown-uefi)
+cargo build --release --bin rustux --features uefi_kernel --target x86_64-unknown-uefi
+# a kernel without its system image (the boot partition layout;
+# writes target/<triple>/release/system.img beside it)
+cargo build --release --bin rustux --features "uefi_kernel split_image" --target x86_64-unknown-uefi
+# rboot (and its test stand-in fakeos.efi)
+(cd rboot && cargo build --release --target x86_64-unknown-uefi)
+# the C library and C programs: x86-64 into userspace/bin (committed), aarch64 into userspace/build/aarch64
+(cd userspace && SKIP_TESTS=1 ./build.sh); (cd userspace && ARCH=aarch64 ./build.sh)
+# the Rust programs (names: only those); aarch64 output is not committed
+(cd userspace && ./build-rust.sh rpg); (cd userspace && ARCH=aarch64 ./build-rust.sh)
+# the browser's program is kept out of git: scripts/fetch-prebuilt.sh
+```
+
+The kernel embeds the boot image (bootfs) built by `build.rs` from
+`userspace/bin` (x86-64) or `userspace/build/aarch64/bin`, plus `files/`.
+Rebuild the kernel after rebuilding programs. `build.rs` fails the build on
+a `static mut`. The kernel builds with **no warnings** on both
+architectures: keep it so (`cargo check` on both targets).
+
+## Testing
+
+Everything runs in QEMU (`docs/TESTS.md` describes each). Useful ones:
+
+| Script | What | Time (2 cores, TCG) |
+|---|---|---|
+| `run-command-tests.sh` | 24 command checks | 1.5 min |
+| `run-services-test.sh`, `run-users-test.sh` | services, users | 1 min each |
+| `run-desktop-test.sh` (`ARCH=aarch64` too) | 28 desktop checks | 3 min |
+| `run-packages-test.sh` | rpg, upgrades | 6 min |
+| `run-rboot-test.sh` | the boot manager, old layout | 1.5 min |
+| `run-install-test.sh` (`ARCH=aarch64`, `PARTS="A1 A2"`, `KEEP_WORK=1`) | installer: erase, upgrades, boot counting, replace, alongside Windows, power cut | 40-70 min |
+| `run-arm64-test.sh` | aarch64: GICv3, GICv2, rboot image | 7 min |
+| `run-fat-test.sh` | FAT driver against the host's tools | 1.5 min |
+| `run-browser-b1-test.sh`, `run-browser-b2-test.sh`, `run-lb4-review-test.sh`, `run-appupdates-test.sh` | browser, FoxLabs review, app updates | 4-11 min |
+
+QEMU 8.2 or newer is needed (Debian 12's 7.2 aborts on the `edu` test
+device). Tests make sparse disk images; a full install test needs about
+2 GB free.
+
+## Where the work stands (2026-12-18)
+
+Commits since the last handoff (`_stepA7`, rustux `edc8b956`): A8a, A8
+(installing on aarch64, packages per architecture, UEFI runtime services
+on aarch64), B1–B4 (the boot partition: split kernel, rboot, rpg and
+packages, the installer), the FAT write fix. All local; see `git log edc8b956..`.
+
+**In progress: the boot partition architecture** (`docs/BOOT.md` "The
+boot partition"; the owner's requirements: ESP with rboot only; kernels,
+images, entries and staging on an XBOOTLDR FAT32 partition; Windows' ESP
+never written; boot counting and fallback kept; interrupted upgrades never
+leave the system unbootable; x86-64 and aarch64 alike):
+
+- B1 done: `split_image` kernel; the kernel loads `system-V.img` named
+  after its own file (or `bootfs=`), both architectures.
+- B2 done: rboot finds the boot partition (`rustica-boot PARTUUID=` in
+  loader.conf, else XBOOTLDR by type on its own disk), merges entries,
+  connects all devices (Windows on another disk is found).
+- B3 done: packages carry kernel + image at the old paths; the new rpg
+  puts them on `/boot/rustica` when mounted (`RPG_BOOT`), writes entries
+  there, reads image files back before switching. Old rpg on old installs
+  keeps working with the same packages.
+- B4 done (909dd09f; the install test passes on both architectures): the installer's
+  new layout (ESP 256 MiB, boot 1-2 GiB, root; alongside: Rustica's own
+  ESP, Windows' untouched; `--windows-esp-copy` only with consent), fsd's
+  `/boot/rustica` mount point, `bootctl` reading both entry folders,
+  `run-install-test.sh` updated; a failed installation unmounts what it
+  mounted, so it can be run again at once; it waits for packagesd's
+  preinstalled apps (see the open notes on memory).
+- B5 to do: `rustica-migrate-boot`, in-place migration of old-layout
+  installations (detect, check free space, copy and verify, switch
+  entries, keep the old files until the new layout has booted, roll back
+  after failure or power cut, never resize without consent; otherwise
+  keep the old layout). Most old installations have no free space: the
+  root fills the disk; shrinking ext4 would be needed and is not built
+  (ask the owner before building it).
+- B6 to do: `release.sh` builds the split kernel (and a full one for the
+  FoxLabs SDK, which boots kernels directly), `build-live-image.sh` puts
+  `system.img` beside the kernel; `fsck.fat` of the boot partition at
+  startup (BOOT.md promises it); the staging folder; tests of all three
+  scenarios on both architectures; a handoff when the owner says so.
+
+**FAT driver (central to the boot partition):** fixed 2026-12-18: writes
+were quadratic (399 s for 168 MB, now 33 s, like ext4); cached sectors are
+dropped when clusters are freed, zeroed or written directly; a failed
+write-back keeps the sector (EIO). 12 upgrade-like rounds and
+`run-fat-test.sh` pass. A transient "not found" right after writing a big
+file was seen before the write fix and not since; if it comes back,
+`rpg`'s errors name the step (create, write, sync, read back,
+permissions) and `run-install-test.sh` with `KEEP_WORK=1` keeps the disks.
+
+**aarch64 still to do** (`docs/PORTING.md`): the ports (libc++, the
+browser), FoxDen apps per architecture, INTx from ACPI `_PRT` and IORT,
+the text console without a framebuffer (Ctrl+Alt+F1 blanks the screen
+there). `release.sh --arm64` exists, off by default (the server needs the
+aarch64 toolchain first).
+
+**Open notes:** the live USB's Installed list; an intermittent malloc
+"bad pointer" once under Tokio on aarch64 (the report now shows the
+pointer and caller); `run-browser-test.sh`'s cookie check fails in the full
+run; the update test has 2 timing failures; the caret in contenteditable;
+once a keystroke was lost under a flood of console output
+(`run-lb4-review-test.sh`); memory in the live session (2026-12-18): installing
+right after the live session starts ran a 1 GB machine out of memory,
+because packagesd was setting up the preinstalled apps at the same time
+(`rpg build` of the browser: 230 MB) while the installer's rpg held the
+system image (fsd holds another 135 MB of boot image). Fixed: packagesd
+marks `/run/rpg-preinstall` and the installer waits for it; rpg no longer
+keeps extra copies of package data. Still, rpg holds every package of one
+install in memory together and `rpg build` compresses in memory: streaming
+both is the thorough fix; 1 GB is the smallest machine tested; Windows' default 100 MiB ESP is why alongside
+needs Rustica's own ESP now.
+
+## Conventions
+
+- Documents are plain and specific; each change notes its date or step
+  (A8, B3, LB13…), what it does and why; `docs/*.md` are kept current with
+  the code in the same commit.
+- Every feature gets a test or a check in an existing test; both
+  architectures where it applies.
+- Code comments say why, briefly; no dead code (the 2026-12 cleanup
+  removed 12,800 lines of it); no compiler warnings.
+- Line endings LF.
+- Report results honestly: say what was not tested.
