@@ -815,8 +815,11 @@ pub extern "x86-interrupt" fn timer_handler(frame: InterruptFrame) {
 // result returned in RAX. The CPU pushes SS/RSP/RFLAGS/CS/RIP (switching to
 // TSS.RSP0 when coming from ring 3); the stub saves every general register,
 // calls the Rust dispatcher with a pointer to them, and restores them with
-// RAX replaced by the result. Interrupts are re-enabled while the syscall
-// runs so that blocking calls (e.g. read on stdin) can receive keyboard IRQs.
+// RAX replaced by the result. The gate is an interrupt gate (type 0xE), so
+// the call runs with interrupts off; a call that blocks switches threads,
+// and a CPU with nothing to run takes interrupts in its idle wait (`sti;
+// hlt; cli`). The timer's work (the keyboard poll) relies on this: it never
+// interrupts kernel code holding a lock.
 core::arch::global_asm!(
     ".global rustux_int80_entry",
     "rustux_int80_entry:",

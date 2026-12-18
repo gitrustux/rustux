@@ -34,8 +34,14 @@ typedef long time_t;
 typedef long suseconds_t;
 typedef unsigned int useconds_t;
 typedef unsigned long ino_t;
+// (as musl's for the architecture: Rust's libc crate assumes its layouts)
+#if defined(__x86_64__)
 typedef unsigned long nlink_t;
 typedef long blksize_t;
+#else
+typedef unsigned int nlink_t;
+typedef int blksize_t;
+#endif
 typedef long blkcnt_t;
 typedef unsigned long dev_t;
 typedef int clockid_t_;

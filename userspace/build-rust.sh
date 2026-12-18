@@ -9,22 +9,56 @@
 # Needs: a Rust toolchain with the rust-src component (std is rebuilt for
 # x86_64-unknown-linux-musl, so the musl target itself need not be
 # installed), gcc and ld, and the C library (built by build.sh).
+#
+# ARCH=aarch64 (docs/PORTING.md, step A5d): the same for
+# aarch64-unknown-linux-musl, linked by ld.lld against the aarch64 C
+# library (ARCH=aarch64 build.sh), into build/aarch64/bin/ (not committed;
+# apps and server programs: build/aarch64/apps/bin, server/bin). C code
+# in crates is compiled by clang.
 set -euo pipefail
 cd "$(dirname "$0")"
 U=$PWD
-[ -f build/libc.a ] || ./build.sh
+ARCH=${ARCH:-x86_64}
+export ARCH
+case $ARCH in
+x86_64)
+    TARGET=x86_64-unknown-linux-musl
+    OUTDIR=.
+    LIBC_DIR=build
+    CCX=${CC:-gcc}
+    ARX=${AR:-ar}
+    CINC="-isystem $(${CC:-gcc} -print-file-name=include) -I$U/libc/include"
+    EXTRA_RUSTFLAGS=""
+    STRIP=strip
+    ;;
+aarch64)
+    TARGET=aarch64-unknown-linux-musl
+    OUTDIR=build/aarch64
+    LIBC_DIR=build/aarch64
+    CCX="clang --target=aarch64-linux-gnu"
+    ARX=llvm-ar
+    CINC="-I$U/libc/include -isystem $(clang -print-resource-dir)/include -mno-outline-atomics"
+    # atomics inline: the out-of-line ones ask Linux's getauxval (build.sh)
+    EXTRA_RUSTFLAGS="-C target-feature=-outline-atomics"
+    STRIP=llvm-strip
+    ;;
+*)
+    echo "build-rust.sh: ARCH is x86_64 or aarch64" >&2
+    exit 1
+    ;;
+esac
+[ -f $LIBC_DIR/libc.a ] || ./build.sh
 
 # -Zbuild-std is unstable; RUSTC_BOOTSTRAP lets a stable toolchain use it
 export RUSTC_BOOTSTRAP=1
 export RUSTFLAGS="-C panic=abort -C relocation-model=static -C target-feature=+crt-static
                   -C linker=$U/rust/rxld.sh -C linker-flavor=ld -C link-self-contained=no
-                  --cfg rustix_use_libc"
-TARGET=x86_64-unknown-linux-musl
+                  --cfg rustix_use_libc $EXTRA_RUSTFLAGS"
 # C code inside crates (oniguruma, under find) is compiled against the
 # Rustux C library's headers, not the build machine's
-export CC_x86_64_unknown_linux_musl=${CC:-gcc} AR_x86_64_unknown_linux_musl=${AR:-ar}
-export CFLAGS_x86_64_unknown_linux_musl="-ffreestanding -nostdinc -isystem $(${CC:-gcc} -print-file-name=include)
-    -I$U/libc/include -fno-stack-protector -fno-pie -fno-builtin -O2"
+T_=${TARGET//-/_}
+export CC_$T_="$CCX" AR_$T_="$ARX"
+export CFLAGS_$T_="-ffreestanding -nostdinc $CINC -fno-stack-protector -fno-pie -fno-builtin -O2"
 dirs=(rust/*/)
 [ $# -gt 0 ] && dirs=("${@/#/rust/}")
 for dir in "${dirs[@]}"; do
@@ -54,17 +88,18 @@ for dir in "${dirs[@]}"; do
     # (a library package with its demos, e.g. rustica-ui). Apps
     # (rustux-apps: FoxDen step FD3) go to apps/bin, outside the system
     # image: scripts/build-apps.sh makes app packages of them
-    bins=$name out=bin
+    bins=$name out=$OUTDIR/bin
     [ -f "$dir/rustux-bins" ] && bins=$(cat "$dir/rustux-bins")
-    [ -f "$dir/rustux-apps" ] && bins=$(cat "$dir/rustux-apps") out=apps/bin && mkdir -p apps/bin
+    [ -f "$dir/rustux-apps" ] && bins=$(cat "$dir/rustux-apps") out=$OUTDIR/apps/bin
     # (rustux-server: a program for a package of its own in /opt, kept out
     # of the boot image: scripts/make-server-packages.sh; 2026-12-07)
-    [ -f "$dir/rustux-server" ] && out=server/bin
+    [ -f "$dir/rustux-server" ] && out=$OUTDIR/server/bin
+    mkdir -p "$out"
     for b in $bins; do
-        [ -f "build/rust/$TARGET/release/$b" ] && strip -o "$out/$b" "build/rust/$TARGET/release/$b"
+        [ -f "build/rust/$TARGET/release/$b" ] && $STRIP -o "$out/$b" "build/rust/$TARGET/release/$b"
         # (a program kept out of git, userspace/apps/prebuilt: its size and
         # SHA-256 written there, git keeps that line; 2026-12-08)
-        if [ "$out" = apps/bin ] && [ -f "$out/$b" ] && grep -q "^$b " apps/prebuilt 2>/dev/null; then
+        if [ "$out" = ./apps/bin ] && [ -f "$out/$b" ] && grep -q "^$b " apps/prebuilt 2>/dev/null; then
             sed -i "s|^$b \([^ ]*\) .*|$b \1 $(stat -c %s "$out/$b") $(sha256sum "$out/$b" | cut -d' ' -f1)|" apps/prebuilt
             echo "build-rust: $out/$b: userspace/apps/prebuilt updated (commit it; raise the app's Version)"
         fi

@@ -570,6 +570,11 @@ fn on_user_fault(f: &mut exceptions::Frame, esr: u64, far: u64) {
     say_hex(f.elr);
     say(", address ");
     say_hex(far);
+    // the caller (a jump to 0 is a null function pointer: lr says whose)
+    say(", lr ");
+    say_hex(f.x[30]);
+    say(", sp ");
+    say_hex(f.sp_el0);
     say(if oom { " (out of memory)\n" } else { "\n" });
     rustux::process::run::exit_current(rustux::kobj::task::RETCODE_EXCEPTION);
 }

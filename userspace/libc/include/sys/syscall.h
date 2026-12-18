@@ -18,9 +18,17 @@
 extern "C" {
 #endif
 
+// (Linux's numbers for the architecture: aarch64 and riscv64 share the
+// generic table)
+#if defined(__x86_64__)
 #define SYS_gettid 186
 #define SYS_futex 202
 #define SYS_getrandom 318
+#else
+#define SYS_gettid 178
+#define SYS_futex 98
+#define SYS_getrandom 278
+#endif
 // (the same under the kernel headers' names, 2026-12-07: SpiderMonkey)
 #define __NR_gettid SYS_gettid
 #define __NR_futex SYS_futex

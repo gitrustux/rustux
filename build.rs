@@ -283,6 +283,18 @@ fn main() {
             (format!("{}/{}", bin_dir, name), format!("bin/{}", name))
         })
         .collect();
+    // Scripts (runtests) are the same for every architecture: from
+    // userspace/bin/ when the programs come from elsewhere
+    if !x86 {
+        for e in fs::read_dir("userspace/bin").into_iter().flatten().filter_map(|e| e.ok()) {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let path = format!("userspace/bin/{}", name);
+            let script = fs::read(&path).map(|b| b.starts_with(b"#!")).unwrap_or(false);
+            if script && !programs.iter().any(|(_, n)| *n == format!("bin/{}", name)) {
+                programs.push((path, format!("bin/{}", name)));
+            }
+        }
+    }
     programs.sort();
     files.extend(programs);
     // The boot manager (step 19), for the installer (step 20), when it has

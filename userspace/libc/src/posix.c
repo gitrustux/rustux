@@ -781,6 +781,9 @@ unsigned long getauxval(unsigned long type) {
     errno = ENOENT;
     return 0;
 }
+// (glibc's name, which libgcc's aarch64 atomics ask for the CPU's features:
+// none known, so they use the instructions every ARMv8 CPU has)
+__attribute__((alias("getauxval"))) unsigned long __getauxval(unsigned long type);
 
 // ---- the program's own headers (for unwinders and the like) ----
 

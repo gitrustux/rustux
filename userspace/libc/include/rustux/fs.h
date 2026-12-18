@@ -27,7 +27,9 @@ extern "C" {
 typedef struct { uint32_t txid; uint32_t op; } rx_fs_hdr_t;
 typedef struct { uint32_t txid; int32_t status; } rx_fs_reply_t;
 
-// On a directory. Request: u32 flags (O_*), u32 mode, path; one handle:
+// On a directory. Request: u32 flags (O_*, the values of this build's
+// <fcntl.h>: a few differ between architectures, and client and server
+// are always built together), u32 mode, path; one handle:
 // the server end of the new connection. Reply: u32 type (RX_FS_TYPE_*).
 #define RX_FS_OP_OPEN      1
 // Request: one handle, the server end of a new connection to the same open

@@ -4,6 +4,21 @@
 # start files and libraries replaced by the Rustux C library (which
 # provides the part of musl's ABI that Rust's std uses; docs/RUST.md).
 U=$(cd "$(dirname "$0")/.." && pwd)
+# ARCH=aarch64 (build-rust.sh sets it): ld.lld, the aarch64 C library and
+# the cross libgcc
+case ${ARCH:-x86_64} in
+aarch64)
+    L=$U/build/aarch64
+    LINK=${LD:-ld.lld}
+    G=$(ls -d /usr/lib/gcc-cross/aarch64-linux-gnu/* 2>/dev/null | sort -V | tail -1)
+    LIBGCC_EH=$G/libgcc_eh.a LIBGCC=$G/libgcc.a
+    ;;
+*)
+    L=$U/build
+    LINK=${LD:-ld}
+    LIBGCC_EH=$(${CC:-gcc} -print-file-name=libgcc_eh.a) LIBGCC=$(${CC:-gcc} -print-libgcc-file-name)
+    ;;
+esac
 args=()
 cxx=()
 for a in "$@"; do
@@ -11,7 +26,7 @@ for a in "$@"; do
     # C++ (2026-12-07: SpiderMonkey through mozjs_sys): LLVM's libc++ from
     # the libcxx port, its ABI library and unwinder ahead of libgcc's
     -lstdc++|-lc++|-lc++abi)
-        cxx=("$U/build/sysroot/lib/libc++.a" "$U/build/sysroot/lib/libc++abi.a" "$U/build/sysroot/lib/libunwind.a")
+        cxx=("$L/sysroot/lib/libc++.a" "$L/sysroot/lib/libc++abi.a" "$L/sysroot/lib/libunwind.a")
         continue ;;
     esac
     case "$(basename -- "$a")" in
@@ -24,6 +39,6 @@ done
 # (C++ unwinds through the frame table: libunwind finds it by its header)
 [ ${#cxx[@]} -gt 0 ] && args+=(--eh-frame-hdr)
 # (-lz and the like: the ports' libraries in the sysroot, 2026-12-07)
-exec ${LD:-ld} -static -nostdlib -z noseparate-code --build-id=none -T "$U/libc/rustux.ld" \
-    "$U/build/libc/crt0.o" -L"$U/build/sysroot/lib" "${args[@]}" \
-    --start-group "${cxx[@]}" "$U/build/libc.a" "$(${CC:-gcc} -print-file-name=libgcc_eh.a)" "$(${CC:-gcc} -print-libgcc-file-name)" --end-group
+exec $LINK -static -nostdlib -z noseparate-code --build-id=none -T "$U/libc/rustux.ld" \
+    "$L/libc/crt0.o" -L"$L/sysroot/lib" "${args[@]}" \
+    --start-group "${cxx[@]}" "$L/libc.a" "$LIBGCC_EH" "$LIBGCC" --end-group

@@ -17,7 +17,31 @@ it calls `open`, `read`, `pthread_create`, `posix_spawn` and so on, plus
 `syscall(SYS_futex)` for its locks. Programs are built for musl but never
 see musl: the linker wrapper puts the Rustux C library and start file in
 musl's place. If std starts to need a function the library lacks, linking
-fails and names it, so nothing breaks silently.
+fails and names it. What linking cannot catch is a layout or a constant:
+std uses the `libc` crate's definitions for the target, so the C
+library's structures and numbers must be musl's for that architecture
+(below).
+
+## Other architectures (2026-12-17, PORTING.md A5d)
+
+`ARCH=aarch64 userspace/build-rust.sh` builds the same programs for
+`aarch64-unknown-linux-musl` (linked by `ld.lld`, the cross libgcc, atomics
+inline) into `userspace/build/aarch64/`. Musl's ABI differs between
+architectures in places the C programs never notice (they are compiled
+against the same headers) but std does; the first aarch64 build crashed
+on each of them until the headers followed musl's per-architecture
+`bits/`:
+
+- `struct stat` (128 bytes on aarch64, 144 on x86-64; `nlink_t` and
+  `blksize_t` 32-bit): a `stat` wrote past std's buffer, over a saved
+  return address
+- `O_DIRECTORY`, `O_NOFOLLOW`, `O_DIRECT`, `O_LARGEFILE`
+- Linux's system call numbers for `syscall()` (futex 98, getrandom 278,
+  gettid 178 on aarch64 and riscv64): std's locks call `syscall(SYS_futex)`
+- `struct epoll_event` (packed on x86-64 only), `<fenv.h>`'s bits
+
+A new architecture starts by checking these against musl's `arch/<name>/`
+headers.
 
 ## Building
 

@@ -53,6 +53,9 @@ struct timespec { time_t tv_sec; long tv_nsec; };
 #endif
 
 // The musl x86_64 layout (Rust's std reads it through the libc crate)
+// Linux's layout for the architecture, as musl's: programs built for
+// Linux's ABI (Rust's std through its libc crate) use it as they are
+#if defined(__x86_64__)
 struct stat {
     dev_t st_dev;
     ino_t st_ino;
@@ -70,6 +73,34 @@ struct stat {
     struct timespec st_ctim;
     long __unused[3];
 };
+#else
+// (aarch64, riscv64: the kernel's generic layout, 128 bytes)
+struct stat {
+    dev_t st_dev;
+    ino_t st_ino;
+    mode_t st_mode;
+    nlink_t st_nlink;
+    uid_t st_uid;
+    gid_t st_gid;
+    dev_t st_rdev;
+    unsigned long __pad;
+    off_t st_size;
+    blksize_t st_blksize;
+    int __pad2;
+    blkcnt_t st_blocks;
+    struct timespec st_atim;
+    struct timespec st_mtim;
+    struct timespec st_ctim;
+    unsigned __unused[2];
+};
+#endif
+#ifndef __cplusplus
+#if defined(__x86_64__)
+_Static_assert(sizeof(struct stat) == 144, "struct stat as Linux's");
+#else
+_Static_assert(sizeof(struct stat) == 128, "struct stat as Linux's");
+#endif
+#endif
 #define st_atime st_atim.tv_sec
 #define st_ctime st_ctim.tv_sec
 #define st_mtime st_mtim.tv_sec

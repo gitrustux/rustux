@@ -814,7 +814,7 @@ the Rust programs, on a C program that does not build (except those in
 side, no `asm!` outside `src/arch` beyond `src/arch/NOT-YET-MOVED`, is
 checked by `build.rs` on every build. docs/PORTING.md.
 
-## aarch64 test (port steps A1-A5c)
+## aarch64 test (port steps A1-A5d)
 
 `scripts/run-arm64-test.sh` (QEMU `virt` with AAVMF, GICv3 then GICv2,
 four CPUs; needs `qemu-system-aarch64`, clang, lld, the aarch64 libgcc,
@@ -823,7 +823,12 @@ userspace/build.sh` first, then checks the boot (firmware, memory, the
 interrupt controller, the timer, the CPUs), six copies of the EL0 test
 program, `/bin/init` up to the shell with a USB keyboard on QEMU's xHCI
 (PCI through ECAM), and `libctest`, `objtest`, `ipctest`, `threadtest`,
-`systest` and `smptest` typed at the shell. About 5 minutes.
+`systest` and `smptest` typed at the shell; in the GICv3 boot also the
+command tests (`runtests`, the test disk attached as on x86-64) but
+`cxx`, `devices` and `signals`, which wait for later port steps. It boots
+from a FAT image (QEMU's `fat:` directory cannot serve a kernel over
+100 MB). The Rust programs are used as `ARCH=aarch64
+userspace/build-rust.sh` last built them.
 docs/PORTING.md.
 
 ## Apps from outside FoxDen test (FoxDen step FD7c)

@@ -73,7 +73,11 @@ static void *write_later(void *arg) {
 
 int main(void) {
     printf("epolltest: eventfd and epoll\n");
+#if defined(__x86_64__)
     check(sizeof(struct epoll_event) == 12, "struct epoll_event is packed (12 bytes) as on Linux x86-64");
+#else
+    check(sizeof(struct epoll_event) == 16, "struct epoll_event is 16 bytes (not packed) as on Linux off x86-64");
+#endif
 
     // 1. eventfd: a counter
     int ev = eventfd(3, EFD_NONBLOCK);

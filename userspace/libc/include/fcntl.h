@@ -26,19 +26,27 @@ extern "C" {
 #define O_TRUNC     0x200
 #define O_APPEND    0x400
 #define O_NONBLOCK  0x800
-#define O_DIRECTORY 0x10000
 #define O_CLOEXEC   0x80000
-
+// (these four differ between architectures in Linux's ABI)
+#if defined(__x86_64__)
+#define O_DIRECTORY 0x10000
 #define O_NOFOLLOW  0x20000
-#define O_PATH      0x200000
+#define O_DIRECT    0x4000
 #define O_LARGEFILE 0
+#else
+#define O_DIRECTORY 0x4000
+#define O_NOFOLLOW  0x8000
+#define O_DIRECT    0x10000
+#define O_LARGEFILE 0x20000
+#endif
+
+#define O_PATH      0x200000
 // (2026-12-09, SV3) O_DSYNC and O_SYNC: each write is followed by fsync;
 // O_DIRECT is accepted and means nothing (the filesystems have no cache to
 // go around but their own), as O_RSYNC
 #define O_DSYNC     0x1000
 #define O_SYNC      0x101000
 #define O_RSYNC     O_SYNC
-#define O_DIRECT    0x4000
 #define FD_CLOEXEC  1
 #define F_DUPFD 0
 #define F_GETFD 1

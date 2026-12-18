@@ -152,10 +152,21 @@ x86-64.
   - clang found what gcc's `-w` hid in the musl files (an alias macro not
     included, aliases of functions removed); atomics are built inline
     (`-mno-outline-atomics`: libgcc's ask Linux's getauxval).
-- **A5d (next)** Rust: the standard library's target and the Rust
-  programs (coreutils, `rpg`, the services in Rust) for aarch64, so the
-  command tests (`runtests`) run there; then a framebuffer (virtio-gpu
-  over PCI or UEFI's GOP), rboot for aarch64 and a disk image.
+- **A5d** the Rust programs: `ARCH=aarch64 userspace/build-rust.sh`
+  (`aarch64-unknown-linux-musl`, `rxld.sh` with ld.lld) builds every
+  package but the browser, `servotest` and `jstest` (C++ through the
+  libcxx and mozjs ports, not yet built for aarch64). It took musl's
+  aarch64 ABI in the C library's headers (docs/RUST.md "Other
+  architectures": `struct stat`, four `O_*` flags, the syscall numbers
+  std uses, `<fenv.h>`), `__getauxval`, and the scripts of
+  `userspace/bin/` (runtests) in an aarch64 boot image. The command tests
+  pass but three: `cxx` (libc++), `devices` (edu's MSI) and `signals`
+  (faults as signals).
+- **A6 (next)** device interrupts (MSI through the GICv3 ITS or GICv2m;
+  INTx from ACPI's `_PRT`), so drivers stop polling; `exception_return`
+  and faults as signals; the ports (libc++, then the browser's) for
+  aarch64; a framebuffer (virtio-gpu, or UEFI's GOP) and the desktop;
+  rboot for aarch64 and a disk image.
 
 Shared names the port added: `arch::types` (PAddr, VAddr, PAGE_SIZE,
 RxStatus, RxResult) and `arch::mmu` (phys_to_virt, virt_to_phys); the
