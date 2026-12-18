@@ -17,14 +17,21 @@
 #
 # VERSION defaults to 0.1.N, N the commits so far. Uses rpg built for
 # this computer ($RPG, else built here with cargo), the kernel from
-# target/x86_64-unknown-uefi/release/rustux.efi ($KERNEL) and rboot from
-# rboot/target/x86_64-unknown-uefi/release/rboot.efi ($RBOOT_EFI).
+# target/TARGET/release/rustux.efi ($KERNEL) and rboot from
+# rboot/target/TARGET/release/rboot.efi ($RBOOT_EFI). RUSTUX_ARCH=arm64
+# (PORTING.md A8) makes the aarch64 packages (TARGET aarch64-unknown-uefi,
+# Architecture: aarch64); the default is amd64 (x86_64-unknown-uefi).
 set -eu
 cd "$(dirname "$0")/.."
 OUT=${1:?usage: scripts/make-system-packages.sh OUTDIR [VERSION]}
 V=${2:-0.1.$(git rev-list --count HEAD 2>/dev/null || echo 0)}
-KERNEL=${KERNEL:-target/x86_64-unknown-uefi/release/rustux.efi}
-RBOOT_EFI=${RBOOT_EFI:-rboot/target/x86_64-unknown-uefi/release/rboot.efi}
+case "${RUSTUX_ARCH:-amd64}" in
+amd64) EFI_TARGET=x86_64-unknown-uefi PKG_ARCH=x86_64 ;;
+arm64) EFI_TARGET=aarch64-unknown-uefi PKG_ARCH=aarch64 ;;
+*) echo "make-system-packages: RUSTUX_ARCH is amd64 or arm64" >&2; exit 2 ;;
+esac
+KERNEL=${KERNEL:-target/$EFI_TARGET/release/rustux.efi}
+RBOOT_EFI=${RBOOT_EFI:-rboot/target/$EFI_TARGET/release/rboot.efi}
 [ -f "$KERNEL" ] || { echo "no kernel at $KERNEL (build it first)"; exit 2; }
 [ -f "$RBOOT_EFI" ] || { echo "no rboot at $RBOOT_EFI (build it first)"; exit 2; }
 if [ -z "${RPG:-}" ]; then
@@ -51,7 +58,7 @@ chmod 644 "$d/boot/efi/EFI/Rustica/rustux-$V.efi"
 cat > "$d/RPG/control" <<EOF
 Package: rustica-system-$V
 Version: $V
-Architecture: x86_64
+Architecture: $PKG_ARCH
 Section: images
 Maintainer: The Rustux Authors
 Description: the Rustica system image $V
@@ -61,7 +68,7 @@ Description: the Rustica system image $V
 EOF
 printf '%s\n' "$BOOT_UPDATE" > "$d/RPG/postinst"
 printf '%s\n' "$BOOT_UPDATE" > "$d/RPG/postrm"
-pkg "$d" "rustica-system-${V}_${V}_x86_64.rpg"
+pkg "$d" "rustica-system-${V}_${V}_$PKG_ARCH.rpg"
 
 d=$T/rboot
 mkdir -p "$d/RPG" "$d/boot/efi/EFI/Rustica"
@@ -70,28 +77,28 @@ chmod 644 "$d/boot/efi/EFI/Rustica/rboot.efi"
 cat > "$d/RPG/control" <<EOF
 Package: rboot
 Version: $V
-Architecture: x86_64
+Architecture: $PKG_ARCH
 Section: boot
 Maintainer: The Rustux Authors
 Description: Rustica's boot manager
  The program the firmware starts (\\EFI\\Rustica\\rboot.efi): it shows the
  systems on the disks and starts the chosen one (docs/BOOT.md).
 EOF
-pkg "$d" "rboot_${V}_x86_64.rpg"
+pkg "$d" "rboot_${V}_$PKG_ARCH.rpg"
 
 d=$T/meta
 mkdir -p "$d/RPG"
 cat > "$d/RPG/control" <<EOF
 Package: rustica-system
 Version: $V
-Architecture: x86_64
+Architecture: $PKG_ARCH
 Section: images
 Depends: rustica-system-$V (= $V), rboot (>= $V)
 Maintainer: The Rustux Authors
 Description: the newest Rustica system image
  Depends on the newest image package: rpg upgrade brings each new image.
 EOF
-pkg "$d" "rustica-system_${V}_x86_64.rpg"
+pkg "$d" "rustica-system_${V}_$PKG_ARCH.rpg"
 
 for ed in server desktop; do
     other=desktop

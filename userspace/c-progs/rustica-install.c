@@ -77,6 +77,17 @@ extern char **environ;
 // filesystem; rpg finds it as /boot/efi through RPG_ESP
 #define TGT_ESP "/run/install/esp"
 #define PKG_DIR "/boot/efi/rustica/packages"
+// This computer's architecture: the firmware's fallback boot program, the
+// suffix of Linux loaders' names, and the packages that fit
+#if defined(__aarch64__)
+#define FALLBACK_EFI "BOOTAA64.EFI"
+#define EFI_SUFFIX "aa64"
+#define PKG_ARCH "aarch64"
+#else
+#define FALLBACK_EFI "BOOTX64.EFI"
+#define EFI_SUFFIX "x64"
+#define PKG_ARCH "x86_64"
+#endif
 
 static const uint8_t ESP_TYPE[16] = { 0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B };
 
@@ -633,7 +644,7 @@ static void esp_systems(part_t *p) {
     while (d && (e = readdir(d))) {
         if (e->d_name[0] == '.' || !strcasecmp(e->d_name, "BOOT") || !strcasecmp(e->d_name, "Microsoft") || !strcasecmp(e->d_name, "Rustica")) continue;
         char path[300];
-        const char *progs[] = { "shimx64.efi", "grubx64.efi", "systemd-bootx64.efi" };
+        const char *progs[] = { "shim" EFI_SUFFIX ".efi", "grub" EFI_SUFFIX ".efi", "systemd-boot" EFI_SUFFIX ".efi" };
         for (int i = 0; i < 3; i++) {
             snprintf(path, sizeof path, "/run/install/look/EFI/%s/%s", e->d_name, progs[i]);
             if (exists(path)) {
@@ -1044,10 +1055,13 @@ static void find_packages(void) {
         const char *n = e->d_name;
         size_t l = strlen(n);
         if (l < 5 || strcmp(n + l - 4, ".rpg")) continue;
+        // NAME_VERSION_ARCH.rpg: this computer's architecture or all
+        const char *a = strrchr(n, '_');
+        if (!a || (strncmp(a + 1, PKG_ARCH ".rpg", strlen(PKG_ARCH) + 4) && strcmp(a + 1, "all.rpg"))) continue;
         char *slot = 0;
         if (!strncmp(n, "rustica-system-", 15)) {
             slot = pk.image;
-            // rustica-system-VERSION_VERSION_x86_64.rpg
+            // rustica-system-VERSION_VERSION_ARCH.rpg
             snprintf(pk.version, sizeof pk.version, "%.*s", (int)strcspn(n + 15, "_"), n + 15);
         } else if (!strncmp(n, "rustica-system_", 15)) slot = pk.meta;
         else if (!strncmp(n, "rboot_", 6)) slot = pk.rboot;
@@ -1551,9 +1565,9 @@ static void sources(char *kernel, char *rboot, size_t cap) {
     struct stat st;
     kernel[0] = rboot[0] = 0;
     if (stat("/boot/efi/EFI/Rustica/rustux.efi", &st) == 0) snprintf(kernel, cap, "/boot/efi/EFI/Rustica/rustux.efi");
-    // A stick without rboot (RBOOT=0): BOOTX64.EFI is the kernel itself (it
+    // A stick without rboot (RBOOT=0): the fallback program is the kernel itself (it
     // carries its boot image: far larger than rboot)
-    else if (stat("/boot/efi/EFI/BOOT/BOOTX64.EFI", &st) == 0 && st.st_size > 4 * (off_t)MIB) snprintf(kernel, cap, "/boot/efi/EFI/BOOT/BOOTX64.EFI");
+    else if (stat("/boot/efi/EFI/BOOT/" FALLBACK_EFI, &st) == 0 && st.st_size > 4 * (off_t)MIB) snprintf(kernel, cap, "/boot/efi/EFI/BOOT/" FALLBACK_EFI);
     if (stat("/boot/efi/EFI/Rustica/rboot.efi", &st) == 0) snprintf(rboot, cap, "/boot/efi/EFI/Rustica/rboot.efi");
     else if (stat("/usr/lib/rboot/rboot.efi", &st) == 0) snprintf(rboot, cap, "/usr/lib/rboot/rboot.efi");
 }
@@ -1599,7 +1613,7 @@ static void install_esp(void) {
         if (!exists(TGT_ESP "/loader/loader.conf"))
             wfile(TGT_ESP "/loader/loader.conf", plan.windows ? "timeout 5\n" : "timeout 3\n", 0644);
         // The firmware's fallback, only where there is none (never Windows')
-        if (!exists(TGT_ESP "/EFI/BOOT/BOOTX64.EFI")) copy_file(rboot, TGT_ESP "/EFI/BOOT/BOOTX64.EFI", 0644);
+        if (!exists(TGT_ESP "/EFI/BOOT/" FALLBACK_EFI)) copy_file(rboot, TGT_ESP "/EFI/BOOT/" FALLBACK_EFI, 0644);
         say("Installing the system image %s and the %s edition as packages...", pk.version, opt.edition);
         // Their postinst writes rboot's entries (rpg boot update)
         setenv("RPG_ESP", TGT_ESP, 1);   // the new system's /boot/efi
@@ -1626,7 +1640,7 @@ static void install_esp(void) {
         if (rename(TGT_ESP "/EFI/Rustica/rboot.new", TGT_ESP "/EFI/Rustica/rboot.efi") < 0) die("rename: %s", strerror(errno));
     }
     // The firmware's fallback, only where there is none (never Windows')
-    if (!exists(TGT_ESP "/EFI/BOOT/BOOTX64.EFI")) copy_file(rboot, TGT_ESP "/EFI/BOOT/BOOTX64.EFI", 0644);
+    if (!exists(TGT_ESP "/EFI/BOOT/" FALLBACK_EFI)) copy_file(rboot, TGT_ESP "/EFI/BOOT/" FALLBACK_EFI, 0644);
     snprintf(buf, sizeof buf, "title   Rustica Server\nefi     /EFI/Rustica/rustux.efi\noptions root=UUID=%s quiet%s\nsort-key 1\n", root_uuid,
              plan.nvme ? " nvme=rw" : "");
     wfile(TGT_ESP "/loader/entries/rustica.conf", buf, 0644);
@@ -1657,7 +1671,7 @@ static void boot_entry(void) {
     uint16_t order[128];
     int n = ev_boot_order(order, 127);
     if (n == -ENOSYS) {
-        say("No UEFI runtime services: the firmware's boot order is unchanged (\\EFI\\BOOT\\BOOTX64.EFI starts rboot if the firmware finds nothing else).");
+        say("No UEFI runtime services: the firmware's boot order is unchanged (\\EFI\\BOOT\\" FALLBACK_EFI " starts rboot if the firmware finds nothing else).");
         return;
     }
     if (n < 0) n = 0;
