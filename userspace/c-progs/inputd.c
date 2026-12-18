@@ -85,6 +85,11 @@ static int repeating;
 static void start_driver(void) {
     rx_handle_t ours, theirs, res;
     if (!resource || driver_failures >= 5) return;
+#ifndef __x86_64__
+    // No PS/2 controller on other architectures (ps2kbd is X86-ONLY):
+    // keyboards are USB, through the kernel's input channel
+    return;
+#endif
     rx_channel_create(0, &ours, &theirs);
     rx_handle_duplicate(resource, RX_RIGHT_SAME_RIGHTS, &res);
     rx_spawn_handle_t hs[] = {

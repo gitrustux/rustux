@@ -243,7 +243,8 @@ from bootfs=`). rboot must be built (`build.sh` does it).
 
 ## Installer test (step 20)
 
-`scripts/run-install-test.sh` (INSTALL.md "Tests"): with a live medium as
+`scripts/run-install-test.sh` (INSTALL.md "Tests"; `ARCH=aarch64` for
+QEMU virt, `PARTS=` for some parts only): with a live medium as
 `build-live-image.sh` makes it, eleven QEMU boots: the menu's Install
 entry and the installer answered on the console onto an empty NVMe disk
 (write-locked until then), the disk alone booting through rboot to a

@@ -62,7 +62,17 @@ def main():
     mbr[446:462] = bytes([0, 0, 2, 0, 0xEE, 0xFF, 0xFF, 0xFF]) + struct.pack("<II", 1, min(blocks - 1, 0xFFFFFFFF))
     mbr[510:512] = b"\x55\xAA"
     disk[0:BS] = mbr
-    open(out, "wb").write(disk)
+    # Sparse: blocks of zeros are not written (the free space and empty
+    # partitions take no room on the host's disk)
+    step = 1 << 20
+    zero = bytes(step)
+    with open(out, "wb") as f:
+        for off in range(0, len(disk), step):
+            chunk = disk[off:off + step]
+            if chunk != zero[:len(chunk)]:
+                f.seek(off)
+                f.write(chunk)
+        f.truncate(len(disk))
 
 
 main()

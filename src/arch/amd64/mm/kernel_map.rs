@@ -349,6 +349,12 @@ unsafe fn map_kernel_page(vaddr: u64, paddr: u64, flags: u64, alloc: AllocFn) ->
     Ok(())
 }
 
+/// The firmware's runtime services memory (efi.rs): the direct map is
+/// executable and cached on x86-64, so it is used as it is
+pub unsafe fn map_firmware(paddr: u64, _size: u64, _code: bool, _alloc: AllocFn) -> Result<u64, &'static str> {
+    Ok(phys_to_virt(paddr))
+}
+
 /// Map `size` bytes of device registers at physical `paddr` uncached
 /// (PCD|PWT, no execute) into the MMIO window and return the kernel virtual
 /// address of `paddr`. Mappings are never removed.

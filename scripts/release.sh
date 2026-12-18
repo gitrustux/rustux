@@ -4,7 +4,7 @@
 # the live image is named by it, so an installed Rustica's update check
 # finds each build and the image says which one it is.
 #
-#   scripts/release.sh [--key KEYFILE] [--version V] [--dry-run]
+#   scripts/release.sh [--key KEYFILE] [--version V] [--arm64] [--dry-run]
 #   scripts/release.sh --promote [V] [--key KEYFILE] [--dry-run]
 #   scripts/release.sh --page
 #
@@ -37,6 +37,14 @@
 #
 # Needs what publish-repo.sh and build-live-image.sh need (root for the
 # image's loop device, openssl 3, cargo).
+#
+# --arm64 (PORTING.md A8; off unless given): the same build for aarch64
+# too: its programs, rboot and kernel, its system packages published under
+# the same number in the same signed index (rpg picks its architecture's),
+# and testing/arm64/rustica-live-arm64-V.img, a preview on the page.
+# Needs: rustup target add aarch64-unknown-uefi; rustup component add
+# rust-src; clang, lld and the aarch64 libgcc (Debian/Ubuntu: apt install
+# clang lld libgcc-13-dev-arm64-cross). Checked before anything is built.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PROD=$PWD
@@ -48,16 +56,18 @@ KEEP_TESTING=5
 KEEP_STABLE=3
 V=""
 DRY=0
+ARM=0
 MODE=build
 while [ $# -gt 0 ]; do
     case $1 in
         --key) KEY=${2:-}; shift 2 ;;
         --version) V=${2:-}; shift 2 ;;
         --dry-run) DRY=1; shift ;;
+        --arm64) ARM=1; shift ;;
         --promote) MODE=promote; shift; case ${1:-} in [0-9]*) V=$1; shift ;; esac ;;
         --page) MODE=page; shift ;;
         -h|--help) sed -n 2,38p "$0"; exit 0 ;;
-        *) echo "release.sh: $1? (--key PATH, --version V, --promote [V], --page, --dry-run)"; exit 2 ;;
+        *) echo "release.sh: $1? (--key PATH, --version V, --arm64, --promote [V], --page, --dry-run)"; exit 2 ;;
     esac
 done
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
@@ -85,14 +95,14 @@ layout() {
 
 # --- keep the newest N images of a folder (by number); older ones go to
 # the folder $3, or are deleted (-)
-prune() {
-    local dir=$1 keep=$2 to=$3 v
-    for v in $(ls "$dir" 2>/dev/null | sed -n 's/^rustica-live-amd64-\(.*\)\.img$/\1/p' | sort -V | head -n -"$keep"); do
+prune() {   # DIR KEEP TO [ARCH: amd64]
+    local dir=$1 keep=$2 to=$3 a=${4:-amd64} v
+    for v in $(ls "$dir" 2>/dev/null | sed -n "s/^rustica-live-$a-\(.*\)\.img\$/\1/p" | sort -V | head -n -"$keep"); do
         if [ "$to" = - ]; then
-            rm -f "$dir/rustica-live-amd64-$v.img" "$dir/rustica-live-amd64-$v.img.sha256"
+            rm -f "$dir/rustica-live-$a-$v.img" "$dir/rustica-live-$a-$v.img.sha256"
         else
             mkdir -p "$to"
-            mv -f "$dir/rustica-live-amd64-$v.img" "$dir/rustica-live-amd64-$v.img.sha256" "$to/" 2>/dev/null || true
+            mv -f "$dir/rustica-live-$a-$v.img" "$dir/rustica-live-$a-$v.img.sha256" "$to/" 2>/dev/null || true
         fi
     done
 }
@@ -190,6 +200,13 @@ EOF
         else
             echo "<p class=\"meta\">No test build newer than the stable one right now.</p>"
         fi
+        # The aarch64 preview (release.sh --arm64): its newest image
+        local arm
+        arm=$(ls "$TESTING/arm64" 2>/dev/null | sed -n 's/^rustica-live-arm64-\(.*\)\.img$/\1/p' | sort -V | tail -n 1)
+        if [ -n "$arm" ]; then
+            echo "<h3>ARM64 preview</h3>"
+            echo "<p class=\"meta\">Build $arm for 64-bit ARM with UEFI firmware (tested in QEMU's virt machine; no web browser yet): <a href=\"testing/arm64/rustica-live-arm64-$arm.img\">rustica-live-arm64-$arm.img</a> (<a href=\"testing/arm64/rustica-live-arm64-$arm.img.sha256\">SHA-256</a>)</p>"
+        fi
         cat <<'EOF'
 <h2>Writing it to a USB stick</h2>
 <ol>
@@ -274,6 +291,15 @@ say "Checks"
 git -C "$PROD" diff --quiet HEAD -- || die "rustux has uncommitted changes (a build is of what is committed)"
 [ -r "$KEY" ] || die "no archive key at $KEY (--key PATH)"
 command -v openssl >/dev/null && openssl version | grep -q '^OpenSSL 3' || die "OpenSSL 3 is needed to sign"
+if [ $ARM -eq 1 ]; then
+    missing=""
+    [ -d "$(rustc --print target-libdir --target aarch64-unknown-uefi 2>/dev/null)" ] || missing="$missing rustup-target:aarch64-unknown-uefi"
+    [ -d "$(rustc --print sysroot)/lib/rustlib/src/rust/library" ] || missing="$missing rustup-component:rust-src"
+    command -v clang >/dev/null || missing="$missing clang"
+    command -v ld.lld >/dev/null || missing="$missing lld"
+    ls /usr/lib/gcc-cross/aarch64-linux-gnu/*/libgcc.a >/dev/null 2>&1 || missing="$missing libgcc-13-dev-arm64-cross"
+    [ -z "$missing" ] || die "--arm64 needs:$missing (see the top of this script); nothing was built"
+fi
 layout
 
 # --- 2. rboot and the kernel
@@ -283,10 +309,18 @@ scripts/fetch-prebuilt.sh || die "a program kept out of git is missing (above)"
 (cd rboot && cargo build --release --target x86_64-unknown-uefi) || die "rboot did not build"
 # RUSTICA_VERSION: the build's number in /etc/os-release (build.rs)
 RUSTICA_VERSION="$V" cargo build --release --bin rustux --features uefi_kernel --target x86_64-unknown-uefi || die "the kernel did not build"
+if [ $ARM -eq 1 ]; then
+    say "Building for aarch64: the programs, rboot and the kernel"
+    # (into userspace/build/aarch64: nothing committed changes)
+    (cd userspace && ARCH=aarch64 ./build.sh >/dev/null) || die "the aarch64 C programs did not build"
+    (cd userspace && ARCH=aarch64 ./build-rust.sh >/dev/null) || die "the aarch64 Rust programs did not build"
+    (cd rboot && cargo build --release --target aarch64-unknown-uefi) || die "rboot did not build for aarch64"
+    RUSTICA_VERSION="$V" cargo build --release --bin rustux --features uefi_kernel --target aarch64-unknown-uefi || die "the aarch64 kernel did not build"
+fi
 
 # --- 3. the system packages, published as V in the testing channel
 say "Publishing the system as $V (testing)"
-scripts/publish-repo.sh --key "$KEY" --suite testing --keep "$KEEP_TESTING" --version "$V" "$REPO_DIR" || die "publishing failed; the previous index is still in place"
+scripts/publish-repo.sh --key "$KEY" --suite testing --keep "$KEEP_TESTING" --version "$V" $([ $ARM -eq 1 ] && echo --arm64) "$REPO_DIR" || die "publishing failed; the previous index is still in place"
 
 # --- 4. the live image
 say "Building the live image $V"
@@ -295,6 +329,17 @@ IMG="$TESTING/rustica-live-amd64-$V.img"
 [ -f "$IMG" ] || die "no $IMG"
 SUM=$(sha256sum "$IMG" | cut -d' ' -f1)
 echo "$SUM  rustica-live-amd64-$V.img" > "$IMG.sha256"
+if [ $ARM -eq 1 ]; then
+    say "Building the aarch64 live image $V (preview)"
+    mkdir -p "$TESTING/arm64"
+    if RUSTUX_ARCH=arm64 RUSTUX_VERSION="$V" PKG_VERSION="$V" OUTPUT_DIR="$TESTING/arm64" ./build-live-image.sh; then
+        AIMG="$TESTING/arm64/rustica-live-arm64-$V.img"
+        echo "$(sha256sum "$AIMG" | cut -d' ' -f1)  rustica-live-arm64-$V.img" > "$AIMG.sha256"
+        prune "$TESTING/arm64" "$KEEP_TESTING" - arm64
+    else
+        echo "release: the aarch64 image did not build (above); the x86-64 build goes on"
+    fi
+fi
 
 # --- 4b. the SDK for FoxLabs' builder (AI6, docs/LAB.md), when the builder
 # is installed (scripts/lab-builder/setup.sh): this build's SDK and system

@@ -95,6 +95,17 @@ testing (`publish-repo.sh --suite testing`); `scripts/release.sh --promote
 package files and image), so a stable system is never offered a build that
 was not tried. A version's files leave the pool when no suite lists it.
 
+`scripts/release.sh --arm64` (off unless given; PORTING.md A8) builds the
+same number for aarch64 too: its system packages go into the same pool
+and signed index (each architecture has its own index; an installed
+system reads its own), and its image is a preview,
+`testing/arm64/rustica-live-arm64-V.img`, the newest five kept, offered on
+the page below the test build. It needs the aarch64 Rust targets, clang,
+lld and the aarch64 libgcc, and stops before building anything when one is
+missing. A build without `--arm64` leaves the aarch64 index as it was:
+aarch64 systems stay on the last aarch64 build. Promotion to stable is
+x86-64 only for now.
+
 `html/rustica/index.html` is written by `release.sh` from both channels'
 `BUILDS.txt` (`scripts/release.sh --page` writes only the page): the stable
 build first, the newest test build below with a warning, how to write the

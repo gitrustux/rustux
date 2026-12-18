@@ -115,6 +115,21 @@ static int sector_io(int write, uint64_t sector, uint32_t count, void *buf) {
     return r;
 }
 
+// Drop cached copies of sectors [first, first + count) without writing
+// them: their contents are being replaced on the disk directly (file data
+// and zeroed clusters bypass the cache), or belong to freed clusters. A
+// stale copy would otherwise shadow the new contents, or, if dirty, be
+// written over them later.
+static void cache_forget(uint64_t first, uint64_t count) {
+    for (int i = 0; i < CACHE; i++) {
+        if (cache[i].sector != UINT64_MAX && cache[i].sector >= first && cache[i].sector - first < count) {
+            cache[i].sector = UINT64_MAX;
+            cache[i].dirty = 0;
+            cache[i].used = 0;
+        }
+    }
+}
+
 // Write a FAT sector to every copy of the FAT
 static int write_cached(struct csec *c) {
     int r = sector_io(1, c->sector, 1, c->data);
@@ -135,7 +150,9 @@ static struct csec *get_sector(uint64_t sector) {
         }
         if (!victim || cache[i].used < victim->used) victim = &cache[i];
     }
-    if (victim->dirty) write_cached(victim);
+    // A dirty sector that cannot be written stays (the request fails with
+    // EIO) rather than being dropped: its change would be lost silently
+    if (victim->dirty && write_cached(victim) < 0) return 0;
     victim->sector = UINT64_MAX;
     if (sector_io(0, sector, 1, victim->data) < 0) {
         io_error = -EIO;
@@ -280,6 +297,7 @@ static void free_chain(uint32_t c) {
     for (int guard = 0; valid_cluster(c) && guard < (int)nclusters + 1; guard++) {
         uint32_t next = fat_get(c);
         fat_set(c, 0);
+        cache_forget(cluster_sector(c), spc);
         if (c < next_free) next_free = c;
         if (is_eoc(next) || !valid_cluster(next)) break;
         c = next;
@@ -287,6 +305,7 @@ static void free_chain(uint32_t c) {
 }
 
 static int zero_cluster(uint32_t c) {
+    cache_forget(cluster_sector(c), spc);
     memset(iobuf, 0, csz);
     return dev_rw(1, cluster_sector(c) * spb, spc * spb);
 }
@@ -868,6 +887,7 @@ static int file_io(struct fnode *n, uint64_t off, uint8_t *buf, size_t len, int 
             if (r < 0) return r;
             if (write) {
                 memcpy(sec + sin, buf, m);
+                cache_forget(sector, 1);
                 if ((r = sector_io(1, sector, 1, sec)) < 0) return r;
             } else {
                 memcpy(buf, sec + sin, m);
@@ -881,6 +901,7 @@ static int file_io(struct fnode *n, uint64_t off, uint8_t *buf, size_t len, int 
         uint32_t count = (uint32_t)(whole / ssz);
         int r;
         if (write) {
+            cache_forget(sector, count);
             memcpy(iobuf, buf, whole);
             r = dev_rw(1, sector * spb, count * spb);
         } else {

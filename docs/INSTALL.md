@@ -168,10 +168,21 @@ use them in tests only.
 - a disk whose EFI partition (40 MiB) is too small for the kernel:
   alongside is refused and nothing is written.
 
+`ARCH=aarch64` runs the same on QEMU's virt machine with AAVMF, a USB
+keyboard and the serial console (PORTING.md A8); `PARTS="A1 A2"` runs
+only those parts (A1 A2 A3 A4 B C D E; A3 and A4 need A1 and A2 first).
+The disks are made only for the parts that run, and sparse.
+
 ## Not done (yet)
 
 - No swap (Rustux has none); no encryption; no LVM or RAID.
 - Partitions are not shrunk or moved: free space must exist.
+- Alongside Windows needs room for the kernel on Windows' EFI partition
+  (about 170 MB on x86-64, 100 MB on aarch64: the kernel carries the whole
+  system). Windows' installer makes that partition 100 MiB on most disks,
+  so the installer refuses alongside there and says why; erase, or a
+  larger EFI partition, works. Moving the system image off the EFI
+  partition would lift this.
 - MBR disks: only "erase" (which makes a GPT).
 - Only English; the keyboard layouts there are (`us`, `de`, `uk`).
 - `bootctl install`/`update` (a new kernel onto the EFI partition of an

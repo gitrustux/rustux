@@ -1055,9 +1055,11 @@ static void find_packages(void) {
         const char *n = e->d_name;
         size_t l = strlen(n);
         if (l < 5 || strcmp(n + l - 4, ".rpg")) continue;
-        // NAME_VERSION_ARCH.rpg: this computer's architecture or all
-        const char *a = strrchr(n, '_');
-        if (!a || (strncmp(a + 1, PKG_ARCH ".rpg", strlen(PKG_ARCH) + 4) && strcmp(a + 1, "all.rpg"))) continue;
+        // NAME_VERSION_ARCH.rpg: this computer's architecture or all (the
+        // whole suffix compared: x86_64 has a "_" of its own)
+        static const char mine[] = "_" PKG_ARCH ".rpg", any[] = "_all.rpg";
+        if (!(l > sizeof mine - 1 && !strcmp(n + l - (sizeof mine - 1), mine)) &&
+            !(l > sizeof any - 1 && !strcmp(n + l - (sizeof any - 1), any))) continue;
         char *slot = 0;
         if (!strncmp(n, "rustica-system-", 15)) {
             slot = pk.image;

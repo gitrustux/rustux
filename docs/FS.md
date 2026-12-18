@@ -245,6 +245,13 @@ FAT12, FAT16 and FAT32, read and write, as Windows writes them:
   answered; file data within half a second, or when the file is closed.
   The FSInfo free count is kept up to date. Clusters of a file removed
   while open are freed when it is closed.
+- Directories and the FAT go through a cache of sectors; file data and
+  newly zeroed clusters are written to the disk directly. A cached copy
+  of a sector is dropped when its cluster is freed, zeroed or written
+  directly (2026-12-18: before, a stale copy could outlive a freed
+  directory cluster, shadow a reused one, or be written back over new
+  data; an upgrade's 160 MB kernel image on the EFI partition then
+  sometimes could not be found again right after writing it).
 - `statfs` gives cluster size and counts; `df` shows them.
 
 `mkfs.fat` makes FAT filesystems as Windows' format does, `fsck.fat`

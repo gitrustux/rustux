@@ -98,15 +98,34 @@ struct Config {
 
 // ---- output ----
 
-/// QEMU's debug console (port 0xE9) on x86-64, which the tests read; on
-/// aarch64 the firmware's console is the serial port already (`put`)
+/// The log for tests and debugging: QEMU's debug console (port 0xE9) on
+/// x86-64; elsewhere the firmware's first serial port (Serial I/O), opened
+/// shared so the console driver keeps it: in QEMU the serial log the tests
+/// read, on a computer its serial port if it has one, else nowhere
 fn debugcon(s: &str) {
     #[cfg(target_arch = "x86_64")]
     for b in s.bytes() {
         unsafe { core::arch::asm!("out dx, al", in("dx") 0xE9u16, in("al") b, options(nomem, nostack, preserves_flags)) };
     }
     #[cfg(not(target_arch = "x86_64"))]
-    let _ = s;
+    {
+        use uefi::proto::console::serial::Serial;
+        let Ok(h) = boot::get_handle_for_protocol::<Serial>() else { return };
+        let port = unsafe {
+            boot::open_protocol::<Serial>(
+                OpenProtocolParams { handle: h, agent: boot::image_handle(), controller: None },
+                OpenProtocolAttributes::GetProtocol,
+            )
+        };
+        if let Ok(mut port) = port {
+            for line in s.split_inclusive('\n') {
+                let _ = port.write(line.trim_end_matches('\n').as_bytes());
+                if line.ends_with('\n') {
+                    let _ = port.write(b"\r\n");
+                }
+            }
+        }
+    }
 }
 
 /// The architecture's suffix in UEFI program names (BOOTX64.EFI,

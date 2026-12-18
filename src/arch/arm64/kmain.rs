@@ -155,6 +155,11 @@ fn cmdline() -> &'static str {
     core::str::from_utf8(&buf[..*len]).unwrap_or("")
 }
 
+/// The value of NAME=VALUE on the command line
+fn cmdline_value(name: &str) -> Option<&'static str> {
+    cmdline().split(' ').find_map(|w| w.strip_prefix(name).and_then(|r| r.strip_prefix('=')))
+}
+
 #[entry]
 fn main() -> Status {
     uefi::system::with_stdout(|out| {
@@ -184,12 +189,18 @@ fn main() -> Status {
         BOOT_UTC_S.store((s - tz).max(0) as u64, Ordering::Relaxed);
     }
 
+    // The firmware's runtime services (variables: boot entries) are moved
+    // to kernel addresses later (rustux::efi::init)
+    if let Some(st) = uefi::table::system_table_raw() {
+        rustux::efi::note_system_table(st.as_ptr() as u64);
+    }
     let map = unsafe { uefi::boot::exit_boot_services(None) };
     {
         use uefi::boot::MemoryType;
         use uefi::mem::memory_map::MemoryMap;
         let ram = unsafe { RAM.boot_mut() };
         for d in map.entries() {
+            rustux::efi::note_descriptor(d);
             if d.ty == MemoryType::CONVENTIONAL {
                 pmm::note_usable_memory(d.phys_start, d.page_count);
             }
@@ -285,6 +296,17 @@ extern "C" fn kernel_main_high() -> ! {
     unsafe { exceptions::install() };
     unsafe { asm!("brk #0x5254", options(nomem, nostack)) };
     say("[EXC] vectors installed (VBAR_EL1)\n");
+
+    // The firmware's runtime services move to kernel addresses while its
+    // identity map is still there (it runs at physical addresses during
+    // SetVirtualAddressMap); `noefi` skips them (PORTING.md A8)
+    if cmdline().split(' ').any(|w| w == "noefi") {
+        say("[EFI] noefi: no runtime services\n");
+    } else {
+        say("[EFI] ");
+        say(unsafe { rustux::efi::init() });
+        say("\n");
+    }
 
     // Nothing low is used any more
     unsafe { mmu::drop_identity_map() };
@@ -510,6 +532,11 @@ fn start_init() {
         say(line);
         say("\n");
     }
+    // A test of boot counting (package step E4): an image that fails to
+    // start, as a broken one would (with panic=N it restarts), as on x86-64
+    if cmdline_value("crash") == Some("boot") {
+        panic!("crash=boot on the command line: failing to start, as asked (a test)");
+    }
     for word in line.split(' ').filter(|w| !w.is_empty()) {
         args.args.extend_from_slice(word.as_bytes());
         args.args.push(0);
@@ -628,12 +655,30 @@ fn on_preempt(_f: &mut exceptions::Frame) {
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
-    say("\nrustux: PANIC: ");
-    if let Some(l) = info.location() {
-        say(l.file());
-        say(":");
-        say_dec(l.line() as u64);
+    // Where and why (as on x86-64), then stop, or restart after panic=N
+    rustux::arch::cpu::irq_disable();
+    struct Out;
+    impl core::fmt::Write for Out {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            say(s);
+            // Never wait for the console lock here: this CPU may hold it
+            rustux::drivers::display::try_write_str(s);
+            Ok(())
+        }
     }
-    say("\n");
+    use core::fmt::Write;
+    rustux::drivers::display::force_show();
+    let _ = write!(Out, "\n[PANIC] {}\n", info);
+    // panic=N (as Linux's): restart after N seconds, so that the boot
+    // manager can try again or fall back to the previous image (package
+    // step E4). Without it the CPU stops, the message stays on the screen.
+    if let Some(secs) = cmdline_value("panic").and_then(|v| v.parse::<u64>().ok()).filter(|&n| n > 0) {
+        let _ = write!(Out, "Restarting in {} s (panic={})\n", secs, secs);
+        let end = timer::counter() + secs.min(3600) * timer::frequency();
+        while timer::counter() < end {
+            core::hint::spin_loop();
+        }
+        rustux::arch::arm64::platform::reboot();
+    }
     rustux::arch::cpu::halt_forever()
 }

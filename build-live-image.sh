@@ -15,21 +15,20 @@
 #                    commits so far; scripts/make-system-packages.sh)
 #   PACKAGES=0       No packages on the medium (the installer then copies
 #                    the kernel as before step E3)
-#   RUSTUX_ARCH      amd64 (default) or arm64 (the aarch64 kernel and rboot,
-#                    BOOTAA64.EFI; no packages yet: PORTING.md A7b)
+#   RUSTUX_ARCH      amd64 (default) or arm64 (the aarch64 kernel, rboot and
+#                    system packages, BOOTAA64.EFI: PORTING.md A7b, A8)
 #
 
 set -e
 
 # Script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# RUSTUX_ARCH=arm64 (PORTING.md A7b): the aarch64 kernel and rboot, and
-# the firmware's fallback name for aarch64; no system packages yet (they
-# hold x86-64 programs until the package repositories have an aarch64
-# index), so PACKAGES defaults to 0 there
+# RUSTUX_ARCH=arm64 (PORTING.md A7b, A8): the aarch64 kernel, rboot and
+# system packages (make-system-packages.sh reads RUSTUX_ARCH too), and the
+# firmware's fallback name for aarch64
 case "${RUSTUX_ARCH:-amd64}" in
 amd64) EFI_TARGET=x86_64-unknown-uefi BOOT_NAME=BOOTX64.EFI ;;
-arm64) EFI_TARGET=aarch64-unknown-uefi BOOT_NAME=BOOTAA64.EFI PACKAGES=${PACKAGES:-0} ;;
+arm64) EFI_TARGET=aarch64-unknown-uefi BOOT_NAME=BOOTAA64.EFI ;;
 *) echo "build-live-image: RUSTUX_ARCH is amd64 or arm64" >&2; exit 1 ;;
 esac
 KERNEL_SRC="${SCRIPT_DIR}/target/${EFI_TARGET}/release"
@@ -138,7 +137,8 @@ create_disk_image() {
         if [ "${PACKAGES:-1}" = 1 ]; then
             log_info "The system's packages in \\rustica\\packages..."
             mkdir -p "$mount_dir/rustica/packages"
-            "${SCRIPT_DIR}/scripts/make-system-packages.sh" "$mount_dir/rustica/packages" ${PKG_VERSION:+"$PKG_VERSION"}
+            RUSTUX_ARCH="$ARCH" KERNEL="$KERNEL_EFI" RBOOT_EFI="$RBOOT_EFI" \
+                "${SCRIPT_DIR}/scripts/make-system-packages.sh" "$mount_dir/rustica/packages" ${PKG_VERSION:+"$PKG_VERSION"}
         fi
     else
         [ "$RBOOT" = 1 ] && log_warn "rboot not built ($RBOOT_EFI): the kernel boots directly"

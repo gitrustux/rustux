@@ -689,14 +689,16 @@ impl Ctx {
                 FType::Link => std::os::unix::fs::symlink(&f.hash, &tmp).map_err(|e| err(&tmp, e))?,
                 _ => {
                     use std::io::Write;
-                    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| err(&tmp, e))?;
-                    out.write_all(&op.data[path.as_str()]).map_err(|e| err(&tmp, e))?;
-                    out.sync_all().map_err(|e| err(&tmp, e))?;
+                    // (each step named in its error: a report says which failed)
+                    let step = |what: &str, e: std::io::Error| format!("{} ({}): {}", tmp.display(), what, e);
+                    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| step("create", e))?;
+                    out.write_all(&op.data[path.as_str()]).map_err(|e| step("write", e))?;
+                    out.sync_all().map_err(|e| step("sync", e))?;
                     drop(out);
                     if root {
                         let _ = sys::chown(&tmp, f.uid, f.gid);
                     }
-                    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(f.mode)).map_err(|e| err(&tmp, e))?;
+                    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(f.mode)).map_err(|e| step("permissions", e))?;
                 }
             }
             n += 1;

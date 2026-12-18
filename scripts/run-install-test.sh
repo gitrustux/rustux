@@ -36,25 +36,50 @@
 #      kernel: the installer refuses alongside before it writes anything.
 #
 #   scripts/run-install-test.sh [KERNEL.efi]
+#   ARCH=aarch64 scripts/run-install-test.sh     (PORTING.md A8: QEMU virt
+#        with AAVMF, a USB keyboard, the serial console as the log)
+#   PARTS="A1 A2 C" ...                          (only those parts; default
+#        all: A1 A2 A3 A4 B C D E)
 #
 # Needs qemu-system-x86_64 (with nvme), OVMF code and variables, mtools,
 # dosfstools, e2fsprogs, socat, python3, openssl, cargo (rpg for this
 # computer), and rboot built.
 set -u
 cd "$(dirname "$0")/.."
-EFI=${1:-target/x86_64-unknown-uefi/release/rustux.efi}
-RB=rboot/target/x86_64-unknown-uefi/release
+ARCH=${ARCH:-x86_64}
+PARTS=" ${PARTS:-A1 A2 A3 A4 B C D E} "
+part() { [[ $PARTS == *" $1 "* ]]; }
+CODE="" VARS=""
+case $ARCH in
+x86_64)
+    TARGET=x86_64-unknown-uefi FALLBACK=BOOTX64.EFI RUSTUX_ARCH=amd64 QEMU=qemu-system-x86_64
+    for d in /usr/share/OVMF /usr/share/edk2/ovmf /usr/share/edk2-ovmf/x64 /usr/share/qemu; do
+        for s in _4M ""; do
+            if [ -z "$CODE" ] && [ -f "$d/OVMF_CODE$s.fd" ] && [ -f "$d/OVMF_VARS$s.fd" ]; then CODE=$d/OVMF_CODE$s.fd; VARS=$d/OVMF_VARS$s.fd; fi
+        done
+    done
+    MACHINE="-machine q35 -m 1G -smp 2"
+    CONSOLE=debugcon INPUT=""
+    SLOW=1 ;;
+aarch64)
+    TARGET=aarch64-unknown-uefi FALLBACK=BOOTAA64.EFI RUSTUX_ARCH=arm64 QEMU=qemu-system-aarch64
+    [ -f /usr/share/AAVMF/AAVMF_VARS.fd ] && CODE=/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd VARS=/usr/share/AAVMF/AAVMF_VARS.fd
+    MACHINE="-machine virt,gic-version=3 -cpu cortex-a72 -m 1G -smp 2"
+    # the console is the serial port; keys come from a USB keyboard
+    CONSOLE=serial INPUT="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0"
+    # every instruction emulated: waits are longer
+    SLOW=3 ;;
+*) echo "ARCH is x86_64 or aarch64"; exit 2 ;;
+esac
+export RUSTUX_ARCH
+PKG_ARCH=$ARCH
+EFI=${1:-target/$TARGET/release/rustux.efi}
+RB=rboot/target/$TARGET/release
 [ -f "$EFI" ] || { echo "no $EFI (build it first)"; exit 2; }
 [ -f $RB/rboot.efi ] && [ -f $RB/fakeos.efi ] || { echo "no $RB/rboot.efi or fakeos.efi (build.sh builds them)"; exit 2; }
-CODE="" VARS=""
-for d in /usr/share/OVMF /usr/share/edk2/ovmf /usr/share/edk2-ovmf/x64 /usr/share/qemu; do
-    for s in _4M ""; do
-        if [ -z "$CODE" ] && [ -f "$d/OVMF_CODE$s.fd" ] && [ -f "$d/OVMF_VARS$s.fd" ]; then CODE=$d/OVMF_CODE$s.fd; VARS=$d/OVMF_VARS$s.fd; fi
-    done
-done
-[ -n "$CODE" ] || { echo "OVMF_CODE.fd and OVMF_VARS.fd not found"; exit 2; }
+[ -n "$CODE" ] || { echo "the firmware's code and variables (OVMF, AAVMF) not found"; exit 2; }
 export PATH=$PATH:/sbin:/usr/sbin
-for t in qemu-system-x86_64 mkfs.fat mcopy mdir e2fsck debugfs socat python3 sha256sum openssl cargo; do
+for t in $QEMU mkfs.fat mcopy mdir e2fsck debugfs socat python3 sha256sum openssl cargo; do
     command -v $t >/dev/null || { echo "$t is needed"; exit 2; }
 done
 
@@ -63,24 +88,29 @@ QPID=""
 # LOGDIR=DIR keeps each boot's console log there (bootN.log)
 BOOTN=0
 keep_log() { [ -n "${LOGDIR:-}" ] && [ -f "$W/dbg.log" ] && BOOTN=$((BOOTN + 1)) && cp "$W/dbg.log" "$LOGDIR/boot$BOOTN.log"; return 0; }
-cleanup() { [ -n "$QPID" ] && kill $QPID 2>/dev/null; keep_log; rm -rf "$W"; }
+# KEEP_WORK=1 leaves the disks and media for a look (the path is printed)
+cleanup() { [ -n "$QPID" ] && kill $QPID 2>/dev/null; keep_log; if [ -n "${KEEP_WORK:-}" ]; then echo "work folder kept: $W"; else rm -rf "$W"; fi; }
 trap cleanup EXIT
 fail=0
 
 # ---- the media ----
 mkdir -p "$W/live/EFI/BOOT" "$W/live/EFI/Rustica" "$W/live/loader/entries"
-cp $RB/rboot.efi "$W/live/EFI/BOOT/BOOTX64.EFI"
+cp $RB/rboot.efi "$W/live/EFI/BOOT/$FALLBACK"
 cp $RB/rboot.efi "$W/live/EFI/Rustica/rboot.efi"
 cp "$EFI" "$W/live/EFI/Rustica/rustux.efi"
 printf 'default rustica\ntimeout 2\n' > "$W/live/loader/loader.conf"
 printf 'title Try Rustica Server\nefi /EFI/Rustica/rustux.efi\nsort-key 1\n' > "$W/live/loader/entries/rustica.conf"
 printf 'title Install Rustica\nefi /EFI/Rustica/rustux.efi\noptions installer\nsort-key 2\n' > "$W/live/loader/entries/install.conf"
 # The system's packages (package step E3), as build-live-image.sh puts them
+# (built where make-system-packages.sh and publish-repo.sh build it)
 HOSTT=$(rustc -vV | sed -n 's/^host: //p')
-(cd userspace/rust/rpg && cargo build -q --release --target "$HOSTT" --target-dir "$W/cargo") || { echo "rpg did not build for this computer"; exit 2; }
-export RPG="$W/cargo/$HOSTT/release/rpg"
+(cd userspace/rust/rpg && cargo build -q --release --target "$HOSTT" --target-dir "$PWD/../../build/rpg-host") || { echo "rpg did not build for this computer"; exit 2; }
+export RPG="$PWD/userspace/build/rpg-host/$HOSTT/release/rpg"
 KERNEL="$EFI" RBOOT_EFI=$RB/rboot.efi scripts/make-system-packages.sh "$W/live/rustica/packages" 0.1.1 || { echo "make-system-packages.sh failed"; exit 2; }
-truncate -s 256M "$W/live.fat"; mkfs.fat -F 32 -n RUSTICA "$W/live.fat" >/dev/null; mcopy -i "$W/live.fat" -s "$W/live/EFI" "$W/live/loader" "$W/live/rustica" ::
+# (512M as build-live-image.sh's: the kernel and its image package; mcopy
+# stops the test when they do not fit)
+truncate -s 512M "$W/live.fat"; mkfs.fat -F 32 -n RUSTICA "$W/live.fat" >/dev/null
+mcopy -i "$W/live.fat" -s "$W/live/EFI" "$W/live/loader" "$W/live/rustica" :: || { echo "the live medium is too small (mcopy)"; exit 2; }
 # Repositories with image 0.1.2 (repo) and 0.1.3 (repo2) on a disk of
 # their own, signed with a test key
 mkdir -p "$W/repo"
@@ -116,19 +146,25 @@ ls /boot/efi/loader/entries
 echo "options crash=boot" >> /boot/efi/loader/entries/rustica+3.conf
 UP
 truncate -s 256M "$W/repo.fat"; mkfs.fat -F 32 -n RPGREPO "$W/repo.fat" >/dev/null; mcopy -i "$W/repo.fat" -s "$W/repo/repo" "$W/repo/repo2" "$W/repo/test.pub.pem" "$W/repo/upgrade.sh" "$W/repo/upgrade2.sh" ::
-python3 scripts/gpt-wrap.py --disk 9 "$W/live.img" esp:"$W/live.fat"
+python3 scripts/gpt-wrap.py --disk 9 "$W/live.img" esp:"$W/live.fat" && rm -f "$W/live.fat"
 truncate -s 2G "$W/nvme.img"
-# "Windows": its EFI partition (bootmgfw.efi and the fallback), a data partition, 1.6 GiB free
+# (the disks for parts C, D and E only when they run: they are large)
+if part C || part D || part E; then
+# "Windows": its EFI partition (300 MiB: bootmgfw.efi and the fallback), a data partition, 1.6 GiB free
 mkdir -p "$W/win/EFI/Microsoft/Boot" "$W/win/EFI/BOOT"
 cp $RB/fakeos.efi "$W/win/EFI/Microsoft/Boot/bootmgfw.efi"
-cp $RB/fakeos.efi "$W/win/EFI/BOOT/BOOTX64.EFI"
-truncate -s 100M "$W/win.fat"; mkfs.fat -F 32 -n SYSTEM "$W/win.fat" >/dev/null; mcopy -i "$W/win.fat" -s "$W/win/EFI" ::
+cp $RB/fakeos.efi "$W/win/EFI/BOOT/$FALLBACK"
+# (300 MiB: Windows' own installer makes 100 MiB on most disks, too
+# small since the kernel carries the whole system (over 100 MB); the
+# installer refuses those, part E; 260-300 MiB on 4K-sector disks)
+truncate -s 300M "$W/win.fat"; mkfs.fat -F 32 -n SYSTEM "$W/win.fat" >/dev/null; mcopy -i "$W/win.fat" -s "$W/win/EFI" ::
 head -c 64M /dev/urandom > "$W/windata.bin"
-python3 scripts/gpt-wrap.py --disk 5 "$W/dual.img" esp:"$W/win.fat" msdata:"$W/windata.bin" free:1650
-cp "$W/dual.img" "$W/dual-cut.img"
+python3 scripts/gpt-wrap.py --disk 5 "$W/dual.img" esp:"$W/win.fat" msdata:"$W/windata.bin" free:1650 && rm -f "$W/win.fat" "$W/windata.bin"
+part D && cp --sparse=always "$W/dual.img" "$W/dual-cut.img"
 # "Windows" with a 40 MiB EFI partition (too small for Rustica's kernel)
 truncate -s 40M "$W/small.fat"; mkfs.fat -F 32 -n SYSTEM "$W/small.fat" >/dev/null 2>&1 || mkfs.fat -n SYSTEM "$W/small.fat" >/dev/null; mcopy -i "$W/small.fat" -s "$W/win/EFI" ::
 python3 scripts/gpt-wrap.py --disk 6 "$W/small.img" esp:"$W/small.fat" free:1200
+fi
 
 # The live medium first, whatever the firmware's boot order says (as choosing
 # the stick in the firmware's boot menu). OVMF then also drops the boot
@@ -146,19 +182,19 @@ start_qemu() {  # VARS-FILE DEVICES...
     [ -f "$vars" ] || cp "$VARS" "$vars"
     keep_log
     rm -f "$W/dbg.log" "$W/mon.sock"
-    qemu-system-x86_64 -machine q35 -m 1G -smp 2 \
+    $QEMU $MACHINE \
         -drive if=pflash,format=raw,readonly=on,file="$CODE" -drive if=pflash,format=raw,file="$vars" \
-        $* -nic none -display none -debugcon file:"$W/dbg.log" $([ -n "${ALLOW_REBOOT:-}" ] || echo -no-reboot) -monitor unix:"$W/mon.sock",server,nowait >/dev/null 2>&1 &
+        $INPUT $* -nic none -display none -$CONSOLE file:"$W/dbg.log" $([ -n "${ALLOW_REBOOT:-}" ] || echo -no-reboot) -monitor unix:"$W/mon.sock",server,nowait >/dev/null 2>&1 &
     QPID=$!
 }
-wait_for() {  # TEXT COUNT SECONDS
-    for _ in $(seq $(($3 * 2))); do
+wait_for() {  # TEXT COUNT SECONDS (times SLOW)
+    for _ in $(seq $(($3 * 2 * SLOW))); do
         [ "$(log | grep -ac -- "$1")" -ge "$2" ] && return 0
         kill -0 $QPID 2>/dev/null || break
         sleep 0.5
     done
     [ "$(log | grep -ac -- "$1")" -ge "$2" ] && return 0
-    echo "FAIL: no \"$1\" (x$2) within $3 s"; fail=1; return 1
+    echo "FAIL: no \"$1\" (x$2) within $(($3 * SLOW)) s"; fail=1; return 1
 }
 keymap() {
     python3 - "$1" <<'PY'
@@ -177,7 +213,7 @@ PY
 keys() { for k in "$@"; do echo "sendkey $k" | socat - UNIX-CONNECT:"$W/mon.sock" >/dev/null; sleep 0.12; done; }
 type_text() { keys $(keymap "$1"); }
 answer() { wait_for "$1" 1 "${3:-30}" && type_text "$2"; }  # PROMPT TEXT [SECONDS]
-wait_end() { for _ in $(seq $(($1 * 2))); do kill -0 $QPID 2>/dev/null || { QPID=""; return 0; }; sleep 0.5; done; echo "FAIL: QEMU still running"; kill $QPID; QPID=""; fail=1; }
+wait_end() { for _ in $(seq $(($1 * 2 * SLOW))); do kill -0 $QPID 2>/dev/null || { QPID=""; return 0; }; sleep 0.5; done; echo "FAIL: QEMU still running"; kill $QPID; QPID=""; fail=1; }
 stop_qemu() { [ -n "$QPID" ] && kill $QPID 2>/dev/null; wait $QPID 2>/dev/null; QPID=""; }
 expect() { log | grep -aqF -- "$1" || { echo "FAIL: expected \"$1\""; fail=1; }; }
 expect_re() { log | grep -aqE -- "$1" || { echo "FAIL: expected /$1/"; fail=1; }; }
@@ -190,18 +226,21 @@ PY
 }
 fsck_part() {  # IMAGE N LABEL
     read -r first last < <(part_range "$1" "$2")
-    dd if="$1" of="$W/part.img" bs=512 skip=$first count=$((last - first + 1)) status=none
+    # (sparse: the filesystem's free space takes no room here)
+    dd if="$1" of="$W/part.img" bs=512 skip=$first count=$((last - first + 1)) conv=sparse status=none
     if e2fsck -fn "$W/part.img" > "$W/fsck.out" 2>&1; then echo "$3: e2fsck clean"; else echo "FAIL: $3: e2fsck"; cat "$W/fsck.out"; fail=1; fi
+    rm -f "$W/part.img"
 }
 win_sums() {  # the "Windows" partitions' contents
     read -r f1 l1 < <(part_range "$1" 1); read -r f2 l2 < <(part_range "$1" 2)
     { dd if="$1" bs=512 skip=$f2 count=$((l2 - f2 + 1)) status=none | sha256sum
       dd if="$1" of="$W/esp.part" bs=512 skip=$f1 count=$((l1 - f1 + 1)) status=none
       mcopy -n -i "$W/esp.part" ::/EFI/Microsoft/Boot/bootmgfw.efi - | sha256sum
-      mcopy -n -i "$W/esp.part" ::/EFI/BOOT/BOOTX64.EFI - | sha256sum; } | cut -d' ' -f1 | tr '\n' ' '
+      mcopy -n -i "$W/esp.part" ::/EFI/BOOT/$FALLBACK - | sha256sum; } | cut -d' ' -f1 | tr '\n' ' '
 }
 LOGIN="login: "
 
+if part A1; then
 echo "== A1: install on the empty NVMe disk from the menu's Install entry"
 start_qemu "$W/vars-a.fd" $LIVE $NVME
 if wait_for "rboot: booting rustica in 2 s" 1 60; then
@@ -232,7 +271,9 @@ expect "nvme0n1: writes allowed"
 expect "Edition: server; the system image 0.1.1, installed as packages (rpg)"
 expect "Rustica Server is installed on nvme0n1."
 expect "\"Rustica\" is first in the boot order."
+fi
 
+if part A2; then
 echo "== A2: the disk alone: rboot, the login prompt; a file; rpg knows the image; an upgrade; sudo poweroff"
 start_qemu "$W/vars-a.fd" $NVME $REPO
 if answer "testbox $LOGIN" $'alice\n' 120; then
@@ -252,7 +293,7 @@ expect "/dev/nvme0n1p2 on / type ext4 (rw)"
 expect "/dev/nvme0n1p1 on /boot/efi type vfat (rw)"
 expect "Rustica Server  (default)  (selected)"
 expect "rpg boot: Rustica Server 0.1.1 (the server edition)"
-expect_re "rustica-system-0\.1\.1 +0\.1\.1 +x86_64 +the Rustica system image 0\.1\.1"
+expect_re "rustica-system-0\.1\.1 +0\.1\.1 +$PKG_ARCH +the Rustica system image 0\.1\.1"
 expect_re "rustica-server +0\.1\.1 +all +Rustica's server edition"
 expect "rustica-system-0.1.1: 1 files as installed"
 expect "newest    0.1.1"
@@ -261,7 +302,9 @@ expect "rustica-system: 0.1.1 -> 0.1.2 (0 files)"
 expect "rpg boot: Rustica Server 0.1.2 (the server edition); 1 previous image in the menu; 0.1.2 starts next, 3 tries before the previous one is used again"
 expect "previous  0.1.1"
 expect "init: power-off"
+fi
 
+if part A3; then
 echo "== A3: again: the new image starts (counted, then good), the previous one in the menu; the file is there; the next image, made to fail"
 start_qemu "$W/vars-a.fd" $NVME $REPO
 if answer "testbox $LOGIN" $'alice\n' 120; then
@@ -285,7 +328,9 @@ expect "rpg: two system images are kept (the newest and the running one): removi
 expect "0.1.3 starts next, 3 tries before the previous one is used again"
 expect "newest    0.1.3                    new: starts next (3 tries)"
 expect "rustica+3.conf"
+fi
 
+if part A4; then
 echo "== A4: 0.1.3 fails to start three times (panic=10 restarts it); rboot falls back to 0.1.2"
 ALLOW_REBOOT=1 start_qemu "$W/vars-a.fd" $NVME
 if wait_for "rboot: rustica failed to start: rustica-0.1.2 instead" 1 600 && answer "testbox $LOGIN" $'alice\n' 120; then
@@ -298,7 +343,7 @@ log | grep -a "^rboot: \|PANIC\|Restarting" | head -16
 expect "rboot: rustica: try 1 of 3 (rustica+2-1.conf)"
 expect "rboot: rustica: try 2 of 3 (rustica+1-2.conf)"
 expect "rboot: rustica: try 3 of 3 (rustica+0-3.conf)"
-expect "[PANIC] panicked at src/main.rs"
+expect "[PANIC] panicked at src/"
 expect "crash=boot on the command line"
 expect "Restarting in 10 s (panic=10)"
 expect "rboot: booting rustica-0.1.2 (\\EFI\\Rustica\\rustux-0.1.2.efi"
@@ -308,7 +353,9 @@ expect "previous  0.1.2                    good: it started"
 expect "Rustica Server (failed to start)"
 expect "kept"
 fsck_part "$W/nvme.img" 2 "A: nvme0n1p2"
+fi
 
+if part B; then
 echo "== B: replace that Rustica from the live session"
 start_qemu "$W/vars-a.fd" $LIVE $NVME
 if wait_for "rboot: booting rustica in 2 s" 1 60 && wait_for "rustux:/root > " 1 120; then
@@ -338,9 +385,11 @@ wait_end 60
 log | sed -n '/carol@/,$p' | head -5
 expect "carol"
 fsck_part "$W/nvme.img" 2 "B: nvme0n1p2"
+fi
 
+part C || part D && BEFORE=$(win_sums "$W/dual.img")
+if part C; then
 echo "== C: alongside \"Windows\" (a dry run first)"
-BEFORE=$(win_sums "$W/dual.img")
 SUM0=$(sha256sum < "$W/dual.img")
 start_qemu "$W/vars-c.fd" $LIVE $DUAL
 if wait_for "rboot: booting rustica in 2 s" 1 60 && wait_for "rustux:/root > " 1 120; then
@@ -384,7 +433,9 @@ fi
 wait_end 60
 expect "LOCAL"
 fsck_part "$W/dual.img" 3 "C: the root"
+fi
 
+if part D; then
 echo "== D: the power cut during the installation"
 start_qemu "$W/vars-d.fd" $LIVE $CUT
 if wait_for "rboot: booting rustica in 2 s" 1 60 && wait_for "rustux:/root > " 1 120; then
@@ -396,9 +447,11 @@ echo "-- power cut after: $(log | grep -a "^Setting up\|^Making\|^Installing" | 
 start_qemu "$W/vars-d.fd" $CUT
 wait_for "FAKEOS" 1 90
 wait_end 30
-expect "FAKEOS \\EFI\\BOOT\\BOOTX64.EFI"
+expect "FAKEOS \\EFI\\BOOT\\$FALLBACK"
 [ "$BEFORE" = "$(win_sums "$W/dual-cut.img")" ] || { echo "FAIL: Windows' data or boot files changed (power cut)"; fail=1; }
+fi
 
+if part E; then
 echo "== E: an EFI partition too small for Rustica"
 SUM0=$(sha256sum < "$W/small.img")
 start_qemu "$W/vars-e.fd" $LIVE -drive file=$W/small.img,if=none,id=s,format=raw -device virtio-blk-pci,drive=s
@@ -409,6 +462,7 @@ wait_end 120
 log | grep -a "rustica-install:" | head -3
 expect "Rustica needs"
 [ "$SUM0" = "$(sha256sum < "$W/small.img")" ] && echo "nothing was written" || { echo "FAIL: the disk changed"; fail=1; }
+fi
 
 [ $fail = 0 ] && echo "run-install-test: all checks passed"
 exit $fail

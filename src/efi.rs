@@ -10,15 +10,18 @@
 //! At boot the kernel copies the runtime descriptors of the UEFI memory map
 //! ([`note_descriptor`]), then, once its own page tables are active and the
 //! boot identity map still is, calls SetVirtualAddressMap ([`init`]): code
-//! and data at their direct-map address (HHDM, executable and cached),
-//! runtime MMIO (the variable store's flash) uncached in the MMIO window.
-//! From then on the firmware runs at those addresses in every address
-//! space. `noefi` on the kernel command line skips all of it (no runtime
-//! services: for firmware that crashes in them).
+//! and data where `arch::mmu::map_firmware` puts them (x86-64: their
+//! direct-map address, executable and cached; aarch64: the device window,
+//! code executable, as its direct map is not: PORTING.md A8), runtime MMIO
+//! (the variable store's flash) uncached in the MMIO window. From then on
+//! the firmware runs at those addresses in every address space. `noefi` on
+//! the kernel command line skips all of it (no runtime services: for
+//! firmware that crashes in them).
 //!
 //! Calls are serialised (the services are not reentrant), run with
-//! interrupts off, and keep the caller's FPU/SSE registers (fxsave), since
-//! firmware code may use SSE.
+//! interrupts off, and keep the caller's floating-point and vector
+//! registers (`arch::cpu::FpuArea`: fxsave, or the SIMD registers on
+//! aarch64), since firmware code may use them.
 
 use crate::arch::mmu as kernel_map;
 use crate::arch::types::RxStatus;
@@ -91,7 +94,10 @@ pub unsafe fn init() -> &'static str {
                 Err(_) => return "runtime MMIO not mapped: no runtime services",
             }
         } else {
-            kernel_map::phys_to_virt(d.phys_start)
+            match kernel_map::map_firmware(d.phys_start, size, d.ty == MemoryType::RUNTIME_SERVICES_CODE, || crate::mm::pmm::pmm_alloc_kernel_page().ok()) {
+                Ok(va) => va,
+                Err(_) => return "runtime memory not mapped: no runtime services",
+            }
         };
     }
     let st = kernel_map::phys_to_virt(system_table) as *const uefi_raw::table::system::SystemTable;

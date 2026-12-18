@@ -245,6 +245,28 @@ pub unsafe fn init(ram: &[(u64, u64)], alloc: AllocFn) -> Result<(), &'static st
     Ok(())
 }
 
+/// The firmware's runtime services memory (efi.rs), mapped into the
+/// device window as normal memory: executable for code (the direct map is
+/// not), and writable, since SetVirtualAddressMap relocates the code in
+/// place. Their kernel address.
+pub unsafe fn map_firmware(paddr: u64, size: u64, code: bool, alloc: AllocFn) -> Result<u64, &'static str> {
+    let off = paddr & (PAGE - 1);
+    let pa = paddr - off;
+    let len = (size + off + PAGE - 1) & !(PAGE - 1);
+    let va = MMIO_NEXT.fetch_add(len, Ordering::AcqRel);
+    if va + len > MMIO_BASE + MMIO_SIZE {
+        return Err("mmu: device window full");
+    }
+    let flags = attrs(if code { Kind::KernelCode } else { Kind::Data });
+    let mut i = 0;
+    while i < len {
+        map_page(kernel_root(), va + i, pa + i, flags, alloc)?;
+        i += PAGE;
+    }
+    asm!("dsb ishst", "isb", options(nostack, preserves_flags));
+    Ok(va + off)
+}
+
 /// Device registers mapped into the kernel's device window; their address
 pub unsafe fn map_mmio(paddr: u64, size: u64, alloc: AllocFn) -> Result<u64, &'static str> {
     let off = paddr & (PAGE - 1);

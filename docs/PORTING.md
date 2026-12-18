@@ -201,15 +201,61 @@ x86-64.
   (`shimaa64.efi`, `grubaa64.efi`, `systemd-bootaa64.efi`) follow the
   architecture. `RUSTUX_ARCH=arm64 build-live-image.sh` makes
   `rustica-live-arm64-VERSION.img` (rboot as `\EFI\BOOT\BOOTAA64.EFI`,
-  the kernel in `\EFI\Rustica`, the same menu), without the system
-  packages until the repositories have an aarch64 index. The firmware,
+  the kernel in `\EFI\Rustica`, the same menu), with the system packages
+  since A8. The firmware,
   rboot's menu, the entry's kernel and options, the desktop: checked by
-  `run-arm64-test.sh` (an mtools image) and by hand with the menu. Not
-  released: `scripts/release.sh` stays x86-64 until an aarch64 image has
-  run on a real board.
-- **A7 (next)** the ports (libc++, then the browser's) for aarch64; the
-  apps' and the system's packages for aarch64 (rpg's per-architecture
-  indexes); the installer; INTx from ACPI's `_PRT` and IORT; the text
+  `run-arm64-test.sh` (an mtools image) and by hand with the menu. Released
+  only with `scripts/release.sh --arm64` (A8), a preview until an aarch64
+  image has run on a real board.
+- **A8** installing, and packages per architecture:
+  - `make-system-packages.sh` with `RUSTUX_ARCH=arm64` makes the aarch64
+    image, rboot and metapackage (`Architecture: aarch64`; the editions
+    stay `all`); `build-live-image.sh` puts them on the arm64 medium.
+  - `publish-repo.sh --arm64` publishes them beside the x86-64 ones under
+    the same version, one pool, one signed `Release`, an index per
+    architecture (its check: `rpg update` as this computer sees it, and
+    each other index counted from its file). `release.sh --arm64` (off
+    unless given; the toolchain checked first) builds the aarch64
+    programs, rboot and kernel, publishes them, and makes
+    `testing/arm64/rustica-live-arm64-V.img`, a preview line on the page.
+  - `rustica-install` takes the fallback program (`BOOTAA64.EFI`), the
+    Linux loaders' names and the medium's packages from the architecture
+    it is built for (another architecture's package is skipped).
+  - UEFI runtime services on aarch64 (`efi.rs`, the same code as x86-64):
+    the runtime regions are mapped into the device window by
+    `mmu::map_firmware` (the direct map is not executable there; code
+    executable and writable, as SetVirtualAddressMap relocates it), before
+    the firmware's identity map goes. `efibootmgr` and the installer's
+    firmware entry work; `noefi` skips them as on x86-64.
+  - rboot's log goes to the firmware's serial port (Serial I/O, opened
+    shared) where x86-64 uses QEMU's debug port.
+  - `crash=boot` and `panic=N` (restart after N seconds through PSCI) as
+    on x86-64; inputd no longer starts the PS/2 driver off x86-64.
+  - `ARCH=aarch64 scripts/run-install-test.sh` (`PARTS=` picks parts):
+    every part passes: the NVMe install from the menu, the disk booting
+    alone, upgrades, boot counting and the fall back after three failed
+    starts, a replace from the live session, alongside a stand-in
+    Windows (its files unchanged), a power cut, a too-small EFI
+    partition refused; `e2fsck` clean.
+  - Found on the way, both architectures: the kernel (over 100 MB) no
+    longer fits the 100 MiB EFI partition Windows' installer makes on
+    most disks, so alongside is refused there (as it says, before writing
+    anything); the test's Windows has 300 MiB now. INSTALL.md "Not done".
+  - Also both architectures: two FAT driver fixes (FS.md: cached copies
+    of sectors dropped when their clusters are freed, zeroed or written
+    directly; a dirty sector whose write-back fails is kept, the request
+    failing with EIO). Parked, not fixed: an upgrade's 160 MB image on the
+    EFI partition is sometimes not found when rpg sets its permissions
+    right after writing it (about 1 run in 3 of `run-install-test.sh`
+    A2; transient: the file is there and removable a moment later, the
+    filesystem is clean; rpg stops with "nothing was changed", a retry
+    works; its errors now name the step). `run-fat-test.sh` does not
+    finish within its 10 minutes here, with or without these fixes.
+  - Next: the boot partition (XBOOTLDR) architecture: kernels, system
+    images and entries off the EFI partition (BOOT.md, to come).
+- **A9 (next)** the ports (libc++, then the browser's) for aarch64; the
+  apps' packages for aarch64 (FoxDen: each app built per architecture);
+  INTx from ACPI's `_PRT` and IORT; the text
   console on a machine without a firmware framebuffer (Ctrl+Alt+F1 turns
   the screen off there: the console takes the keys, its text goes to the
   serial port only, as the kernel's console has no framebuffer to draw

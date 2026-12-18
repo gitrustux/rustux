@@ -3,7 +3,7 @@
 # docs/RELEASES.md): what https://rustux.com/download/rustica serves.
 #
 #   scripts/publish-repo.sh --key KEYFILE [--pub PUBFILE] [--keep N]
-#                           [--suite S] [--promote] [--version V] REPODIR
+#                           [--suite S] [--promote] [--version V] [--arm64] REPODIR
 #
 # Suites (2026-12-05, docs/RELEASES.md "Channels"): one pool, an index per
 # suite: redfox (stable, the default: what installed systems follow) and
@@ -33,11 +33,15 @@
 #    the old one (two renames), and pool files of older versions go. A
 #    failed run leaves the repository as it was.
 #
+# --arm64: the aarch64 system packages of V too (their kernel and rboot
+# built: make-system-packages.sh with RUSTUX_ARCH=arm64), in the same pool
+# and signed index (PORTING.md A8).
+#
 # Needs openssl 3, cargo (rpg for this computer, unless $RPG), the kernel and
 # rboot built (as make-system-packages.sh says).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-KEY="" PUB=files/etc/rpg/keys/rustux-archive-2026.pub KEEP=3 V="" REPO="" SUITE=redfox PROMOTE=0
+KEY="" PUB=files/etc/rpg/keys/rustux-archive-2026.pub KEEP=3 V="" REPO="" SUITE=redfox PROMOTE=0 ARM=0
 while [ $# -gt 0 ]; do
     case $1 in
         --key) KEY=$2; shift 2 ;;
@@ -46,6 +50,7 @@ while [ $# -gt 0 ]; do
         --version) V=$2; shift 2 ;;
         --suite) SUITE=$2; shift 2 ;;
         --promote) PROMOTE=1; shift ;;
+        --arm64) ARM=1; shift ;;
         -*) echo "publish-repo: $1?"; exit 2 ;;
         *) REPO=$1; shift ;;
     esac
@@ -104,6 +109,7 @@ if [ $PROMOTE -eq 1 ]; then
         die "$V is not in the pool (publish it to testing first): nothing changed"
 else
     scripts/make-system-packages.sh "$T/new" "$V" > /dev/null
+    [ $ARM -eq 1 ] && { RUSTUX_ARCH=arm64 scripts/make-system-packages.sh "$T/new" "$V" > /dev/null || die "the aarch64 packages were not made"; }
     # The server packages (nginx, php, sqlite3: docs/SERVER.md) go with every
     # publish; each keeps its own version, so an unchanged one is the same file
     scripts/make-server-packages.sh "$T/new" > /dev/null
@@ -133,7 +139,10 @@ while IFS= read -r f; do
     mkdir -p "$STAGE/$(dirname "$rel")"
     ln "$f" "$STAGE/$rel" 2>/dev/null || cp "$f" "$STAGE/$rel"
 done < <(find "$REPO/pool" -name '*.rpg' 2>/dev/null)
-n=$(find "$STAGE/pool" -name '*.rpg' | wc -l)
+# (a client sees its architecture's packages and "all" ones: rpg update
+# here counts this computer's; each other index is counted from its file)
+HOSTA=$(uname -m)
+n=$(find "$STAGE/pool" -name "*_${HOSTA}.rpg" -o -name '*_all.rpg' | wc -l)
 "$RPG" index "$STAGE" --suite "$SUITE" > /dev/null
 # Only kinds every installed rpg reads (system, app): rpg before 2026-12-09
 # refused a whole index with another (Kind: service stopped updates)
@@ -148,6 +157,11 @@ cp "$PUB" "$C/etc/rpg/keys/archive.pub"
 echo "file://$STAGE  $SUITE  main" > "$C/etc/rpg/sources.list"
 out=$("$RPG" --root "$C" update 2>&1) || die "the new index does not pass rpg update (nothing published): $out"
 grep -q "file://$STAGE $SUITE: $n packages" <<< "$out" || die "rpg update read something else than the $n packages (nothing published): $out"
+for a in $(find "$STAGE/pool" -name '*.rpg' -printf '%f\n' | sed 's/^[^_]*_[^_]*_\(.*\)\.rpg$/\1/' | sort -u | grep -vx -e all -e "$HOSTA"); do
+    want=$(find "$STAGE/pool" -name "*_${a}.rpg" -o -name '*_all.rpg' | wc -l)
+    got=$(zcat "$STAGE/dists/$SUITE/main/$a/Packages.gz" 2>/dev/null | grep -c '^Package: ')
+    [ "$want" = "$got" ] || die "the $a index lists $got packages, not $want (nothing published)"
+done
 
 # --- 4. the new packages into the pool, the new index in place, then
 # old versions go
