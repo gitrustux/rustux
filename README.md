@@ -37,8 +37,8 @@ UEFI Firmware → BOOTX64.EFI (rustux.efi) → Kernel → Init (PID 1) → Shell
 ### Prerequisites
 
 ```bash
-rustup toolchain install nightly          # the kernel uses #![feature(abi_x86_interrupt)]
-rustup target add x86_64-unknown-uefi
+# rust-toolchain.toml pins nightly-2026-01-03 (the kernel uses
+# #![feature(abi_x86_interrupt)]); rustup installs it with its targets
 apt install dosfstools mtools qemu-system-x86 ovmf
 apt install gcc-x86-64-linux-gnu          # for the C userspace programs
 ```

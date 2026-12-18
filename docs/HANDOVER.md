@@ -87,11 +87,15 @@ Server paths that matter:
 
 ## Building
 
-Rust: the system is built with Rust 1.91 (production; the lab builder's
-image pins it). Newer works too; the cloud container used 1.97 with
-`RUSTC_BOOTSTRAP=1 … -Zbuild-std=core,alloc,compiler_builtins
+Rust: production builds the system with **1.94.0-nightly-2026-01-03**,
+pinned in `rust-toolchain.toml` (2026-12-18): rustup picks it, with
+rust-src and both UEFI targets, in any folder of the checkout. (Corrected:
+this page said 1.91 before; 1.91.0 is what the lab builder's Docker image
+pins for FoxDen builds, `scripts/lab-builder/Dockerfile`, which run outside
+this checkout.) The cloud container used 1.97 with `RUSTC_BOOTSTRAP=1 …
+-Zbuild-std=core,alloc,compiler_builtins
 -Zbuild-std-features=compiler-builtins-mem` because it had no UEFI std
-installed. With rustup, add the targets instead (`docs/DEV-SERVER.md`).
+installed; that still works without rustup (`docs/TESTS.md`).
 
 ```
 # the kernel (x86-64; aarch64: --target aarch64-unknown-uefi)

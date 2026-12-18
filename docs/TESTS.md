@@ -5,8 +5,8 @@ How to build the kernel, boot it in QEMU, and debug it. This replaces the older 
 ## Prerequisites
 
 ```bash
-rustup toolchain install nightly          # the kernel uses #![feature(abi_x86_interrupt)]
-rustup target add x86_64-unknown-uefi
+# rust-toolchain.toml pins nightly-2026-01-03, production's (the kernel uses
+# #![feature(abi_x86_interrupt)]); rustup installs it with both UEFI targets
 sudo apt install qemu-system-x86 ovmf dosfstools mtools
 ```
 

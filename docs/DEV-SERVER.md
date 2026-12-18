@@ -125,9 +125,11 @@ apt install -y meson libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev
 ## 6. Rust and Claude Code (rxdev)
 
 ```bash
-curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.91.0 --component rust-src
+curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
 . ~/.cargo/env
-rustup target add x86_64-unknown-uefi aarch64-unknown-uefi
+# the checkout's rust-toolchain.toml names nightly-2026-01-03 (production's),
+# with rust-src and both UEFI targets; rustup installs it on first use
+(cd ~/work/rustux && rustup show active-toolchain)
 curl -fsSL https://claude.ai/install.sh | bash      # Claude Code (into ~/.local)
 claude --version
 ```

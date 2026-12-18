@@ -1,0 +1,10 @@
+# The toolchain production builds the system with (2026-12-18). The kernel
+# uses #![feature(abi_x86_interrupt)]; the UEFI targets come prebuilt with
+# it, so the kernel and rboot need no -Zbuild-std. rust-src is for
+# userspace/build-rust.sh's -Zbuild-std. (The lab builder's image pins its
+# own Rust: scripts/lab-builder/Dockerfile, used outside this checkout.)
+[toolchain]
+channel = "nightly-2026-01-03"
+components = ["rust-src"]
+targets = ["x86_64-unknown-uefi", "aarch64-unknown-uefi"]
+profile = "minimal"

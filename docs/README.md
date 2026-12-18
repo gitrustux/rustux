@@ -70,8 +70,10 @@ docs/                these documents
 
 ## Building
 
-Needs: a Rust toolchain with `rust-src` (stable works: the build uses
-`RUSTC_BOOTSTRAP=1` for `-Zbuild-std`), gcc and binutils for x86-64,
+Needs: Rust nightly-2026-01-03, pinned in `rust-toolchain.toml` (rustup
+installs it with `rust-src` and the UEFI targets; another toolchain with
+`rust-src` also works, the build uses `RUSTC_BOOTSTRAP=1` for
+`-Zbuild-std`), gcc and binutils for x86-64,
 python3; for tests QEMU, OVMF, mtools.
 
 ```sh
