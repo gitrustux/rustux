@@ -234,7 +234,7 @@ fn carry_out(ctx: &Ctx, plan: Plan, files: Vec<Package>) -> Result<(), String> {
         .collect();
     let first = crate::boot::make_room(&ctx.db, &ctx.db.installed()?, &new_imgs)?;
     if !first.is_empty() {
-        println!("rpg: the EFI partition is short of room for the new system image: removing {} first (the running image stays)", first.join(", "));
+        println!("rpg: {} is short of room for the new system image: removing {} first (the running image stays)", if ctx.db.boot.is_some() { "the boot partition" } else { "the EFI partition" }, first.join(", "));
         ctx.remove(&first, false)?;
     }
     ctx.install_packages(items)?;

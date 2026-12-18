@@ -182,10 +182,15 @@ fn main() -> Status {
     record_kernel_image();
     // bootfs=PATH: the system image from a file on the volume this kernel
     // was loaded from (rustux::bootfs; docs/BOOT.md "The boot partition")
-    if let Some(path) = cmdline_value("bootfs") {
-        if let Some(found) = rustux::bootfs::load_file(path) {
-            unsafe { *BOOTFS_FILE.boot_mut() = found };
-        }
+    // (else, a kernel without its image: the one named after this kernel's
+    // file, beside it)
+    let found = match cmdline_value("bootfs") {
+        Some(path) => rustux::bootfs::load_file(path),
+        None if cfg!(feature = "split_image") => rustux::bootfs::load_beside_kernel(),
+        None => None,
+    };
+    if let Some(found) = found {
+        unsafe { *BOOTFS_FILE.boot_mut() = found };
     }
     // The firmware's clock, for the wall clock once the timer runs
     if let Ok(t) = uefi::runtime::get_time() {

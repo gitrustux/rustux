@@ -74,10 +74,21 @@ fast connects only the disk it starts from), so Windows or the boot
 partition on another disk is found; an entry whose program is missing on
 its partition is left out of the menu.
 
-Done so far: the split kernel and `bootfs=` on both architectures; rboot's
+**Packages.** A system image package holds the kernel and its image,
+`/boot/efi/EFI/Rustica/rustux-V.efi` and `system-V.img`: the same paths for
+both layouts. `rpg` puts those two files on the boot partition when one is
+mounted at `/boot/rustica` (fsd serves the system image itself at `/boot`,
+so the usual `/boot` is taken) and writes the entries there; `loader.conf`
+(the default, `rustica-boot`) stays on the ESP. An older `rpg` on the old
+layout installs the same packages on the ESP. The kernel finds its image by
+its own file name (`rustux-V.efi` loads `system-V.img` beside it), so no
+entry needs `bootfs=`. `rpg` reads an image's files back and checks their
+hashes before anything switches to them.
+
+Done so far: the split kernel and its image on both architectures; rboot's
 side (the boot partition found by `rustica-boot` or by type on its disk,
-entries from both, Windows on any disk). In progress: the packages, the
-installer, the migration.
+entries from both, Windows on any disk); the packages and `rpg`. In
+progress: the installer, the migration.
 
 ## The ESP (the old layout)
 

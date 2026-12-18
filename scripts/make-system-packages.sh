@@ -31,6 +31,10 @@ arm64) EFI_TARGET=aarch64-unknown-uefi PKG_ARCH=aarch64 ;;
 *) echo "make-system-packages: RUSTUX_ARCH is amd64 or arm64" >&2; exit 2 ;;
 esac
 KERNEL=${KERNEL:-target/$EFI_TARGET/release/rustux.efi}
+# A kernel without its image (the split_image feature, docs/BOOT.md "The
+# boot partition") goes with the image beside it, system.img ($SYSTEM_IMG);
+# one that carries its image (far over 32 MiB) goes alone, as before
+SYSTEM_IMG=${SYSTEM_IMG:-$(dirname "$KERNEL")/system.img}
 RBOOT_EFI=${RBOOT_EFI:-rboot/target/$EFI_TARGET/release/rboot.efi}
 [ -f "$KERNEL" ] || { echo "no kernel at $KERNEL (build it first)"; exit 2; }
 [ -f "$RBOOT_EFI" ] || { echo "no rboot at $RBOOT_EFI (build it first)"; exit 2; }
@@ -55,6 +59,14 @@ d=$T/image
 mkdir -p "$d/RPG" "$d/boot/efi/EFI/Rustica"
 cp "$KERNEL" "$d/boot/efi/EFI/Rustica/rustux-$V.efi"
 chmod 644 "$d/boot/efi/EFI/Rustica/rustux-$V.efi"
+if [ "$(stat -c %s "$KERNEL")" -lt $((32 * 1024 * 1024)) ]; then
+    [ -f "$SYSTEM_IMG" ] || { echo "make-system-packages: $KERNEL carries no system image and there is none at $SYSTEM_IMG"; exit 2; }
+    # (the same paths for both layouts: rpg moves the image's two files to
+    # the boot partition when there is one; the kernel finds its image by
+    # its own name)
+    cp "$SYSTEM_IMG" "$d/boot/efi/EFI/Rustica/system-$V.img"
+    chmod 644 "$d/boot/efi/EFI/Rustica/system-$V.img"
+fi
 cat > "$d/RPG/control" <<EOF
 Package: rustica-system-$V
 Version: $V
@@ -62,7 +74,7 @@ Architecture: $PKG_ARCH
 Section: images
 Maintainer: The Rustux Authors
 Description: the Rustica system image $V
- The kernel with its boot image: every program, /bin and /usr,
+ The kernel and its system image: every program, /bin and /usr,
  read-only. Images sit side by side; the newest boots, the previous one
  is in rboot's menu.
 EOF

@@ -695,6 +695,15 @@ impl Ctx {
                     out.write_all(&op.data[path.as_str()]).map_err(|e| step("write", e))?;
                     out.sync_all().map_err(|e| step("sync", e))?;
                     drop(out);
+                    // A system image's files are read back before anything
+                    // switches to them (FAT has no journal: docs/BOOT.md
+                    // "Upgrades and power cuts")
+                    if path.rsplit('/').next().is_some_and(crate::db::image_file) {
+                        let back = std::fs::read(&tmp).map_err(|e| step("read back", e))?;
+                        if sha256_hex(&back) != f.hash {
+                            return Err(format!("{}: what was written reads back differently (the disk?); nothing was changed", tmp.display()));
+                        }
+                    }
                     if root {
                         let _ = sys::chown(&tmp, f.uid, f.gid);
                     }

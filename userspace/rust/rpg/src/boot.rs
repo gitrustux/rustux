@@ -67,7 +67,7 @@ pub fn split_counter(stem: &str) -> (&str, Option<(u32, u32)>) {
 
 /// The Rustica entries there are: (file name, id, counter, efi, rpg's)
 fn existing(db: &Db) -> Vec<(String, String, Option<(u32, u32)>, String, bool)> {
-    let dir = esp(db).join("loader/entries");
+    let dir = boot_volume(db).join("loader/entries");
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir(&dir) else { return out };
     for e in rd.flatten() {
@@ -120,9 +120,20 @@ fn esp(db: &Db) -> PathBuf {
     db.path("/boot/efi")
 }
 
-/// The images on the EFI partition, newest first
+/// Where the images and their entries are: the boot partition, or the EFI
+/// partition on the old layout (docs/BOOT.md "The boot partition")
+pub fn boot_volume(db: &Db) -> PathBuf {
+    db.boot.clone().unwrap_or_else(|| esp(db))
+}
+
+/// The boot volume's name in messages
+fn volume_name(db: &Db) -> &'static str {
+    if db.boot.is_some() { "the boot partition" } else { "the EFI partition" }
+}
+
+/// The images on the boot volume, newest first
 pub fn images(db: &Db) -> Vec<Image> {
-    let dir = esp(db).join("EFI/Rustica");
+    let dir = boot_volume(db).join("EFI/Rustica");
     let mut v: Vec<Image> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
@@ -170,7 +181,7 @@ fn options(db: &Db) -> Result<String, String> {
 pub fn update(db: &Db) -> Result<(), String> {
     let imgs = images(db);
     if imgs.is_empty() {
-        println!("rpg boot: no system image on the EFI partition ({}/EFI/Rustica)", esp(db).display());
+        println!("rpg boot: no system image on {} ({}/EFI/Rustica)", volume_name(db), boot_volume(db).display());
         return Ok(());
     }
     let opts = options(db)?;
@@ -201,7 +212,7 @@ pub fn update(db: &Db) -> Result<(), String> {
         let title = format!("Rustica {} (previous)", label(img));
         entries.push((id, img.efi.clone(), entry(&title, &img.efi, &opts_for(if desktop { "desktop" } else { "" }), 10 + i as u32)));
     }
-    let dir = esp(db).join("loader/entries");
+    let dir = boot_volume(db).join("loader/entries");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut written: Vec<String> = Vec::new();
     for (id, efi, text) in &entries {
@@ -269,7 +280,7 @@ pub fn status(db: &Db) -> Result<(), String> {
         None => println!("Running: {}", run.as_deref().map(|r| format!("{r} (not one of the images here)")).unwrap_or_else(|| "unknown (not started by rboot 0.1 of package step E4)".into())),
     }
     if imgs.is_empty() {
-        println!("No system image on the EFI partition ({}/EFI/Rustica).", esp(db).display());
+        println!("No system image on {} ({}/EFI/Rustica).", volume_name(db), boot_volume(db).display());
         return Ok(());
     }
     for (k, img) in imgs.iter().enumerate() {
@@ -320,12 +331,12 @@ pub fn extra_images(db: &Db, installed: &[crate::control::Control]) -> Vec<Strin
 pub fn list(db: &Db) -> Result<(), String> {
     let imgs = images(db);
     if imgs.is_empty() {
-        println!("No system image on the EFI partition ({}/EFI/Rustica).", esp(db).display());
+        println!("No system image on {} ({}/EFI/Rustica).", volume_name(db), boot_volume(db).display());
         return Ok(());
     }
     println!("Edition: {}", edition(db));
     for (i, img) in imgs.iter().enumerate() {
-        let size = std::fs::metadata(esp(db).join(img.efi.trim_start_matches('/'))).map(|m| m.len()).unwrap_or(0);
+        let size = std::fs::metadata(boot_volume(db).join(img.efi.trim_start_matches('/'))).map(|m| m.len()).unwrap_or(0);
         println!(
             "{}  {:24} {}  ({} MiB)",
             if i == 0 { "newest  " } else { "previous" },
@@ -349,10 +360,13 @@ pub fn list(db: &Db) -> Result<(), String> {
 /// oldest first, never the running one: the names to remove. An error
 /// (nothing changed) when even that is not enough.
 pub fn make_room(db: &Db, installed: &[crate::control::Control], new: &[(String, String, u64)]) -> Result<Vec<String>, String> {
-    let Some(free) = crate::sys::free_bytes(&esp(db)) else { return Ok(Vec::new()) };
+    let vol = boot_volume(db);
+    let Some(free) = crate::sys::free_bytes(&vol) else { return Ok(Vec::new()) };
     let run = running(db).and_then(|r| r.rsplit('/').next().map(str::to_ascii_lowercase));
-    let size_of = |v: &str| std::fs::metadata(esp(db).join(format!("EFI/Rustica/rustux-{v}.efi"))).map(|m| m.len()).unwrap_or(0);
-    room_plan(free, run.as_deref(), installed, new, &size_of).map_err(|e| format!("the EFI partition ({}) {e}", esp(db).display()))
+    // (an image is its kernel and, since the boot partition, its system-VERSION.img)
+    let size = |n: String| std::fs::metadata(vol.join("EFI/Rustica").join(n)).map(|m| m.len()).unwrap_or(0);
+    let size_of = |v: &str| size(format!("rustux-{v}.efi")) + size(format!("system-{v}.img"));
+    room_plan(free, run.as_deref(), installed, new, &size_of).map_err(|e| format!("{} ({}) {e}", volume_name(db), vol.display()))
 }
 
 /// make_room's choice, from the free bytes, the running image's file name

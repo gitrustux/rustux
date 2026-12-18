@@ -18,6 +18,14 @@
 //! RPG_ESP=DIR puts the EFI partition, /boot/efi, at DIR instead of
 //! under the root (the installer mounts it beside the new root: step E3);
 //! package scripts inherit it.
+//!
+//! The boot partition (docs/BOOT.md "The boot partition"): when one is
+//! mounted at /boot/rustica (it has a loader folder), or RPG_BOOT=DIR names
+//! it, the system images' files that packages put in /boot/efi/EFI/Rustica
+//! (rustux-VERSION.efi, system-VERSION.img) go there instead; everything
+//! else, rboot too, stays on the EFI partition. Packages keep one set of
+//! paths, so an older rpg (the old layout) installs them on the EFI
+//! partition as before.
 
 use crate::control::{self, Control};
 use crate::pkg::{self, FileEntry};
@@ -30,16 +38,32 @@ pub struct Db {
     pub root: PathBuf,
     /// Where /boot/efi is, when not under the root (RPG_ESP)
     pub esp: Option<PathBuf>,
+    /// The boot partition, when there is one (RPG_BOOT, else /boot/rustica)
+    pub boot: Option<PathBuf>,
+}
+
+/// A system image's file: the kernel or the image it loads
+pub fn image_file(name: &str) -> bool {
+    (name.starts_with("rustux") && name.ends_with(".efi")) || (name.starts_with("system") && name.ends_with(".img"))
 }
 
 impl Db {
     pub fn new(root: &Path) -> Db {
         let esp = std::env::var_os("RPG_ESP").filter(|v| !v.is_empty()).map(PathBuf::from);
-        Db { root: root.to_path_buf(), esp }
+        let boot = std::env::var_os("RPG_BOOT").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
+            let b = root.join("boot/rustica");
+            b.join("loader").is_dir().then_some(b)
+        });
+        Db { root: root.to_path_buf(), esp, boot }
     }
 
     /// An absolute path of the system rpg manages, on this computer
     pub fn path(&self, abs: &str) -> PathBuf {
+        if let (Some(b), Some(rest)) = (&self.boot, abs.strip_prefix("/boot/efi/EFI/Rustica/")) {
+            if !rest.contains('/') && image_file(rest) {
+                return b.join("EFI/Rustica").join(rest);
+            }
+        }
         if let Some(e) = &self.esp {
             if abs == "/boot/efi" {
                 return e.clone();

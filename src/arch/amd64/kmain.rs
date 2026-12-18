@@ -1290,10 +1290,15 @@ fn cmdline_value(key: &str) -> Option<&'static str> {
 static BOOTFS_FILE: rustux::sync::BootCell<(u64, usize)> = rustux::sync::BootCell::new((0, 0));
 
 fn capture_bootfs() {
-    if let Some(path) = cmdline_value("bootfs") {
-        if let Some(found) = rustux::bootfs::load_file(path) {
-            unsafe { *BOOTFS_FILE.boot_mut() = found };
-        }
+    // bootfs=PATH, else (a kernel without its image) the image named after
+    // this kernel's file, beside it (docs/BOOT.md "The boot partition")
+    let found = match cmdline_value("bootfs") {
+        Some(path) => rustux::bootfs::load_file(path),
+        None if cfg!(feature = "split_image") => rustux::bootfs::load_beside_kernel(),
+        None => None,
+    };
+    if let Some(found) = found {
+        unsafe { *BOOTFS_FILE.boot_mut() = found };
     }
 }
 
