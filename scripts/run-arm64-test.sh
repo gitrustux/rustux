@@ -14,7 +14,8 @@
 # PCI through ECAM, a USB keyboard on QEMU's xHCI, the shell; the C test
 # programs typed at it through QEMU's monitor, as the x86-64 tests do), A5d
 # (the Rust programs, `ARCH=aarch64 userspace/build-rust.sh`: the command
-# tests, runtests, in the GICv3 boot).
+# tests, runtests, in the GICv3 boot), A6 (MSIs through the GICv3 ITS and
+# GICv2m: QEMU's edu device and its driver's self-test).
 #
 # Before it the portable code is compiled for every port
 # (scripts/check-ports.sh --quick), so x86-only code cannot creep back.
@@ -43,10 +44,10 @@ if [ "$#" -eq 0 ]; then
 fi
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-# A FAT image (mtools), as the x86-64 tests use: QEMU's fat:rw: directory
-# cannot serve a kernel over 100 MB (the boot image with the Rust programs)
-dd if=/dev/zero of="$W/boot.img" bs=1M count=256 status=none
-mformat -i "$W/boot.img" -F :: && mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT && mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTAA64.EFI
+# The kernel is handed to the firmware with QEMU's -kernel (the firmware
+# runs it as a UEFI application): no boot disk, so the test disk is vda as
+# on x86-64 (QEMU's fat: directory cannot serve a kernel over 100 MB, and
+# the firmware has no AHCI driver for a disk like x86-64's)
 cp "$CODE" "$W/code.fd"
 cp "$VARS" "$W/vars.fd"
 fails=0
@@ -60,11 +61,11 @@ check() {
 }
 # The C test programs typed at the shell (A5c); each ends "NAME: N passed,
 # 0 failed". Then, in the GICv3 boot, the command tests (A5d: runtests,
-# with the Rust programs) but for three that wait for later steps: cxx
-# (libc++ is not built for aarch64 yet), devices (edu's MSI: the GIC's ITS)
-# and signals (faults as signals: exception_return on aarch64).
+# with the Rust programs) but for two that wait for later steps: cxx
+# (libc++ is not built for aarch64 yet) and signals (faults as signals:
+# exception_return on aarch64).
 TESTS="libctest objtest ipctest threadtest systest smptest"
-RUNTESTS_SKIP="cxx devices signals"
+RUNTESTS_SKIP="cxx signals"
 RUNTESTS=$(cd files/usr/share/tests && for f in *.sh; do n=${f%.sh}; [[ " $RUNTESTS_SKIP " == *" $n "* ]] || printf '%s ' "$n"; done)
 # The disk tests' disk (disks.sh), as on x86-64: virtio-blk, NVMe and USB
 python3 scripts/make-test-disk.py make "$W/disk.img" >/dev/null
@@ -84,12 +85,12 @@ boot() {
   qemu-system-aarch64 -machine virt,gic-version=$1 -cpu cortex-a72 -smp 4 -m 1024 -nographic \
     -drive if=pflash,format=raw,readonly=on,file="$W/code.fd" \
     -drive if=pflash,format=raw,file="$W/vars.fd" \
-    -drive file="$W/boot.img",format=raw,if=none,id=boot -device virtio-blk-pci,drive=boot,bootindex=0 \
     -drive file="$W/disk.img",if=none,id=vd,format=raw,snapshot=on,file.locking=off -device virtio-blk-pci,drive=vd \
+    -kernel "$EFI" \
     -drive file="$W/disk.img",if=none,id=nv,format=raw,snapshot=on,file.locking=off -device nvme,drive=nv,serial=rustux \
     -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
     -drive file="$W/disk.img",if=none,id=us,format=raw,snapshot=on,file.locking=off -device usb-storage,bus=xhci.0,drive=us,removable=on \
-    -net none \
+    -device edu,dma_mask=0xffffffff -net none \
     -monitor unix:"$W/mon",server,nowait -serial file:"$W/serial.log" >/dev/null 2>&1 &
   local q=$!
   local t
@@ -99,6 +100,10 @@ boot() {
     local n
     for n in $(seq 60); do grep -aqE "^$t: [0-9]+ passed" "$W/serial.log" && break; sleep 1; done
   done
+  # (after its driver is up: it starts on its own, after the prompt at times)
+  for t in $(seq 60); do grep -aqE 'edu [0-9a-f:.]+: status: ready' "$W/serial.log" && break; sleep 1; done
+  type_line edutest
+  for t in $(seq 60); do grep -aqE "^edu: [0-9]+ passed" "$W/serial.log" && break; sleep 1; done
   if [ "$1" = 3 ]; then
     type_line "runtests -v $RUNTESTS"
     for t in $(seq 1500); do grep -aqE '^runtests: [0-9]+ passed' "$W/serial.log" && break; sleep 1; done
@@ -108,6 +113,8 @@ boot() {
   kill $q 2>/dev/null
   wait $q 2>/dev/null
   LOG=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$W/serial.log" | tr -d '\r')
+  # each boot's console, for a look after a failure
+  cp "$W/serial.log" "${TMPDIR:-/tmp}/run-arm64-test-gicv$1.log"
 }
 for GV in 3 2; do
 echo "== QEMU virt, GICv$GV"
@@ -140,6 +147,9 @@ for v in $(printf '%s\n' "$LOG" | sed -nE 's/^eltest: .*\(set ([0-9]+)\), done$/
 cpus=0; for i in 0 1 2 3; do [ $(((set_all >> i) & 1)) -eq 1 ] && cpus=$((cpus + 1)); done
 if [ "$cpus" -ge 2 ]; then echo "  ok   A5b: the programs ran on $cpus CPUs"; else echo "  FAIL A5b: the programs ran on $cpus CPU"; fails=$((fails + 1)); fi
 check '^\[USER\] all 6 test programs exited' 'A5b: every program exited'
+if [ "$GV" = 3 ]; then msi="GICv3 ITS"; else msi="GICv2m"; fi
+check "^\\[IRQ\\] MSI: $msi" "A6: devices' MSIs through the $msi"
+check '^edu: [0-9]+ passed, 0 failed' "A6: edu's MSI and DMA (edutest typed at the shell)"
 check '^\[USB\]   00:[0-9a-f]+\.[0-9a-f] 1B36:000D xHCI' 'A5c: PCI through ECAM: the xHCI controller'
 check '^\[USB\] 1 keyboard' 'A5c: a USB keyboard'
 check '^Init process \(PID 1\) starting' 'A5c: /bin/init runs'
@@ -164,7 +174,7 @@ fi
 done
 if [ $fails -ne 0 ]; then
   printf '%s\n' "$LOG" | grep -a -A60 'Rustux (aarch64)' | head -80
-  echo "run-arm64-test: $fails checks failed"
+  echo "run-arm64-test: $fails checks failed (consoles: ${TMPDIR:-/tmp}/run-arm64-test-gicv*.log)"
   exit 1
 fi
 echo "run-arm64-test: all checks passed"

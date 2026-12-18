@@ -825,9 +825,10 @@ program, `/bin/init` up to the shell with a USB keyboard on QEMU's xHCI
 (PCI through ECAM), and `libctest`, `objtest`, `ipctest`, `threadtest`,
 `systest` and `smptest` typed at the shell; in the GICv3 boot also the
 command tests (`runtests`, the test disk attached as on x86-64) but
-`cxx`, `devices` and `signals`, which wait for later port steps. It boots
-from a FAT image (QEMU's `fat:` directory cannot serve a kernel over
-100 MB). The Rust programs are used as `ARCH=aarch64
+`cxx` and `signals`, which wait for later port steps; in both boots
+`edutest` (MSI through the ITS, then GICv2m). The kernel
+is passed with QEMU's `-kernel`, which the firmware runs as a UEFI
+application: no boot disk, so the test disk is `vda` as on x86-64. The Rust programs are used as `ARCH=aarch64
 userspace/build-rust.sh` last built them.
 docs/PORTING.md.
 

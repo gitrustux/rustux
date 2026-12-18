@@ -429,8 +429,10 @@ typedef struct {
     uint64_t quarantine_count;
 } rx_info_bti_t;
 
-// MSI: rx_interrupt_create(resource, 0, RX_INTERRUPT_MSI, &h) takes a free
-// vector; RX_INFO_INTERRUPT_MSI tells what to program into the device
+// MSI: rx_interrupt_create(resource, rid, RX_INTERRUPT_MSI, &h) takes a free
+// slot for the PCI device rid (bus << 8 | device << 3 | function: aarch64's
+// ITS translates by it; 0 when unknown); RX_INFO_INTERRUPT_MSI tells what
+// to program into the device
 #define RX_INTERRUPT_MSI 0x100u
 typedef struct {
     uint64_t address;

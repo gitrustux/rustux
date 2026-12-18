@@ -91,12 +91,18 @@ pub struct Madt {
     pub gicr_region: (u64, u32),
     pub cpus: [Cpu; MAX_CPUS],
     pub ncpus: usize,
+    /// GICv3: the first ITS (physical base; 0: none)
+    pub its: u64,
+    /// GICv2m: the first MSI frame (physical base; 0: none) and, when the
+    /// firmware overrides the frame's own MSI_TYPER, its SPI base and count
+    pub v2m: u64,
+    pub v2m_spis: Option<(u32, u32)>,
 }
 
 pub unsafe fn madt() -> Option<Madt> {
     let t = table(b"APIC")?;
     let len = rd32(t + 4) as u64;
-    let mut m = Madt { gicd: 0, gic_version: 0, gicr_region: (0, 0), cpus: [Cpu::default(); MAX_CPUS], ncpus: 0 };
+    let mut m = Madt { gicd: 0, gic_version: 0, gicr_region: (0, 0), cpus: [Cpu::default(); MAX_CPUS], ncpus: 0, its: 0, v2m: 0, v2m_spis: None };
     let mut p = t + 44;
     while p + 2 <= t + len {
         let ty = rd8(p);
@@ -125,6 +131,16 @@ pub unsafe fn madt() -> Option<Madt> {
             }
             // GICR: a redistributor region
             0x0e => m.gicr_region = (rd64(p + 4), rd32(p + 12)),
+            // GIC MSI frame (GICv2m): base; flags bit 0: SPI base and count
+            // given here
+            0x0d if l >= 24 && m.v2m == 0 => {
+                m.v2m = rd64(p + 8);
+                if rd32(p + 16) & 1 != 0 {
+                    m.v2m_spis = Some((rd16(p + 22) as u32, rd16(p + 20) as u32));
+                }
+            }
+            // GIC ITS (GICv3)
+            0x0f if l >= 16 && m.its == 0 => m.its = rd64(p + 8),
             _ => {}
         }
         p += l;

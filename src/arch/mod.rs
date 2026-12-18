@@ -18,6 +18,8 @@ pub mod mmu;
 pub mod percpu;
 pub mod smp;
 pub mod platform;
+/// Message-signalled interrupts (arch::msi)
+pub mod msi;
 pub mod context;
 pub mod arm64;
 pub mod riscv64;

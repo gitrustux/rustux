@@ -9,6 +9,7 @@
 //! to the local APIC. MSIs are edge-triggered: nothing to mask.
 
 use super::idt::idt_set_gate;
+use crate::arch::types::RxStatus;
 use crate::kobj::interrupt::{Interrupt, MSI_COUNT, MSI_FIRST};
 
 /// What the CPU pushes on an interrupt from either privilege level
@@ -50,3 +51,13 @@ pub fn install() {
         unsafe { idt_set_gate((MSI_FIRST as usize + i) as u8, *h as u64, 0x08, 0x8E) };
     }
 }
+
+/// The message for MSI `vector` (arch::msi): fixed delivery, edge, to the
+/// boot CPU's local APIC (the requester ID does not matter here)
+pub fn prepare(vector: u32, _rid: u32) -> Result<(u64, u32), RxStatus> {
+    let apic = crate::arch::percpu::get(0).map(|c| c.apic_id()).unwrap_or(0);
+    Ok((0xFEE0_0000 | ((apic as u64 & 0xFF) << 12), vector))
+}
+
+/// Nothing to undo: the vector's handler only signals what is bound
+pub fn release(_vector: u32) {}

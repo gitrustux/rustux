@@ -27,11 +27,17 @@ static GICC: AtomicU64 = AtomicU64::new(0);
 /// GICv3: the redistributor region, mapped, and its length
 static GICR: AtomicU64 = AtomicU64::new(0);
 static GICR_LEN: AtomicU64 = AtomicU64::new(0);
+/// The redistributors' physical base (the ITS's MAPC may name one by it)
+static GICR_PHYS: AtomicU64 = AtomicU64::new(0);
 
 pub const MAX_IRQ: usize = 1020;
 /// A handler per interrupt ID (0: none)
 static HANDLERS: [AtomicU64; MAX_IRQ] = [const { AtomicU64::new(0) }; MAX_IRQ];
 static SPURIOUS: AtomicU64 = AtomicU64::new(0);
+/// The first LPI (GICv3: message-signalled interrupts through the ITS)
+pub const LPI_FIRST: u32 = 8192;
+/// Called with the INTID of each LPI (arm64/msi.rs)
+pub static LPI_HANDLER: AtomicU64 = AtomicU64::new(0);
 static UNHANDLED: AtomicU64 = AtomicU64::new(0);
 
 unsafe fn w32(a: u64, v: u32) {
@@ -89,6 +95,7 @@ pub unsafe fn init(alloc: mmu::AllocFn) -> Result<u8, &'static str> {
                 (lo, hi - lo + 0x20000)
             };
             GICR.store(mmu::map_mmio(base, len, alloc)?, Ordering::Relaxed);
+            GICR_PHYS.store(base, Ordering::Relaxed);
             GICR_LEN.store(len, Ordering::Relaxed);
         }
         _ => return Err("gic: unknown version"),
@@ -113,10 +120,13 @@ unsafe fn init_distributor() {
     if v3 {
         wait_rwp(d);
     }
-    // every SPI: off, group 1, middle priority, to this CPU
+    // every SPI: off, middle priority, to this CPU; the group the CPU
+    // interface delivers: group 1 non-secure on v3 (ICC_IGRPEN1_EL1), group
+    // 0 on v2 (GICC_CTLR and GICD_CTLR enable group 0 only: an SPI left in
+    // group 1 there stays pending forever, as the first GICv2m MSIs did)
     for i in (32..lines()).step_by(32) {
         w32(d + GICD_ICENABLER + (i / 32) as u64 * 4, 0xffff_ffff);
-        w32(d + GICD_IGROUPR + (i / 32) as u64 * 4, 0xffff_ffff);
+        w32(d + GICD_IGROUPR + (i / 32) as u64 * 4, if v3 { 0xffff_ffff } else { 0 });
     }
     for i in (32..lines()).step_by(4) {
         w32(d + GICD_IPRIORITYR + i as u64, 0xa0a0_a0a0);
@@ -212,6 +222,24 @@ pub unsafe fn init_cpu() -> Result<(), &'static str> {
     Ok(())
 }
 
+/// An SPI edge-triggered (GICD_ICFGR; level is the reset state): the
+/// SPIs of a GICv2m frame, which a device's message only pulses
+pub unsafe fn set_edge(intid: u32) {
+    if intid < 32 || intid as usize >= MAX_IRQ {
+        return;
+    }
+    let d = GICD.load(Ordering::Relaxed);
+    let reg = d + 0xc00 + (intid / 16) as u64 * 4;
+    w32(reg, r32(reg) | 2 << ((intid % 16) * 2));
+}
+
+/// GICv3: the boot CPU's redistributor (its RD frame), for the LPI tables
+/// (its mapped address, and its physical one)
+pub unsafe fn boot_redistributor() -> Option<(u64, u64)> {
+    let rd = my_redistributor()?;
+    Some((rd, GICR_PHYS.load(Ordering::Relaxed) + (rd - GICR.load(Ordering::Relaxed))))
+}
+
 /// Turn an interrupt on, with its handler (PPIs and SGIs on this CPU)
 pub unsafe fn enable(intid: u32, handler: fn(u32)) {
     if intid as usize >= MAX_IRQ {
@@ -258,8 +286,21 @@ pub fn handle_irq(_frame: &mut Frame) {
     let mut handled = 0;
     loop {
         let iar = unsafe { acknowledge() };
-        let intid = iar & 0x3ff;
-        if intid >= 1020 {
+        // (the whole ID: LPIs, from 8192, are MSIs through the ITS)
+        let intid = if version() >= 3 { iar } else { iar & 0x3ff };
+        if intid >= LPI_FIRST {
+            handled += 1;
+            let h = LPI_HANDLER.load(Ordering::Acquire);
+            if h != 0 {
+                let f: fn(u32) = unsafe { core::mem::transmute(h as usize) };
+                f(intid);
+            } else {
+                UNHANDLED.fetch_add(1, Ordering::Relaxed);
+            }
+            unsafe { end(iar) };
+            continue;
+        }
+        if (1020..1024).contains(&intid) {
             // (1023 after the last one is the normal end; spurious only
             // when the exception came with nothing pending)
             if intid == 1023 && handled == 0 {
@@ -301,3 +342,4 @@ pub unsafe fn send_sgi(intid: u32, cpu: usize, mpidr: u64) {
 pub fn counts() -> (u64, u64) {
     (SPURIOUS.load(Ordering::Relaxed), UNHANDLED.load(Ordering::Relaxed))
 }
+

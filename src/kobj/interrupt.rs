@@ -67,7 +67,9 @@ pub const BINDABLE_IRQS: &[u32] = &[1, 12];
 
 /// Vector of ISA IRQ n
 pub const ISA_VECTOR_BASE: u32 = 32;
-/// MSI vectors handed out by `bind_msi` (each has a handler, arch/amd64/msi.rs)
+/// MSI slots handed out by `bind_msi`: x86-64's vectors (each has a
+/// handler, arch/amd64/msi.rs); aarch64 maps each to a GICv2m SPI or an
+/// ITS LPI (arch/arm64/msi.rs)
 pub const MSI_FIRST: u32 = 0x40;
 pub const MSI_COUNT: u32 = 64;
 
@@ -90,6 +92,8 @@ pub struct Interrupt {
     pub irq: u32,
     pub vector: u32,
     pub msi: bool,
+    /// MSI: what the device must write (arch::msi::prepare)
+    msi_message: (u64, u32),
     /// Fired since the last successful wait
     triggered: AtomicBool,
     /// Monotonic ns of the last firing
@@ -101,11 +105,16 @@ pub struct Interrupt {
 
 impl Interrupt {
     fn make(irq: u32, vector: u32, msi: bool) -> Arc<Self> {
+        Self::make_with(irq, vector, msi, (0, 0))
+    }
+
+    fn make_with(irq: u32, vector: u32, msi: bool, msi_message: (u64, u32)) -> Arc<Self> {
         Arc::new(Self {
             signals: SignalState::new(0),
             irq,
             vector,
             msi,
+            msi_message,
             triggered: AtomicBool::new(false),
             timestamp: AtomicU64::new(0),
             waiter: AtomicU32::new(0),
@@ -129,25 +138,33 @@ impl Interrupt {
         Ok(i)
     }
 
-    /// A new interrupt object on a free MSI vector (NO_RESOURCES when all
-    /// 64 are taken)
-    pub fn bind_msi() -> Result<Arc<Self>, RxStatus> {
+    /// A new interrupt object on a free MSI slot for the PCI device
+    /// `rid` (requester ID; the ITS on aarch64 needs it, 0 when unknown).
+    /// NO_RESOURCES when all MSI_COUNT are taken.
+    pub fn bind_msi(rid: u32) -> Result<Arc<Self>, RxStatus> {
         let mut bound = BOUND.lock();
         let v = (MSI_FIRST..MSI_FIRST + MSI_COUNT).find(|&v| bound[v as usize] == 0).ok_or(RxStatus::ERR_NO_RESOURCES)?;
-        let i = Self::make(0, v, true);
-        bound[v as usize] = Arc::as_ptr(&i) as usize;
+        // (reserved while the controller is set up, outside the lock)
+        bound[v as usize] = 1;
         drop(bound);
+        let message = match crate::arch::msi::prepare(v, rid) {
+            Ok(m) => m,
+            Err(e) => {
+                BOUND.lock()[v as usize] = 0;
+                return Err(e);
+            }
+        };
+        let i = Self::make_with(0, v, true, message);
+        BOUND.lock()[v as usize] = Arc::as_ptr(&i) as usize;
         Ok(i)
     }
 
-    /// Address and data for the device: a fixed-delivery, edge-triggered
-    /// message to the boot CPU's local APIC
+    /// Address and data for the device (arch::msi::prepare made them)
     pub fn msi_info(&self) -> Option<MsiInfo> {
         if !self.msi {
             return None;
         }
-        let apic = crate::arch::percpu::get(0).map(|c| c.apic_id()).unwrap_or(0);
-        Some(MsiInfo { address: 0xFEE0_0000 | ((apic as u64 & 0xFF) << 12), data: self.vector, vector: self.vector })
+        Some(MsiInfo { address: self.msi_message.0, data: self.msi_message.1, vector: self.vector })
     }
 
     /// Called from the ISA IRQ handlers
@@ -160,7 +177,8 @@ impl Interrupt {
     pub fn dispatch_vector(vector: u32) -> bool {
         let bound = BOUND.lock();
         let p = match bound.get(vector as usize) {
-            Some(&p) if p != 0 => p as *const Interrupt,
+            // (1: a slot being set up by bind_msi)
+            Some(&p) if p > 1 => p as *const Interrupt,
             _ => return false,
         };
         // Safe: Drop clears the slot (under this lock) before the object
@@ -230,6 +248,10 @@ impl Drop for Interrupt {
         let mut bound = BOUND.lock();
         if bound[self.vector as usize] == me {
             bound[self.vector as usize] = 0;
+        }
+        drop(bound);
+        if self.msi {
+            crate::arch::msi::release(self.vector);
         }
     }
 }

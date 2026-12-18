@@ -160,16 +160,18 @@ pub fn sys_resource_create(args: SyscallArgs) -> SyscallRet {
 pub const INTERRUPT_MSI: usize = 0x100;
 
 /// interrupt_create(resource, irq, options, *out) — bind a legacy ISA IRQ
-/// (only 1, the PS/2 keyboard, for now), or with INTERRUPT_MSI (irq 0) a
-/// free MSI vector; object_get_info(INTERRUPT_MSI) then tells the address
-/// and data to program into the device
+/// (1, the PS/2 keyboard; 12, the mouse), or with INTERRUPT_MSI a free MSI
+/// slot, `irq` then the device's PCI requester ID (bus << 8 | device << 3 |
+/// function; aarch64's ITS translates by it; 0 when unknown);
+/// object_get_info(INTERRUPT_MSI) then tells the address and data to
+/// program into the device
 pub fn sys_interrupt_create(args: SyscallArgs) -> SyscallRet {
     let (res, irq, options, out) = (args.arg_u32(0), args.arg_u32(1), args.arg(2), args.arg(3));
     ret((|| {
         require_resource(res)?;
         let i = match options {
             0 => Interrupt::bind(irq)?,
-            INTERRUPT_MSI if irq == 0 => Interrupt::bind_msi()?,
+            INTERRUPT_MSI if irq <= 0xffff => Interrupt::bind_msi(irq)?,
             _ => return Err(RxStatus::ERR_INVALID_ARGS),
         };
         user::check(out, 4, true)?;

@@ -25,6 +25,9 @@ pub mod exceptions;
 pub mod acpi;
 #[cfg(target_arch = "aarch64")]
 pub mod gic;
+/// Message-signalled interrupts: GICv2m or the GICv3 ITS (A6)
+#[cfg(target_arch = "aarch64")]
+pub mod msi;
 #[cfg(target_arch = "aarch64")]
 pub mod timer;
 #[cfg(target_arch = "aarch64")]

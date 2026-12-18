@@ -294,6 +294,10 @@ extern "C" fn kernel_main_high() -> ! {
         }
         Err(e) => fatal(e),
     }
+    // A6: devices' message-signalled interrupts
+    say("[IRQ] MSI: ");
+    say(unsafe { rustux::arch::arm64::msi::init(page) });
+    say("\n");
     let intid = unsafe { timer::init() };
     let utc = BOOT_UTC_S.load(Ordering::Relaxed);
     if utc > 0 {

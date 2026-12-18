@@ -938,7 +938,8 @@ static rx_handle_t get_interrupt(struct pci *p, uint32_t mode, uint32_t index, u
         return 0;
     }
     rx_handle_t irq;
-    rx_status_t s = rx_interrupt_create(resource, 0, RX_INTERRUPT_MSI, &irq);
+    uint32_t rid = (uint32_t)i->bus << 8 | (uint32_t)i->dev << 3 | i->func;
+    rx_status_t s = rx_interrupt_create(resource, rid, RX_INTERRUPT_MSI, &irq);
     if (s != RX_OK) { *err = -rx_status_to_errno(s); return 0; }
     rx_info_msi_t m;
     if (rx_object_get_info(irq, RX_INFO_INTERRUPT_MSI, &m, sizeof m, 0, 0) != RX_OK) {

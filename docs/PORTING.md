@@ -162,11 +162,23 @@ x86-64.
   `userspace/bin/` (runtests) in an aarch64 boot image. The command tests
   pass but three: `cxx` (libc++), `devices` (edu's MSI) and `signals`
   (faults as signals).
-- **A6 (next)** device interrupts (MSI through the GICv3 ITS or GICv2m;
-  INTx from ACPI's `_PRT`), so drivers stop polling; `exception_return`
-  and faults as signals; the ports (libc++, then the browser's) for
-  aarch64; a framebuffer (virtio-gpu, or UEFI's GOP) and the desktop;
-  rboot for aarch64 and a disk image.
+- **A6a** device interrupts: `arch::msi` (`prepare`, `release`) behind
+  `kobj::interrupt`'s MSI slots. x86-64 keeps its local APIC message;
+  aarch64 (`arm64/msi.rs`) uses the MSI controller the MADT names: a
+  GICv2m frame (each slot one of its SPIs, edge-triggered) or a GICv3 ITS
+  (each slot an LPI: the redistributor's LPI tables, the ITS's device and
+  collection tables and command queue, MAPD per device, MAPTI per slot).
+  `interrupt_create` with MSI takes the device's PCI requester ID (devmgr
+  passes it), which the ITS translates by; the ID is taken as the ITS
+  device ID, as QEMU's IORT maps it (reading IORT for boards that map
+  otherwise: later). `edu` passes (MSI and DMA) through both; the storage
+  and network drivers get MSI-X the same way instead of polling. GICv2
+  SPIs had been left in group 1, which GICv2's CPU interface was not
+  enabled for: no SPI could reach a CPU until this step found it.
+- **A6 (next)** `exception_return` and faults as signals; the ports
+  (libc++, then the browser's) for aarch64; a framebuffer (virtio-gpu, or
+  UEFI's GOP) and the desktop; rboot for aarch64 and a disk image; INTx
+  from ACPI's `_PRT` (devices without MSI) and IORT.
 
 Shared names the port added: `arch::types` (PAddr, VAddr, PAGE_SIZE,
 RxStatus, RxResult) and `arch::mmu` (phys_to_virt, virt_to_phys); the
