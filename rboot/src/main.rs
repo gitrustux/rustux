@@ -62,6 +62,9 @@ use uefi::{guid, CString16, Guid};
 const VERSION: &str = "rboot 0.1";
 /// systemd's boot loader interface
 const LOADER_GUID: Guid = guid!("4a67b082-0a4c-41cf-b6c7-440b29bb8c4f");
+/// The Boot Loader Specification's boot partition (XBOOTLDR): Rustica's
+/// kernels, system images and entries (docs/BOOT.md "The boot partition")
+const XBOOTLDR: Guid = guid!("bc13c2ff-59e6-4262-a352-b275fd6f7172");
 
 #[derive(Clone, PartialEq)]
 enum Kind {
@@ -89,6 +92,8 @@ struct Entry {
 }
 
 struct Config {
+    /// loader.conf's `rustica-boot`: the boot partition's GUID
+    rustica_boot: String,
     default: String,
     timeout: Option<u32>,
     editor: bool,
@@ -280,11 +285,12 @@ fn yes(v: &str) -> bool {
 }
 
 fn read_config(esp: Handle) -> Config {
-    let mut c = Config { default: String::new(), timeout: None, editor: true, auto_entries: true, auto_firmware: true };
+    let mut c = Config { rustica_boot: String::new(), default: String::new(), timeout: None, editor: true, auto_entries: true, auto_firmware: true };
     if let Some(b) = read_file(esp, "\\loader\\loader.conf") {
         for line in text(&b).lines() {
             match key_value(line) {
                 Some(("default", v)) => c.default = v.to_string(),
+                Some(("rustica-boot", v)) => c.rustica_boot = v.trim_start_matches("PARTUUID=").to_ascii_lowercase(),
                 Some(("timeout", v)) => c.timeout = if v == "menu-force" { Some(u32::MAX) } else { v.parse().ok() },
                 Some(("editor", v)) => c.editor = yes(v),
                 Some(("auto-entries", v)) => c.auto_entries = yes(v),
@@ -451,6 +457,20 @@ fn fs_handles() -> Vec<Handle> {
     boot::find_handles::<SimpleFileSystem>().unwrap_or_default()
 }
 
+/// Every device's drivers started, once: firmware that boots fast connects
+/// only the disk it starts from, so Windows or a boot partition on another
+/// disk would have no filesystem to look at
+fn connect_all() {
+    use core::sync::atomic::{AtomicBool, Ordering};
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    for h in boot::find_handles::<DevicePath>().unwrap_or_default() {
+        let _ = boot::connect_controller(h, None, None, true);
+    }
+}
+
 /// Windows and Linux on any EFI partition
 fn auto_entries(esp: Handle, have: &[Entry]) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::new();
@@ -495,13 +515,79 @@ fn auto_entries(esp: Handle, have: &[Entry]) -> Vec<Entry> {
     out
 }
 
+/// A partition's GPT type (the firmware's Partition Info protocol)
+fn partition_type(fs: Handle) -> Option<Guid> {
+    use uefi::proto::media::partition::PartitionInfo;
+    let pi = unsafe {
+        boot::open_protocol::<PartitionInfo>(
+            OpenProtocolParams { handle: fs, agent: boot::image_handle(), controller: None },
+            OpenProtocolAttributes::GetProtocol,
+        )
+        .ok()?
+    };
+    Some(pi.gpt_partition_entry()?.partition_type_guid.0)
+}
+
+/// The device path of a partition's disk: its own path up to the
+/// partition's node, as bytes (to tell partitions of one disk)
+fn disk_of(fs: Handle) -> Option<Vec<u8>> {
+    let dp = device_path_of(fs)?;
+    let mut out = Vec::new();
+    for node in dp.node_iter() {
+        if node.device_type() == DeviceType::MEDIA && node.sub_type() == DeviceSubType::MEDIA_HARD_DRIVE {
+            return Some(out);
+        }
+        out.extend_from_slice(&[node.device_type().0, node.sub_type().0]);
+        out.extend_from_slice(node.data());
+    }
+    None
+}
+
+/// Rustica's boot partition: the one loader.conf names (rustica-boot), or
+/// an XBOOTLDR partition on the ESP's disk (the Boot Loader Specification's
+/// rule); None on the old layout (everything on the ESP)
+fn boot_partition(esp: Handle, cfg: &Config) -> Option<Handle> {
+    let handles = fs_handles();
+    if !cfg.rustica_boot.is_empty() {
+        if let Some(h) = handles.iter().find(|h| partition_uuid(**h).is_some_and(|u| u.eq_ignore_ascii_case(&cfg.rustica_boot))) {
+            return Some(*h);
+        }
+        debugcon(&format!("rboot: the boot partition {} (loader.conf) is not there\n", cfg.rustica_boot));
+    }
+    let disk = disk_of(esp);
+    handles.into_iter().find(|h| *h != esp && partition_type(*h) == Some(XBOOTLDR) && disk.is_some() && disk_of(*h) == disk)
+}
+
 fn firmware_setup_supported() -> bool {
     let Some(b) = get_var_bytes(&VariableVendor::GLOBAL_VARIABLE, "OsIndicationsSupported") else { return false };
     b.len() >= 8 && u64::from_le_bytes(b[..8].try_into().unwrap()) & 1 != 0
 }
 
 fn all_entries(esp: Handle, cfg: &Config) -> Vec<Entry> {
+    connect_all();
     let mut entries = conf_entries(esp);
+    // The boot partition's entries; one of the same id there wins (the
+    // ESP's then is an old layout's, kept until the new one has started)
+    if let Some(bp) = boot_partition(esp, cfg) {
+        debugcon(&format!("rboot: boot partition {}\n", partition_uuid(bp).unwrap_or_default()));
+        let theirs = conf_entries(bp);
+        entries.retain(|e| !theirs.iter().any(|t| t.id == e.id));
+        entries.extend(theirs);
+        entries.sort_by(|a, b| {
+            let ka = if a.sort.is_empty() { "~" } else { a.sort.as_str() };
+            let kb = if b.sort.is_empty() { "~" } else { b.sort.as_str() };
+            ka.cmp(kb).then(a.id.cmp(&b.id))
+        });
+    }
+    // An entry whose program is not on its partition is left out (a
+    // half-written or removed image: the next entry starts instead)
+    entries.retain(|e| match e.fs {
+        Some(fs) if !exists(fs, &e.path) => {
+            debugcon(&format!("rboot: {}: {} is missing: left out\n", e.id, e.path));
+            false
+        }
+        _ => true,
+    });
     // No configuration: the kernel next to us
     if !entries.iter().any(|e| e.kind == Kind::Rustica) && exists(esp, "\\EFI\\Rustica\\rustux.efi") {
         entries.insert(0, Entry {

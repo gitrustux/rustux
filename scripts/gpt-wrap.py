@@ -8,7 +8,7 @@
 
     scripts/gpt-wrap.py [--disk D] OUT TYPE:IMAGE [TYPE:IMAGE ...]
 
-TYPE is esp, linux or msdata; free:MIB leaves that much unpartitioned
+TYPE is esp, xbootldr, linux or msdata; free:MIB leaves that much unpartitioned
 space there. Each partition starts on a 1 MiB boundary;
 partition k gets the GUID 22222222-0000-4000-8000-0000000000kk (k = 1, 2,
 ...; with --disk D: 22222222-0000-4000-8000-DDDDDD0000kk), so tests know it."""
@@ -16,7 +16,9 @@ import struct, sys, uuid, zlib
 
 BS = 512
 TYPES = {"esp": "C12A7328-F81F-11D2-BA4B-00A0C93EC93B", "linux": "0FC63DAF-8483-4772-8E79-3D69D8477DE4",
-         "msdata": "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"}
+         "msdata": "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7",
+         # the Boot Loader Specification's boot partition (docs/BOOT.md)
+         "xbootldr": "BC13C2FF-59E6-4262-A352-B275FD6F7172"}
 
 
 def header(lba, alt, first, last, disk_guid, entries_lba, entries_crc):

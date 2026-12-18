@@ -69,8 +69,15 @@ which changes nothing without the user's yes, verifies every copy before
 switching, and keeps the old files until the new layout has started); one
 that cannot be migrated keeps the old layout and its updates, as below.
 
-Done so far: the split kernel and `bootfs=` on both architectures. In
-progress: rboot, the packages, the installer, the migration.
+rboot first asks the firmware to connect every device (firmware that boots
+fast connects only the disk it starts from), so Windows or the boot
+partition on another disk is found; an entry whose program is missing on
+its partition is left out of the menu.
+
+Done so far: the split kernel and `bootfs=` on both architectures; rboot's
+side (the boot partition found by `rustica-boot` or by type on its disk,
+entries from both, Windows on any disk). In progress: the packages, the
+installer, the migration.
 
 ## The ESP (the old layout)
 
