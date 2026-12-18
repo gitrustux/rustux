@@ -100,8 +100,6 @@ struct Op {
     prerm: Option<Vec<u8>>,
     postrm: Option<Vec<u8>>,
     actions: Vec<(Act, String)>,
-    /// The new files' content, while staging (not kept in pending/)
-    data: BTreeMap<String, Vec<u8>>,
 }
 
 pub struct Ctx {
@@ -223,7 +221,6 @@ impl Ctx {
             prerm: std::fs::read(p.join("prerm")).ok(),
             postrm: std::fs::read(p.join("postrm")).ok(),
             actions,
-            data: BTreeMap::new(),
         }))
     }
 
@@ -580,7 +577,6 @@ impl Ctx {
             prerm: p.prerm.clone(),
             postrm: p.postrm.clone(),
             actions,
-            data: p.data.clone(),
         };
         self.save_pending(&op)?;
         self.write_journal(&op)?;
@@ -692,15 +688,15 @@ impl Ctx {
                     // (each step named in its error: a report says which failed)
                     let step = |what: &str, e: std::io::Error| format!("{} ({}): {}", tmp.display(), what, e);
                     let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| step("create", e))?;
-                    out.write_all(&op.data[path.as_str()]).map_err(|e| step("write", e))?;
+                    out.write_all(&p.data[path.as_str()]).map_err(|e| step("write", e))?;
                     out.sync_all().map_err(|e| step("sync", e))?;
                     drop(out);
                     // A system image's files are read back before anything
                     // switches to them (FAT has no journal: docs/BOOT.md
                     // "Upgrades and power cuts")
                     if path.rsplit('/').next().is_some_and(crate::db::image_file) {
-                        let back = std::fs::read(&tmp).map_err(|e| step("read back", e))?;
-                        if sha256_hex(&back) != f.hash {
+                        let back = crate::pkg::sha256_file(&tmp).map_err(|e| step("read back", e))?;
+                        if back != f.hash {
                             return Err(format!("{}: what was written reads back differently (the disk?); nothing was changed", tmp.display()));
                         }
                     }
@@ -834,7 +830,6 @@ impl Ctx {
             // configuration files' entry, for --purge)
             postrm: if was_installed { std::fs::read(self.db.script(name, "postrm")).ok() } else { None },
             actions,
-            data: BTreeMap::new(),
         };
         self.save_pending(&op)?;
         self.write_journal(&op)?;

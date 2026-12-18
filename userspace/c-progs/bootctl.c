@@ -17,6 +17,7 @@
 //   bootctl bless                    this boot is good: the entry's boot counter goes
 //                                    (package step E4: ID+LEFT-DONE.conf becomes ID.conf)
 //   --esp-path=DIR                   the EFI partition's mount point (default /boot/efi)
+//   --boot-path=DIR                  the boot partition's (default /boot/rustica; its entries win)
 //
 // Changing needs root.
 
@@ -30,6 +31,19 @@
 #include "efivar.h"
 
 static const char *esp = "/boot/efi";
+// The boot partition (docs/BOOT.md "The boot partition"): where the
+// entries are when it is there (its loader folder), the ESP's otherwise
+static const char *bootpart = "/boot/rustica";
+
+// The folders entries can be in, the boot partition's first
+static int entry_dirs(char dirs[2][300]) {
+    int n = 0;
+    struct stat st;
+    snprintf(dirs[n], 300, "%s/loader/entries", bootpart);
+    if (stat(dirs[n], &st) == 0) n++;
+    snprintf(dirs[n++], 300, "%s/loader/entries", esp);
+    return n;
+}
 
 static int fail(const char *what, int r) {
     fprintf(stderr, "bootctl: %s: %s\n", what, ev_strerror(r));
@@ -84,31 +98,35 @@ static size_t counter_split(const char *stem, size_t len, int *left, int *done) 
 
 // The .conf file of entry id (ID.conf or ID+LEFT-DONE.conf) into path
 static int entry_file(const char *id, char *path, size_t cap, int *left, int *done) {
-    char dir[300];
-    snprintf(dir, sizeof dir, "%s/loader/entries", esp);
-    snprintf(path, cap, "%s/%s.conf", dir, id);
+    char dirs[2][300];
+    int nd = entry_dirs(dirs);
     struct stat st;
     if (left) *left = -1;
-    if (stat(path, &st) == 0) return 0;
-    DIR *d = opendir(dir);
-    if (!d) return -1;
-    struct dirent *e;
-    int found = -1;
-    while ((e = readdir(d))) {
-        size_t l = strlen(e->d_name);
-        if (l <= 5 || strcmp(e->d_name + l - 5, ".conf")) continue;
-        int lf, dn;
-        size_t k = counter_split(e->d_name, l - 5, &lf, &dn);
-        if (k != l - 5 && k == strlen(id) && !strncmp(e->d_name, id, k)) {
-            snprintf(path, cap, "%s/%s", dir, e->d_name);
-            if (left) *left = lf;
-            if (done) *done = dn;
-            found = 0;
-            break;
+    for (int x = 0; x < nd; x++) {
+        const char *dir = dirs[x];
+        snprintf(path, cap, "%s/%s.conf", dir, id);
+        if (stat(path, &st) == 0) return 0;
+        DIR *d = opendir(dir);
+        if (!d) continue;
+        struct dirent *e;
+        int found = -1;
+        while ((e = readdir(d))) {
+            size_t l = strlen(e->d_name);
+            if (l <= 5 || strcmp(e->d_name + l - 5, ".conf")) continue;
+            int lf, dn;
+            size_t k = counter_split(e->d_name, l - 5, &lf, &dn);
+            if (k != l - 5 && k == strlen(id) && !strncmp(e->d_name, id, k)) {
+                snprintf(path, cap, "%s/%s", dir, e->d_name);
+                if (left) *left = lf;
+                if (done) *done = dn;
+                found = 0;
+                break;
+            }
         }
+        closedir(d);
+        if (found == 0) return 0;
     }
-    closedir(d);
-    return found;
+    return -1;
 }
 
 // The menu's entry ids: LoaderEntries from rboot, else the .conf files
@@ -126,16 +144,24 @@ static int entry_ids(char ids[][96], int max, int *from_loader) {
         }
         return k;
     }
-    char dir[300];
-    snprintf(dir, sizeof dir, "%s/loader/entries", esp);
-    DIR *d = opendir(dir);
-    if (!d) return 0;
-    struct dirent *e;
-    while ((e = readdir(d)) && k < max) {
-        size_t l = strlen(e->d_name);
-        if (l > 5 && !strcmp(e->d_name + l - 5, ".conf")) snprintf(ids[k++], 96, "%.*s", (int)counter_split(e->d_name, l - 5, 0, 0), e->d_name);
+    char dirs[2][300];
+    int nd = entry_dirs(dirs);
+    for (int x = 0; x < nd; x++) {
+        DIR *d = opendir(dirs[x]);
+        if (!d) continue;
+        struct dirent *e;
+        while ((e = readdir(d)) && k < max) {
+            size_t l = strlen(e->d_name);
+            if (l <= 5 || strcmp(e->d_name + l - 5, ".conf")) continue;
+            char id[96];
+            snprintf(id, sizeof id, "%.*s", (int)counter_split(e->d_name, l - 5, 0, 0), e->d_name);
+            // (one of the same id on the boot partition wins, as in rboot)
+            int dup = 0;
+            for (int q = 0; q < k; q++) dup |= !strcmp(ids[q], id);
+            if (!dup) snprintf(ids[k++], 96, "%s", id);
+        }
+        closedir(d);
     }
-    closedir(d);
     return k;
 }
 
@@ -215,10 +241,14 @@ static int cmd_status(void) {
     if (ev_get_str(EFI_LOADER_GUID, "LoaderBootCountPath", cp, sizeof cp) == 0 && cp[0]) {
         const char *n = strrchr(cp, '\\');
         n = n ? n + 1 : cp;
-        char path[400];
+        char path[400], dirs[2][300];
         struct stat st;
-        snprintf(path, sizeof path, "%s/loader/entries/%s", esp, n);
-        printf(" Boot counted: %s (%s)\n", n, stat(path, &st) == 0 ? "not yet blessed: bootctl bless" : "blessed");
+        int nd = entry_dirs(dirs), there = 0;
+        for (int x = 0; x < nd; x++) {
+            snprintf(path, sizeof path, "%s/%s", dirs[x], n);
+            there |= stat(path, &st) == 0;
+        }
+        printf(" Boot counted: %s (%s)\n", n, there ? "not yet blessed: bootctl bless" : "blessed");
     }
     printf("Default entry: %s%s\n", def[0] ? def : "(the first)", from_var ? " (set with bootctl set-default)" : "");
     printf("      Timeout: %s\n", timeout[0] ? timeout : "5 (default)");
@@ -278,10 +308,16 @@ static int cmd_bless(void) {
         return 1;
     }
     size_t k = counter_split(name, l - 5, 0, 0);
-    char from[400], to[400];
-    snprintf(from, sizeof from, "%s/loader/entries/%s", esp, name);
-    snprintf(to, sizeof to, "%s/loader/entries/%.*s.conf", esp, (int)k, name);
+    // (on the boot partition, or the ESP on the old layout)
+    char from[400], to[400], dirs[2][300];
     struct stat st;
+    int nd = entry_dirs(dirs), x = 0;
+    for (; x < nd; x++) {
+        snprintf(from, sizeof from, "%s/%s", dirs[x], name);
+        if (stat(from, &st) == 0) break;
+    }
+    if (x == nd) x = nd - 1;
+    snprintf(to, sizeof to, "%s/%.*s.conf", dirs[x], (int)k, name);
     if (k == l - 5 || stat(from, &st) != 0) {
         printf("bootctl: %s: no longer counted (good already, or written again)\n", name);
         return 0;
@@ -328,6 +364,7 @@ int main(int argc, char **argv) {
     int na = 0;
     for (int i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "--esp-path=", 11)) esp = argv[i] + 11;
+        else if (!strncmp(argv[i], "--boot-path=", 12)) bootpart = argv[i] + 12;
         else if (!strcmp(argv[i], "--no-pager") || !strcmp(argv[i], "-q")) {}
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) return usage(0);
         else if (na < 8) args[na++] = argv[i];

@@ -1161,10 +1161,18 @@ done:
     run(rm, 0, 0);
 }
 
+// While the apps that come with the system are set up (at every start of
+// a live session: a big program, such as the browser, takes a few hundred
+// MiB for a while), this file says so; the installer waits for it to go
+// before running rpg itself, so the two do not need the memory at once
+// (2026-12-18). /run starts empty at every start.
+#define PRE_MARK "/run/rpg-preinstall"
+
 static void preinstall(void) {
     DIR *d = opendir(PRE_SRC);
     if (!d) return;
     struct dirent *e;
+    int marked = 0;
     pthread_mutex_lock(&busy);
     while ((e = readdir(d))) {
         const char *id = e->d_name;
@@ -1176,8 +1184,17 @@ static void preinstall(void) {
             pre_note(id);
             continue;
         }
+        if (!marked) {
+            FILE *m = fopen(PRE_MARK, "w");
+            if (m) {
+                fprintf(m, "%d\n", (int)getpid());
+                fclose(m);
+            }
+            marked = 1;
+        }
         preinstall_one(id);
     }
+    if (marked) unlink(PRE_MARK);
     pthread_mutex_unlock(&busy);
     closedir(d);
 }

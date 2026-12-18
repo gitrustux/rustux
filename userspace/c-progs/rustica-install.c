@@ -67,7 +67,12 @@
 extern char **environ;
 
 #define MIB (1024ull * 1024ull)
-#define ESP_SIZE (512 * MIB)
+#define GIB (1024ull * MIB)
+// The standard layout (docs/BOOT.md "The boot partition"): a small EFI
+// partition (rboot, loader.conf), the boot partition (kernels, system
+// images, entries) and the root
+#define ESP_SIZE (256 * MIB)
+#define ESP_MIN (100 * MIB)    // Rustica's own beside Windows when 256 MiB do not fit
 #define MIN_ROOT (512 * MIB)   // the system itself is in the kernel's boot image; the root holds settings and data
 #define LOG_FILE "/var/log/install.log"
 #define TGT "/run/install/root"
@@ -76,6 +81,8 @@ extern char **environ;
 // Beside the root, not in it: fsd mounts nothing inside another
 // filesystem; rpg finds it as /boot/efi through RPG_ESP
 #define TGT_ESP "/run/install/esp"
+#define TGT_BOOT "/run/install/boot"   // the new boot partition (the new system's /boot/rustica)
+#define TGT_WESP "/run/install/wesp"   // Windows' EFI partition, for the copy asked for
 #define PKG_DIR "/boot/efi/rustica/packages"
 // This computer's architecture: the firmware's fallback boot program, the
 // suffix of Linux loaders' names, and the packages that fit
@@ -90,6 +97,8 @@ extern char **environ;
 #endif
 
 static const uint8_t ESP_TYPE[16] = { 0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B };
+// BC13C2FF-59E6-4262-A352-B275FD6F7172: the Boot Loader Specification's XBOOTLDR
+static const uint8_t XBOOTLDR_TYPE[16] = { 0xFF, 0xC2, 0x13, 0xBC, 0xE6, 0x59, 0x62, 0x42, 0xA3, 0x52, 0xB2, 0x75, 0xFD, 0x6F, 0x71, 0x72 };
 
 // ---- what was chosen ----
 
@@ -98,8 +107,9 @@ static struct {
     char keymap[64], hostname[64], timezone[64], edition[16];
     char user[32], fullname[64], password[128], root_password[128];
     int lock_root, yes, dry_run, reboot; // reboot: 1 yes, 0 no, -1 ask
+    int windows_esp_copy;   // rboot also on Windows' EFI partition: 1 yes, 0 no, -1 ask (alongside)
     int interactive;
-} opt = { .lock_root = -1, .reboot = -1 };
+} opt = { .lock_root = -1, .reboot = -1, .windows_esp_copy = -1 };
 
 static FILE *logf;
 
@@ -133,6 +143,12 @@ static void say(const char *fmt, ...) {
     logmsg("%s", buf);
 }
 
+// What this run has mounted, so that a failure unmounts it again and the
+// installer can be run once more at once (2026-12-18)
+enum { M_ROOT = 1, M_ESP = 2, M_BOOT = 4, M_WESP = 8 };
+static unsigned mounted;
+static void unmount_targets(void);
+
 static __attribute__((noreturn)) void die(const char *fmt, ...) {
     char buf[1024];
     va_list ap;
@@ -141,6 +157,7 @@ static __attribute__((noreturn)) void die(const char *fmt, ...) {
     va_end(ap);
     printf("\nrustica-install: %s\n", buf);
     logmsg("ERROR: %s", buf);
+    unmount_targets();
     printf("Nothing more was changed. The log is %s.\n", LOG_FILE);
     exit(1);
 }
@@ -554,6 +571,15 @@ static int run(char *const argv[]) {
 
 #define RUN(...) run((char *const[]){ __VA_ARGS__, 0 })
 
+static void unmount_targets(void) {
+    unsigned m = mounted;
+    mounted = 0;
+    if (m & M_WESP) RUN("/bin/umount", TGT_WESP);
+    if (m & M_ESP) RUN("/bin/umount", TGT_ESP);
+    if (m & M_BOOT) RUN("/bin/umount", TGT_BOOT);
+    if (m & M_ROOT) RUN("/bin/umount", TGT);
+}
+
 // ---- disks ----
 
 typedef struct {
@@ -586,6 +612,10 @@ static int dwr(void *c, uint64_t lba, uint32_t count, const void *buf) { (void)c
 
 static int is_esp(const part_t *p) {
     return (p->info.flags & RX_BLOCK_FLAG_GPT) ? !memcmp(p->info.type_guid, ESP_TYPE, 16) : p->info.type_guid[0] == 0xEF;
+}
+
+static int is_xbootldr(const part_t *p) {
+    return (p->info.flags & RX_BLOCK_FLAG_GPT) && !memcmp(p->info.type_guid, XBOOTLDR_TYPE, 16);
 }
 
 static int is_rustica_root(const part_t *p) {
@@ -813,18 +843,33 @@ static struct {
     int new_table;       // erase: a new GPT
     part_t *esp;         // an existing EFI partition to reuse (NULL: make one)
     part_t *root;        // an existing partition to format (NULL: make one)
-    uint64_t esp_first, esp_last, root_first, root_last;  // new partitions (blocks)
-    int esp_num, root_num;
+    part_t *boot;        // an existing boot partition to format (NULL: make one, unless legacy)
+    uint64_t esp_first, esp_last, root_first, root_last, boot_first, boot_last;  // new partitions (blocks)
+    int esp_num, root_num, boot_num;
+    uint64_t esp_size;   // a new EFI partition's size
+    int legacy;          // the old layout: kernels on the EFI partition (no boot partition)
+    part_t *windows_esp; // Windows' EFI partition (alongside: only read, unless the copy is asked for)
+    uint8_t boot_guid[16]; // the boot partition's GPT GUID (loader.conf's rustica-boot)
     int windows;         // Windows on the disk: the hardware clock keeps local time
     int nvme;            // the internal NVMe disk: unlock writes, nvme=rw
 } plan;
 
-static void plan_new_parts(uint64_t first, uint64_t last, int need_esp) {
+// The boot partition's size: two or three images and their entries
+static uint64_t boot_size(const disk_t *d) {
+    return d->info.block_count * d->info.block_size >= 16 * GIB ? 2 * GIB : 1 * GIB;
+}
+
+static void plan_new_parts(uint64_t first, uint64_t last, int need_esp, int need_boot) {
     uint64_t per_mib = MIB / plan.d->info.block_size;
     if (need_esp) {
         plan.esp_first = first;
-        plan.esp_last = first + ESP_SIZE / plan.d->info.block_size - 1;
+        plan.esp_last = first + (plan.esp_size ? plan.esp_size : ESP_SIZE) / plan.d->info.block_size - 1;
         first = (plan.esp_last + 1 + per_mib - 1) / per_mib * per_mib;
+    }
+    if (need_boot) {
+        plan.boot_first = first;
+        plan.boot_last = first + boot_size(plan.d) / plan.d->info.block_size - 1;
+        first = (plan.boot_last + 1 + per_mib - 1) / per_mib * per_mib;
     }
     plan.root_first = first;
     plan.root_last = last;
@@ -852,8 +897,8 @@ static void choose(void) {
             if (d->live) {
                 k += (size_t)snprintf(t->note + k, sizeof t->note - k, "The installation medium: not offered");
                 t->off = 1;
-            } else if (d->info.block_count * d->info.block_size < ESP_SIZE + MIN_ROOT + 2 * MIB) {
-                k += (size_t)snprintf(t->note + k, sizeof t->note - k, "Too small: Rustica needs at least 1 GiB");
+            } else if (d->info.block_count * d->info.block_size < ESP_SIZE + boot_size(d) + MIN_ROOT + 2 * MIB) {
+                k += (size_t)snprintf(t->note + k, sizeof t->note - k, "Too small: Rustica needs at least 2 GiB");
                 t->off = 1;
             } else {
                 if (def < 0) def = i;
@@ -872,7 +917,7 @@ static void choose(void) {
                 }
             }
         }
-        if (def < 0) die("no disk to install on: the disks are too small (at least 1 GiB) or hold the installation medium");
+        if (def < 0) die("no disk to install on: the disks are too small (at least 2 GiB) or hold the installation medium");
         int k = menu("The disk to install on", it, n, def);
         snprintf(opt.disk, sizeof opt.disk, "%s", disks[k].info.name);
     }
@@ -892,15 +937,21 @@ static void choose(void) {
     disk_t *d = plan.d;
     plan.nvme = !strcmp(d->info.driver, "nvme");
     plan.windows = strstr(d->systems, "Windows") != 0;
-    part_t *esp = 0, *rroot = 0;
+    part_t *esp = 0, *rroot = 0, *bootp = 0;
     for (int i = 0; i < d->nparts; i++) {
         if (is_esp(&d->parts[i]) && !esp) esp = &d->parts[i];
         if (is_rustica_root(&d->parts[i]) && !rroot) rroot = &d->parts[i];
+        if (is_xbootldr(&d->parts[i]) && !bootp) bootp = &d->parts[i];
     }
     char esp_why[200] = "";
     int esp_small = esp_too_small(esp, esp_why, sizeof esp_why);
-    int can_alongside = d->gpt && free_bytes(d) >= (esp ? 0 : ESP_SIZE) + MIN_ROOT && !esp_small;
-    int can_replace = d->gpt && esp && rroot && !esp_small;
+    // Alongside: an EFI partition of Rustica's own, the boot partition and
+    // the root in the free space; another system's EFI partition is only
+    // read (docs/BOOT.md "Beside Windows")
+    int can_alongside = d->gpt && free_bytes(d) >= ESP_MIN + boot_size(d) + MIN_ROOT;
+    // Replace: the standard layout where the earlier Rustica has a boot
+    // partition; the old one (kernels on the EFI partition) where it has not
+    int can_replace = d->gpt && esp && rroot && (bootp || !esp_small);
     if (opt.interactive && !opt.mode[0]) {
         char sz[16], line[160];
         human(free_bytes(d), sz, sizeof sz);
@@ -912,11 +963,11 @@ static void choose(void) {
         snprintf(it[0].label, sizeof it[0].label, "Erase the whole disk");
         snprintf(it[0].note, sizeof it[0].note, "Everything on %s is lost%s", d->info.name, d->systems[0] ? ", the systems on it too" : "");
         snprintf(it[1].label, sizeof it[1].label, "Alongside, in the free space");
-        if (can_alongside) snprintf(it[1].note, sizeof it[1].note, "In the %s free; the other partitions stay as they are", sz);
-        else snprintf(it[1].note, sizeof it[1].note, "Not possible: %s", !d->gpt ? "the disk has no GPT" : esp_small ? esp_why : "too little free space (shrink a partition in its own system first)");
+        if (can_alongside) snprintf(it[1].note, sizeof it[1].note, "In the %s free, with an EFI partition of its own; the other partitions stay as they are", sz);
+        else snprintf(it[1].note, sizeof it[1].note, "Not possible: %s", !d->gpt ? "the disk has no GPT" : "too little free space (shrink a partition in its own system first)");
         it[1].off = !can_alongside;
         snprintf(it[2].label, sizeof it[2].label, "Replace the earlier Rustica");
-        if (can_replace) snprintf(it[2].note, sizeof it[2].note, "%s is formatted; its EFI files are replaced", rroot->info.name);
+        if (can_replace) snprintf(it[2].note, sizeof it[2].note, "%s is formatted; its boot files are replaced", rroot->info.name);
         else snprintf(it[2].note, sizeof it[2].note, "Not possible: %s", esp_small && rroot ? esp_why : "there is no Rustica on this disk");
         it[2].off = !can_replace;
         snprintf(it[3].label, sizeof it[3].label, "Manual");
@@ -931,19 +982,26 @@ static void choose(void) {
         plan.new_table = 1;
         uint64_t per_mib = MIB / d->info.block_size;
         uint64_t last = (d->info.block_count - 34) / per_mib * per_mib - 1;  // the backup table at the end
-        if ((last + 1 - per_mib) * d->info.block_size < ESP_SIZE + MIN_ROOT) die("%s is too small", d->info.name);
-        plan_new_parts(per_mib, last, 1);
+        if ((last + 1 - per_mib) * d->info.block_size < ESP_SIZE + boot_size(d) + MIN_ROOT) die("%s is too small", d->info.name);
+        plan_new_parts(per_mib, last, 1, 1);
         plan.windows = 0;
     } else if (!strcmp(opt.mode, "alongside")) {
-        if (esp_small) die("%s: %s", d->info.name, esp_why);
         if (!can_alongside) die("%s: not enough free space (or no GPT) to install alongside", d->info.name);
-        plan.esp = esp;
-        plan_new_parts(d->free_first, d->free_last, esp == 0);
+        // Rustica's own EFI partition: 256 MiB where that leaves the root
+        // its minimum, else 100 MiB; the existing one stays untouched
+        plan.esp = 0;
+        plan.windows_esp = esp;
+        plan.esp_size = free_bytes(d) >= ESP_SIZE + boot_size(d) + MIN_ROOT ? ESP_SIZE : ESP_MIN;
+        plan_new_parts(d->free_first, d->free_last, 1, 1);
     } else if (!strcmp(opt.mode, "replace")) {
         if (esp_small && rroot) die("%s: %s", d->info.name, esp_why);
         if (!can_replace) die("%s has no earlier Rustica (an EFI partition and a partition labeled \"Rustica root\")", d->info.name);
         plan.esp = esp;
         plan.root = rroot;
+        // Its boot partition is formatted with the root; without one, the
+        // old layout stays (the migration moves it: rustica-migrate-boot)
+        plan.boot = bootp;
+        plan.legacy = !bootp;
     } else if (!strcmp(opt.mode, "manual")) {
         if (!d->gpt) die("%s has no GPT: erase it, or make one with gpt create", d->info.name);
         if (opt.interactive && !opt.esp_arg[0]) {
@@ -966,7 +1024,7 @@ static void choose(void) {
                 snprintf(names[n++], sizeof names[0], "%s", d->parts[i].info.name);
             }
             memset(&it[n], 0, sizeof it[n]);
-            snprintf(it[n].label, sizeof it[n].label, "New: 512 MiB of the free space");
+            snprintf(it[n].label, sizeof it[n].label, "New: 256 MiB of the free space");
             it[n].off = free_bytes(d) < ESP_SIZE;
             if (it[n].off) snprintf(it[n].note, sizeof it[n].note, "Not possible: too little free space");
             strcpy(names[n++], "new");
@@ -1008,7 +1066,17 @@ static void choose(void) {
         }
         if (!strcmp(opt.root_arg, "new") || !opt.root_arg[0]) {
             if (free_bytes(d) < (plan.esp ? 0 : ESP_SIZE) + MIN_ROOT) die("not enough free space on %s", d->info.name);
-            plan_new_parts(d->free_first, d->free_last, plan.esp == 0);
+            // A boot partition too where there is room for it, else (or
+            // with one there already) as the disk is
+            if (bootp) {
+                plan.boot = bootp;
+                plan_new_parts(d->free_first, d->free_last, plan.esp == 0, 0);
+            } else if (free_bytes(d) >= (plan.esp ? 0 : ESP_SIZE) + boot_size(d) + MIN_ROOT) {
+                plan_new_parts(d->free_first, d->free_last, plan.esp == 0, 1);
+            } else {
+                plan.legacy = 1;
+                plan_new_parts(d->free_first, d->free_last, plan.esp == 0, 0);
+            }
         } else {
             if (!(plan.root = find_part(d, opt.root_arg))) die("no partition %s on %s", opt.root_arg, d->info.name);
             if (plan.root == plan.esp || is_esp(plan.root)) die("the root cannot be an EFI partition");
@@ -1018,6 +1086,9 @@ static void choose(void) {
                 plan.esp_first = d->free_first;
                 plan.esp_last = d->free_first + ESP_SIZE / d->info.block_size - 1;
             }
+            // (an existing root: the boot partition there is, else the old layout)
+            plan.boot = bootp;
+            plan.legacy = !bootp;
         }
     } else {
         die("--mode must be erase, alongside, replace or manual");
@@ -1033,10 +1104,36 @@ static void choose(void) {
         plan.esp_num = next;
         used[next] = 1;
     }
+    if (!plan.boot && !plan.legacy) {
+        while (used[next]) next++;
+        plan.boot_num = next;
+        used[next] = 1;
+    }
     if (!plan.root) {
         while (used[next]) next++;
         plan.root_num = next;
     }
+    // Alongside Windows: rboot also on Windows' EFI partition, only when
+    // asked for (firmware that starts only from the first EFI partition)
+    if (!strcmp(opt.mode, "alongside") && plan.windows_esp && opt.windows_esp_copy < 0) {
+        opt.windows_esp_copy = 0;
+        if (opt.interactive) {
+            screen("Windows' EFI partition");
+            para("Rustica gets an EFI partition of its own and a firmware boot entry; Windows' EFI partition is not changed. "
+                 "Some computers start only from the first EFI partition on the disk: on those, rboot (about 100 KB) can also go on "
+                 "Windows' EFI partition, in \\EFI\\Rustica, and the firmware entry names that copy. Nothing else there changes.");
+            item_t it[2];
+            memset(it, 0, sizeof it);
+            snprintf(it[0].label, sizeof it[0].label, "No: leave Windows' EFI partition as it is");
+            snprintf(it[0].note, sizeof it[0].note, "Recommended; choose the copy later if this computer does not start Rustica");
+            snprintf(it[1].label, sizeof it[1].label, "Yes: also copy rboot there");
+            snprintf(it[1].note, sizeof it[1].note, "Adds \\EFI\\Rustica\\rboot.efi to %s; no partition is resized", plan.windows_esp->info.name);
+            opt.windows_esp_copy = menu("Copy rboot to Windows' EFI partition?", it, 2, 0) == 1;
+        }
+    } else if (opt.windows_esp_copy < 0) {
+        opt.windows_esp_copy = 0;
+    }
+    if (opt.windows_esp_copy && !plan.windows_esp) die("--windows-esp-copy: there is no other EFI partition on %s", d->info.name);
 }
 
 // The system's packages on the medium: image, metapackage, rboot, the
@@ -1266,6 +1363,9 @@ static void summary(void) {
             human(p->info.block_count * p->info.block_size, sz2, sizeof sz2);
             if (p == plan.esp) printf("  - keep %s (EFI, %s%s%s): add \\EFI\\Rustica and \\loader; nothing else on it changes\n", p->info.name, sz2,
                                       p->systems[0] ? ", holds " : "", p->systems);
+            else if (p == plan.boot) printf("  - FORMAT %s (%s) as the boot partition (FAT32): the earlier Rustica's images go\n", p->info.name, sz2);
+            else if (p == plan.windows_esp && opt.windows_esp_copy) printf("  - %s (EFI%s%s): add \\EFI\\Rustica\\rboot.efi only (asked for); nothing else on it changes\n", p->info.name,
+                                      p->systems[0] ? ", holds " : "", p->systems);
             else if (p == plan.root) printf("  - FORMAT %s (%s, %s) as ext4 \"rustica-root\": what is on it is lost\n", p->info.name, p->has_fs ? p->fs.type : "no filesystem", sz2);
             else printf("  - %s (%s%s%s): untouched\n", p->info.name, p->has_fs ? p->fs.type : "no filesystem", p->systems[0] ? ", " : "", p->systems);
         }
@@ -1277,13 +1377,22 @@ static void summary(void) {
         snprintf(name, sizeof name, "%s%s%d", d->info.name, pfx, plan.esp_num);
         printf("  - create %s: EFI system partition, %s, FAT32\n", name, sz2);
     }
+    if (!plan.boot && !plan.legacy) {
+        human((plan.boot_last - plan.boot_first + 1) * d->info.block_size, sz2, sizeof sz2);
+        snprintf(name, sizeof name, "%s%s%d", d->info.name, pfx, plan.boot_num);
+        printf("  - create %s: \"Rustica boot\", %s, FAT32 (kernels and system images)\n", name, sz2);
+    }
     if (!plan.root) {
         human((plan.root_last - plan.root_first + 1) * d->info.block_size, sz2, sizeof sz2);
         snprintf(name, sizeof name, "%s%s%d", d->info.name, pfx, plan.root_num);
         printf("  - create %s: \"Rustica root\", %s, ext4\n", name, sz2);
     }
-    printf("Boot: rboot and the kernel in \\EFI\\Rustica; a firmware boot entry \"Rustica\" first in the boot order%s\n",
-           plan.windows ? "\n      (Windows stays in rboot's menu; the hardware clock keeps local time, as Windows wants)" : "");
+    if (plan.legacy)
+        printf("Boot: rboot and the kernel in \\EFI\\Rustica on the EFI partition (the earlier layout: no boot partition here); a firmware boot entry \"Rustica\" first in the boot order%s\n",
+               plan.windows ? "\n      (Windows stays in rboot's menu; the hardware clock keeps local time, as Windows wants)" : "");
+    else
+        printf("Boot: rboot on the EFI partition, the kernel and system image on the boot partition; a firmware boot entry \"Rustica\" first in the boot order%s\n",
+               plan.windows ? "\n      (Windows stays in rboot's menu; the hardware clock keeps local time, as Windows wants)" : "");
     if (pk.found) printf("Edition: %s; the system image %s, installed as packages (rpg)\n", opt.edition, pk.version);
     else printf("Edition: %s; the kernel copied (the medium has no packages)\n", opt.edition);
     printf("System: host %s, time zone %s, keyboard %s\n", opt.hostname, opt.timezone, opt.keymap);
@@ -1294,8 +1403,8 @@ static void summary(void) {
 
 // ---- doing it ----
 
-static char esp_dev[48], root_dev[48];
-static char root_uuid[40], esp_serial[16];
+static char esp_dev[48], root_dev[48], boot_dev[48];
+static char root_uuid[40], esp_serial[16], boot_serial[16];
 
 static void wait_device(const char *name) {
     for (int i = 0; i < 100; i++) {
@@ -1311,7 +1420,7 @@ static void wait_device(const char *name) {
 
 static void write_table(void) {
     disk_t *d = plan.d;
-    if (!plan.new_table && plan.esp_last == 0 && plan.root) return; // nothing new
+    if (!plan.new_table && plan.esp_last == 0 && plan.root && (plan.boot || plan.legacy)) return; // nothing new
     int r = rx_block_open(d->info.name, &disk_ch);
     if (r < 0) die("%s: %s", d->info.name, strerror(-r));
     disk_bs = d->info.block_size;
@@ -1330,6 +1439,16 @@ static void write_table(void) {
         p->first = plan.esp_first;
         p->last = plan.esp_last;
         snprintf(p->name, sizeof p->name, "EFI system partition");
+    }
+    if (!plan.boot && !plan.legacy) {
+        rx_gpt_part_t *p = &g->parts[plan.boot_num - 1];
+        memset(p, 0, sizeof *p);
+        memcpy(p->type, XBOOTLDR_TYPE, 16);
+        rx_guid_random(p->guid);
+        memcpy(plan.boot_guid, p->guid, 16);
+        p->first = plan.boot_first;
+        p->last = plan.boot_last;
+        snprintf(p->name, sizeof p->name, "Rustica boot");
     }
     if (!plan.root) {
         rx_gpt_part_t *p = &g->parts[plan.root_num - 1];
@@ -1376,9 +1495,16 @@ static void make_filesystems(void) {
     else part_name(plan.esp_num, esp_dev, sizeof esp_dev);
     if (plan.root) snprintf(root_dev, sizeof root_dev, "%s", plan.root->info.name);
     else part_name(plan.root_num, root_dev, sizeof root_dev);
+    if (plan.boot) {
+        snprintf(boot_dev, sizeof boot_dev, "%s", plan.boot->info.name);
+        memcpy(plan.boot_guid, plan.boot->info.guid, 16);
+    } else if (!plan.legacy) {
+        part_name(plan.boot_num, boot_dev, sizeof boot_dev);
+    }
     if (!opt.dry_run) {
         wait_device(esp_dev);
         wait_device(root_dev);
+        if (boot_dev[0]) wait_device(boot_dev);
     }
     uint8_t g[16];
     rx_guid_random(g);
@@ -1391,6 +1517,15 @@ static void make_filesystems(void) {
         snprintf(esp_serial, sizeof esp_serial, "%02X%02X%02X%02X", s[0], s[1], s[2], s[3]);
         say("Making the EFI partition %s (FAT32)...", esp_dev);
         if (RUN("/bin/mkfs.fat", "-F", "32", "-n", "ESP", "-i", esp_serial, esp_dev)) die("mkfs.fat %s failed", esp_dev);
+    }
+    if (boot_dev[0]) {
+        // Its serial names it in the new system's fstab (UUID=XXXX-XXXX)
+        uint8_t s[4];
+        rx_guid_random(g);
+        memcpy(s, g, 4);
+        snprintf(boot_serial, sizeof boot_serial, "%02X%02X%02X%02X", s[0], s[1], s[2], s[3]);
+        say("Making the boot partition %s (FAT32)...", boot_dev);
+        if (RUN("/bin/mkfs.fat", "-F", "32", "-n", "RUSTICABOOT", "-i", boot_serial, boot_dev)) die("mkfs.fat %s failed", boot_dev);
     }
     say("Making the root filesystem on %s (ext4)...", root_dev);
     if (RUN("/bin/mkfs.ext4", "-q", "-L", "rustica-root", "-U", root_uuid, root_dev) && RUN("/bin/mkfs.ext4", "-L", "rustica-root", "-U", root_uuid, root_dev))
@@ -1510,6 +1645,7 @@ static void install_root(void) {
     mkdir("/run/install", 0755);
     mkdir(TGT, 0755);
     if (RUN("/bin/mount", "-t", "ext4", root_dev, TGT)) die("cannot mount %s", root_dev);
+    mounted |= M_ROOT;
     const char *dirs[] = { "etc", "home", "root", "tmp", "var", "var/log", "var/lib", "mnt", "boot", "run", 0 };
     for (int i = 0; dirs[i]; i++) {
         char p[256];
@@ -1543,6 +1679,11 @@ static void install_root(void) {
           "# SOURCE      DIRECTORY   TYPE   OPTIONS\n"
           "# EFI: the EFI system partition rboot started from\n"
           "EFI           /boot/efi   vfat   rw,nofail\n", 0644);
+    if (boot_dev[0]) {
+        // The boot partition (docs/BOOT.md): kernels, images, entries
+        snprintf(buf, sizeof buf, "# The boot partition: kernels, system images, rboot's entries\nUUID=%.4s-%.4s /boot/rustica vfat rw,nofail\n", boot_serial, boot_serial + 4);
+        append(TGT "/etc/fstab", buf);
+    }
     wfile(TGT "/etc/motd", "Rustica Server. man intro, man rustux; sudo for administration.\n", 0644);
     // The user: uid and gid 1000, group of its own, in sudo
     snprintf(buf, sizeof buf, "%s:x:1000:1000:%s:/home/%s:/bin/shell\n", opt.user, opt.fullname, opt.user);
@@ -1574,6 +1715,40 @@ static void sources(char *kernel, char *rboot, size_t cap) {
     else if (stat("/usr/lib/rboot/rboot.efi", &st) == 0) snprintf(rboot, cap, "/usr/lib/rboot/rboot.efi");
 }
 
+// rboot on Windows' EFI partition too (asked for: firmware that starts
+// only from the first EFI partition). \EFI\Rustica\rboot.efi only: no
+// partition resized, the fallback and Windows' files untouched
+static void windows_esp_copy(const char *rboot) {
+    char dev[48];
+    snprintf(dev, sizeof dev, "%s", plan.windows_esp->info.name);
+    say("Copying rboot to Windows' EFI partition %s (\\EFI\\Rustica\\rboot.efi only), as asked...", dev);
+    if (opt.dry_run) return;
+    mkdir(TGT_WESP, 0755);
+    if (RUN("/bin/mount", "-t", "vfat", "-o", "rw!", dev, TGT_WESP)) die("cannot mount %s", dev);
+    mounted |= M_WESP;
+    mkdir(TGT_WESP "/EFI", 0755);
+    mkdir(TGT_WESP "/EFI/Rustica", 0755);
+    copy_file(rboot, TGT_WESP "/EFI/Rustica/rboot.new", 0644);
+    sync();
+    unlink(TGT_WESP "/EFI/Rustica/rboot.efi");
+    if (rename(TGT_WESP "/EFI/Rustica/rboot.new", TGT_WESP "/EFI/Rustica/rboot.efi") < 0) die("rename: %s", strerror(errno));
+    sync();
+    RUN("/bin/umount", TGT_WESP);
+    mounted &= ~(unsigned)M_WESP;
+}
+
+// packagesd sets up the apps that come with the system at every start of
+// a live session (/run/rpg-preinstall while it does); a big one takes a
+// few hundred MiB for a while, and so does rpg installing the system image
+// here: one after the other, so that a 1 GiB computer has room for both
+// (2026-12-18). At most 10 minutes (a packagesd that stopped half way
+// leaves the file).
+static void wait_preinstall(void) {
+    if (!exists("/run/rpg-preinstall")) return;
+    say("Waiting for the apps that come with the live system to be set up (packagesd)...");
+    for (int i = 0; i < 600 && exists("/run/rpg-preinstall"); i++) sleep(1);
+}
+
 static void install_esp(void) {
     char kernel[128], rboot[128];
     sources(kernel, rboot, sizeof kernel);
@@ -1581,8 +1756,24 @@ static void install_esp(void) {
     if (!opt.dry_run) mkdir(TGT_ESP, 0755);
     // An EFI partition on a fixed disk is mounted read-only unless rw!
     if (RUN("/bin/mount", "-t", "vfat", "-o", "rw!", esp_dev, TGT_ESP)) die("cannot mount %s", esp_dev);
+    mounted |= M_ESP;
     const char *dirs[] = { TGT_ESP "/EFI", TGT_ESP "/EFI/Rustica", TGT_ESP "/EFI/BOOT", TGT_ESP "/loader", TGT_ESP "/loader/entries", 0 };
     for (int i = 0; dirs[i]; i++) if (!opt.dry_run) mkdir(dirs[i], 0755);
+    // The boot partition: the kernels, their images and the entries (the
+    // EFI partition keeps rboot and loader.conf only)
+    char boot_line[96] = "";
+    if (boot_dev[0]) {
+        if (!opt.dry_run) mkdir(TGT_BOOT, 0755);
+        if (RUN("/bin/mount", "-t", "vfat", "-o", "rw!", boot_dev, TGT_BOOT)) die("cannot mount %s", boot_dev);
+        mounted |= M_BOOT;
+        const char *bdirs[] = { TGT_BOOT "/EFI", TGT_BOOT "/EFI/Rustica", TGT_BOOT "/loader", TGT_BOOT "/loader/entries", 0 };
+        for (int i = 0; bdirs[i]; i++) if (!opt.dry_run) mkdir(bdirs[i], 0755);
+        char g[40];
+        rx_guid_format(plan.boot_guid, g);
+        for (char *c = g; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
+        snprintf(boot_line, sizeof boot_line, "rustica-boot PARTUUID=%s\n", g);
+    }
+    if (opt.windows_esp_copy) windows_esp_copy(rboot);
     // The command line and the edition, for rpg boot update (now, and at
     // every image installed later)
     char buf[512];
@@ -1612,13 +1803,20 @@ static void install_esp(void) {
             if (!opt.dry_run) unlink(f);
         }
         if (d) closedir(d);
-        if (!exists(TGT_ESP "/loader/loader.conf"))
+        if (boot_line[0]) {
+            // (rpg boot update sets the default; rustica-boot names the boot partition)
+            snprintf(buf, sizeof buf, "timeout %d\n%s", plan.windows ? 5 : 3, boot_line);
+            wfile(TGT_ESP "/loader/loader.conf", buf, 0644);
+        } else if (!exists(TGT_ESP "/loader/loader.conf")) {
             wfile(TGT_ESP "/loader/loader.conf", plan.windows ? "timeout 5\n" : "timeout 3\n", 0644);
+        }
         // The firmware's fallback, only where there is none (never Windows')
         if (!exists(TGT_ESP "/EFI/BOOT/" FALLBACK_EFI)) copy_file(rboot, TGT_ESP "/EFI/BOOT/" FALLBACK_EFI, 0644);
+        if (!opt.dry_run) wait_preinstall();
         say("Installing the system image %s and the %s edition as packages...", pk.version, opt.edition);
         // Their postinst writes rboot's entries (rpg boot update)
         setenv("RPG_ESP", TGT_ESP, 1);   // the new system's /boot/efi
+        if (boot_dev[0]) setenv("RPG_BOOT", TGT_BOOT, 1);   // and its /boot/rustica
         if (!opt.dry_run && RUN("/bin/rpg", "--root", TGT, "install", pk.rboot, pk.image, pk.meta, pk.edition))
             die("rpg could not install the system's packages (" LOG_FILE ")");
         return;
@@ -1631,27 +1829,44 @@ static void install_esp(void) {
         wfile(TGT "/var/lib/rustica/edition", buf, 0644);
     }
     // New files under other names first, then in place: a power cut leaves
-    // the old ones (an earlier Rustica's) or none
-    copy_file(kernel, TGT_ESP "/EFI/Rustica/rustux.new", 0644);
+    // the old ones (an earlier Rustica's) or none. The kernel (and the
+    // image beside a kernel without one) on the boot partition, if any
+    const char *kvol = boot_dev[0] ? TGT_BOOT : TGT_ESP;
+    char kn[256], kf[256], img[256], in[256], inf[256];
+    snprintf(kn, sizeof kn, "%s/EFI/Rustica/rustux.new", kvol);
+    snprintf(kf, sizeof kf, "%s/EFI/Rustica/rustux.efi", kvol);
+    snprintf(img, sizeof img, "%.*s/system.img", (int)(strrchr(kernel, '/') - kernel), kernel);
+    snprintf(in, sizeof in, "%s/EFI/Rustica/system.new", kvol);
+    snprintf(inf, sizeof inf, "%s/EFI/Rustica/system.img", kvol);
+    int with_img = exists(img);
+    copy_file(kernel, kn, 0644);
+    if (with_img) copy_file(img, in, 0644);
     copy_file(rboot, TGT_ESP "/EFI/Rustica/rboot.new", 0644);
     if (!opt.dry_run) {
         sync();
-        unlink(TGT_ESP "/EFI/Rustica/rustux.efi");
-        if (rename(TGT_ESP "/EFI/Rustica/rustux.new", TGT_ESP "/EFI/Rustica/rustux.efi") < 0) die("rename: %s", strerror(errno));
+        if (with_img) {
+            unlink(inf);
+            if (rename(in, inf) < 0) die("rename: %s", strerror(errno));
+        }
+        unlink(kf);
+        if (rename(kn, kf) < 0) die("rename: %s", strerror(errno));
         unlink(TGT_ESP "/EFI/Rustica/rboot.efi");
         if (rename(TGT_ESP "/EFI/Rustica/rboot.new", TGT_ESP "/EFI/Rustica/rboot.efi") < 0) die("rename: %s", strerror(errno));
     }
     // The firmware's fallback, only where there is none (never Windows')
     if (!exists(TGT_ESP "/EFI/BOOT/" FALLBACK_EFI)) copy_file(rboot, TGT_ESP "/EFI/BOOT/" FALLBACK_EFI, 0644);
+    char ef[256];
     snprintf(buf, sizeof buf, "title   Rustica Server\nefi     /EFI/Rustica/rustux.efi\noptions root=UUID=%s quiet%s\nsort-key 1\n", root_uuid,
              plan.nvme ? " nvme=rw" : "");
-    wfile(TGT_ESP "/loader/entries/rustica.conf", buf, 0644);
+    snprintf(ef, sizeof ef, "%s/loader/entries/rustica.conf", kvol);
+    wfile(ef, buf, 0644);
     // The same with the desktop (DESKTOP.md step F6): the graphical login
     snprintf(buf, sizeof buf, "title   Rustica (desktop)\nefi     /EFI/Rustica/rustux.efi\noptions root=UUID=%s quiet desktop%s\nsort-key 2\n",
              root_uuid, plan.nvme ? " nvme=rw" : "");
-    wfile(TGT_ESP "/loader/entries/rustica-desktop.conf", buf, 0644);
+    snprintf(ef, sizeof ef, "%s/loader/entries/rustica-desktop.conf", kvol);
+    wfile(ef, buf, 0644);
     const char *def = strcmp(opt.edition, "desktop") ? "rustica" : "rustica-desktop";
-    snprintf(buf, sizeof buf, "default %s\ntimeout %d\n", def, plan.windows ? 5 : 3);
+    snprintf(buf, sizeof buf, "default %s\ntimeout %d\n%s", def, plan.windows ? 5 : 3, boot_line);
     wfile(TGT_ESP "/loader/loader.conf", buf, 0644);
 }
 
@@ -1659,11 +1874,14 @@ static void install_esp(void) {
 static void boot_entry(void) {
     rx_block_info_t info;
     rx_handle_t ch;
+    // (the copy on Windows' EFI partition, when asked for, is what the
+    // firmware starts: that is why it was asked for)
+    const char *dev = opt.windows_esp_copy ? plan.windows_esp->info.name : esp_dev;
     if (opt.dry_run) {
-        say("Would add the firmware boot entry \"Rustica\" (\\EFI\\Rustica\\rboot.efi on %s) first in BootOrder.", esp_dev);
+        say("Would add the firmware boot entry \"Rustica\" (\\EFI\\Rustica\\rboot.efi on %s) first in BootOrder.", dev);
         return;
     }
-    if (rx_block_open(esp_dev, &ch) < 0 || rx_block_info(ch, &info) < 0) die("cannot read %s's partition data", esp_dev);
+    if (rx_block_open(dev, &ch) < 0 || rx_block_info(ch, &info) < 0) die("cannot read %s's partition data", dev);
     rx_handle_close(ch);
     uint8_t dp[600], lo[1200];
     size_t dl = dp_build_hd_file(dp, sizeof dp, info.number, info.start, info.block_count, info.guid, "\\EFI\\Rustica\\rboot.efi");
@@ -1710,8 +1928,7 @@ static void finish(void) {
         // The log goes with the system
         fflush(logf);
         copy_file(LOG_FILE, TGT "/var/log/install.log", 0600);
-        RUN("/bin/umount", TGT_ESP);
-        RUN("/bin/umount", TGT);
+        unmount_targets();
         sync();
     }
 }
@@ -1737,7 +1954,7 @@ static int usage(int code) {
             "                       [--edition server|desktop]\n"
             "                       --user NAME (--password PASS | --password-file FILE) [--fullname TEXT]\n"
             "                       [--lock-root | --root-password PASS] [--hostname NAME] [--timezone ZONE] [--keymap NAME]\n"
-            "                       [--yes] [--dry-run] [--reboot | --no-reboot]\n"
+            "                       [--yes] [--dry-run] [--reboot | --no-reboot] [--windows-esp-copy]\n"
             "Install Rustica on a disk (man rustica-install). The log: " LOG_FILE ".\n");
     return code;
 }
@@ -1767,6 +1984,7 @@ int main(int argc, char **argv) {
         } else if (!strcmp(a, "--lock-root")) opt.lock_root = 1;
         else if (!strcmp(a, "--yes")) opt.yes = 1;
         else if (!strcmp(a, "--dry-run")) opt.dry_run = 1;
+        else if (!strcmp(a, "--windows-esp-copy")) opt.windows_esp_copy = 1;
         else if (!strcmp(a, "--reboot")) opt.reboot = 1;
         else if (!strcmp(a, "--no-reboot")) opt.reboot = 0;
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) return usage(0);

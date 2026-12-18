@@ -20,7 +20,7 @@
 //              (reads zeros)
 //   /svc       services (tmpfs): opening one hands the connection to the
 //              program serving it (RX_FS_OP_SERVE; devmgr, drivers)
-//   /mnt, /boot/efi  empty directories to mount filesystems on
+//   /mnt, /boot/efi, /boot/rustica  empty directories to mount filesystems on
 //   /run       tmpfs: runtime state (mtab; /etc/mtab is a link to it)
 //
 // Root filesystem on a disk (step 15): a filesystem mounted on "/" takes
@@ -2055,6 +2055,9 @@ int main(void) {
         boot_top->parent = root;
         // Where the EFI system partition is mounted (step 14)
         new_node(RX_FS_TYPE_DIR, "efi", boot_top, 0755);
+        // Where Rustica's boot partition is mounted (docs/BOOT.md "The
+        // boot partition": kernels, system images, entries)
+        new_node(RX_FS_TYPE_DIR, "rustica", boot_top, 0755);
         struct node *bin = child(boot_top, "bin", 3);
         if (bin) {
             struct node *b = new_node(RX_FS_TYPE_DIR, "bin", root, 0555);

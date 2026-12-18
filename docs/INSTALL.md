@@ -42,21 +42,35 @@ the lists are printed numbered and a number is read.
    NTFS data; an earlier Rustica root). The installation medium is listed
    but not offered.
 5. How:
-   - **erase**: a new GPT with an EFI partition (512 MiB, FAT32) and the
-     root (the rest, ext4);
-   - **alongside**: in the disk's largest free space (at least 512 MiB,
-     plus 512 MiB if there is no EFI partition to reuse). The installer
-     does not shrink partitions: shrink Windows' in Windows first;
-     an EFI partition it reuses must have room for Rustica's kernel (it
-     carries the whole system: about 70 MiB in November 2026; Windows'
-     own EFI partition is often only 100 MB, about 30 MB of it used).
-     When it has not, alongside, replace and that partition in manual
-     are not offered (the menu says why), and with `--mode` the
-     installer stops before it writes anything;
-   - **replace** an earlier Rustica (its EFI partition is reused, its root
-     partition, labelled "Rustica root", formatted);
+   The layout (BOOT.md "The boot partition", from 2026-12): an EFI
+   partition with rboot and `loader.conf` only, the **boot partition**
+   (XBOOTLDR, FAT32, "Rustica boot": the kernels, their system images and
+   rboot's entries; 2 GiB on a disk of 16 GiB or more, else 1 GiB) and
+   the root (ext4).
+   - **erase**: a new GPT with an EFI partition (256 MiB), the boot
+     partition and the root (the rest);
+   - **alongside**: in the disk's largest free space, with an **EFI
+     partition of Rustica's own** (256 MiB, or 100 MiB when that leaves
+     the root too little), the boot partition and the root: at least
+     100 MiB + the boot partition + 512 MiB. Another system's EFI
+     partition (Windows') is not written: rboot finds Windows on it and
+     offers it; the firmware boot entry names Rustica's own. The
+     installer does not shrink partitions: shrink Windows' in Windows
+     first. For firmware that starts only from the first EFI partition,
+     `--windows-esp-copy` (or "Yes" on its screen, asked when Windows'
+     EFI partition is there; "No" is the default) also copies rboot
+     (about 100 KB) to `\EFI\Rustica\rboot.efi` there and names that
+     copy in the firmware entry; nothing else there changes and no
+     partition is resized;
+   - **replace** an earlier Rustica: its EFI partition is reused, its
+     boot partition (if it has one) and its root ("Rustica root")
+     formatted. An earlier Rustica without a boot partition (the old
+     layout, kernels on the EFI partition) is replaced in the old layout
+     (`rustica-migrate-boot` moves an installation to the new one);
    - **manual**: the EFI partition (an existing one, or new in the free
-     space) and the root (a partition to format, or new).
+     space) and the root (a partition to format, or new); a new boot
+     partition too when the free space has room for it, else the old
+     layout.
 6. A summary of every change: what is created, what is formatted, what
    is kept untouched (each other partition is named). Nothing has been
    written before this point. Typing `install` writes; anything else
@@ -114,7 +128,14 @@ touched, and the firmware's order has not changed. After a cut, "replace"
 or "manual" finishes the job (the new root partition is there).
 
 `--dry-run` stops after the summary and writes nothing. The log of every
-step and every program run: `/var/log/install.log`.
+step and every program run: `/var/log/install.log`. A failure unmounts
+what the installer mounted, so it can be run again at once (2026-12-18).
+
+Memory (2026-12-18): right after the live session starts, packagesd sets up
+the apps that come with the system (the browser's package alone takes
+about 230 MiB while it is made); the installer waits for that
+(`/run/rpg-preinstall`, at most 10 minutes) before its rpg installs the
+system image, so that a 1 GiB computer has room for both.
 
 ## The internal NVMe disk
 

@@ -120,7 +120,10 @@ fn field_octal(f: &[u8]) -> Result<u64, String> {
 
 /// The entries of a gzipped tar
 pub fn read(gz: &[u8]) -> Result<Vec<Entry>, String> {
-    let mut tar = Vec::new();
+    // Sized from gzip's trailer (the length modulo 4 GiB), so that a big
+    // package is not grown by doubling: that holds two copies at once
+    let isize = gz.len().checked_sub(4).map_or(0, |i| u32::from_le_bytes(gz[i..].try_into().unwrap()) as usize);
+    let mut tar = Vec::with_capacity(isize.min(1 << 31));
     GzDecoder::new(gz).read_to_end(&mut tar).map_err(|e| format!("not a gzipped file ({e})"))?;
     let mut out = Vec::new();
     let mut at = 0;

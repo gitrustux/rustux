@@ -87,8 +87,12 @@ hashes before anything switches to them.
 
 Done so far: the split kernel and its image on both architectures; rboot's
 side (the boot partition found by `rustica-boot` or by type on its disk,
-entries from both, Windows on any disk); the packages and `rpg`. In
-progress: the installer, the migration.
+entries from both, Windows on any disk); the packages and `rpg`; the
+installer (2026-12-18: erase, replace, alongside Windows with Rustica's
+own ESP, manual; `bootctl` reads entries from both partitions; the install
+test passes on x86-64). Not yet: the startup `fsck.fat` of the boot
+partition described above, `rustica-migrate-boot`, release builds of the
+split kernel (`release.sh`, the live medium).
 
 ## The ESP (the old layout)
 

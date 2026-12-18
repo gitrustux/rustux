@@ -118,6 +118,21 @@ pub fn sha256_hex(data: &[u8]) -> String {
     d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The SHA-256 of a file, read in 1 MiB pieces (a system image is too big
+/// to hold twice in a live session's memory)
+pub fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 { break; }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// A package read into memory and checked
 pub struct Package {
     pub control: Control,
@@ -138,19 +153,19 @@ impl Package {
         let mut data = BTreeMap::new();
         let mut data_kinds: BTreeMap<String, FType> = BTreeMap::new();
         for e in entries {
-            match (e.path.as_str(), &e.kind) {
-                ("control", Kind::File(d)) => control = Some(String::from_utf8(d.clone()).map_err(|_| "the control file is not UTF-8")?),
-                ("files", Kind::File(d)) => files = Some(String::from_utf8(d.clone()).map_err(|_| "the files list is not UTF-8")?),
-                ("scripts/postinst", Kind::File(d)) => postinst = Some(d.clone()),
-                ("scripts/prerm", Kind::File(d)) => prerm = Some(d.clone()),
-                ("scripts/postrm", Kind::File(d)) => postrm = Some(d.clone()),
+            match (e.path.as_str(), e.kind) {   // (moved, not copied: a system image is big)
+                ("control", Kind::File(d)) => control = Some(String::from_utf8(d).map_err(|_| "the control file is not UTF-8")?),
+                ("files", Kind::File(d)) => files = Some(String::from_utf8(d).map_err(|_| "the files list is not UTF-8")?),
+                ("scripts/postinst", Kind::File(d)) => postinst = Some(d),
+                ("scripts/prerm", Kind::File(d)) => prerm = Some(d),
+                ("scripts/postrm", Kind::File(d)) => postrm = Some(d),
                 ("scripts", Kind::Dir) | ("data", Kind::Dir) => {}
                 (p, k) if p.starts_with("data/") => {
                     let path = format!("/{}", &p[5..]);
                     match k {
                         Kind::File(d) => {
                             data_kinds.insert(path.clone(), FType::File);
-                            data.insert(path, d.clone());
+                            data.insert(path, d);
                         }
                         Kind::Symlink(t) => {
                             data_kinds.insert(path.clone(), FType::Link);

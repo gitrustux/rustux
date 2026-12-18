@@ -98,6 +98,13 @@ mkdir -p "$W/live/EFI/BOOT" "$W/live/EFI/Rustica" "$W/live/loader/entries"
 cp $RB/rboot.efi "$W/live/EFI/BOOT/$FALLBACK"
 cp $RB/rboot.efi "$W/live/EFI/Rustica/rboot.efi"
 cp "$EFI" "$W/live/EFI/Rustica/rustux.efi"
+# A kernel without its image (built with split_image, as releases are): its
+# system.img beside it on the medium, and in the packages
+SLIM=0
+if [ "$(stat -c %s "$EFI")" -lt $((32 * 1024 * 1024)) ]; then
+    SLIM=1
+    cp "$(dirname "$EFI")/system.img" "$W/live/EFI/Rustica/system.img" || { echo "$EFI carries no image and there is no system.img beside it"; exit 2; }
+fi
 printf 'default rustica\ntimeout 2\n' > "$W/live/loader/loader.conf"
 printf 'title Try Rustica Server\nefi /EFI/Rustica/rustux.efi\nsort-key 1\n' > "$W/live/loader/entries/rustica.conf"
 printf 'title Install Rustica\nefi /EFI/Rustica/rustux.efi\noptions installer\nsort-key 2\n' > "$W/live/loader/entries/install.conf"
@@ -142,8 +149,10 @@ rpg source add file:///mnt/repo2 redfox main
 rpg update
 rpg upgrade -y
 rpg boot status
-ls /boot/efi/loader/entries
-echo "options crash=boot" >> /boot/efi/loader/entries/rustica+3.conf
+# (the entries are on the boot partition; on the old layout on the ESP)
+E=/boot/rustica/loader/entries; [ -d $E ] || E=/boot/efi/loader/entries
+ls $E
+echo "options crash=boot" >> $E/rustica+3.conf
 UP
 truncate -s 256M "$W/repo.fat"; mkfs.fat -F 32 -n RPGREPO "$W/repo.fat" >/dev/null; mcopy -i "$W/repo.fat" -s "$W/repo/repo" "$W/repo/repo2" "$W/repo/test.pub.pem" "$W/repo/upgrade.sh" "$W/repo/upgrade2.sh" ::
 python3 scripts/gpt-wrap.py --disk 9 "$W/live.img" esp:"$W/live.fat" && rm -f "$W/live.fat"
@@ -231,9 +240,10 @@ fsck_part() {  # IMAGE N LABEL
     if e2fsck -fn "$W/part.img" > "$W/fsck.out" 2>&1; then echo "$3: e2fsck clean"; else echo "FAIL: $3: e2fsck"; cat "$W/fsck.out"; fail=1; fi
     rm -f "$W/part.img"
 }
-win_sums() {  # the "Windows" partitions' contents
+win_sums() {  # the "Windows" partitions' contents: the data partition and the whole EFI partition, byte for byte
     read -r f1 l1 < <(part_range "$1" 1); read -r f2 l2 < <(part_range "$1" 2)
     { dd if="$1" bs=512 skip=$f2 count=$((l2 - f2 + 1)) status=none | sha256sum
+      dd if="$1" bs=512 skip=$f1 count=$((l1 - f1 + 1)) status=none | sha256sum
       dd if="$1" of="$W/esp.part" bs=512 skip=$f1 count=$((l1 - f1 + 1)) status=none
       mcopy -n -i "$W/esp.part" ::/EFI/Microsoft/Boot/bootmgfw.efi - | sha256sum
       mcopy -n -i "$W/esp.part" ::/EFI/BOOT/$FALLBACK - | sha256sum; } | cut -d' ' -f1 | tr '\n' ' '
@@ -266,7 +276,9 @@ expect_re "[0-9]  nvme0n1 +[0-9.]+[MG]"
 expect "The installation medium: not offered"
 expect "How to install on nvme0n1"
 expect "  - ERASE the disk: a new partition table; everything on it is lost"
-expect "  - create nvme0n1p1: EFI system partition, 512M, FAT32"
+expect "  - create nvme0n1p1: EFI system partition, 256M, FAT32"
+expect "  - create nvme0n1p2: \"Rustica boot\", 1.0G, FAT32 (kernels and system images)"
+expect "Boot: rboot on the EFI partition, the kernel and system image on the boot partition"
 expect "nvme0n1: writes allowed"
 expect "Edition: server; the system image 0.1.1, installed as packages (rpg)"
 expect "Rustica Server is installed on nvme0n1."
@@ -289,13 +301,14 @@ expect "root=UUID="
 expect "nvme=rw panic=10)"
 expect "uid=1000(alice) gid=1000(alice) groups=1000(alice),27(sudo)"
 expect "Europe/Berlin"
-expect "/dev/nvme0n1p2 on / type ext4 (rw)"
+expect "/dev/nvme0n1p3 on / type ext4 (rw)"
 expect "/dev/nvme0n1p1 on /boot/efi type vfat (rw)"
+expect "/dev/nvme0n1p2 on /boot/rustica type vfat (rw)"
 expect "Rustica Server  (default)  (selected)"
 expect "rpg boot: Rustica Server 0.1.1 (the server edition)"
 expect_re "rustica-system-0\.1\.1 +0\.1\.1 +$PKG_ARCH +the Rustica system image 0\.1\.1"
 expect_re "rustica-server +0\.1\.1 +all +Rustica's server edition"
-expect "rustica-system-0.1.1: 1 files as installed"
+expect "rustica-system-0.1.1: $((1 + SLIM)) files as installed"
 expect "newest    0.1.1"
 expect "file:///mnt/repo redfox: 5 packages"
 expect "rustica-system: 0.1.1 -> 0.1.2 (0 files)"
@@ -352,7 +365,7 @@ expect "newest    0.1.3                    FAILED to start (3 tries): not starte
 expect "previous  0.1.2                    good: it started"
 expect "Rustica Server (failed to start)"
 expect "kept"
-fsck_part "$W/nvme.img" 2 "A: nvme0n1p2"
+fsck_part "$W/nvme.img" 3 "A: nvme0n1p3"
 fi
 
 if part B; then
@@ -367,7 +380,8 @@ fi
 wait_end 300
 log | sed -n '/====== The installation/,/installed on/p' | head -20
 expect "  - keep nvme0n1p1 (EFI"
-expect "  - FORMAT nvme0n1p2"
+expect "  - FORMAT nvme0n1p2 (1.0G) as the boot partition (FAT32)"
+expect "  - FORMAT nvme0n1p3"
 expect "Edition: desktop; the system image 0.1.1, installed as packages (rpg)"
 expect "Rustica Desktop is installed on nvme0n1."
 expect "COUNT=1"
@@ -384,7 +398,7 @@ fi
 wait_end 60
 log | sed -n '/carol@/,$p' | head -5
 expect "carol"
-fsck_part "$W/nvme.img" 2 "B: nvme0n1p2"
+fsck_part "$W/nvme.img" 3 "B: nvme0n1p3"
 fi
 
 part C || part D && BEFORE=$(win_sums "$W/dual.img")
@@ -399,7 +413,10 @@ wait_end 120
 SUM1=$(sha256sum < "$W/dual.img")
 log | sed -n '/====== The installation/,/Dry run/p' | head -20
 expect "Dry run: nothing was written."
-expect "  - keep vd"
+# Windows' EFI partition is not used (Rustica makes its own) and stays as it is
+expect_re "  - vd[a-z]1 \(vfat.*\): untouched"
+expect_re "  - create vd[a-z]3: EFI system partition, 100M, FAT32"
+expect_re "  - create vd[a-z]4: \"Rustica boot\", 1.0G, FAT32"
 expect "Windows Boot Manager"
 [ "$SUM0" = "$SUM1" ] || { echo "FAIL: the dry run changed the disk"; fail=1; }
 start_qemu "$W/vars-c.fd" $LIVE $DUAL
@@ -413,7 +430,7 @@ wait_end 2400
 expect "Rustica Server is installed on vd"
 expect "the hardware clock keeps local time"
 AFTER=$(win_sums "$W/dual.img")
-[ "$BEFORE" = "$AFTER" ] && echo "the Windows partition and boot files are unchanged" || { echo "FAIL: Windows' data or boot files changed"; fail=1; }
+[ "$BEFORE" = "$AFTER" ] && echo "Windows' partitions are unchanged, byte for byte" || { echo "FAIL: Windows' data or boot files changed"; fail=1; }
 echo "-- the menu: Windows"
 start_qemu "$W/vars-c.fd" $DUAL
 if wait_for "rboot: booting rustica in 5 s" 1 90; then
@@ -432,7 +449,7 @@ if answer "dual $LOGIN" $'bob\n' 120; then
 fi
 wait_end 60
 expect "LOCAL"
-fsck_part "$W/dual.img" 3 "C: the root"
+fsck_part "$W/dual.img" 5 "C: the root"
 fi
 
 if part D; then
@@ -460,7 +477,8 @@ if wait_for "rboot: booting rustica in 2 s" 1 60 && wait_for "rustux:/root > " 1
 fi
 wait_end 120
 log | grep -a "rustica-install:" | head -3
-expect "Rustica needs"
+# (Windows' small EFI partition does not matter now: the free space does)
+expect "not enough free space"
 [ "$SUM0" = "$(sha256sum < "$W/small.img")" ] && echo "nothing was written" || { echo "FAIL: the disk changed"; fail=1; }
 fi
 
