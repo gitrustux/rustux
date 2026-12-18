@@ -35,6 +35,9 @@ fn main() -> Status {
         Err(_) => (String::new(), String::new()),
     };
     let line = format!("FAKEOS {} [{}]\n", path, opts);
+    // (QEMU's debug console on x86-64; on aarch64 the console below is
+    // the serial port)
+    #[cfg(target_arch = "x86_64")]
     for b in line.bytes() {
         unsafe { core::arch::asm!("out dx, al", in("dx") 0xE9u16, in("al") b, options(nomem, nostack, preserves_flags)) };
     }

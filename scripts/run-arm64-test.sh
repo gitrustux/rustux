@@ -15,7 +15,8 @@
 # programs typed at it through QEMU's monitor, as the x86-64 tests do), A5d
 # (the Rust programs, `ARCH=aarch64 userspace/build-rust.sh`: the command
 # tests, runtests, in the GICv3 boot), A6 (MSIs through the GICv3 ITS and
-# GICv2m: QEMU's edu device and its driver's self-test).
+# GICv2m: QEMU's edu device and its driver's self-test), A7b (an image's
+# boot chain: the firmware, rboot as BOOTAA64.EFI, its entry's kernel).
 #
 # Before it the portable code is compiled for every port
 # (scripts/check-ports.sh --quick), so x86-only code cannot creep back.
@@ -171,6 +172,43 @@ else
   echo "  ok   no exception, panic or failed self-test"
 fi
 done
+# A7b: the boot chain of an image: the firmware starts rboot as
+# \EFI\BOOT\BOOTAA64.EFI, which shows its menu and starts the kernel of
+# its entry with the entry's options
+RBOOT=rboot/target/aarch64-unknown-uefi/release/rboot.efi
+if [ "$#" -eq 0 ]; then
+  (cd rboot && RUSTC_BOOTSTRAP=1 cargo build --release --target aarch64-unknown-uefi -Zbuild-std=core,alloc,compiler_builtins \
+    -Zbuild-std-features=compiler-builtins-mem >/dev/null 2>&1) || echo "run-arm64-test: rboot did not build for aarch64"
+fi
+echo "== QEMU virt, an image with rboot"
+if [ -f "$RBOOT" ] && command -v mformat >/dev/null; then
+  I="$W/image.img"
+  dd if=/dev/zero of="$I" bs=1M count=$(( $(stat -c %s "$EFI") / 1048576 + 32 )) status=none
+  printf 'default test\ntimeout 1\n' > "$W/loader.conf"
+  printf 'title Test\nefi /EFI/Rustica/rustux.efi\noptions armtest\n' > "$W/test.conf"
+  mformat -i "$I" -F :: && mmd -i "$I" ::/EFI ::/EFI/BOOT ::/EFI/Rustica ::/loader ::/loader/entries \
+    && mcopy -i "$I" "$RBOOT" ::/EFI/BOOT/BOOTAA64.EFI && mcopy -i "$I" "$EFI" ::/EFI/Rustica/rustux.efi \
+    && mcopy -i "$I" "$W/loader.conf" ::/loader/loader.conf && mcopy -i "$I" "$W/test.conf" ::/loader/entries/test.conf
+  cp "$VARS" "$W/vars.fd"
+  rm -f "$W/serial.log"
+  qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a72 -smp 4 -m 1024 -nographic \
+    -drive if=pflash,format=raw,readonly=on,file="$W/code.fd" -drive if=pflash,format=raw,file="$W/vars.fd" \
+    -drive file="$I",format=raw,if=none,id=boot,snapshot=on -device virtio-blk-pci,drive=boot \
+    -net none -serial file:"$W/serial.log" >/dev/null 2>&1 &
+  q=$!
+  for t in $(seq 240); do grep -aqE 'rustux.*:.*/root.* > ' "$W/serial.log" 2>/dev/null && break; sleep 1; done
+  kill $q 2>/dev/null
+  wait $q 2>/dev/null
+  rm -f "$I"
+  LOG=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$W/serial.log" | tr -d '\r')
+  check 'R U S T I C A' "A7b: the firmware starts rboot (BOOTAA64.EFI), its menu"
+  check '\[BOOT\] Command line: armtest' "A7b: rboot starts the entry's kernel with its options"
+  check 'rustux.*:.*/root.* > ' 'A7b: the system it started reaches the shell'
+else
+  echo "  FAIL A7b: no rboot for aarch64 ($RBOOT) or no mtools"
+  fails=$((fails + 1))
+fi
+
 if [ $fails -ne 0 ]; then
   printf '%s\n' "$LOG" | grep -a -A60 'Rustux (aarch64)' | head -80
   echo "run-arm64-test: $fails checks failed (consoles: ${TMPDIR:-/tmp}/run-arm64-test-gicv*.log)"

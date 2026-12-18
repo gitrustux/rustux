@@ -6,7 +6,8 @@
 
 //! rboot: Rustica's boot manager (checklist step 19), a UEFI application
 //! in the style of systemd-boot. It lives at `\EFI\Rustica\rboot.efi` (or
-//! `\EFI\BOOT\BOOTX64.EFI`) on an EFI system partition and offers:
+//! `\EFI\BOOT\BOOTX64.EFI`, `BOOTAA64.EFI` on aarch64) on an EFI system
+//! partition and offers:
 //!
 //! - the entries in `\loader\entries\*.conf` on its own partition:
 //!   `title`, `efi` (the program), `options` (its command line), `bootfs`
@@ -97,11 +98,23 @@ struct Config {
 
 // ---- output ----
 
+/// QEMU's debug console (port 0xE9) on x86-64, which the tests read; on
+/// aarch64 the firmware's console is the serial port already (`put`)
 fn debugcon(s: &str) {
+    #[cfg(target_arch = "x86_64")]
     for b in s.bytes() {
         unsafe { core::arch::asm!("out dx, al", in("dx") 0xE9u16, in("al") b, options(nomem, nostack, preserves_flags)) };
     }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = s;
 }
+
+/// The architecture's suffix in UEFI program names (BOOTX64.EFI,
+/// BOOTAA64.EFI; shimx64.efi, grubaa64.efi)
+#[cfg(target_arch = "x86_64")]
+const ARCH_SUFFIX: &str = "x64";
+#[cfg(target_arch = "aarch64")]
+const ARCH_SUFFIX: &str = "aa64";
 
 fn put(s: &str) {
     if let Ok(c) = CString16::try_from(s) {
@@ -435,8 +448,8 @@ fn auto_entries(esp: Handle, have: &[Entry]) -> Vec<Entry> {
             if !is_dir || low == "boot" || low == "microsoft" || low == "rustica" {
                 continue;
             }
-            for prog in ["shimx64.efi", "grubx64.efi", "systemd-bootx64.efi"] {
-                let path = format!("\\EFI\\{}\\{}", dir, prog);
+            for prog in ["shim", "grub", "systemd-boot"] {
+                let path = format!("\\EFI\\{}\\{}{}.efi", dir, prog, ARCH_SUFFIX);
                 if exists(fs, &path) {
                     let mut name = dir.clone();
                     if let Some(c) = name.get_mut(0..1) {

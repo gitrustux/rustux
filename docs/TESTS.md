@@ -814,7 +814,7 @@ the Rust programs, on a C program that does not build (except those in
 side, no `asm!` outside `src/arch` beyond `src/arch/NOT-YET-MOVED`, is
 checked by `build.rs` on every build. docs/PORTING.md.
 
-## aarch64 test (port steps A1-A6b)
+## aarch64 test (port steps A1-A7b)
 
 `scripts/run-arm64-test.sh` (QEMU `virt` with AAVMF, GICv3 then GICv2,
 four CPUs; needs `qemu-system-aarch64`, clang, lld, the aarch64 libgcc,
@@ -829,7 +829,9 @@ command tests (`runtests`, the test disk attached as on x86-64) but
 `edutest` (MSI through the ITS, then GICv2m). The kernel
 is passed with QEMU's `-kernel`, which the firmware runs as a UEFI
 application: no boot disk, so the test disk is `vda` as on x86-64. The Rust programs are used as `ARCH=aarch64
-userspace/build-rust.sh` last built them.
+userspace/build-rust.sh` last built them. A third, short boot starts
+from an image (mtools) through rboot as `BOOTAA64.EFI`: its menu, its
+entry's kernel and options, the shell.
 
 The desktop test runs on aarch64 too: `ARCH=aarch64
 scripts/run-desktop-test.sh` (QEMU virt, virtio-gpu-pci, USB keyboard

@@ -15,16 +15,27 @@
 #                    commits so far; scripts/make-system-packages.sh)
 #   PACKAGES=0       No packages on the medium (the installer then copies
 #                    the kernel as before step E3)
+#   RUSTUX_ARCH      amd64 (default) or arm64 (the aarch64 kernel and rboot,
+#                    BOOTAA64.EFI; no packages yet: PORTING.md A7b)
 #
 
 set -e
 
 # Script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KERNEL_SRC="${SCRIPT_DIR}/target/x86_64-unknown-uefi/release"
+# RUSTUX_ARCH=arm64 (PORTING.md A7b): the aarch64 kernel and rboot, and
+# the firmware's fallback name for aarch64; no system packages yet (they
+# hold x86-64 programs until the package repositories have an aarch64
+# index), so PACKAGES defaults to 0 there
+case "${RUSTUX_ARCH:-amd64}" in
+amd64) EFI_TARGET=x86_64-unknown-uefi BOOT_NAME=BOOTX64.EFI ;;
+arm64) EFI_TARGET=aarch64-unknown-uefi BOOT_NAME=BOOTAA64.EFI PACKAGES=${PACKAGES:-0} ;;
+*) echo "build-live-image: RUSTUX_ARCH is amd64 or arm64" >&2; exit 1 ;;
+esac
+KERNEL_SRC="${SCRIPT_DIR}/target/${EFI_TARGET}/release"
 KERNEL_EFI="${KERNEL_SRC}/rustux.efi"
 # The boot manager (step 19); RBOOT=0 boots the kernel directly as before
-RBOOT_EFI="${SCRIPT_DIR}/rboot/target/x86_64-unknown-uefi/release/rboot.efi"
+RBOOT_EFI="${SCRIPT_DIR}/rboot/target/${EFI_TARGET}/release/rboot.efi"
 RBOOT="${RBOOT:-1}"
 OUTPUT_DIR="${OUTPUT_DIR:-/var/www/rustux.com/html/rustica}"
 BUILD_DIR="${SCRIPT_DIR}/.build-live"
@@ -32,7 +43,7 @@ VERSION="${RUSTUX_VERSION:-0.1.0}"
 ARCH="${RUSTUX_ARCH:-amd64}"
 
 # Image configuration
-IMG_SIZE="512M"  # the kernel holds the desktop and the browser with Servo (about 180 MB), and the system packages hold it again
+IMG_SIZE="${IMG_SIZE:-512M}"  # the kernel holds the desktop and the browser with Servo (about 180 MB), and the system packages hold it again
 IMG_NAME="rustica-live-${ARCH}-${VERSION}.img"
 
 # Colors
@@ -63,7 +74,7 @@ check_kernel() {
         log_error "Kernel not found at: $KERNEL_EFI"
         log_info "Build the kernel first:"
         log_info "  cd $SCRIPT_DIR"
-        log_info "  cargo build --release --bin rustux --features uefi_kernel --target x86_64-unknown-uefi"
+        log_info "  cargo build --release --bin rustux --features uefi_kernel --target ${EFI_TARGET}"
         exit 1
     fi
 
@@ -106,12 +117,12 @@ create_disk_image() {
     mkdir -p "$mount_dir/EFI/BOOT"
 
     if [ "$RBOOT" = 1 ] && [ -f "$RBOOT_EFI" ]; then
-        # rboot first (BOOTX64.EFI), the kernel in \EFI\Rustica, one entry
+        # rboot first (${BOOT_NAME}), the kernel in \EFI\Rustica, one entry
         # with no options: the kernel then reads \EFI\BOOT\cmdline.txt if
         # there is one, and otherwise runs from memory (live)
-        log_info "Installing rboot as BOOTX64.EFI, the kernel as \\EFI\\Rustica\\rustux.efi..."
+        log_info "Installing rboot as ${BOOT_NAME}, the kernel as \\EFI\\Rustica\\rustux.efi..."
         mkdir -p "$mount_dir/EFI/Rustica" "$mount_dir/loader/entries"
-        cp "$RBOOT_EFI" "$mount_dir/EFI/BOOT/BOOTX64.EFI"
+        cp "$RBOOT_EFI" "$mount_dir/EFI/BOOT/${BOOT_NAME}"
         cp "$RBOOT_EFI" "$mount_dir/EFI/Rustica/rboot.efi"
         cp "$KERNEL_EFI" "$mount_dir/EFI/Rustica/rustux.efi"
         # The menu (2026-11-26): 1 the desktop from memory (DESKTOP.md step
@@ -131,13 +142,13 @@ create_disk_image() {
         fi
     else
         [ "$RBOOT" = 1 ] && log_warn "rboot not built ($RBOOT_EFI): the kernel boots directly"
-        # Copy kernel as BOOTX64.EFI
-        log_info "Installing kernel as BOOTX64.EFI..."
-        cp "$KERNEL_EFI" "$mount_dir/EFI/BOOT/BOOTX64.EFI"
+        # Copy kernel as ${BOOT_NAME}
+        log_info "Installing kernel as ${BOOT_NAME}..."
+        cp "$KERNEL_EFI" "$mount_dir/EFI/BOOT/${BOOT_NAME}"
     fi
 
     local kernel_size=$(du -h "$KERNEL_EFI" | cut -f1)
-    log_info "Kernel installed: BOOTX64.EFI ($kernel_size)"
+    log_info "Kernel installed: ${BOOT_NAME} ($kernel_size)"
 
     # Unmount and cleanup
     log_info "Cleaning up..."
@@ -184,7 +195,7 @@ main() {
     echo "║                                                           ║"
     echo "║              Image is ready for UEFI boot testing         ║"
     echo "║                                                           ║"
-    echo "║           Boot flow: UEFI → BOOTX64.EFI → shell           ║"
+    echo "║           Boot flow: UEFI → ${BOOT_NAME} → shell           ║"
     echo "║                                                           ║"
     echo "╚═══════════════════════════════════════════════════════════╝"
     echo ""

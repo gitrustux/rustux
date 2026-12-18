@@ -195,13 +195,25 @@ x86-64.
   every key there, none to the desktop: `display_claim` with neither info
   nor VMO now gives the claim alone, which devmgr hands such a driver.
   `ARCH=aarch64 scripts/run-desktop-test.sh` passes (28 checks).
+- **A7b** an image: rboot builds for aarch64 (`cd rboot && cargo build
+  --release --target aarch64-unknown-uefi`, with `-Zbuild-std` as the
+  kernel); its x86-only debug port output and the Linux loaders' names
+  (`shimaa64.efi`, `grubaa64.efi`, `systemd-bootaa64.efi`) follow the
+  architecture. `RUSTUX_ARCH=arm64 build-live-image.sh` makes
+  `rustica-live-arm64-VERSION.img` (rboot as `\EFI\BOOT\BOOTAA64.EFI`,
+  the kernel in `\EFI\Rustica`, the same menu), without the system
+  packages until the repositories have an aarch64 index. The firmware,
+  rboot's menu, the entry's kernel and options, the desktop: checked by
+  `run-arm64-test.sh` (an mtools image) and by hand with the menu. Not
+  released: `scripts/release.sh` stays x86-64 until an aarch64 image has
+  run on a real board.
 - **A7 (next)** the ports (libc++, then the browser's) for aarch64; the
-  apps' packages for aarch64; rboot for aarch64 and a disk image; INTx
-  from ACPI's `_PRT` and IORT; the text console on a machine without a
-  firmware framebuffer (Ctrl+Alt+F1 turns the screen off there: the
-  console takes the keys, its text goes to the serial port only, as the
-  kernel's console has no framebuffer to draw into; virtio-gpu could give
-  it one).
+  apps' and the system's packages for aarch64 (rpg's per-architecture
+  indexes); the installer; INTx from ACPI's `_PRT` and IORT; the text
+  console on a machine without a firmware framebuffer (Ctrl+Alt+F1 turns
+  the screen off there: the console takes the keys, its text goes to the
+  serial port only, as the kernel's console has no framebuffer to draw
+  into; virtio-gpu could give it one).
 
 Shared names the port added: `arch::types` (PAddr, VAddr, PAGE_SIZE,
 RxStatus, RxResult) and `arch::mmu` (phys_to_virt, virt_to_phys); the
