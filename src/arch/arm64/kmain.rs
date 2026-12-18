@@ -180,6 +180,13 @@ fn main() -> Status {
     say_hex(uart);
     say("\n");
     record_kernel_image();
+    // bootfs=PATH: the system image from a file on the volume this kernel
+    // was loaded from (rustux::bootfs; docs/BOOT.md "The boot partition")
+    if let Some(path) = cmdline_value("bootfs") {
+        if let Some(found) = rustux::bootfs::load_file(path) {
+            unsafe { *BOOTFS_FILE.boot_mut() = found };
+        }
+    }
     // The firmware's clock, for the wall clock once the timer runs
     if let Ok(t) = uefi::runtime::get_time() {
         // (a time zone given: local time = UTC + that many minutes, as
@@ -491,14 +498,28 @@ fn self_test() {
 /// without a copy, as on x86-64
 #[repr(C, align(4096))]
 struct PageAligned<B: ?Sized>(B);
-static BOOT_PAGES: &PageAligned<[u8]> = &PageAligned(*include_bytes!(concat!(env!("OUT_DIR"), "/bootfs.img")));
+static BOOT_PAGES: &PageAligned<[u8]> = &PageAligned(*include_bytes!(concat!(env!("OUT_DIR"), "/bootfs-embed.img")));
+
+/// The system image read from a file (bootfs=): physical address and
+/// length, whole pages; (0, 0) when none
+static BOOTFS_FILE: rustux::sync::BootCell<(u64, usize)> = rustux::sync::BootCell::new((0, 0));
 
 /// Start /bin/init from the boot image with the handles x86-64 gives it
 /// (A5c): the root resource, the kernel's input channel, the boot image
 fn start_init() {
     use rustux::kobj::{KObject, Rights};
     use rustux::process::launch::{self, pa};
-    let image: &[u8] = &BOOT_PAGES.0;
+    // bootfs= (loaded before ExitBootServices), else the image built in
+    let (loaded, loaded_len) = *BOOTFS_FILE.get();
+    let image: &[u8] = if loaded != 0 {
+        say("[INIT] boot image from bootfs=\n");
+        unsafe { core::slice::from_raw_parts(mmu::phys_to_virt(loaded) as *const u8, loaded_len) }
+    } else {
+        &BOOT_PAGES.0
+    };
+    if image.is_empty() {
+        panic!("no system image: this kernel carries none and bootfs= was not given or not readable");
+    }
     // USB keyboards (xHCI over PCI ECAM), polled on CPU 0's tick as on x86-64
     rustux::drivers::usb::init();
     timer::TICK_HOOK.store(on_tick_work as *const () as usize as u64, Ordering::Release);
@@ -506,9 +527,10 @@ fn start_init() {
         say("[INIT] no bin/init in the boot image (ARCH=aarch64 userspace/build.sh)\n");
         return;
     };
-    let base = mmu::virt_to_phys(image.as_ptr() as u64);
-    // SAFETY: the image is whole pages inside the kernel image (build.rs
-    // pads it), never freed, and only read through the VMO's mappings
+    let base = if loaded != 0 { loaded } else { mmu::virt_to_phys(image.as_ptr() as u64) };
+    // SAFETY: the image is whole pages (build.rs pads it; a loaded one is
+    // whole LOADER_DATA pages the page allocator never hands out), never
+    // freed, and only read through the VMO's mappings
     let bootfs = match unsafe { rustux::kobj::Vmo::new_wired(base, image.len() as u64) } {
         Ok(v) => v,
         Err(_) => {

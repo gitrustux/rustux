@@ -13,7 +13,66 @@ x86_64-unknown-uefi`; `build.sh` builds it), the kernel's side in
 `src/efi.rs` (runtime services) and `src/main.rs` (`quiet`, `bootfs=`),
 `userspace/c-progs/efibootmgr.c`, `bootctl.c`, `efivar.h`.
 
-## The ESP
+## The boot partition (the standard layout from 2026-12)
+
+The kernel and the system image live on a Rustica partition of their own,
+not on the EFI system partition (ESP), so the ESP stays small and Windows'
+100 MiB one is never too small or written to. The same on x86-64 and
+aarch64.
+
+| Partition | GPT type | Size | Holds |
+|---|---|---|---|
+| ESP | EFI System, FAT32 | 256 MiB (erase); 100-256 MiB of Rustica's own beside Windows | `\EFI\Rustica\rboot.efi`, the firmware's fallback program when there is none, `\loader\loader.conf` |
+| Rustica boot | XBOOTLDR (`BC13C2FF-59E6-4262-A352-B275FD6F7172`), FAT32 | 2 GiB | kernels `\EFI\Rustica\rustux-V.efi`, system images `\EFI\Rustica\system-V.img`, the entries `\loader\entries\*.conf` (boot counting as before), `\rustica\staging` |
+| Rustica root | Linux filesystem, ext4 | the rest | as before |
+
+Why FAT32 for the boot partition, not the ext4 root: every UEFI firmware
+reads FAT itself, so rboot needs no filesystem driver of its own on any
+architecture; and a boot loader that read ext4 without replaying its
+journal could see stale files after a power cut, exactly when the fallback
+must work. It is systemd-boot's layout (the Boot Loader Specification's
+XBOOTLDR), which rboot follows.
+
+**The kernel and its image.** A kernel built with the `split_image`
+feature carries no system image (about 0.5 MB instead of 100-170 MB);
+build.rs writes the image beside it as `system.img`. The kernel reads
+`bootfs=PATH` through the firmware from the volume it was loaded from
+(`src/bootfs.rs`): the boot partition. The default build still carries the
+image (QEMU tests start kernels directly).
+
+**Finding the boot partition.** rboot reads the GPT of the disk it was
+started from and takes the XBOOTLDR partition there; `loader.conf`'s
+`rustica-boot PARTUUID` (written by the installer) names it when there
+could be doubt (two disks, two installations). It reads entries from both
+the ESP and the boot partition, so the old layout keeps booting.
+
+**Beside Windows.** Rustica makes an ESP of its own in the free space
+(100-256 MiB) and registers rboot there with a firmware boot entry;
+Windows' ESP is only read (rboot finds `bootmgfw.efi` on every ESP). For
+firmware that boots only from the first ESP, the installer offers, with
+explicit consent, to copy rboot (about 100 KB) to Windows' ESP.
+
+**Upgrades and power cuts.** A new kernel and image are written under new
+names, synced and checked against their hashes before the entry that
+names them is written (a temporary file, then a rename). The previous
+image and entry stay until the new one has started and been blessed;
+rboot skips an entry whose files are missing. So a cut leaves either the
+old entry or a new one whose files are whole, and boot counting falls
+back from a new image that does not start. FAT has no journal: entries
+are small separate files, old ones kept, and Rustica checks the boot
+partition (`fsck.fat`) at startup.
+
+**Three kinds of installation.** New installations use this layout; an
+installation of the old layout (kernels on the ESP) is migrated in place
+when its disk has room for the boot partition (`rustica-migrate-boot`,
+which changes nothing without the user's yes, verifies every copy before
+switching, and keeps the old files until the new layout has started); one
+that cannot be migrated keeps the old layout and its updates, as below.
+
+Done so far: the split kernel and `bootfs=` on both architectures. In
+progress: rboot, the packages, the installer, the migration.
+
+## The ESP (the old layout)
 
 ```
 \EFI\BOOT\BOOTX64.EFI          rboot (what the firmware starts from a stick)

@@ -326,15 +326,18 @@ extern "C" fn kernel_main_on_new_stack() -> ! {
         // which saves its size in RAM (18 MB with the commands)
         #[repr(C, align(4096))]
         struct PageAligned<B: ?Sized>(B);
-        static BOOT_PAGES: &PageAligned<[u8]> = &PageAligned(*include_bytes!(concat!(env!("OUT_DIR"), "/bootfs.img")));
+        static BOOT_PAGES: &PageAligned<[u8]> = &PageAligned(*include_bytes!(concat!(env!("OUT_DIR"), "/bootfs-embed.img")));
         // bootfs=PATH on the command line: that file, loaded before
         // ExitBootServices (step 19); else the image built into the kernel
+        // (none in a split_image kernel: then bootfs= is needed)
         let (loaded, loaded_len) = *BOOTFS_FILE.get();
         let boot_image: &[u8] = if loaded != 0 {
             debug_print("[INIT] boot image from bootfs=\n");
             core::slice::from_raw_parts(rustux::arch::amd64::mm::kernel_map::phys_to_virt(loaded) as *const u8, loaded_len)
-        } else {
+        } else if !BOOT_PAGES.0.is_empty() {
             &BOOT_PAGES.0
+        } else {
+            panic!("no system image: this kernel carries none and bootfs= was not given or not readable");
         };
         let base = if loaded != 0 { loaded } else { rustux::arch::amd64::mm::kernel_map::virt_to_phys(boot_image.as_ptr() as u64) };
         let (kbase, ksize) = rustux::arch::amd64::mm::kernel_map::kernel_image();
@@ -1282,48 +1285,15 @@ fn cmdline_value(key: &str) -> Option<&'static str> {
     cmdline().split(' ').find_map(|w| w.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
 }
 
-/// A boot image from the EFI partition (`bootfs=\EFI\Rustica\bootfs.img`):
-/// physical address (page aligned, padded with zeros) and length
+/// The system image from a file (`bootfs=PATH`, rustux::bootfs): physical
+/// address (page aligned, padded with zeros) and length
 static BOOTFS_FILE: rustux::sync::BootCell<(u64, usize)> = rustux::sync::BootCell::new((0, 0));
 
 fn capture_bootfs() {
-    use uefi::boot::{self, AllocateType, MemoryType};
-    use uefi::proto::media::file::{File, FileAttribute, FileInfo, FileMode};
-    let Some(path) = cmdline_value("bootfs") else { return };
-    let mut wide = [0u16; 260];
-    let mut n = 0;
-    for b in path.bytes() {
-        if n == wide.len() - 1 {
-            return;
+    if let Some(path) = cmdline_value("bootfs") {
+        if let Some(found) = rustux::bootfs::load_file(path) {
+            unsafe { *BOOTFS_FILE.boot_mut() = found };
         }
-        wide[n] = if b == b'/' { b'\\' as u16 } else { b as u16 };
-        n += 1;
-    }
-    let Ok(name) = uefi::CStr16::from_u16_with_nul(&wide[..n + 1]) else { return };
-    let Ok(mut sfs) = boot::get_image_file_system(boot::image_handle()) else { return };
-    let Ok(mut root) = sfs.open_volume() else { return };
-    let Ok(handle) = root.open(name, FileMode::Read, FileAttribute::empty()) else { return };
-    let Some(mut file) = handle.into_regular_file() else { return };
-    let mut info_buf = [0u8; 512];
-    let Ok(info) = file.get_info::<FileInfo>(&mut info_buf) else { return };
-    let size = info.file_size() as usize;
-    if size == 0 {
-        return;
-    }
-    let pages = (size + 4095) / 4096;
-    // LOADER_DATA: the kernel's PMM leaves it alone
-    let Ok(mem) = boot::allocate_pages(AllocateType::AnyPages, MemoryType::LOADER_DATA, pages) else { return };
-    let buf = unsafe { core::slice::from_raw_parts_mut(mem.as_ptr(), pages * 4096) };
-    buf.fill(0);
-    let mut got = 0;
-    while got < size {
-        match file.read(&mut buf[got..size]) {
-            Ok(0) | Err(_) => break,
-            Ok(k) => got += k,
-        }
-    }
-    if got == size {
-        unsafe { *BOOTFS_FILE.boot_mut() = (mem.as_ptr() as u64, pages * 4096) };
     }
 }
 

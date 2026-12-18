@@ -387,6 +387,25 @@ fn main() {
     // so the last one must not share kernel data
     image.resize((image.len() + 4095) & !4095, 0);
     fs::write(&image_path, &image).expect("cannot write bootfs.img");
+    // What the kernel carries (src/arch/*/kmain.rs include it): the image,
+    // or with the split_image feature nothing; the image then goes beside
+    // the kernel as system.img, loaded by the kernel from the boot
+    // partition with bootfs= (docs/BOOT.md "The boot partition")
+    let split = env::var("CARGO_FEATURE_SPLIT_IMAGE").is_ok();
+    let embed_path = out_dir.join("bootfs-embed.img");
+    let _ = fs::remove_file(&embed_path);   // (it may be a link to the image)
+    if split {
+        fs::write(&embed_path, b"").expect("cannot write bootfs-embed.img");
+        // OUT_DIR is target/<triple>/<profile>/build/rustux-*/out
+        if let Some(profile_dir) = out_dir.ancestors().nth(3) {
+            fs::write(profile_dir.join("system.img"), &image).expect("cannot write system.img");
+        }
+    } else {
+        // (a second name for the same file: no second copy on the disk)
+        if fs::hard_link(&image_path, &embed_path).is_err() {
+            fs::copy(&image_path, &embed_path).expect("cannot write bootfs-embed.img");
+        }
+    }
     println!("cargo:rerun-if-changed=files/");
     println!("cargo:warning=Boot image: {} files, {} links, {} bytes", files.len(), links.len(), image.len());
 
