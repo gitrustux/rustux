@@ -353,8 +353,32 @@ extern "C" fn kernel_main_high() -> ! {
         say_dec(smp::CPU_TICKS[i].load(Ordering::Relaxed) - before[i]);
     }
     say(")\n");
-    say("rustux: A4 done: the kernel stops here for now\n");
-    rustux::arch::cpu::halt_forever()
+
+    // A5b: user programs. The exception hooks, then four copies of the
+    // first test program; every CPU then runs the scheduler.
+    exceptions::SVC_HANDLER.store(on_svc as usize as u64, Ordering::Release);
+    exceptions::USER_FAULT.store(on_user_fault as usize as u64, Ordering::Release);
+    exceptions::PREEMPT.store(on_preempt as usize as u64, Ordering::Release);
+    static ELTEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eltest.elf"));
+    if ELTEST.is_empty() {
+        fatal("no test program (clang did not build src/arch/arm64/eltest.c)");
+    }
+    // six copies: more than four CPUs, so threads queue and move between CPUs
+    for i in 0..ELTEST_COPIES {
+        let name = ["/eltest-0", "/eltest-1", "/eltest-2", "/eltest-3", "/eltest-4", "/eltest-5"][i];
+        match rustux::process::launch::spawn_init(name, ELTEST, &rustux::kobj::task::Job::root(), alloc::vec::Vec::new(), rustux::process::launch::ProcArgs::default()) {
+            Ok((_, tid)) => {
+                say("[USER] started ");
+                say(name);
+                say(" (thread ");
+                say_dec(tid as u64);
+                say(")\n");
+            }
+            Err(_) => fatal("could not start the test program"),
+        }
+    }
+    smp::run_scheduler();
+    rustux::process::run::idle_loop()
 }
 
 /// The pieces of A2 checked: the heap (a Vec and a Box), page allocation
@@ -397,6 +421,92 @@ fn self_test() {
         say(what);
         say("\n");
     }
+}
+
+/// `svc #0` from EL0: the portable system call dispatch (number in x8,
+/// arguments x0-x5, result in x0), as x86-64's `int 0x80` entry does
+/// Copies of the EL0 test program started (A5b)
+const ELTEST_COPIES: usize = 6;
+static ELTEST_EXITS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn on_svc(f: &mut exceptions::Frame) {
+    use rustux::syscall::{syscall_dispatch, SyscallArgs};
+    let num = f.x[8] as u32;
+    // process_exec: a new program in this process, started here
+    if num == 0x3A {
+        match rustux::syscall::task::exec_into(f.x[0] as u32, f.x[1] as u32) {
+            Ok(boot) => {
+                let (entry, sp) = (f.x[2], f.x[3]);
+                f.x = [0; 31];
+                f.x[0] = boot as u64;
+                f.v = [0; 32];
+                f.fpcr = 0;
+                f.fpsr = 0;
+                f.elr = entry;
+                f.sp_el0 = sp;
+                f.spsr = 0;
+            }
+            Err(e) => f.x[0] = rustux::syscall::err_to_ret(e) as u64,
+        }
+        rustux::process::run::exit_if_killed();
+        return;
+    }
+    // exception_return (W6): not on aarch64 yet
+    if num == 0x35 {
+        f.x[0] = rustux::syscall::err_to_ret(rustux::arch::types::RxStatus::ERR_NOT_SUPPORTED) as u64;
+        return;
+    }
+    // the test programs' exits are counted: after the last, power off
+    if num == 0x06 && ELTEST_EXITS.fetch_add(1, Ordering::AcqRel) + 1 == ELTEST_COPIES as u64 {
+        say("[USER] all ");
+        say_dec(ELTEST_COPIES as u64);
+        say(" test programs exited: powering off\n");
+        rustux::arch::cpu::delay_ms(50);
+        rustux::arch::platform::power_off();
+    }
+    let args = SyscallArgs::new(num, [f.x[0] as usize, f.x[1] as usize, f.x[2] as usize, f.x[3] as usize, f.x[4] as usize, f.x[5] as usize]);
+    rustux::process::run::syscall_enter(args.number);
+    f.x[0] = syscall_dispatch(args) as u64;
+    rustux::process::run::syscall_exit();
+    rustux::process::run::exit_if_killed();
+}
+
+/// Any other exception of a program: a page fault its address space can
+/// satisfy (demand paging, copy on write), else the program is ended
+fn on_user_fault(f: &mut exceptions::Frame, esr: u64, far: u64) {
+    let class = (esr >> 26) & 0x3f;
+    let fsc = esr & 0x3f;
+    // translation (0b0001xx), access flag (0b0010xx), permission (0b0011xx)
+    let paging = (class == 0x24 || class == 0x20) && (4..=15).contains(&fsc);
+    let mut oom = false;
+    if paging {
+        let write = class == 0x24 && esr & (1 << 6) != 0;
+        let exec = class == 0x20;
+        if let Some((_, t)) = rustux::process::run::current_thread() {
+            match t.process.aspace.fault_in(far, write, exec) {
+                Ok(()) => return,
+                Err(e) => oom = e == rustux::arch::types::RxStatus::ERR_NO_MEMORY,
+            }
+        }
+    }
+    say("[FAULT] user program ");
+    if let Some((_, t)) = rustux::process::run::current_thread() {
+        say(&t.process.name());
+    }
+    say(": ");
+    say(exceptions::esr_class(esr));
+    say(" at ");
+    say_hex(f.elr);
+    say(", address ");
+    say_hex(far);
+    say(if oom { " (out of memory)\n" } else { "\n" });
+    rustux::process::run::exit_current(rustux::kobj::task::RETCODE_EXCEPTION);
+}
+
+/// After an interrupt that came from EL0: the scheduler may switch threads
+fn on_preempt(_f: &mut exceptions::Frame) {
+    rustux::process::run::yield_now();
+    rustux::process::run::exit_if_killed();
 }
 
 #[panic_handler]

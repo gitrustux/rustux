@@ -276,7 +276,21 @@ extern "C" fn secondary_main(cpu: u64) -> ! {
     super::percpu::mark_online_index(cpu as usize);
     ONLINE.fetch_add(1, Ordering::AcqRel);
     crate::arch::cpu::irq_enable();
-    loop {
+    // ticking, until the boot CPU says the scheduler may run here
+    while !SCHEDULING.load(Ordering::Acquire) {
         crate::arch::cpu::wait_for_interrupt();
     }
+    crate::process::run::idle_loop()
+}
+
+static SCHEDULING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Let every CPU run threads (A5b); the boot CPU then enters its idle loop
+pub fn run_scheduler() {
+    SCHEDULING.store(true, Ordering::Release);
+    let mut all = 0u32;
+    for i in 0..(online() as usize).min(32) {
+        all |= 1 << i;
+    }
+    wake_cpus(all);
 }

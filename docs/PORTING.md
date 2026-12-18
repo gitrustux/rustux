@@ -105,10 +105,29 @@ x86-64.
   and a full register frame; the portable heap.
 - **A3** `arm64/gic.rs` (GICv2 and v3) and `arm64/timer.rs` (CNTV, 100 Hz).
 - **A4** `arm64/smp.rs`: the other CPUs through PSCI CPU_ON.
-- **A5 (next)** the portable kernel (scheduler, processes, kernel objects,
-  system calls, drivers) still builds for x86-64 only (`lib.rs` marks
-  them); bringing them in means their x86 uses behind `arch::` names, a
-  context switch and `svc` entry for aarch64, then userspace.
+- **A5a** the portable kernel (scheduler, processes, kernel objects,
+  system calls, drivers) builds for aarch64: its x86 uses went behind
+  `arch::{cpu, mmu, percpu, smp, platform, context}`, which re-export
+  `amd64` or `arm64`. `arm64/context.rs`: the stack switch (x19–x30, TTBR0
+  with a local TLB flush; no ASIDs yet) and the first entry to EL0;
+  `arm64/mmu.rs`: user page tables, taking the x86 flag bits the generic
+  code uses (writable, user, no-execute, cache) and writing AP/UXN/PXN/nG
+  and the attribute index, with I-cache sync for executable pages. Still
+  x86-only: `interrupt`, `acpi`, `init`.
+- **A5b** programs at EL0: `svc #0` (number in x8, arguments x0–x5,
+  result x0) goes to the portable `syscall_dispatch`; user page faults to
+  the address space's `fault_in` (demand paging, copy on write); an IRQ
+  taken from EL0 may preempt. The exception frame keeps q0–q31,
+  FPCR/FPSR on every entry (the kernel uses SIMD). The test,
+  `arm64/eltest.c` (no libc, built by `build.rs` with clang), runs six
+  copies on four CPUs: BSS demand-paged, FP results kept across
+  preemption and moves between CPUs; after the last exit the kernel powers
+  off through PSCI. Two lessons: CPUs started by PSCI have FP/SIMD off
+  (CPACR_EL1) until the trampoline enables it, and the firmware's TCR
+  T0SZ is not 48 bits, so the kernel sets the user half's size itself.
+- **A5c (next)** libc and the userspace (init, the shell, the command
+  tests) built for aarch64 with clang; then the drivers (virtio over PCI
+  ECAM, the framebuffer), rboot for aarch64 and an image.
 
 Shared names the port added: `arch::types` (PAddr, VAddr, PAGE_SIZE,
 RxStatus, RxResult) and `arch::mmu` (phys_to_virt, virt_to_phys); the

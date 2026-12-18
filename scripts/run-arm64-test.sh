@@ -6,7 +6,10 @@
 # page allocator, the kernel's page tables, the move to KERNEL_VBASE, the
 # exception vectors, the heap and their self-tests), A3 (the GIC, version
 # 2 and 3 in two boots, and the generic timer: 100 ticks in about 1 s),
-# A4 (four CPUs started through PSCI, each one's own timer ticking).
+# A4 (four CPUs started through PSCI, each one's own timer ticking), A5b
+# (the portable kernel's scheduler and system calls: six copies of an EL0
+# test program, src/arch/arm64/eltest.c, demand-paged BSS, FP/SIMD state
+# kept across preemption and moves between CPUs, then power-off).
 #
 # Needs qemu-system-aarch64 and the AAVMF firmware (Debian/Ubuntu:
 # qemu-system-arm qemu-efi-aarch64).
@@ -69,7 +72,16 @@ check '^  ok   interrupts: none without a handler \(0 spurious\)' 'A3: no interr
 check '^\[SMP\] PSCI [0-9]' 'A4: PSCI found'
 check '^\[SMP\] CPUs online: 4 of 4' 'A4: four CPUs online'
 check "^  ok   every CPU's own timer ticks" "A4: every CPU's own timer ticks"
-if printf '%s\n' "$LOG" | grep -qE 'KERNEL EXCEPTION|PANIC|FATAL|  FAIL '; then
+check '^\[USER\] started /eltest-5' 'A5b: six programs started at EL0'
+n=$(printf '%s\n' "$LOG" | grep -cE '^eltest: boot channel [0-9]+, BSS ok, FP ok, ran on [0-9]+ CPUs \(set [0-9]+\), done$')
+if [ "$n" -eq 6 ]; then echo "  ok   A5b: all six report BSS ok, FP ok, done"; else echo "  FAIL A5b: $n of six report BSS ok, FP ok, done"; fails=$((fails + 1)); fi
+# the CPUs the programs ran on, together: more than one
+set_all=0
+for v in $(printf '%s\n' "$LOG" | sed -nE 's/^eltest: .*\(set ([0-9]+)\), done$/\1/p'); do set_all=$((set_all | v)); done
+cpus=0; for i in 0 1 2 3; do [ $(((set_all >> i) & 1)) -eq 1 ] && cpus=$((cpus + 1)); done
+if [ "$cpus" -ge 2 ]; then echo "  ok   A5b: the programs ran on $cpus CPUs"; else echo "  FAIL A5b: the programs ran on $cpus CPU"; fails=$((fails + 1)); fi
+check '^\[USER\] all 6 test programs exited: powering off' 'A5b: every program exited; PSCI power-off'
+if printf '%s\n' "$LOG" | grep -qE 'KERNEL EXCEPTION|PANIC|FATAL|\[FAULT\]|WRONG|  FAIL '; then
   echo "  FAIL no exception, panic or failed self-test"
   fails=$((fails + 1))
 else

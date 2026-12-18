@@ -362,7 +362,11 @@ pub unsafe fn drop_identity_map() {
     }
     let mut tcr: u64;
     asm!("mrs {}, tcr_el1", out(reg) tcr, options(nomem, nostack, preserves_flags));
-    tcr &= !(1 << 7); // EPD0 off: user tables walked
+    // The user half as the kernel's: 48 bits (the firmware's T0SZ may be
+    // smaller: a user stack near 0x7fff_ffff_f000 faulted at level 0), 4
+    // KiB granule, inner shareable write-back walks; EPD0 off
+    let t0_mask = 0x3f | (1 << 7) | (3 << 8) | (3 << 10) | (3 << 12) | (3 << 14);
+    tcr = (tcr & !t0_mask) | 16 | (1 << 8) | (1 << 10) | (3 << 12);
     asm!(
         "msr ttbr0_el1, {root}",
         "msr tcr_el1, {tcr}",

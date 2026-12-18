@@ -125,6 +125,10 @@ fn main() {
     // Get the output directory
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
+    // The aarch64 kernel's first user program (src/arch/arm64/eltest.c,
+    // step A5b), built with clang; an empty file elsewhere
+    arm64_eltest(&out_dir);
+
     // ============================================================================
     // Part 1: Compile context switch assembly
     // ============================================================================
@@ -419,4 +423,29 @@ fn main() {
     // ============================================================================
 
     println!("cargo:rustc-link-search={}", out_dir.display());
+}
+
+/// Build src/arch/arm64/eltest.c into OUT_DIR/eltest.elf when the kernel
+/// is for aarch64 (clang and ld.lld: a static program without a C
+/// library); otherwise leave an empty file there
+fn arm64_eltest(out_dir: &std::path::Path) {
+    println!("cargo:rerun-if-changed=src/arch/arm64/eltest.c");
+    let out = out_dir.join("eltest.elf");
+    let target = env::var("TARGET").unwrap_or_default();
+    if !target.starts_with("aarch64") {
+        let _ = std::fs::write(&out, b"");
+        return;
+    }
+    let ok = std::process::Command::new("clang")
+        .args(["--target=aarch64-linux-gnu", "-nostdlib", "-static", "-ffreestanding", "-fno-stack-protector", "-O2",
+               "-fuse-ld=lld", "-Wl,-e,_start", "-Wl,--no-dynamic-linker", "-o"])
+        .arg(&out)
+        .arg("src/arch/arm64/eltest.c")
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !ok {
+        println!("cargo:warning=clang could not build src/arch/arm64/eltest.c: the aarch64 kernel will have no test program");
+        let _ = std::fs::write(&out, b"");
+    }
 }

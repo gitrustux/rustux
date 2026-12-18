@@ -468,9 +468,21 @@ fn sys_debug_write(args: SyscallArgs) -> SyscallRet {
     let (ptr, len) = (args.arg(0), args.arg(1));
     match user::read_bytes(ptr, len.min(4096)) {
         Ok(bytes) => {
+            // One call's bytes stay together: programs on other CPUs wait
+            // (the kernel's own log lines are lock-free and may still mix in)
+            static WRITING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+            let irq = crate::arch::cpu::irq_save();
+            while WRITING
+                .compare_exchange_weak(false, true, core::sync::atomic::Ordering::Acquire, core::sync::atomic::Ordering::Relaxed)
+                .is_err()
+            {
+                core::hint::spin_loop();
+            }
             for &c in &bytes {
                 unsafe { crate::klog::put(c) };
             }
+            WRITING.store(false, core::sync::atomic::Ordering::Release);
+            crate::arch::cpu::irq_restore(irq);
             ok_to_ret_isize(bytes.len() as isize)
         }
         Err(e) => err_to_ret(e),
