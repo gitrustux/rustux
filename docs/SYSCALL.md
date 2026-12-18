@@ -885,7 +885,15 @@ they are at the call. A handler may also leave by `longjmp`; there is no
 nesting count, so a handler that faults again and again ends when its
 stack does.
 
-The C library builds signals on this (`libc/src/posix.c`, `arch/x86_64.c`):
+On aarch64 (PORTING.md A6b) the faults that go there are aborts demand
+paging does not resolve, undefined instructions, `brk`, PC and SP
+alignment; the frame (16-byte aligned, 128 bytes below the stack) is
+x0-x30, sp, pc, pstate, ESR, FAR and 4 spare (40 `uint64_t`), then v0-v31
+and fpsr, fpcr (848 bytes); the thread goes on at `entry` with x0 and sp
+at the frame. `exception_return` (x0) loads them all back, the SIMD
+registers included, and of pstate only the condition flags.
+
+The C library builds signals on this (`libc/src/posix.c`, `arch/*.c`):
 `sigaction` with a handler for SIGSEGV, SIGILL, SIGFPE, SIGBUS or SIGTRAP
 sets the entry; its trampoline saves the FPU registers, gives the handler
 a `siginfo_t` (`si_code`, `si_addr`) and a `ucontext_t` with Linux's

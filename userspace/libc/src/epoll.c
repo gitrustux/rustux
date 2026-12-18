@@ -411,7 +411,13 @@ int __epoll_peek(struct fd *f) {
     struct pollfd *p;
     int *idx;
     int n = gather(e, &p, &idx);
-    if (n <= 0) return 0;
+    if (n < 0) return 0;
+    if (n == 0) {
+        // (nothing to look at: gather's arrays all the same)
+        free(p);
+        free(idx);
+        return 0;
+    }
     int r = __poll_core(p, (unsigned long)n, 0, 0, 0, 0, 0);
     int k = r > 0 ? collect(e, p, idx, n, 0, n, 0) : 0;
     free(p);

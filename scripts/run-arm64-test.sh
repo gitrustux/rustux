@@ -61,11 +61,10 @@ check() {
 }
 # The C test programs typed at the shell (A5c); each ends "NAME: N passed,
 # 0 failed". Then, in the GICv3 boot, the command tests (A5d: runtests,
-# with the Rust programs) but for two that wait for later steps: cxx
-# (libc++ is not built for aarch64 yet) and signals (faults as signals:
-# exception_return on aarch64).
+# with the Rust programs) but cxx, which waits for a later step (libc++ is
+# not built for aarch64 yet).
 TESTS="libctest objtest ipctest threadtest systest smptest"
-RUNTESTS_SKIP="cxx signals"
+RUNTESTS_SKIP="cxx"
 RUNTESTS=$(cd files/usr/share/tests && for f in *.sh; do n=${f%.sh}; [[ " $RUNTESTS_SKIP " == *" $n "* ]] || printf '%s ' "$n"; done)
 # The disk tests' disk (disks.sh), as on x86-64: virtio-blk, NVMe and USB
 python3 scripts/make-test-disk.py make "$W/disk.img" >/dev/null
@@ -161,9 +160,9 @@ if [ "$GV" = 3 ]; then
   check '^runtests: [0-9]+ passed, 0 failed' "A5d: the command tests (runtests, all but $RUNTESTS_SKIP)"
   printf '%s\n' "$LOG" | grep -aE '^  FAIL [a-z-]+ \(differences' | sed 's/^/        /'
 fi
-# (vmtest faults on purpose: the memory test checks that a bad access
-# ends a program)
-bad=$(printf '%s\n' "$LOG" | grep -E 'KERNEL EXCEPTION|PANIC|FATAL|\[FAULT\]|BSS WRONG|FP WRONG|  FAIL ' | grep -v '^\[FAULT\] user program vmtest: ')
+# (vmtest and sigtest fault on purpose: a bad access with no handler must
+# end a program)
+bad=$(printf '%s\n' "$LOG" | grep -E 'KERNEL EXCEPTION|PANIC|FATAL|\[FAULT\]|BSS WRONG|FP WRONG|  FAIL ' | grep -vE '^\[FAULT\] user program (vmtest|sigtest): ')
 if [ -n "$bad" ]; then
   echo "  FAIL no exception, panic or failed self-test:"
   printf '%s\n' "$bad" | head -5 | sed 's/^/        /'

@@ -59,10 +59,6 @@ typedef struct {
     fpregset_t fpregs;
     unsigned long long __reserved1[8];
 } mcontext_t;
-#else
-typedef struct { unsigned long __regs[64]; } mcontext_t;
-#endif
-
 typedef struct ucontext_t {
     unsigned long uc_flags;
     struct ucontext_t *uc_link;
@@ -71,6 +67,41 @@ typedef struct ucontext_t {
     sigset_t uc_sigmask;
     unsigned long __fpregs_mem[64];
 } ucontext_t;
+#elif defined(__aarch64__)
+// Linux's (and musl's) layout: the general registers in mcontext_t, the
+// FP/SIMD ones in a record in its reserved space (FPSIMD_MAGIC)
+typedef unsigned long greg_t, gregset_t[34];
+typedef struct { __uint128_t vregs[32]; unsigned int fpsr, fpcr; } fpregset_t;
+typedef struct sigcontext {
+    unsigned long fault_address;
+    unsigned long regs[31];
+    unsigned long sp, pc, pstate;
+    unsigned char __reserved[4096] __attribute__((aligned(16)));
+} mcontext_t;
+#define FPSIMD_MAGIC 0x46508001
+struct _aarch64_ctx { unsigned int magic, size; };
+struct fpsimd_context {
+    struct _aarch64_ctx head;
+    unsigned int fpsr, fpcr;
+    __uint128_t vregs[32];
+};
+typedef struct ucontext_t {
+    unsigned long uc_flags;
+    struct ucontext_t *uc_link;
+    stack_t uc_stack;
+    sigset_t uc_sigmask;
+    mcontext_t uc_mcontext;
+} ucontext_t;
+#else
+typedef struct { unsigned long __regs[64]; } mcontext_t;
+typedef struct ucontext_t {
+    unsigned long uc_flags;
+    struct ucontext_t *uc_link;
+    stack_t uc_stack;
+    mcontext_t uc_mcontext;
+    sigset_t uc_sigmask;
+} ucontext_t;
+#endif
 
 #ifdef __cplusplus
 }

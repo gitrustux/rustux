@@ -135,6 +135,14 @@ static inline struct __pthread *__self(void) {
 static inline void *__tp_of(struct __pthread *t) { return (char *)t + __PTHREAD_SPACE; }
 #endif
 
+// Faults as signals (posix.c), the architecture's part (arch/*.c): the
+// kernel's frame (docs/SYSCALL.md "Exceptions") as a signal, its code and
+// address, and into a ucontext_t and back
+struct ucontext_t;
+int __rx_fault_signal(const uint64_t *f, int *code, void **addr);
+void __rx_fault_to_context(const uint64_t *f, struct ucontext_t *uc);
+void __rx_context_to_fault(const struct ucontext_t *uc, uint64_t *f);
+
 // A spin lock for the library's internals (malloc, filesystem calls,
 // futex queues): spins briefly, then yields the CPU
 void __lock(volatile int *l);

@@ -175,10 +175,20 @@ x86-64.
   and network drivers get MSI-X the same way instead of polling. GICv2
   SPIs had been left in group 1, which GICv2's CPU interface was not
   enabled for: no SPI could reach a CPU until this step found it.
-- **A6 (next)** `exception_return` and faults as signals; the ports
-  (libc++, then the browser's) for aarch64; a framebuffer (virtio-gpu, or
-  UEFI's GOP) and the desktop; rboot for aarch64 and a disk image; INTx
-  from ACPI's `_PRT` (devices without MSI) and IORT.
+- **A6b** faults as signals: `arm64/uexc.rs` hands a fault demand paging
+  does not resolve to the entry `exception_entry` set, with every register
+  (the SIMD ones too) in a frame below the stack; `exception_return`
+  takes them back. The C library's part moved behind three hooks per
+  architecture (`__rx_fault_signal`, `__rx_fault_to_context`,
+  `__rx_context_to_fault` in `arch/*.c`; `RX_ARCH_FAULT_SIGNALS`), with
+  aarch64's `ucontext_t` as musl's (`mcontext_t` with `regs`, `sp`, `pc`,
+  `pstate`, an FPSIMD record). `sigtest` passes on both (its checks named
+  for any architecture; x86-64's division by zero, which aarch64 does not
+  trap, tagged and left out of `signals.out`). The command tests now pass
+  on aarch64 but `cxx`.
+- **A7 (next)** the ports (libc++, then the browser's) for aarch64; a
+  framebuffer (virtio-gpu, or UEFI's GOP) and the desktop; rboot for
+  aarch64 and a disk image; INTx from ACPI's `_PRT` and IORT.
 
 Shared names the port added: `arch::types` (PAddr, VAddr, PAGE_SIZE,
 RxStatus, RxResult) and `arch::mmu` (phys_to_virt, virt_to_phys); the

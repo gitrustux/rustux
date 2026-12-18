@@ -20,6 +20,9 @@
 // TLS block (the control block goes below the thread pointer)
 #define RX_ARCH_TLS_VARIANT 1
 #define RX_ARCH_TLS_GAP 16
+// Faults delivered to the program as signals (exception_entry; the
+// architecture's part of the C library has the entry: arch/aarch64.c)
+#define RX_ARCH_FAULT_SIGNALS 1
 #define RX_ARCH_START_SP_GAP 16
 
 static inline int64_t rx_syscall(int64_t n, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f) {

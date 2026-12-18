@@ -18,6 +18,7 @@
 //   rx_arch_hw_random(&v)        1 and a random number, or 0
 //   RX_ARCH_ELF_MACHINE          the ELF e_machine of its programs
 //   RX_ARCH_TLS_VARIANT, _GAP    where thread-local storage sits
+//   RX_ARCH_FAULT_SIGNALS        faults as signals (exception_entry)
 //   RX_ARCH_START_SP_GAP         a program's first SP, below its stack's top
 //   RX_ARCH_HAS_PORT_IO          x86 only: rx_inb() and the like exist
 //

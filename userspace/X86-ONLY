@@ -4,5 +4,3 @@
 #
 # program   why
 ps2kbd      the PS/2 keyboard controller, reached through I/O ports: a PC device
-sigtest     faults as signals: x86 registers (REG_RIP) and faulting instructions;
-#           (aarch64 gets its own with exception_return, PORTING.md A5)

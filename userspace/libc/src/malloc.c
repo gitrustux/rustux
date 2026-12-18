@@ -104,13 +104,26 @@ void *malloc(size_t n) {
     return (char *)h + HDR;
 }
 
-static struct hdr *header(void *p) {
-    struct hdr *h = (struct hdr *)((char *)p - HDR);
-    if (h->magic != MAGIC) {
-        static const char msg[] = "libc: free/realloc of a bad pointer\n";
-        write(2, msg, sizeof msg - 1);
-        abort();
+// "libc: free/realloc of a bad pointer 0x... from 0x...": the pointer and
+// the code that passed it (an address in the program: llvm-addr2line, or
+// its symbol table, names the function)
+__attribute__((noreturn, noinline)) static void bad_pointer(void *p, void *from) {
+    char m[80] = "libc: free/realloc of a bad pointer 0x";
+    size_t n = strlen(m);
+    for (int pass = 0; pass < 2; pass++) {
+        uintptr_t v = (uintptr_t)(pass ? from : p);
+        for (int i = 60; i >= 0; i -= 4) m[n++] = "0123456789abcdef"[(v >> i) & 15];
+        if (!pass) { memcpy(m + n, " from 0x", 8); n += 8; }
     }
+    m[n++] = '\n';
+    write(2, m, n);
+    abort();
+}
+
+#define header(p) header_from((p), __builtin_return_address(0))
+static inline __attribute__((always_inline)) struct hdr *header_from(void *p, void *from) {
+    struct hdr *h = (struct hdr *)((char *)p - HDR);
+    if (h->magic != MAGIC) bad_pointer(p, from);
     return h;
 }
 

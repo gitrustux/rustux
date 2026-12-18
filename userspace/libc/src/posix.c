@@ -857,42 +857,22 @@ static struct sigaction actions[NSIG];
 static void sig_config(void);
 static stack_t altstack = { 0, SS_DISABLE, 0 };
 
-#if defined(__x86_64__)
-// ---- faults as signals (2026-12-08, W6) ----
+#if RX_ARCH_FAULT_SIGNALS
+// ---- faults as signals (2026-12-08, W6; aarch64: PORTING.md A6b) ----
 // The kernel hands a fault to the process's exception entry, which a
 // handler for SIGSEGV, SIGILL, SIGFPE, SIGBUS or SIGTRAP sets up (until
-// then a fault ends the program, as before). arch/x86_64.c has the entry.
+// then a fault ends the program, as before). The architecture's file
+// (arch/*.c) has the entry and the resume, and turns the kernel's frame
+// into a signal and a ucontext_t and back (libc.h: __rx_fault_*).
 #include <sys/ucontext.h>
 void __rx_exc_trampoline(void);
 __attribute__((noreturn)) void __rx_exc_resume(uint64_t *f);
 static int exc_entry_set;
 
-static int fault_signal(uint64_t vector, int *code) {
-    switch (vector) {
-    case 0: *code = FPE_INTDIV; return SIGFPE;
-    case 16: case 19: *code = FPE_FLTINV; return SIGFPE;
-    case 3: *code = TRAP_BRKPT; return SIGTRAP;
-    case 6: *code = ILL_ILLOPN; return SIGILL;
-    case 17: *code = BUS_ADRALN; return SIGBUS;
-    case 14: *code = SEGV_MAPERR; return SIGSEGV;
-    default: *code = SEGV_ACCERR; return SIGSEGV;   // 4, 5, 13: a general protection fault
-    }
-}
-
-// The frame (uint64_t each): r15 r14 r13 r12 r11 r10 r9 r8 rbp rdi rsi
-// rdx rcx rbx rax, rip rflags rsp, vector error address
-enum { F_R15, F_R14, F_R13, F_R12, F_R11, F_R10, F_R9, F_R8, F_RBP, F_RDI, F_RSI, F_RDX, F_RCX, F_RBX, F_RAX,
-       F_RIP, F_RFLAGS, F_RSP, F_VECTOR, F_ERROR, F_ADDR };
-static const struct { int f, g; } regmap[] = {
-    { F_R8, REG_R8 }, { F_R9, REG_R9 }, { F_R10, REG_R10 }, { F_R11, REG_R11 }, { F_R12, REG_R12 },
-    { F_R13, REG_R13 }, { F_R14, REG_R14 }, { F_R15, REG_R15 }, { F_RDI, REG_RDI }, { F_RSI, REG_RSI },
-    { F_RBP, REG_RBP }, { F_RBX, REG_RBX }, { F_RDX, REG_RDX }, { F_RAX, REG_RAX }, { F_RCX, REG_RCX },
-    { F_RSP, REG_RSP }, { F_RIP, REG_RIP }, { F_RFLAGS, REG_EFL },
-};
-
 __attribute__((noreturn)) void __rx_exception(uint64_t *f) {
     int code;
-    int sig = fault_signal(f[F_VECTOR], &code);
+    void *addr;
+    int sig = __rx_fault_signal(f, &code, &addr);
     struct sigaction a = actions[sig];
     if (a.sa_handler == SIG_DFL || a.sa_handler == SIG_IGN) {
         // Not handled: the fault again, with nobody to take it (the
@@ -903,22 +883,17 @@ __attribute__((noreturn)) void __rx_exception(uint64_t *f) {
     }
     ucontext_t uc;
     memset(&uc, 0, sizeof uc);
-    for (size_t i = 0; i < sizeof regmap / sizeof regmap[0]; i++) uc.uc_mcontext.gregs[regmap[i].g] = (greg_t)f[regmap[i].f];
-    uc.uc_mcontext.gregs[REG_ERR] = (greg_t)f[F_ERROR];
-    uc.uc_mcontext.gregs[REG_TRAPNO] = (greg_t)f[F_VECTOR];
-    uc.uc_mcontext.gregs[REG_CR2] = (greg_t)f[F_ADDR];
-    uc.uc_mcontext.gregs[REG_CSGSFS] = 0x33;
-    uc.uc_mcontext.fpregs = (struct _fpstate *)((char *)f + 208);
+    __rx_fault_to_context(f, &uc);
     uc.uc_stack = altstack;
     siginfo_t si;
     memset(&si, 0, sizeof si);
     si.si_signo = sig;
     si.si_code = code;
-    si.si_addr = (void *)(uintptr_t)(f[F_VECTOR] == 14 ? f[F_ADDR] : f[F_RIP]);
+    si.si_addr = addr;
     if (a.sa_flags & SA_RESETHAND) actions[sig].sa_handler = SIG_DFL;
     if (a.sa_flags & SA_SIGINFO) a.sa_sigaction(sig, &si, &uc);
     else a.sa_handler(sig);
-    for (size_t i = 0; i < sizeof regmap / sizeof regmap[0]; i++) f[regmap[i].f] = (uint64_t)uc.uc_mcontext.gregs[regmap[i].g];
+    __rx_context_to_fault(&uc, f);
     __rx_exc_resume(f);
 }
 
@@ -933,7 +908,7 @@ int sigaction(int sig, const struct sigaction *restrict act, struct sigaction *r
     if (act) {
         if (sig == SIGKILL || sig == SIGSTOP) return fail(EINVAL);
         actions[sig] = *act;
-#if defined(__x86_64__)
+#if RX_ARCH_FAULT_SIGNALS
         // A handler for a fault: the kernel sends faults here from now on
         if (is_fault_signal(sig) && act->sa_handler != SIG_DFL && act->sa_handler != SIG_IGN && !exc_entry_set) {
             if (rx_syscall(0x34, (int64_t)(uintptr_t)__rx_exc_trampoline, 0, 0, 0, 0, 0) == 0) exc_entry_set = 1;

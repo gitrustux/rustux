@@ -28,6 +28,9 @@ pub mod gic;
 /// Message-signalled interrupts: GICv2m or the GICv3 ITS (A6)
 #[cfg(target_arch = "aarch64")]
 pub mod msi;
+/// A program's own faults: exception_entry, exception_return (A6b)
+#[cfg(target_arch = "aarch64")]
+pub mod uexc;
 #[cfg(target_arch = "aarch64")]
 pub mod timer;
 #[cfg(target_arch = "aarch64")]

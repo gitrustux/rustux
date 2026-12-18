@@ -150,3 +150,49 @@ __asm__(".text\n"
         "    int $0x80\n"
         "    ud2\n");
 #endif
+
+#if defined(__x86_64__)
+// Faults as signals (posix.c; docs/SYSCALL.md "Exceptions"): the kernel's
+// frame (uint64_t each): r15 r14 r13 r12 r11 r10 r9 r8 rbp rdi rsi rdx rcx
+// rbx rax, rip rflags rsp, vector error address, then (from byte 208) the
+// FPU/SSE registers __rx_exc_trampoline saved
+#include "../libc.h"
+#include <signal.h>
+#include <string.h>
+#include <sys/ucontext.h>
+
+enum { F_R15, F_R14, F_R13, F_R12, F_R11, F_R10, F_R9, F_R8, F_RBP, F_RDI, F_RSI, F_RDX, F_RCX, F_RBX, F_RAX,
+       F_RIP, F_RFLAGS, F_RSP, F_VECTOR, F_ERROR, F_ADDR };
+static const struct { int f, g; } regmap[] = {
+    { F_R8, REG_R8 }, { F_R9, REG_R9 }, { F_R10, REG_R10 }, { F_R11, REG_R11 }, { F_R12, REG_R12 },
+    { F_R13, REG_R13 }, { F_R14, REG_R14 }, { F_R15, REG_R15 }, { F_RDI, REG_RDI }, { F_RSI, REG_RSI },
+    { F_RBP, REG_RBP }, { F_RBX, REG_RBX }, { F_RDX, REG_RDX }, { F_RAX, REG_RAX }, { F_RCX, REG_RCX },
+    { F_RSP, REG_RSP }, { F_RIP, REG_RIP }, { F_RFLAGS, REG_EFL },
+};
+
+int __rx_fault_signal(const uint64_t *f, int *code, void **addr) {
+    *addr = (void *)(uintptr_t)(f[F_VECTOR] == 14 ? f[F_ADDR] : f[F_RIP]);
+    switch (f[F_VECTOR]) {
+    case 0: *code = FPE_INTDIV; return SIGFPE;
+    case 16: case 19: *code = FPE_FLTINV; return SIGFPE;
+    case 3: *code = TRAP_BRKPT; return SIGTRAP;
+    case 6: *code = ILL_ILLOPN; return SIGILL;
+    case 17: *code = BUS_ADRALN; return SIGBUS;
+    case 14: *code = SEGV_MAPERR; return SIGSEGV;
+    default: *code = SEGV_ACCERR; return SIGSEGV;   // 4, 5, 13: a general protection fault
+    }
+}
+
+void __rx_fault_to_context(const uint64_t *f, struct ucontext_t *uc) {
+    for (size_t i = 0; i < sizeof regmap / sizeof regmap[0]; i++) uc->uc_mcontext.gregs[regmap[i].g] = (greg_t)f[regmap[i].f];
+    uc->uc_mcontext.gregs[REG_ERR] = (greg_t)f[F_ERROR];
+    uc->uc_mcontext.gregs[REG_TRAPNO] = (greg_t)f[F_VECTOR];
+    uc->uc_mcontext.gregs[REG_CR2] = (greg_t)f[F_ADDR];
+    uc->uc_mcontext.gregs[REG_CSGSFS] = 0x33;
+    uc->uc_mcontext.fpregs = (struct _fpstate *)((char *)f + 208);
+}
+
+void __rx_context_to_fault(const struct ucontext_t *uc, uint64_t *f) {
+    for (size_t i = 0; i < sizeof regmap / sizeof regmap[0]; i++) f[regmap[i].f] = (uint64_t)uc->uc_mcontext.gregs[regmap[i].g];
+}
+#endif

@@ -5,7 +5,8 @@
 // https://opensource.org/licenses/MIT
 
 // AArch64's part of the library (docs/PORTING.md): where a thread starts
-// (the control block in x0), setjmp and longjmp, <fenv.h>.
+// (the control block in x0), setjmp and longjmp, <fenv.h>, faults as
+// signals.
 #if defined(__aarch64__)
 __asm__(".text\n"
         ".globl __thread_entry\n"
@@ -129,3 +130,85 @@ int feupdateenv(const fenv_t *env) {
     feraiseexcept(e);
     return 0;
 }
+
+#if defined(__aarch64__)
+// Faults as signals (posix.c; docs/SYSCALL.md "Exceptions", aarch64): the
+// kernel sends a fault to __rx_exc_trampoline with x0 and sp at its frame
+// (uint64_t each: x0-x30, sp, pc, pstate, ESR, FAR, 4 spare; then v0-v31,
+// fpsr, fpcr), the SIMD registers already in it; __rx_exc_resume asks the
+// kernel to go on with the frame's registers (exception_return, 0x35).
+__asm__(".text\n"
+        ".globl __rx_exc_trampoline\n"
+        "__rx_exc_trampoline:\n"
+        "    bl __rx_exception\n"
+        "    brk #0\n"
+        ".globl __rx_exc_resume\n"
+        "__rx_exc_resume:\n"
+        "    mov x8, #0x35\n"
+        "    svc #0\n"
+        "    brk #0\n");
+
+#include "../libc.h"
+#include <signal.h>
+#include <string.h>
+#include <sys/ucontext.h>
+
+enum { F_SP = 31, F_PC, F_PSTATE, F_ESR, F_FAR, F_VREGS_BYTE = 320, F_FPSR_BYTE = 832, F_FPCR_BYTE = 840 };
+
+int __rx_fault_signal(const uint64_t *f, int *code, void **addr) {
+    uint64_t esr = f[F_ESR], fsc = esr & 0x3f;
+    *addr = (void *)(uintptr_t)f[F_PC];
+    switch (esr >> 26) {
+    case 0x20: case 0x24:   // instruction or data abort from EL0
+        *addr = (void *)(uintptr_t)f[F_FAR];
+        if (fsc == 0x21) { *code = BUS_ADRALN; return SIGBUS; }
+        *code = (fsc >= 4 && fsc <= 7) ? SEGV_MAPERR : SEGV_ACCERR;
+        return SIGSEGV;
+    case 0x22: case 0x26:   // PC or SP alignment
+        *code = BUS_ADRALN;
+        return SIGBUS;
+    case 0x3c:              // brk
+        *code = TRAP_BRKPT;
+        return SIGTRAP;
+    case 0x2c:              // a trapped floating-point exception
+        *code = FPE_FLTINV;
+        return SIGFPE;
+    case 0x0e:              // illegal execution state
+        *code = ILL_ILLOPN;
+        return SIGILL;
+    default:                // 0x00: an undefined instruction (as Linux, for the rest too)
+        *code = ILL_ILLOPC;
+        return SIGILL;
+    }
+}
+
+void __rx_fault_to_context(const uint64_t *f, struct ucontext_t *uc) {
+    mcontext_t *m = &uc->uc_mcontext;
+    m->fault_address = f[F_FAR];
+    for (int i = 0; i < 31; i++) m->regs[i] = f[i];
+    m->sp = f[F_SP];
+    m->pc = f[F_PC];
+    m->pstate = f[F_PSTATE];
+    // the FP/SIMD record, then the record that ends the list (zeroed)
+    struct fpsimd_context *fp = (struct fpsimd_context *)m->__reserved;
+    fp->head.magic = FPSIMD_MAGIC;
+    fp->head.size = sizeof *fp;
+    memcpy(fp->vregs, (const char *)f + F_VREGS_BYTE, sizeof fp->vregs);
+    fp->fpsr = (unsigned)f[F_FPSR_BYTE / 8];
+    fp->fpcr = (unsigned)f[F_FPCR_BYTE / 8];
+}
+
+void __rx_context_to_fault(const struct ucontext_t *uc, uint64_t *f) {
+    const mcontext_t *m = &uc->uc_mcontext;
+    for (int i = 0; i < 31; i++) f[i] = m->regs[i];
+    f[F_SP] = m->sp;
+    f[F_PC] = m->pc;
+    f[F_PSTATE] = m->pstate;
+    const struct fpsimd_context *fp = (const struct fpsimd_context *)m->__reserved;
+    if (fp->head.magic == FPSIMD_MAGIC) {
+        memcpy((char *)f + F_VREGS_BYTE, fp->vregs, sizeof fp->vregs);
+        f[F_FPSR_BYTE / 8] = fp->fpsr;
+        f[F_FPCR_BYTE / 8] = fp->fpcr;
+    }
+}
+#endif

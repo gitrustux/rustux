@@ -8,7 +8,7 @@
 // "Exceptions"): a handler for SIGSEGV, SIGILL, SIGFPE and SIGTRAP gets
 // the fault, its address and the registers at it, and the program goes on
 // where the handler says (the instruction stepped over, or siglongjmp);
-// the registers come back as they were, the SSE ones too; a fault in a
+// the registers come back as they were, the vector ones too; a fault in a
 // thread goes to the same handler; without a handler a fault still ends
 // the program; a forked child keeps its parent's handler. What a JIT's
 // WebAssembly needs (SpiderMonkey's traps).
@@ -43,20 +43,49 @@ static void check(int ok, const char *what) {
     if (!ok) failed++;
 }
 
+// What differs between architectures: an undefined instruction and its
+// length (what the handler steps over), a breakpoint and how far to step
+// over it (x86-64's int3 traps after itself), the register the handler
+// looks at (rbx, x19), its si_code for an undefined instruction (as Linux)
+#if defined(__x86_64__)
+#define UNDEFINED "ud2"
+#define UNDEFINED_LEN 2
+#define BREAKPOINT "int3"
+#define BREAKPOINT_SKIP 0
+#define ILL_CODE ILL_ILLOPN
+#define CTX_REG(uc) ((uc)->uc_mcontext.gregs[REG_RBX])
+#define CTX_PC(uc) ((uc)->uc_mcontext.gregs[REG_RIP])
+#elif defined(__aarch64__)
+#define UNDEFINED "udf #0"
+#define UNDEFINED_LEN 4
+#define BREAKPOINT "brk #0"
+#define BREAKPOINT_SKIP 4
+#define ILL_CODE ILL_ILLOPC
+#define CTX_REG(uc) ((uc)->uc_mcontext.regs[19])
+#define CTX_PC(uc) ((uc)->uc_mcontext.pc)
+#endif
+// (riscv64: faults as signals come with that port; its checks wait)
+#if defined(__x86_64__) || defined(__aarch64__)
+#define FAULT_SIGNALS 1
+#else
+#define FAULT_SIGNALS 0
+#endif
+
 static volatile int last_sig, last_code, skip;
 static volatile uintptr_t last_addr;
-static volatile long long last_rbx;
+static volatile long long last_reg;
 static sigjmp_buf jb;
 static volatile int use_jmp;
 
+#if FAULT_SIGNALS
 static void handler(int sig, siginfo_t *si, void *ctx) {
     ucontext_t *uc = ctx;
     last_sig = sig;
     last_code = si->si_code;
     last_addr = (uintptr_t)si->si_addr;
-    last_rbx = uc->uc_mcontext.gregs[REG_RBX];
+    last_reg = (long long)CTX_REG(uc);
     if (use_jmp) siglongjmp(jb, 1);
-    uc->uc_mcontext.gregs[REG_RIP] += skip;   // over the faulting instruction
+    CTX_PC(uc) += skip;   // over the faulting instruction
 }
 
 static void on(int sig) {
@@ -69,10 +98,11 @@ static void on(int sig) {
 
 static void *thread_fault(void *arg) {
     (void)arg;
-    skip = 2;
-    __asm__ volatile("ud2");
+    skip = UNDEFINED_LEN;
+    __asm__ volatile(UNDEFINED);
     return (void *)(intptr_t)last_sig;
 }
+#endif
 
 // ---- signals sent (SV2b) ----
 static volatile int got_usr1, got_usr2, got_term, got_hup, got_chld;
@@ -281,6 +311,7 @@ int main(int argc, char **argv) {
         volatile int *p = 0;
         return *p;
     }
+#if FAULT_SIGNALS
     printf("sigtest: faults as signals\n");
     on(SIGSEGV);
     on(SIGILL);
@@ -309,22 +340,36 @@ int main(int argc, char **argv) {
     use_jmp = 0;
     check(last_sig == SIGSEGV && last_addr == (uintptr_t)ro + 10, "a write to read-only memory: SIGSEGV at that address");
 
-    // ud2, stepped over by moving RIP; registers as they were
+    // An undefined instruction, stepped over by moving the PC; registers as
+    // they were
     last_sig = 0;
-    skip = 2;
-    long long rbx_in = 0x1122334455667788LL, rbx_out = 0, r12_out = 0;
+    skip = UNDEFINED_LEN;
+    long long reg_in = 0x1122334455667788LL, reg_out = 0, reg2_out = 0;
+#if defined(__x86_64__)
     __asm__ volatile("mov %2, %%rbx\n"
                      "mov $0x5a5a, %%r12\n"
                      "ud2\n"
                      "mov %%rbx, %0\n"
                      "mov %%r12, %1\n"
-                     : "=r"(rbx_out), "=r"(r12_out)
-                     : "r"(rbx_in)
+                     : "=r"(reg_out), "=r"(reg2_out)
+                     : "r"(reg_in)
                      : "rbx", "r12");
-    check(last_sig == SIGILL && last_code == ILL_ILLOPN, "ud2: SIGILL (ILL_ILLOPN)");
-    check(last_rbx == rbx_in && rbx_out == rbx_in && r12_out == 0x5a5a, "the handler sees the registers; they come back as they were; RIP moved on");
+#else
+    __asm__ volatile("mov x19, %2\n"
+                     "mov x20, #0x5a5a\n"
+                     "udf #0\n"
+                     "mov %0, x19\n"
+                     "mov %1, x20\n"
+                     : "=r"(reg_out), "=r"(reg2_out)
+                     : "r"(reg_in)
+                     : "x19", "x20");
+#endif
+    check(last_sig == SIGILL && last_code == ILL_CODE, "an undefined instruction: SIGILL (ILL_ILLOPN; ILL_ILLOPC on aarch64)");
+    check(last_reg == reg_in && reg_out == reg_in && reg2_out == 0x5a5a, "the handler sees the registers; they come back as they were; the PC moved on");
 
-    // Division by zero: SIGFPE, stepped over (div %ecx is 2 bytes)
+#if defined(__x86_64__)
+    // Division by zero: SIGFPE, stepped over (div %ecx is 2 bytes); aarch64's
+    // division does not trap (signals.sh leaves this line out)
     last_sig = 0;
     skip = 2;
     unsigned q = 7;
@@ -336,25 +381,36 @@ int main(int argc, char **argv) {
                      : "=r"(q)
                      :
                      : "eax", "ecx", "edx");
-    check(last_sig == SIGFPE && last_code == FPE_INTDIV, "division by zero: SIGFPE (FPE_INTDIV)");
+    check(last_sig == SIGFPE && last_code == FPE_INTDIV, "[x86-64] division by zero: SIGFPE (FPE_INTDIV)");
+#endif
 
-    // int3: SIGTRAP (RIP is already past it)
+    // A breakpoint: SIGTRAP
     last_sig = 0;
-    skip = 0;
-    __asm__ volatile("int3");
-    check(last_sig == SIGTRAP || last_sig == SIGSEGV, "int3: SIGTRAP (or SIGSEGV)");
+    skip = BREAKPOINT_SKIP;
+    __asm__ volatile(BREAKPOINT);
+    check(last_sig == SIGTRAP || last_sig == SIGSEGV, "a breakpoint: SIGTRAP (or SIGSEGV)");
 
-    // SSE registers survive a handler that uses them
+    // Vector registers survive a handler that uses them
     volatile double x = 1.5;
     double y;
-    skip = 2;
+    skip = UNDEFINED_LEN;
+#if defined(__x86_64__)
     __asm__ volatile("movsd %1, %%xmm7\n"
                      "ud2\n"
                      "movsd %%xmm7, %0\n"
                      : "=m"(y)
                      : "m"(x)
                      : "xmm7");
-    check(y == 1.5, "an SSE register keeps its value across the handler");
+#else
+    double xin = x;
+    __asm__ volatile("fmov d8, %d1\n"
+                     "udf #0\n"
+                     "fmov %d0, d8\n"
+                     : "=w"(y)
+                     : "w"(xin)
+                     : "v8");
+#endif
+    check(y == 1.5, "a vector register keeps its value across the handler");
 
     // A fault in another thread, the same handler
     last_sig = 0;
@@ -368,8 +424,8 @@ int main(int argc, char **argv) {
     pid_t pid = fork();
     if (pid == 0) {
         last_sig = 0;
-        skip = 2;
-        __asm__ volatile("ud2");
+        skip = UNDEFINED_LEN;
+        __asm__ volatile(UNDEFINED);
         _exit(last_sig == SIGILL ? 7 : 1);
     }
     int st = 0;
@@ -378,10 +434,10 @@ int main(int argc, char **argv) {
 
     // Many in a row (no leak, no limit)
     int n = 0;
-    skip = 2;
+    skip = UNDEFINED_LEN;
     for (int i = 0; i < 2000; i++) {
         last_sig = 0;
-        __asm__ volatile("ud2");
+        __asm__ volatile(UNDEFINED);
         if (last_sig == SIGILL) n++;
     }
     check(n == 2000, "2000 faults handled in a row");
@@ -397,6 +453,7 @@ int main(int argc, char **argv) {
     waitpid(pid, &st, 0);
     check(!(WIFEXITED(st) && WEXITSTATUS(st) == 0) && !(WIFEXITED(st) && WEXITSTATUS(st) == 3),
           "without a handler a fault ends the program");
+#endif
 
     sent_signals();
 

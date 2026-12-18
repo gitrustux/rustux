@@ -526,9 +526,10 @@ fn on_svc(f: &mut exceptions::Frame) {
         rustux::process::run::exit_if_killed();
         return;
     }
-    // exception_return (W6): not on aarch64 yet
+    // exception_return: the registers of a fault handler's frame
     if num == 0x35 {
-        f.x[0] = rustux::syscall::err_to_ret(rustux::arch::types::RxStatus::ERR_NOT_SUPPORTED) as u64;
+        rustux::arch::arm64::uexc::exception_return(f);
+        rustux::process::run::exit_if_killed();
         return;
     }
     // the test programs' exits are counted: after the last, /bin/init
@@ -563,6 +564,10 @@ fn on_user_fault(f: &mut exceptions::Frame, esr: u64, far: u64) {
                 Err(e) => oom = e == rustux::arch::types::RxStatus::ERR_NO_MEMORY,
             }
         }
+    }
+    // the program's own handler, if it set one (not when memory ran out)
+    if !oom && rustux::arch::arm64::uexc::deliver(f, esr, far) {
+        return;
     }
     say("[FAULT] user program ");
     if let Some((_, t)) = rustux::process::run::current_thread() {
