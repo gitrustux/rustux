@@ -168,7 +168,6 @@ fn madt_apic_ids() -> ([u32; percpu::MAX_CPUS * 4], usize) {
 // ---------------------------------------------------------------------
 
 core::arch::global_asm!(
-    ".att_syntax prefix",
     ".section .rdata$ap_tramp, \"dr\"",
     ".p2align 12",
     ".global rustux_ap_tramp_start",
@@ -265,7 +264,7 @@ core::arch::global_asm!(
     ".quad rustux_ap_entry - rustux_ap_tramp_start",
     ".quad rustux_ap_tramp_end - rustux_ap_tramp_start",
     ".text",
-    ".intel_syntax noprefix",
+    options(att_syntax)
 );
 
 extern "C" {
@@ -372,7 +371,7 @@ pub fn start_aps() -> usize {
         put32(Off::Efer, (1 << 8) | (efer_lo & (1 << 11))); // LME, and NXE if on
         put64(Off::Cr4, cr4);
         put64(Off::Cr0, cr0);
-        put64(Off::Entry, ap_entry as usize as u64);
+        put64(Off::Entry, ap_entry as *const () as usize as u64);
 
         let mut started = 0;
         for &id in &ids[..n] {

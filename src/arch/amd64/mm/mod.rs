@@ -7,10 +7,7 @@
 //! x86_64 memory management
 
 pub mod constants;
-pub mod page_tables;
 pub mod kernel_map;
 
-// Re-export all constants and page table types
-#[allow(unused_imports)]
+// Re-export the constants
 pub use constants::*;
-pub use page_tables::*;

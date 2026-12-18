@@ -49,10 +49,6 @@ pub mod pa {
     /// First tag for handles a parent passes to a child (Fuchsia PA_USER0)
     pub const USER0: u32 = 0xF0;
 
-    /// Info word for handle type `t` with argument `arg`
-    pub const fn hnd(t: u32, arg: u32) -> u32 {
-        (t & 0xFF) | ((arg & 0xFFFF) << 16)
-    }
 }
 
 /// Bootstrap message header (Fuchsia's `zx_proc_args_t`)
@@ -76,11 +72,6 @@ pub struct ProcArgs {
 }
 
 impl ProcArgs {
-    /// Check that `bytes` holds exactly `count` NUL-terminated strings
-    pub fn valid(bytes: &[u8], count: u32) -> bool {
-        let nuls = bytes.iter().filter(|&&b| b == 0).count();
-        nuls == count as usize && bytes.last().map_or(true, |&b| b == 0)
-    }
 }
 
 fn alloc_table_page() -> Option<u64> {

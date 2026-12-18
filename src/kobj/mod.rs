@@ -14,9 +14,9 @@
 //!   re-check what they wait for.
 //! - Handles live in a per-process [`HandleTable`] and carry [`Rights`].
 //!
-//! Only process context touches objects (never interrupt handlers), and
-//! the kernel is not preempted on its single CPU, so the locks here are
-//! never contended. Timers fire lazily: their state is computed when it is
+//! Only process context touches objects (never interrupt handlers). Each
+//! object's state is behind its own spin lock, held briefly: several CPUs
+//! can reach the same object (docs/CONCURRENCY.md). Timers fire lazily: their state is computed when it is
 //! looked at, and waiters use the deadline to wake up in time.
 
 pub mod bti;
@@ -237,7 +237,7 @@ pub fn now_ns() -> u64 {
 /// Write to the QEMU debug console (port 0xE9; ignored on hardware)
 pub fn debugcon(s: &str) {
     for b in s.bytes() {
-        unsafe { crate::klog::put(b) };
+        crate::klog::put(b);
     }
 }
 

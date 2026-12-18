@@ -302,14 +302,6 @@ impl TextConsole {
         self.rows
     }
 
-    pub fn fg_color(&self) -> Color {
-        palette(self.fg)
-    }
-
-    pub fn bg_color(&self) -> Color {
-        palette(self.bg)
-    }
-
     pub fn framebuffer(&self) -> &Framebuffer {
         &self.framebuffer
     }
@@ -1379,16 +1371,5 @@ pub fn put_char(ch: u8) {
 pub fn clear() {
     if let Some(console) = CONSOLE.lock().as_mut() {
         console.clear();
-    }
-}
-
-/// Kept for compatibility; colours are set with escape sequences
-pub fn set_color(_fg: Color, _bg: Color) {}
-
-/// The current colours
-pub fn get_color() -> (Color, Color) {
-    match CONSOLE.lock().as_ref() {
-        Some(console) => (console.fg_color(), console.bg_color()),
-        None => (pal(16), pal(17)),
     }
 }

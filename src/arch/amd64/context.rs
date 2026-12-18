@@ -112,7 +112,7 @@ pub unsafe fn prepare_fork_stack(child_top: u64, parent_top: u64, rax: u64) -> u
     for i in 0..6 {
         p.add(i).write(0);
     }
-    p.add(6).write(rustux_fork_return as usize as u64);
+    p.add(6).write(rustux_fork_return as *const () as usize as u64);
     rsp
 }
 
@@ -134,7 +134,7 @@ pub unsafe fn prepare_kernel_stack(kernel_stack_top: u64, entry: u64, user_stack
     // Lowest address first: r15 r14 r13 r12 rbx rbp | ret | rip cs rflags rsp ss
     let frame: [u64; 12] = [
         0, 0, 0, 0, 0, 0,
-        rustux_enter_user as usize as u64,
+        rustux_enter_user as *const () as usize as u64,
         entry,
         USER_CS,
         USER_RFLAGS,

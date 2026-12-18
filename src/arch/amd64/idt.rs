@@ -62,14 +62,6 @@ pub const IDT_INTERRUPT_GATE: u8 = 0x8E;
 pub const IDT_TRAP_GATE: u8 = 0x8F;
 pub const IDT_TASK_GATE: u8 = 0x85;
 
-/// Initialize the IDT
-///
-/// This function initializes the IDT with proper exception handlers.
-pub fn idt_init() {
-    // Use the IDT setup from descriptor module
-    super::descriptor::idt_setup_readonly();
-}
-
 impl IdtEntry {
     pub const fn null() -> Self {
         Self {

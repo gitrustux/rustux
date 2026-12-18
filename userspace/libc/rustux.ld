@@ -73,9 +73,8 @@ SECTIONS {
     }
     __image_end = .;
 
-    /* No unwinding tables (programs are built with panic=abort or C) */
+    /* Notes and compiler comments (the unwind tables are kept above) */
     /DISCARD/ : {
-        *(.eh_frame*)
         *(.note*)
         *(.comment)
     }

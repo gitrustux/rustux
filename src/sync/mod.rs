@@ -13,21 +13,15 @@
 //! # Primitives
 //!
 //! - **SpinMutex**: Spin-based mutual exclusion lock for short critical sections
-//! - **Event**: Single-signal synchronization primitive
-//! - **WaitQueue**: Queue for threads waiting on a condition
+//! - **IrqMutex**: a spin lock taken with interrupts disabled
+//! - **BootCell**: data written once during boot, before other CPUs run
 //!
-//! # Design
-//!
-//! All primitives are designed to work with minimal dependencies and provide
-//! proper integration for future scheduler integration.
+//! Threads that wait (on objects, channels, sockets) block through the
+//! scheduler (process::run), not here. See docs/CONCURRENCY.md.
 
 pub mod spinlock;
 pub mod irq;
-pub mod event;
-pub mod wait_queue;
 
 // Re-exports
-pub use spinlock::{SpinMutex, SpinMutexGuard, SpinLock, SpinLockGuard};
+pub use spinlock::{SpinMutex, SpinMutexGuard};
 pub use irq::{BootCell, IrqMutex, IrqMutexGuard, irq_restore, irq_save};
-pub use event::{Event as SyncEvent, EventFlags as SyncEventFlags};
-pub use wait_queue::{WaitQueue, WaitQueueEntry, WaiterId, WaitStatus, WAIT_OK, WAIT_TIMED_OUT};

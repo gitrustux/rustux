@@ -118,7 +118,6 @@ fn main() {
     println!("cargo:rustc-env=RUSTUX_BUILD_INFO={}", build_info());
     println!("cargo:rerun-if-changed=.git/HEAD");
     // Tell cargo to rerun this script if source files change
-    println!("cargo:rerun-if-changed=src/arch/amd64/switch.S");
     println!("cargo:rerun-if-changed=userspace/bin/");
     println!("cargo:rerun-if-changed=files/");
 
@@ -130,54 +129,7 @@ fn main() {
     arm64_eltest(&out_dir);
 
     // ============================================================================
-    // Part 1: Compile context switch assembly
-    // ============================================================================
-
-    let asm_file = PathBuf::from("src/arch/amd64/switch.S");
-    let obj_file = out_dir.join("switch.o");
-
-    if asm_file.exists() {
-        // Determine the target
-        let target = env::var("TARGET").unwrap_or_default();
-
-        // For UEFI targets, skip assembly compilation for now
-        // The assembly file needs COFF format for UEFI which requires special tooling
-        // The kernel can boot without context switching for initial testing
-        if target.contains("uefi") {
-            println!("cargo:warning=Skipping switch.S compilation for UEFI target (context switching unavailable)");
-        } else {
-            // For normal targets, use gcc for GAS syntax
-            let status = std::process::Command::new("gcc")
-                .arg("-c")
-                .arg("-o")
-                .arg(&obj_file)
-                .arg(&asm_file)
-                .status();
-
-            let status = match status {
-                Ok(s) => s,
-                Err(_) => {
-                    // If gcc fails, try with clang
-                    std::process::Command::new("clang")
-                        .arg("-c")
-                        .arg("-o")
-                        .arg(&obj_file)
-                        .arg(&asm_file)
-                        .status()
-                        .expect("Failed to execute compiler command")
-                }
-            };
-
-            if !status.success() {
-                panic!("Failed to compile assembly file: {:?}", asm_file);
-            } else {
-                println!("cargo:rustc-link-arg={}", obj_file.display());
-            }
-        }
-    }
-
-    // ============================================================================
-    // Part 2: Build the boot image (bootfs)
+    // The boot image (bootfs)
     // ============================================================================
     //
     // Layout (docs/FS.md): header { u32 magic 0x52555458 "RUTX", u32 count,

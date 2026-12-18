@@ -4,20 +4,18 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT
 
-//! Process Table
-//!
-//! This module provides the global process table for tracking all processes
-//! in the system. It implements the Phase 5B requirements for process
-//! management and context switching.
+//! The process table: one entry per thread the scheduler runs (its kernel
+//! stack, saved registers and state), linked to its `kobj::task::Thread`.
+//! The entries are still called `Process` for historical reasons.
 
 use crate::arch::types::PAddr;
 use crate::sync::SpinMutex;
 
-/// ============================================================================
-/// Process State
-/// ============================================================================
+// ============================================================================
+// Process State
+// ============================================================================
 
-/// Process state for Phase 5B scheduler
+/// A thread's scheduling state
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessState {
     /// Process is ready to run
@@ -38,17 +36,13 @@ impl ProcessState {
         matches!(self, Self::Ready | Self::Running)
     }
 
-    /// Check if process is alive
-    pub const fn is_alive(&self) -> bool {
-        matches!(self, Self::Ready | Self::Running | Self::Blocked)
-    }
 }
 
-/// ============================================================================
-/// Saved CPU State
-/// ============================================================================
+// ============================================================================
+// Saved CPU State
+// ============================================================================
 
-/// Saved CPU state during context switch (Phase 5B)
+/// Saved CPU state during a context switch
 ///
 /// This structure contains all the CPU state that needs to be saved
 /// and restored during a context switch. It's designed to match the
@@ -129,15 +123,6 @@ impl SavedState {
         }
     }
 
-    /// Create a SavedState for returning from a syscall
-    ///
-    /// This is used when a process makes a syscall and needs to
-    /// return to userspace with a return value.
-    pub fn for_syscall_return(&self, ret_value: u64) -> Self {
-        let mut state = *self;
-        state.rax = ret_value; // Return value in RAX
-        state
-    }
 }
 
 impl Default for SavedState {
@@ -146,10 +131,6 @@ impl Default for SavedState {
     }
 }
 
-/// ============================================================================
-/// Process Descriptor (Phase 5B)
-/// ============================================================================
-
 /// Most threads and processes at once (2026-12-10: 4096; it was 256, which
 /// a modern browser on a 16-thread processor with the desktop around it
 /// used up: Servo could not start a page's script thread). The table
@@ -157,10 +138,7 @@ impl Default for SavedState {
 pub const MAX_PROCESSES: usize = 4096;
 const TABLE_STEP: usize = 256;
 
-/// Process descriptor (Phase 5B)
-///
-/// This represents a process in the system with all the state needed
-/// for scheduling and context switching.
+/// One schedulable thread: everything the scheduler needs to run it
 pub struct Process {
     /// Process ID
     pub pid: u32,
@@ -249,15 +227,11 @@ impl Process {
         self.name = Some(name);
     }
 
-    /// Get the process name
-    pub fn get_name(&self) -> Option<&str> {
-        self.name.as_deref()
-    }
 }
 
-/// ============================================================================
-/// Process Table
-/// ============================================================================
+// ============================================================================
+// Process Table
+// ============================================================================
 
 /// Global process table
 ///
@@ -305,12 +279,6 @@ impl ProcessTable {
     /// Get the current process (the thread running on this CPU)
     pub fn current(&self) -> Option<&Process> {
         self.current_pid().and_then(|pid| self.processes.get(pid as usize)?.as_deref())
-    }
-
-    /// Get the current process (mutable)
-    pub fn current_mut(&mut self) -> Option<&mut Process> {
-        let pid = self.current_pid()?;
-        self.processes.get_mut(pid as usize)?.as_deref_mut()
     }
 
     /// Get a process by PID
@@ -430,19 +398,6 @@ impl ProcessTable {
         }
     }
 
-    /// Get all runnable PIDs
-    pub fn runnable_pids(&self) -> alloc::vec::Vec<u32> {
-        let mut pids = alloc::vec::Vec::new();
-        for (pid, process) in self.processes.iter().enumerate() {
-            if let Some(p) = process {
-                if p.state.is_runnable() {
-                    pids.push(pid as u32);
-                }
-            }
-        }
-        pids
-    }
-
     /// Get process count
     pub fn count(&self) -> usize {
         self.processes.iter().filter(|p| p.is_some()).count()
@@ -455,47 +410,19 @@ impl Default for ProcessTable {
     }
 }
 
-/// ============================================================================
-/// Global Process Table
-/// ============================================================================
+// ============================================================================
+// Global Process Table
+// ============================================================================
 
 /// Global process table instance
 pub static PROCESS_TABLE: SpinMutex<ProcessTable> = SpinMutex::new(ProcessTable::new());
 
-/// ============================================================================
-/// Helper type for SpinMutex guard
-/// ============================================================================
+// ============================================================================
+// Helper type for SpinMutex guard
+// ============================================================================
 
 // Re-export for convenience
 pub use crate::sync::SpinMutexGuard;
-
-/// Get a reference to the current process with manual locking
-///
-/// This is the preferred way to access the current process.
-/// The caller must manage the lock lifetime carefully.
-pub fn with_current_process<F, R>(f: F) -> Option<R>
-where
-    F: FnOnce(&Process) -> R,
-{
-    let table = PROCESS_TABLE.lock();
-    let current = table.current_pid()?;
-    let process = table.get(current)?;
-    Some(f(process))
-}
-
-/// Get a mutable reference to the current process with manual locking
-///
-/// This is the preferred way to modify the current process.
-/// The caller must manage the lock lifetime carefully.
-pub fn with_current_process_mut<F, R>(f: F) -> Option<R>
-where
-    F: FnOnce(&mut Process) -> R,
-{
-    let mut table = PROCESS_TABLE.lock();
-    let current = table.current_pid()?;
-    let process = table.get_mut(current)?;
-    Some(f(process))
-}
 
 /// Get a process by PID with manual locking
 pub fn with_process<F, R>(pid: u32, f: F) -> Option<R>
@@ -504,16 +431,6 @@ where
 {
     let table = PROCESS_TABLE.lock();
     let process = table.get(pid)?;
-    Some(f(process))
-}
-
-/// Get a mutable process by PID with manual locking
-pub fn with_process_mut<F, R>(pid: u32, f: F) -> Option<R>
-where
-    F: FnOnce(&mut Process) -> R,
-{
-    let mut table = PROCESS_TABLE.lock();
-    let process = table.get_mut(pid)?;
     Some(f(process))
 }
 

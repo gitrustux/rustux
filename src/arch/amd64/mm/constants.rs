@@ -6,8 +6,6 @@
 
 //! x86_64 page table constants
 
-#![no_std]
-
 pub const PAGE_SIZE: usize = 1 << 12; // 4096 bytes
 
 /// Number of entries per page table

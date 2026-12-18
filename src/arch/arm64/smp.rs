@@ -241,7 +241,7 @@ pub unsafe fn start_others(ram: &[(u64, u64)], timer_intid: u32, alloc: mmu::All
             ttbr1: mmu::kernel_root(),
             sctlr,
             sp: mmu::phys_to_virt(stack) + 8 * 4096,
-            entry: secondary_main as usize as u64,
+            entry: secondary_main as *const () as usize as u64,
             cpu: n as u64,
         });
         clean_to_poc(args as u64, core::mem::size_of::<BootArgs>() as u64);

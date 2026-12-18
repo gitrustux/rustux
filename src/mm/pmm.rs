@@ -19,8 +19,8 @@
 //!   space.
 //! - Allocation scans from a per-arena hint (O(1) for the common case), and
 //!   prefers memory above 4 GiB so low memory stays available for DMA.
-//! - Without a recorded memory map (e.g. the `kernel_test` entry point) the
-//!   old fixed zones are used via [`pmm_add_arena`].
+//! - Without a recorded memory map there is nothing to build: boot stops
+//!   (`pmm_init_from_memory_map` returns false).
 //!
 //! # Usage
 //!
@@ -47,36 +47,6 @@ pub const PAGE_SIZE_SHIFT: u8 = 12;
 /// Mask for page-aligned addresses
 pub const PAGE_MASK: usize = PAGE_SIZE - 1;
 
-
-/// Check if an address is page-aligned
-#[inline]
-pub const fn is_page_aligned(addr: usize) -> bool {
-    (addr & PAGE_MASK) == 0
-}
-
-/// Align an address down to page boundary
-#[inline]
-pub const fn align_page_down(addr: usize) -> usize {
-    addr & !PAGE_MASK
-}
-
-/// Align an address up to page boundary
-#[inline]
-pub const fn align_page_up(addr: usize) -> usize {
-    (addr + PAGE_MASK) & !PAGE_MASK
-}
-
-/// Convert bytes to number of pages (rounding up)
-#[inline]
-pub const fn bytes_to_pages(bytes: usize) -> usize {
-    (bytes + PAGE_MASK) / PAGE_SIZE
-}
-
-/// Convert pages to bytes
-#[inline]
-pub const fn pages_to_bytes(pages: usize) -> usize {
-    pages << PAGE_SIZE_SHIFT
-}
 
 /// Page state enumeration
 #[repr(u8)]
@@ -160,30 +130,6 @@ pub const PMM_ALLOC_FLAG_ANY: u32 = 0x0;       // Allocate from any arena
 pub const PMM_ALLOC_FLAG_LOW_MEM: u32 = 0x1;   // Allocate only from low memory arenas
 pub const PMM_ALLOC_FLAG_KERNEL: u32 = 0x4;    // Allocate from kernel zone only
 pub const PMM_ALLOC_FLAG_USER: u32 = 0x8;      // Allocate from user zone only
-
-/// Memory zone definitions
-///
-/// These define the physical memory regions for kernel vs user allocations.
-/// This prevents VMO clone operations from corrupting kernel heap metadata.
-///
-/// # Important Invariant
-///
-/// Kernel metadata (heap, page tables, allocator structures) must NEVER
-/// live in the same physical region as user-visible memory (VMO backing pages).
-///
-/// Kernel Zone: 0x00100000 - 0x00FFFFFF (16 MB)
-///   - Kernel heap
-///   - Page tables
-///   - Kernel metadata structures
-///
-/// User Zone: 0x01000000 - 0x7FFFFFFF (2 GB+)
-///   - VMO backing pages
-///   - User data
-///   - Clone destinations
-pub const KERNEL_ZONE_START: PAddr = 0x0010_0000;  // 1 MB
-pub const KERNEL_ZONE_END: PAddr = 0x00FF_FFFF;    // 16 MB
-pub const USER_ZONE_START: PAddr = 0x0100_0000;    // 16 MB
-pub const USER_ZONE_END: PAddr = 0x7FFF_FFFF;      // 2 GB
 
 /// Page structure tracking a single physical page
 #[repr(C)]
@@ -363,18 +309,6 @@ impl Arena {
         RxStatus::OK
     }
 
-    /// Mark a page reserved (never allocated)
-    fn reserve_page(&mut self, paddr: PAddr) {
-        if let Some(index) = self.index_of(paddr) {
-            let pages = self.pages();
-            let was_free = pages[index].is_free();
-            pages[index].state = PageState::Reserved;
-            if was_free {
-                self.free_count -= 1;
-            }
-        }
-    }
-
     /// Check if a physical address is within this arena
     fn address_in_arena(&self, addr: PAddr) -> bool {
         addr >= self.info.base && addr < (self.info.base + self.info.size as PAddr)
@@ -407,8 +341,6 @@ struct PmmState {
     regions_dropped: usize,
     /// Set once the arenas were built from the firmware memory map
     from_memory_map: bool,
-    /// Allocator for page records before the heap exists (fallback path)
-    boot_alloc: Option<BootAllocFn>,
 }
 
 // The page-record pointers inside the arenas point at memory owned by the
@@ -422,7 +354,6 @@ static PMM: crate::sync::IrqMutex<PmmState> = crate::sync::IrqMutex::new(PmmStat
     region_count: 0,
     regions_dropped: 0,
     from_memory_map: false,
-    boot_alloc: None,
 });
 
 impl PmmState {
@@ -495,12 +426,6 @@ pub fn take_low_pages(count: usize) -> Option<PAddr> {
     None
 }
 
-/// True if the PMM was built from the firmware memory map (as opposed to
-/// the fixed fallback zones)
-pub fn pmm_from_memory_map() -> bool {
-    PMM.lock().from_memory_map
-}
-
 /// Record a free region of physical memory (call for every
 /// `EfiConventionalMemory` descriptor after ExitBootServices, before
 /// [`pmm_init_from_memory_map`]).
@@ -563,7 +488,7 @@ const MIN_USABLE: PAddr = 0x10_0000;
 
 fn dbg(s: &str) {
     for &b in s.as_bytes() {
-        unsafe { crate::klog::put(b) };
+        crate::klog::put(b);
     }
 }
 
@@ -583,7 +508,7 @@ fn dbg_hex(v: u64) {
     dbg("0x");
     while i > 0 {
         i -= 1;
-        unsafe { crate::klog::put(buf[i]) };
+        crate::klog::put(buf[i]);
     }
 }
 
@@ -601,7 +526,7 @@ fn dbg_dec(v: u64) {
     }
     while i > 0 {
         i -= 1;
-        unsafe { crate::klog::put(buf[i]) };
+        crate::klog::put(buf[i]);
     }
 }
 
@@ -780,83 +705,6 @@ const fn align_down(v: PAddr) -> PAddr {
     v & !(PAGE_SIZE as PAddr - 1)
 }
 
-/// Early PMM initialization with explicit low/high ranges
-///
-/// # Safety
-///
-/// Must be called exactly once during kernel boot, before any memory allocation.
-pub unsafe fn pmm_init_early(
-    low_base: PAddr,
-    low_size: usize,
-    high_base: Option<PAddr>,
-    high_size: Option<usize>,
-) {
-    let low_info = ArenaInfo::new(b"low_mem\0", ARENA_FLAG_LOW_MEM, 0, low_base, low_size);
-    let _ = pmm_add_arena(low_info);
-
-    if let (Some(base), Some(size)) = (high_base, high_size) {
-        let high_info = ArenaInfo::new(b"high_mem\0", ARENA_FLAG_HIGH_MEM, 1, base, size);
-        let _ = pmm_add_arena(high_info);
-    }
-}
-
-/// Add a memory arena whose page records come from the boot allocator (or
-/// the heap). Used when no UEFI memory map is available.
-///
-/// # Returns
-///
-/// `RxStatus::OK` on success, or an error code
-pub unsafe fn pmm_add_arena(info: ArenaInfo) -> RxStatus {
-    let mut g = PMM.lock();
-    let st = &mut *g;
-    if st.num_arenas >= MAX_ARENAS {
-        return RxStatus::ERR_NO_MEMORY;
-    }
-
-    let page_count = info.page_count();
-    if page_count == 0 {
-        return RxStatus::ERR_INVALID_ARGS;
-    }
-
-    let pages_layout = core::alloc::Layout::array::<Page>(page_count).unwrap();
-    let pages_ptr = if let Some(boot_alloc) = st.boot_alloc {
-        boot_alloc(pages_layout.size(), pages_layout.align())
-    } else {
-        crate::mm::allocator::allocate(pages_layout.size(), pages_layout.align())
-    };
-    if pages_ptr.is_null() {
-        return RxStatus::ERR_NO_MEMORY;
-    }
-
-    let pages = core::slice::from_raw_parts_mut(pages_ptr as *mut Page, page_count);
-    for (i, p) in pages.iter_mut().enumerate() {
-        core::ptr::write(p, Page::new(info.base + (i * PAGE_SIZE) as PAddr, st.num_arenas as u8, i as u32));
-    }
-
-    let arena = &mut st.arenas[st.num_arenas];
-    arena.info = info;
-    arena.pages_phys = 0;
-    arena.pages_ptr = pages_ptr as *mut Page;
-    arena.total_count = page_count as u64;
-    arena.free_count = page_count as u64;
-    arena.next_free = 0;
-
-    st.num_arenas += 1;
-    RxStatus::OK
-}
-
-/// Boot allocator function type
-type BootAllocFn = unsafe extern "C" fn(size: usize, align: usize) -> *mut u8;
-
-/// Set the boot allocator used by [`pmm_add_arena`] for page records
-///
-/// # Safety
-///
-/// Must be called before pmm_add_arena.
-pub unsafe fn set_boot_allocator(alloc: BootAllocFn) {
-    PMM.lock().boot_alloc = Some(alloc);
-}
-
 fn report_exhausted(st: &PmmState, what: &str, count: usize, flags: u32) {
     let call = ALLOC_CALL_COUNT.load(Ordering::Relaxed);
     dbg("[PMM] OUT OF MEMORY: ");
@@ -1015,30 +863,9 @@ pub fn pmm_count_free_pages() -> u64 {
     PMM.lock().free_pages()
 }
 
-/// Mark pages as reserved so they are never allocated.
-/// Pages outside every arena are ignored (they are not managed anyway).
-pub fn pmm_reserve_pages(paddr: PAddr, count: usize) -> RxStatus {
-    if count == 0 {
-        return RxStatus::ERR_INVALID_ARGS;
-    }
-    let mut g = PMM.lock();
-    for i in 0..count {
-        let page = paddr + (i * PAGE_SIZE) as PAddr;
-        if let Some(arena) = g.arena_for(page) {
-            arena.reserve_page(page);
-        }
-    }
-    RxStatus::OK
-}
-
 /// Count total pages across all arenas
 pub fn pmm_count_total_pages() -> u64 {
     PMM.lock().total_pages()
-}
-
-/// Total bytes managed by the PMM
-pub fn pmm_count_total_bytes() -> u64 {
-    pmm_count_total_pages() * PAGE_SIZE as u64
 }
 
 /// Number of arenas (0 before the PMM is initialised)
@@ -1046,24 +873,8 @@ pub fn pmm_arena_count() -> usize {
     PMM.lock().num_arenas
 }
 
-/// Page record for a physical address, or null if the PMM does not manage it
-pub fn paddr_to_page(paddr: PAddr) -> *mut Page {
-    match PMM.lock().arena_for(paddr) {
-        Some(arena) => match arena.index_of(paddr) {
-            Some(i) => &mut arena.pages()[i] as *mut Page,
-            None => core::ptr::null_mut(),
-        },
-        None => core::ptr::null_mut(),
-    }
-}
-
 /// Kernel virtual address of a physical address (direct map)
 pub fn paddr_to_vaddr(paddr: PAddr) -> VAddr {
-    crate::arch::mmu::phys_to_virt(paddr) as VAddr
-}
-
-/// Same as [`paddr_to_vaddr`] (kept for existing callers)
-pub fn paddr_to_vaddr_user_zone(paddr: PAddr) -> VAddr {
     crate::arch::mmu::phys_to_virt(paddr) as VAddr
 }
 

@@ -47,39 +47,6 @@ pub struct Psf2Font {
 }
 
 impl Psf2Font {
-    /// Create a PSF2 font from raw data
-    ///
-    /// # Arguments
-    /// * `data` - Raw PSF2 font data (header + glyph data)
-    ///
-    /// # Returns
-    /// * `Ok(font)` - Successfully parsed font
-    /// * `Err(&str)` - Invalid PSF2 font data
-    pub unsafe fn from_data(data: &'static [u8]) -> Result<Self, &'static str> {
-        if data.len() < core::mem::size_of::<Psf2Header>() {
-            return Err("Font data too small for PSF2 header");
-        }
-
-        let header = &*(data.as_ptr() as *const Psf2Header);
-
-        if header.magic != PSF2_MAGIC {
-            return Err("Invalid PSF2 magic value");
-        }
-
-        let header_size = header.headersize as usize;
-        let glyph_data_size = (header.length * header.charsize) as usize;
-
-        if data.len() < header_size + glyph_data_size {
-            return Err("Font data too small for declared glyphs");
-        }
-
-        let glyph_data = &data[header_size..header_size + glyph_data_size];
-
-        Ok(Self {
-            header: *header,
-            glyph_data,
-        })
-    }
 
     /// Get the font height in pixels
     pub fn height(&self) -> usize {
@@ -133,10 +100,6 @@ impl Psf2Font {
         (self.glyph_data[byte_offset] & bit_mask) != 0
     }
 
-    /// Check if the font has a Unicode table
-    pub fn has_unicode_table(&self) -> bool {
-        (self.header.flags & PSF2_HAS_UNICODE_TABLE) != 0
-    }
 }
 
 /// Default 8x16 VGA font (partial - just a few characters for testing)

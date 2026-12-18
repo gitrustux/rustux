@@ -12,9 +12,7 @@
 //! - `table`: one entry per running thread (kernel stack, saved state)
 //! - `run`: switching, blocking, waking, killing, exiting
 //! - `launch`: creating processes, starting threads, loading ELF programs
-//! - `switch`: older context-switch helpers
 
 pub mod table;
-pub mod switch;
 pub mod run;
 pub mod launch;

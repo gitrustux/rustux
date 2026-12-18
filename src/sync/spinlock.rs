@@ -89,12 +89,6 @@ impl<'a, T> DerefMut for SpinMutexGuard<'a, T> {
     }
 }
 
-/// Type alias for SpinMutex as SpinLock for compatibility
-pub type SpinLock<T> = SpinMutex<T>;
-
-/// Type alias for SpinMutexGuard as SpinLockGuard for compatibility
-pub type SpinLockGuard<'a, T> = SpinMutexGuard<'a, T>;
-
 // ============================================================================
 // Tests
 // ============================================================================

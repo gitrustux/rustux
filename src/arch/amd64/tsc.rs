@@ -37,40 +37,16 @@ pub unsafe fn rdtsc() -> u64 {
     ((high as u64) << 32) | (low as u64)
 }
 
-/// Read the Time Stamp Counter with serialization
-///
-/// This version serializes the instruction stream to prevent
-/// out-of-order execution from affecting the timing.
-///
-/// # Safety
-///
-/// This function uses inline assembly to read the TSC.
-#[inline]
-pub unsafe fn rdtsc_serialized() -> u64 {
-    let mut high: u32;
-    let mut low: u32;
-    core::arch::asm!(
-        "lfence",
-        "rdtsc",
-        out("eax") low,
-        out("edx") high,
-        options(nomem, nostack, preserves_flags)
-    );
-    ((high as u64) << 32) | (low as u64)
-}
-
 /// Get the TSC frequency in Hz
 ///
 /// Returns the cached TSC frequency if available, otherwise
 /// returns a default frequency of 2 GHz.
 pub fn x86_tsc_frequency() -> u64 {
-    unsafe {
-        let freq = TSC_FREQUENCY.load(Ordering::Relaxed);
-        if freq == 0 {
-            DEFAULT_TSC_FREQUENCY
-        } else {
-            freq
-        }
+    let freq = TSC_FREQUENCY.load(Ordering::Relaxed);
+    if freq == 0 {
+        DEFAULT_TSC_FREQUENCY
+    } else {
+        freq
     }
 }
 
@@ -171,27 +147,6 @@ impl Deadline {
     }
 }
 
-/// Store the TSC adjustment for suspend/resume
-///
-/// This function should be called before system suspend to store
-/// the current TSC value, allowing for adjustment on resume.
-pub fn x86_tsc_store_adjustment() {
-    // TODO: Implement TSC adjustment storage for suspend/resume
-    // This would typically:
-    // 1. Read the current TSC value
-    // 2. Store it in a persistent location (e.g., ACPI NVS)
-    // 3. On resume, calculate the adjustment needed
-}
-
-/// Get TSC ticks since boot
-///
-/// Returns the raw TSC value, which represents the number of
-/// processor cycles since reset.
-#[inline]
-pub fn tsc_ticks() -> u64 {
-    unsafe { rdtsc() }
-}
-
 /// Convert TSC ticks to nanoseconds
 ///
 /// # Arguments
@@ -233,46 +188,6 @@ pub fn ns_to_tsc(ns: u64) -> u64 {
     let ns = ns as u128;
     let freq = freq as u128;
     ((ns * freq) / 1_000_000_000) as u64
-}
-
-/// TSC-based delay for a specified number of microseconds
-///
-/// # Arguments
-///
-/// * `us` - Number of microseconds to delay
-pub fn tsc_delay_us(us: u64) {
-    let start = tsc_ticks();
-    let target_ns = us * 1000;
-    let target_ticks = ns_to_tsc(target_ns);
-
-    loop {
-        let elapsed = tsc_ticks().wrapping_sub(start);
-        if elapsed >= target_ticks {
-            break;
-        }
-        // Use pause to reduce power consumption in spin loop
-        unsafe { core::arch::asm!("pause", options(nomem, nostack)); }
-    }
-}
-
-/// TSC-based delay for a specified number of milliseconds
-///
-/// # Arguments
-///
-/// * `ms` - Number of milliseconds to delay
-pub fn tsc_delay_ms(ms: u64) {
-    let start = tsc_ticks();
-    let target_ns = ms * 1_000_000;
-    let target_ticks = ns_to_tsc(target_ns);
-
-    loop {
-        let elapsed = tsc_ticks().wrapping_sub(start);
-        if elapsed >= target_ticks {
-            break;
-        }
-        // Use pause to reduce power consumption in spin loop
-        unsafe { core::arch::asm!("pause", options(nomem, nostack)); }
-    }
 }
 
 #[cfg(test)]

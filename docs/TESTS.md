@@ -1093,10 +1093,6 @@ m "screendump /tmp/screen.ppm"   # capture the framebuffer
 | `PS/2: test=55 ... kbd=FA` | 8042 self-test passed (`55`), keyboard port OK (`00`), keyboard acknowledged scanning (`FA`); `--` means no reply |
 | `[DMA] SELF-TEST FAILED` | Contiguous or below-4 GiB allocation broken in the PMM |
 
-## Kernel test mode
-
-`--features kernel_test` builds `src/test_entry.rs`, a minimal interrupt test (GDT, IDT, LAPIC timer) that prints `[TICK n]` every 10 ticks on the debug port and reports `TEST PASSED` once it has seen at least 10 ticks. The handlers it uses are in `src/arch/amd64/test.rs`.
-
 ## Browser test (2026-11-26)
 
 `scripts/run-browser-test.sh` (phase W, `docs/BROWSER.md`): QEMU with the

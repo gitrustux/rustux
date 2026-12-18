@@ -1,17 +1,6 @@
 [build]
 target = "x86_64-unknown-uefi"
 
-[target.x86_64-unknown-uefi]
-rustflags = [
-    # Increase stack size to 128 KB (default is only 4-8 KB in UEFI)
-    # This is critical for preventing stack overflow during deep call chains
-    # like ELF loading, VMO operations, and heap allocations.
-    # Root cause of VMO corruption was identified as stack overflow.
-    "-C", "link-arg=-stack:0x20000",  # 128 KB (vaddr=0x3 corruption = flags, need more stack)
-
-    # Set the heap reserve size (UEFI-specific)
-    "-C", "link-arg=-heapreserve:0x10000",
-
-    # Set commit size
-    "-C", "link-arg=-heapcommit:0x1000",
-]
+# No stack or heap link arguments: UEFI ignores the PE image's stack and
+# heap sizes. The kernel moves to its own stack from the page allocator
+# early in boot (src/arch/amd64/init.rs, init_kernel_stack).

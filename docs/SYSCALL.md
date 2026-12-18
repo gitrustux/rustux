@@ -31,7 +31,7 @@ The Rustux system call interface provides a stable, cross-architecture ABI for u
 | Architecture | Syscall Instruction | Status |
 |--------------|---------------------|--------|
 | AMD64 (x86_64) | `int 0x80` (see note below) | ✅ Implemented |
-| ARM64 (AArch64) | `svc #0` | 🔶 ABI defined; the C library's side written |
+| ARM64 (AArch64) | `svc #0` | ✅ Implemented (step A5b, 2026-12) |
 | RISC-V | `ecall` | 🔶 ABI defined; the C library's side written |
 
 Programs never write the instruction themselves: C calls `rx_syscall()` from `<rustux/arch.h>` (through `<rustux/syscalls.h>`), and Rust programs call the C library's `__rx_syscall(n, a, b, c, d, e, f)`. Each architecture has its version in `userspace/libc/include/rustux/arch/`; docs/PORTING.md has the rest.

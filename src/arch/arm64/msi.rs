@@ -119,7 +119,7 @@ pub unsafe fn init(alloc: mmu::AllocFn) -> &'static str {
         match init_its(m.its, alloc) {
             Ok(()) => {
                 KIND.store(ITS, Ordering::Release);
-                gic::LPI_HANDLER.store(on_lpi as usize as u64, Ordering::Release);
+                gic::LPI_HANDLER.store(on_lpi as *const () as usize as u64, Ordering::Release);
                 return "GICv3 ITS";
             }
             Err(e) => return e,

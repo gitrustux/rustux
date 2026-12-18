@@ -44,7 +44,7 @@ pub fn set_boot_framebuffer(fb: BootFb) {
 }
 
 pub fn boot_framebuffer() -> Option<BootFb> {
-    let fb = unsafe { *BOOT_FB.get() };
+    let fb = *BOOT_FB.get();
     if fb.addr == 0 { None } else { Some(fb) }
 }
 

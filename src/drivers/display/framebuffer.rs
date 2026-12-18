@@ -62,10 +62,6 @@ impl Color {
         (r << 11) | (g << 5) | b
     }
 
-    /// Convert to 32-bit RGBA value
-    pub fn to_rgba32(self) -> u32 {
-        ((self.r as u32) << 16) | ((self.g as u32) << 8) | (self.b as u32) | 0xFF000000
-    }
 }
 
 /// Framebuffer information and management
@@ -190,72 +186,6 @@ impl Framebuffer {
         self.fill_rect(0, 0, self.width, self.height, color);
     }
 
-    /// Scroll the framebuffer up by the specified number of lines
-    ///
-    /// # Arguments
-    /// * `lines` - Number of lines to scroll
-    /// * `char_height` - Height of a character cell in pixels (for line height)
-    ///
-    /// # Safety
-    /// The caller must ensure that the framebuffer memory is valid and accessible.
-    pub unsafe fn scroll(&mut self, lines: usize, char_height: usize) {
-        let scroll_pixels = lines * char_height;
-
-        if scroll_pixels >= self.height {
-            // Scrolling past screen height - just clear
-            self.clear(Color::BLACK);
-            return;
-        }
-
-        // Move pixels up
-        let fb_ptr = self.base_addr as *mut u8;
-        let row_size = self.pitch;
-
-        for y in scroll_pixels..self.height {
-            let src_offset = y * row_size;
-            let dst_offset = (y - scroll_pixels) * row_size;
-
-            for x in 0..row_size {
-                *fb_ptr.add(dst_offset + x) = *fb_ptr.add(src_offset + x);
-            }
-        }
-
-        // Clear the bottom area
-        let clear_start = self.height - scroll_pixels;
-        self.fill_rect(0, clear_start, self.width, scroll_pixels, Color::BLACK);
-    }
-
-    /// Write text to the framebuffer (placeholder - requires font rendering)
-    ///
-    /// # Arguments
-    /// * `text` - Text to write
-    /// * `x` - X position in pixels
-    /// * `y` - Y position in pixels
-    /// * `fg_color` - Foreground color
-    /// * `bg_color` - Background color
-    ///
-    /// # Note
-    /// This is a placeholder. The actual text rendering will be implemented
-    /// in the console module with font support.
-    pub fn write_text(
-        &mut self,
-        text: &str,
-        x: usize,
-        y: usize,
-        fg_color: Color,
-        _bg_color: Color,
-    ) {
-        // Placeholder: just draw some colored rectangles for now
-        let char_width = 8; // Typical monospace character width
-        let mut current_x = x;
-
-        for _ch in text.chars() {
-            unsafe {
-                self.fill_rect(current_x, y, char_width - 1, 16, fg_color);
-            }
-            current_x += char_width;
-        }
-    }
 }
 
 #[cfg(test)]

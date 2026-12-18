@@ -101,7 +101,7 @@ pub fn dma_free(buf: DmaBuffer) {
 pub fn dma_self_test() -> bool {
     fn out(s: &str) {
         for &b in s.as_bytes() {
-            unsafe { crate::klog::put(b) };
+            crate::klog::put(b);
         }
     }
     let free_before = pmm::pmm_count_free_pages();

@@ -201,15 +201,6 @@ impl Heap {
         }
     }
 
-    unsafe fn free_page_bytes(&self) -> usize {
-        let mut n = 0;
-        let mut r = self.runs;
-        while !r.is_null() {
-            n += (*r).size;
-            r = (*r).next;
-        }
-        n
-    }
 }
 
 /// The heap behind a spin lock taken with interrupts disabled
@@ -270,22 +261,6 @@ pub unsafe fn init_aligned(start_addr: usize, size: usize) -> usize {
     s
 }
 
-/// Allocate `size` bytes aligned to `align` (null on failure)
-///
-/// # Safety
-/// Free with [`deallocate`] and the same size and alignment.
-pub unsafe fn allocate(size: usize, align: usize) -> *mut u8 {
-    HEAP.with(|h| h.alloc(size, align))
-}
-
-/// Free memory from [`allocate`]
-///
-/// # Safety
-/// `ptr`, `size` and `align` must match the allocation.
-pub unsafe fn deallocate(ptr: *mut u8, size: usize, align: usize) {
-    HEAP.with(|h| h.dealloc(ptr, size, align))
-}
-
 /// Bytes currently allocated (after rounding)
 pub fn heap_usage() -> usize {
     HEAP.with(|h| h.used)
@@ -294,23 +269,4 @@ pub fn heap_usage() -> usize {
 /// Total heap size in bytes
 pub fn heap_size() -> usize {
     HEAP.with(|h| h.size)
-}
-
-/// Bytes in free page runs (not counting free small blocks)
-pub fn heap_available() -> usize {
-    HEAP.with(|h| unsafe { h.free_page_bytes() })
-}
-
-/// Print usage to the debug console
-pub fn heap_print_summary() {
-    use core::fmt::Write;
-    struct Out;
-    impl Write for Out {
-        fn write_str(&mut self, s: &str) -> core::fmt::Result {
-            crate::klog::write(s.as_bytes());
-            Ok(())
-        }
-    }
-    let _ = writeln!(Out, "[HEAP] {} KiB used, {} KiB in free page runs, {} KiB total",
-                     heap_usage() / 1024, heap_available() / 1024, heap_size() / 1024);
 }

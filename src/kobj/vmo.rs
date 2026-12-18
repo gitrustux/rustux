@@ -479,15 +479,6 @@ impl Vmo {
         Ok(child)
     }
 
-    /// Number of committed pages (for tests and debugging)
-    pub fn committed(&self) -> usize {
-        if self.kind == VmoKind::Physical {
-            return 0;
-        }
-        let pages = self.pages.lock();
-        pages.count(0, pages.len())
-    }
-
     /// Committed pages in [offset, offset + len)
     pub fn committed_in(&self, offset: u64, len: u64) -> usize {
         if self.kind == VmoKind::Physical {

@@ -4,11 +4,9 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT
 
-//! Architecture-specific modules
-//!
-//! This module provides organization for architecture-specific code.
-//! Each architecture (amd64, arm64, riscv64) has its own subdirectory
-//! with architecture-specific implementations of common interfaces.
+//! What differs between architectures. The rest of the kernel uses the
+//! facades here (cpu, mmu, percpu, smp, platform, context, msi, types);
+//! each picks the implementation from amd64/ or arm64/ (docs/PORTING.md).
 
 #[cfg(target_arch = "x86_64")]
 pub mod amd64;
@@ -22,10 +20,4 @@ pub mod platform;
 pub mod msi;
 pub mod context;
 pub mod arm64;
-pub mod riscv64;
 
-// Re-export the interrupt controllers for each architecture
-#[cfg(target_arch = "x86_64")]
-pub use amd64::X86_64InterruptController;
-pub use arm64::arch::Arm64InterruptController;
-pub use riscv64::arch::RiscvInterruptController as Riscv64InterruptController;

@@ -13,7 +13,6 @@ use rustux::drivers::keyboard;
 // Note: Global allocator is now in src/mm/allocator.rs (LinkedListAllocator)
 // The UEFI allocator is no longer used as the global allocator after exit_boot_services()
 
-
 /// Initialize the 8042 Keyboard Controller
 ///
 /// This is now a wrapper around the new keyboard::init() function.
@@ -46,9 +45,6 @@ fn main() -> Status {
     // everything after ExitBootServices draws from the saved values.
     capture_framebuffer();
 
-    // PROGRESS MARKER: Entry point reached (RED framebuffer)
-    fb_red();
-
     if let Some(rsdp) = find_acpi_rsdp() {
         rustux::arch::amd64::smp::set_rsdp(rsdp);
     }
@@ -60,15 +56,12 @@ fn main() -> Status {
     let memory_map = unsafe { uefi::boot::exit_boot_services(None) };
     record_phys_limit(&memory_map);
 
-    // PROGRESS MARKER: ExitBootServices succeeded.
+    // ExitBootServices succeeded.
     // UEFI console output is no longer available (uefi::system::with_stdout
     // panics after ExitBootServices), so report on the debug port instead.
     for &b in b"EBS OK\n" {
         qemu_debugcon_write_byte(b);
     }
-
-    // PROGRESS MARKER: ExitBootServices succeeded (GREEN framebuffer)
-    fb_green();
 
     // SILENT BOOT PHASE ENDS: Now safe to enable debug output
     DEBUG_ENABLED.store(true, core::sync::atomic::Ordering::Relaxed);
@@ -88,12 +81,10 @@ fn kernel_main() -> ! {
     rustux::arch::cpu::debug_out(b'K');
     rustux::arch::cpu::debug_out(b'1');
 
-    debug_print("╔══════════════════════════════════════════════════════════╗\n");
-    debug_print("║  KERNEL MODE - Testing Interrupts                       ║\n");
-    debug_print("╚══════════════════════════════════════════════════════════╝\n\n");
+    debug_print("[boot] kernel mode\n");
 
     // CRITICAL: Initialize PMM first (needed for stack allocation)
-    rustux::init::pmm_init();
+    rustux::arch::amd64::init::pmm_init();
     boot_mark(0);
 
     // No-execute pages, before any page table entry uses bit 63
@@ -184,24 +175,20 @@ extern "C" fn kernel_main_on_new_stack() -> ! {
         print_hex(rip);
         debug_print("\n");
     }
-    // Pointers the boot code stored at runtime before the move
-    rustux::init::after_relocation();
     boot_mark(4);
 
-    // Complete the rest of kernel initialization on the new stack
-    debug_print("[INIT] Calling kernel_init_rest()...\n");
-    rustux::init::kernel_init_rest();
-    debug_print("[INIT] kernel_init_rest() returned!\n");
+    // The MMU's settings and the heap, on the new stack
+    rustux::arch::amd64::init::kernel_init_rest();
     boot_mark(5);
 
     // Setup GDT
     debug_print("[1/5] Setting up GDT...\n");
-    unsafe { descriptor::gdt_setup(); }
+    descriptor::gdt_setup();
     debug_print("      ✓ GDT configured\n");
 
     // Setup IDT
     debug_print("[2/5] Setting up IDT...\n");
-    unsafe { descriptor::idt_setup_readonly(); }
+    descriptor::idt_setup_readonly();
     unsafe { install_exception_handlers(); }
 
     // The kernel's own GDT and IDT are loaded (the firmware's were in low
@@ -214,9 +201,7 @@ extern "C" fn kernel_main_on_new_stack() -> ! {
 
     // The text console, early: from here on each boot step and any kernel
     // fault are on the screen (unless `quiet`, faults always)
-    debug_print("╔══════════════════════════════════════════════════════════╗\n");
-    debug_print("║  PHASE 6B: Initializing Display Console                   ║\n");
-    debug_print("╚══════════════════════════════════════════════════════════╝\n\n");
+    debug_print("[boot] the display console\n");
     rustux::drivers::display::set_quiet(cmdline_has("quiet"));
     unsafe {
         init_display_console();
@@ -227,34 +212,34 @@ extern "C" fn kernel_main_on_new_stack() -> ! {
 
     // Install timer handler
     debug_print("[3/5] Installing timer handler...\n");
-    unsafe { idt::idt_set_gate(32, timer_handler as u64, 0x08, 0x8E); }
+    unsafe { idt::idt_set_gate(32, timer_handler as *const () as u64, 0x08, 0x8E); }
     debug_print("      ✓ Timer handler at vector 32\n");
 
     // Install keyboard handler
     debug_print("[3.5/5] Installing keyboard handler...\n");
-    unsafe { idt::idt_set_gate(33, keyboard_handler as u64, 0x08, 0x8E); }
+    unsafe { idt::idt_set_gate(33, keyboard_handler as *const () as u64, 0x08, 0x8E); }
     debug_print("      ✓ Keyboard handler at vector 33\n");
     // PS/2 mouse (IRQ 12, desktop step F3): for the userspace driver too
-    unsafe { idt::idt_set_gate(44, mouse_handler as u64, 0x08, 0x8E); }
+    unsafe { idt::idt_set_gate(44, mouse_handler as *const () as u64, 0x08, 0x8E); }
 
     // Install syscall handler (int 0x80). Type 0xEE = present, DPL 3,
     // 64-bit interrupt gate: DPL 3 lets ring-3 code execute `int 0x80`.
     debug_print("[3.6/5] Installing syscall handler...\n");
-    unsafe { idt::idt_set_gate(0x80, rustux_int80_entry as u64, 0x08, 0xEE); }
-    unsafe { idt::idt_set_gate(rustux::arch::amd64::smp::WAKE_VECTOR, wake_ipi_handler as u64, 0x08, 0x8E); }
-    unsafe { idt::idt_set_gate(rustux::arch::amd64::smp::FLUSH_VECTOR, flush_ipi_handler as u64, 0x08, 0x8E); }
+    unsafe { idt::idt_set_gate(0x80, rustux_int80_entry as *const () as u64, 0x08, 0xEE); }
+    unsafe { idt::idt_set_gate(rustux::arch::amd64::smp::WAKE_VECTOR, wake_ipi_handler as *const () as u64, 0x08, 0x8E); }
+    unsafe { idt::idt_set_gate(rustux::arch::amd64::smp::FLUSH_VECTOR, flush_ipi_handler as *const () as u64, 0x08, 0x8E); }
     // MSI vectors for userspace drivers (0x40-0x7F)
     rustux::arch::amd64::msi::install();
     debug_print("      ✓ Syscall handler at vector 0x80\n");
 
     // Initialize APIC
     boot_step("[boot] Local APIC\n");
-    unsafe { apic::apic_local_init(); }
+    apic::apic_local_init();
     debug_print("      ✓ APIC initialized\n");
 
     // Configure keyboard IRQ
     boot_step("[boot] I/O APIC\n");
-    unsafe { apic::apic_io_init(1, 33); }
+    apic::apic_io_init(1, 33);
     debug_print("      ✓ IRQ1 → Vector 33\n");
     apic::apic_io_init(12, 44);
 
@@ -292,7 +277,6 @@ extern "C" fn kernel_main_on_new_stack() -> ! {
     }
     debug_print("      ✓ Timer configured\n\n");
 
-
     // USB keyboards (xHCI, hubs), after the console so the log is visible.
     // (The TSC was calibrated with the timer.)
     // The IOMMU (AI7b): found always, turned on for the Lab session or
@@ -303,12 +287,10 @@ extern "C" fn kernel_main_on_new_stack() -> ! {
     rustux::drivers::usb::init();
 
     // Start init from the boot image
-    debug_print("╔══════════════════════════════════════════════════════════╗\n");
-    debug_print("║  PHASE 5D: Loading Init Process                         ║\n");
-    debug_print("╚══════════════════════════════════════════════════════════╝\n\n");
+    debug_print("[boot] starting /bin/init\n");
 
     unsafe {
-        use rustux::process::table::{Process, PROCESS_TABLE};
+        
 
         // Load bin/init from the boot image into a new process in the root job
         // and hand the CPU to the scheduler; init runs first. The boot
@@ -389,9 +371,6 @@ extern "C" fn kernel_main_on_new_stack() -> ! {
             Ok((_, tid)) => {
                 rustux::drivers::keyboard::start_polling();
                 debug_print("[INIT] init started\n");
-                debug_print("╔══════════════════════════════════════════════════════════╗\n");
-                debug_print("║  Jumping to Init Process (Userspace)                   ║\n");
-                debug_print("╚══════════════════════════════════════════════════════════╝\n\n");
                 let _ = tid;
                 rustux::process::run::idle_loop();
             }
@@ -400,29 +379,7 @@ extern "C" fn kernel_main_on_new_stack() -> ! {
                 loop { rustux::arch::cpu::halt(); }
             }
         }
-
-        // Unreachable
-        loop { rustux::arch::cpu::halt(); }
     }
-
-    // Enable interrupts
-    debug_print("╔══════════════════════════════════════════════════════════╗\n");
-    debug_print("║  PHASE 4A: Testing Userspace Execution                  ║\n");
-    debug_print("╚══════════════════════════════════════════════════════════╝\n\n");
-
-    rustux::arch::cpu::irq_enable();
-
-    // TEST: Userspace execution (Phase 4A) - MOVED BEFORE exit_boot_services
-    // Load and execute the userspace ELF binary
-    // NOTE: This is now done in main() before exiting boot services
-    // because the UEFI allocator is needed for heap allocations
-
-    debug_print("╔══════════════════════════════════════════════════════════╗\n");
-    debug_print("║  Userspace test moved to UEFI mode                   ║\n");
-    debug_print("╚══════════════════════════════════════════════════════════╝\n\n");
-
-    // Never reached
-    loop { rustux::arch::cpu::halt(); }
 }
 
 /// Wake IPI: only makes a halted CPU look for work
@@ -445,16 +402,13 @@ pub extern "x86-interrupt" fn flush_ipi_handler(_frame: InterruptFrame) {
 // Keyboard handler (IRQ1 = Vector 33)
 #[no_mangle]
 pub extern "x86-interrupt" fn keyboard_handler(_sf: idt::X86Iframe) {
-    use rustux::drivers::keyboard;
+    
 
     unsafe {
         // The PS/2 keyboard belongs to the userspace driver (/bin/ps2kbd):
         // just tell its interrupt object. With no driver bound the byte stays
         // in the 8042 until one starts and reads it.
         rustux::kobj::interrupt::Interrupt::dispatch(1);
-
-        // Debug: show we received an interrupt
-        // debug_print("[K]\n");
 
         // Send EOI to LAPIC (write 0 to EOI register at offset 0xB0)
         let lapic = rustux::arch::amd64::mm::kernel_map::phys_to_virt(0xFEE0_0000) as usize;
@@ -555,13 +509,13 @@ fn deliver_to_program(vector: u64, code: u64, addr: u64, r: &mut rustux::arch::a
 fn exception_return(regs: &mut Int80Regs) {
     let f = regs.rdi as usize;
     let Ok(b) = rustux::syscall::user::read_bytes(f, 18 * 8) else {
-        regs.rax = rustux::syscall::err_to_ret(rustux::arch::amd64::mm::RxStatus::ERR_INVALID_ARGS) as u64;
+        regs.rax = rustux::syscall::err_to_ret(rustux::arch::types::RxStatus::ERR_INVALID_ARGS) as u64;
         return;
     };
     let v: alloc_free_u64s::U = alloc_free_u64s::read(&b);
     let (rip, rflags, rsp) = (v.0[15], v.0[16], v.0[17]);
     if rip >= 0x0000_8000_0000_0000 || rsp >= 0x0000_8000_0000_0000 {
-        regs.rax = rustux::syscall::err_to_ret(rustux::arch::amd64::mm::RxStatus::ERR_INVALID_ARGS) as u64;
+        regs.rax = rustux::syscall::err_to_ret(rustux::arch::types::RxStatus::ERR_INVALID_ARGS) as u64;
         return;
     }
     let x = &v.0;
@@ -605,7 +559,7 @@ fn handle_exception_regs(vector: u64, code: Option<u64>, frame: &InterruptFrame,
             if let Some((_, t)) = rustux::process::run::current_thread() {
                 match t.process.aspace.fault_in(cr2, c & 2 != 0, c & 0x10 != 0) {
                     Ok(()) => return,
-                    Err(e) => oom = e == rustux::arch::amd64::mm::RxStatus::ERR_NO_MEMORY,
+                    Err(e) => oom = e == rustux::arch::types::RxStatus::ERR_NO_MEMORY,
                 }
             }
         }
@@ -735,24 +689,24 @@ exception_handler!(exc_simd, 19);
 /// Install handlers for CPU exceptions 0-19
 unsafe fn install_exception_handlers() {
     let handlers: [(u8, u64); 18] = [
-        (0, exc_divide as u64),
-        (1, exc_debug as u64),
-        (2, exc_nmi as u64),
-        (3, exc_breakpoint as u64),
-        (4, exc_overflow as u64),
-        (5, exc_bound as u64),
-        (6, exc_invalid_opcode as u64),
-        (7, exc_no_device as u64),
-        (8, exc_double_fault as u64),
-        (10, exc_invalid_tss as u64),
-        (11, exc_segment as u64),
-        (12, exc_stack as u64),
-        (13, exc_gp as u64),
-        (14, exc_page_fault as u64),
-        (16, exc_x87 as u64),
-        (17, exc_alignment as u64),
-        (18, exc_machine_check as u64),
-        (19, exc_simd as u64),
+        (0, exc_divide as *const () as u64),
+        (1, exc_debug as *const () as u64),
+        (2, exc_nmi as *const () as u64),
+        (3, exc_breakpoint as *const () as u64),
+        (4, exc_overflow as *const () as u64),
+        (5, exc_bound as *const () as u64),
+        (6, exc_invalid_opcode as *const () as u64),
+        (7, exc_no_device as *const () as u64),
+        (8, exc_double_fault as *const () as u64),
+        (10, exc_invalid_tss as *const () as u64),
+        (11, exc_segment as *const () as u64),
+        (12, exc_stack as *const () as u64),
+        (13, exc_gp as *const () as u64),
+        (14, exc_page_fault as *const () as u64),
+        (16, exc_x87 as *const () as u64),
+        (17, exc_alignment as *const () as u64),
+        (18, exc_machine_check as *const () as u64),
+        (19, exc_simd as *const () as u64),
     ];
     for (vector, handler) in handlers {
         idt::idt_set_gate(vector, handler, 0x08, 0x8E);
@@ -1455,36 +1409,8 @@ fn record_phys_limit(map: &impl uefi::mem::memory_map::MemoryMap) {
     // Two pages below 1 MiB for starting the other CPUs, before the PMM
     // hands memory out
     rustux::arch::amd64::smp::reserve_low_memory();
-    unsafe {
-        if FB.get().addr != 0 {
-            note_phys_limit(FB.get().addr + FB.get().size);
-        }
-    }
-}
-
-/// Fill the visible screen with one colour (32 bits per pixel).
-/// Works before and after ExitBootServices; does nothing without a framebuffer.
-fn fill_screen(r: u8, g: u8, b: u8) {
-    unsafe {
-        if FB.get().addr == 0 {
-            return;
-        }
-        let pixel: u32 = if FB.get().blue_first {
-            (b as u32) | ((g as u32) << 8) | ((r as u32) << 16)
-        } else {
-            (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
-        };
-        let Some(base) = fb_base() else { return };
-        let base = base as *mut u32;
-        let limit = FB.get().size as usize / 4;
-        for y in 0..FB.get().height {
-            for x in 0..FB.get().width {
-                let i = y * FB.get().stride + x;
-                if i < limit {
-                    write_volatile(base.add(i), pixel);
-                }
-            }
-        }
+    if FB.get().addr != 0 {
+        note_phys_limit(FB.get().addr + FB.get().size);
     }
 }
 
@@ -1496,7 +1422,7 @@ fn fb_base() -> Option<u64> {
     use core::sync::atomic::{AtomicU64, Ordering};
     use rustux::arch::amd64::mm::kernel_map;
     static MAPPED: AtomicU64 = AtomicU64::new(0);
-    let (addr, size) = unsafe { (FB.get().addr, FB.get().size) };
+    let (addr, size) = (FB.get().addr, FB.get().size);
     if addr == 0 {
         return None;
     }
@@ -1549,46 +1475,9 @@ fn boot_step(s: &str) {
     rustux::drivers::display::kernel_message(s);
 }
 
-/// Fill framebuffer red - EFI entry point reached
-fn fb_red() {
-    fill_screen(0xFF, 0x00, 0x00);
-}
-
-/// Fill framebuffer green - ExitBootServices succeeded
-fn fb_green() {
-    fill_screen(0x00, 0xFF, 0x00);
-}
-
-/// Fill framebuffer blue - CR3 load succeeded (works after ExitBootServices)
-#[no_mangle]
-pub extern "C" fn fb_blue() {
-    fill_screen(0x00, 0x00, 0xFF);
-}
-
-/// Get framebuffer address (for use after ExitBootServices)
-pub fn get_framebuffer_addr() -> u64 {
-    unsafe { FB.get().addr }
-}
-
-/// Get the framebuffer size (for passing to userspace)
-pub fn get_framebuffer_size() -> u64 {
-    unsafe { FB.get().size }
-}
-
-/// Get the framebuffer width (for display console)
-pub fn get_framebuffer_width() -> usize {
-    unsafe { FB.get().width }
-}
-
-/// Get the framebuffer height (for display console)
-pub fn get_framebuffer_height() -> usize {
-    unsafe { FB.get().height }
-}
-
 /// Initialize the display console
 ///
-/// This function should be called after fb_green() to initialize
-/// the text console using the framebuffer information.
+/// The text console on the framebuffer the firmware left.
 pub unsafe fn init_display_console() {
     use rustux::drivers::display::{Framebuffer, PixelFormat, init as display_init};
 
@@ -1628,18 +1517,8 @@ pub unsafe fn init_display_console() {
     debug_print("\n");
 }
 
-/// Fill framebuffer yellow - Process exited
-/// Works after ExitBootServices
-pub extern "C" fn fb_yellow() {
-    fill_screen(0xFF, 0xFF, 0x00);
-}
-
-const QEMU_DEBUGCON_PORT: u16 = 0xE9;
-
 fn qemu_debugcon_write_byte(b: u8) {
-    unsafe {
-        rustux::klog::put(b);
-    }
+    rustux::klog::put(b);
 }
 
 // UEFI-safe debug functions (no-op before exit_boot_services)
@@ -1651,7 +1530,7 @@ fn debug_print(s: &str) {
         return;
     }
     for &b in s.as_bytes() {
-        unsafe { rustux::klog::put(b); }
+        rustux::klog::put(b);
     }
 }
 
@@ -1687,7 +1566,7 @@ fn print_hex(n: u64) {
     }
     while i > 0 {
         i -= 1;
-        unsafe { rustux::klog::put(digits[i]); }
+        rustux::klog::put(digits[i]);
     }
 }
 

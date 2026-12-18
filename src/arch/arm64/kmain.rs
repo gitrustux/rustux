@@ -38,25 +38,6 @@ struct Ram {
 static RAM: rustux::sync::BootCell<Ram> = rustux::sync::BootCell::new(Ram { ranges: [(0, 0); MAX_RAM], n: 0 });
 static UART_PHYS: AtomicU64 = AtomicU64::new(0);
 
-// The page allocator's own records before the heap exists
-const BOOT_BUF: usize = 2 << 20;
-#[repr(C, align(4096))]
-struct BootBuf(core::cell::UnsafeCell<[u8; BOOT_BUF]>);
-unsafe impl Sync for BootBuf {}
-static BOOT_BUFFER: BootBuf = BootBuf(core::cell::UnsafeCell::new([0; BOOT_BUF]));
-static BOOT_NEXT: AtomicU64 = AtomicU64::new(0);
-
-unsafe extern "C" fn boot_alloc(size: usize, align: usize) -> *mut u8 {
-    let base = BOOT_BUFFER.0.get() as u64;
-    let cur = BOOT_NEXT.load(Ordering::Relaxed);
-    let start = (base + cur + align as u64 - 1) & !(align as u64 - 1);
-    if start + size as u64 > base + BOOT_BUF as u64 {
-        return core::ptr::null_mut();
-    }
-    BOOT_NEXT.store(start + size as u64 - base, Ordering::Relaxed);
-    start as *mut u8
-}
-
 fn page() -> Option<u64> {
     pmm::pmm_alloc_kernel_page().ok()
 }
@@ -232,7 +213,6 @@ fn main() -> Status {
 fn kernel_main() -> ! {
     // The page allocator, from the memory map (the portable mm::pmm)
     unsafe {
-        pmm::set_boot_allocator(boot_alloc);
         if !pmm::pmm_init_from_memory_map() {
             fatal("no usable memory in the UEFI memory map");
         }
@@ -244,7 +224,7 @@ fn kernel_main() -> ! {
     say(" arenas\n");
 
     // The kernel's half: the direct map of RAM
-    let ram = unsafe { RAM.get() };
+    let ram = RAM.get();
     if let Err(e) = unsafe { mmu::init(&ram.ranges[..ram.n], page) } {
         fatal(e);
     }
@@ -277,7 +257,7 @@ fn kernel_main() -> ! {
         Err(_) => fatal("no pages for the kernel stack"),
     };
     let top = mmu::phys_to_virt(stack) + (STACK_PAGES as u64) * 4096;
-    let next = (kernel_main_high as usize as u64).wrapping_add(delta);
+    let next = (kernel_main_high as *const () as usize as u64).wrapping_add(delta);
     unsafe {
         asm!(
             "msr spsel, #1",
@@ -379,7 +359,7 @@ extern "C" fn kernel_main_high() -> ! {
         None => say("[SMP] no PSCI: one CPU\n"),
     }
     let want = unsafe { acpi::madt() }.map_or(1, |m| m.cpus[..m.ncpus].iter().filter(|c| c.enabled).count());
-    let ram = unsafe { RAM.get() };
+    let ram = RAM.get();
     let n = match unsafe { smp::start_others(&ram.ranges[..ram.n], intid, page) } {
         Ok(n) => n,
         Err(e) => {
@@ -415,9 +395,9 @@ extern "C" fn kernel_main_high() -> ! {
 
     // A5b: user programs. The exception hooks, then four copies of the
     // first test program; every CPU then runs the scheduler.
-    exceptions::SVC_HANDLER.store(on_svc as usize as u64, Ordering::Release);
-    exceptions::USER_FAULT.store(on_user_fault as usize as u64, Ordering::Release);
-    exceptions::PREEMPT.store(on_preempt as usize as u64, Ordering::Release);
+    exceptions::SVC_HANDLER.store(on_svc as *const () as usize as u64, Ordering::Release);
+    exceptions::USER_FAULT.store(on_user_fault as *const () as usize as u64, Ordering::Release);
+    exceptions::PREEMPT.store(on_preempt as *const () as usize as u64, Ordering::Release);
     static ELTEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eltest.elf"));
     if ELTEST.is_empty() {
         fatal("no test program (clang did not build src/arch/arm64/eltest.c)");
@@ -499,7 +479,7 @@ fn start_init() {
     let image: &[u8] = &BOOT_PAGES.0;
     // USB keyboards (xHCI over PCI ECAM), polled on CPU 0's tick as on x86-64
     rustux::drivers::usb::init();
-    timer::TICK_HOOK.store(on_tick_work as usize as u64, Ordering::Release);
+    timer::TICK_HOOK.store(on_tick_work as *const () as usize as u64, Ordering::Release);
     let Some(elf) = launch::boot_image_find(image, "bin/init") else {
         say("[INIT] no bin/init in the boot image (ARCH=aarch64 userspace/build.sh)\n");
         return;

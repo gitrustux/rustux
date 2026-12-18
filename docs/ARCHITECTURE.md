@@ -1,554 +1,134 @@
-# Rustux Kernel - Architecture Documentation
+# Rustux Kernel: Architecture
 
-**Version:** 0.2.0
-**Date:** 2025-01-18
-**Status:** Phase 3A - Kernel booted, interrupt system working
+Rustux is the kernel of Rustica: a capability-based microkernel in Rust,
+modelled on Zircon (Fuchsia). It boots from UEFI on x86-64 and aarch64.
+Programs reach every kernel resource through **handles** with **rights**;
+drivers, filesystems, the network stack and the desktop run in user mode.
 
----
+This page is the map: what is where, and which document has the detail.
+Updated 2026-12-18, after the cleanup that removed the early design's
+unused layers (`HISTORY.md` tells how the tree got here).
 
-## Table of Contents
+## What the kernel does, and what it leaves to programs
 
-1. [Overview](#overview)
-2. [Design Philosophy](#design-philosophy)
-3. [Architecture Diagram](#architecture-diagram)
-4. [Module Organization](#module-organization)
-5. [Boot Sequence](#boot-sequence)
-6. [Interrupt System](#interrupt-system)
-7. [Memory Management](#memory-management)
-8. [Process Management](#process-management)
-9. [System Calls](#system-calls)
-10. [Kernel Objects](#kernel-objects)
-11. [Device Drivers](#device-drivers)
+| In the kernel | In user mode |
+|---------------|--------------|
+| Processes, threads, jobs; the scheduler on every CPU | Program loading (the C library loads ELF files; the kernel loads only `bin/init`) |
+| Address spaces, VMOs, VMARs, the page allocator, the kernel heap | Filesystems (`FS.md`), the network stack (`NETWORK.md`) |
+| Kernel objects and handles: channels, sockets, events, timers | PCI and device drivers under devmgr (`DRIVERS.md`) |
+| Interrupts and MSIs routed to driver processes; DMA through BTIs and the IOMMU | The desktop, windows and keyboard layouts (`GUI.md`, `INPUT.md`) |
+| The display console, USB keyboards (xHCI), the kernel log | Users, sessions and services (`USERS.md`, `SERVICES.md`) |
+| UEFI runtime services (boot entries) | The boot manager, rboot (`BOOT.md`) |
 
----
+The kernel keeps USB keyboards and the console because both must work
+before any program does.
 
-## Overview
+## Source tree
 
-The Rustux kernel is a **microkernel** inspired by Zircon (Fuchsia OS). It follows a capability-based security model and prioritizes minimalism, safety, and modularity.
-
-### Key Characteristics
-
-- **Language:** Rust (no unsafe code where avoidable)
-- **Architecture:** x86_64 (AMD64) - fully implemented
-- **Boot Method:** UEFI
-- **Kernel Type:** Microkernel
-- **Security Model:** Capability-based (Zircon-style handles)
-- **License:** MIT
-
-### Design Goals
-
-1. **Safety First:** Leverage Rust's type system for memory safety
-2. **Minimal Trusted Base:** Keep the kernel small and auditable
-3. **Capability Security:** Use handles for all privileged operations
-4. **Modular Architecture:** Clear separation between kernel components
-5. **Portability:** Architecture-agnostic core where possible
-
----
-
-## Design Philosophy
-
-### Microkernel vs Monolithic
-
-Rustux follows the **microkernel** approach:
-
-| Aspect | Microkernel (Rustux) | Monolithic (Linux) |
-|--------|---------------------|-------------------|
-| Kernel Size | Small (~200KB) | Large (MBs) |
-| Drivers | Userspace | Kernelspace |
-| Failure Isolation | High | Low |
-| IPC Overhead | Higher | Lower |
-| Security | Better | Worse |
-
-### Zircon Influence
-
-- **Handle-based:** All kernel resources accessed via handles
-- **Rights:** Handles have associated rights (READ, WRITE, EXECUTE)
-- **Objects:** Everything is a kernel object (VMO, Process, Thread, etc.)
-- **No Root:** Capability-based instead of UID/GID
-
----
-
-## Architecture Diagram
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         Userspace                               │
-│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐       │
-│  │  sh      │  │   init   │  │   pkg    │  │  fwctl   │       │
-│  └────┬─────┘  └────┬─────┘  └────┬─────┘  └────┬─────┘       │
-│       └─────────────┴─────────────┴─────────────┴─────┐         │
-│                      │ System Call Interface          │         │
-└──────────────────────┼────────────────────────────────┘         │
-                       │                                         │
-┌──────────────────────┼─────────────────────────────────────────┐
-│                      ▼                                         │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │              System Call Handler (syscall/)              │  │
-│  │  - Validates arguments                                    │  │
-│  │  - Checks handle rights                                   │  │
-│  │  - Dispatches to object managers                          │  │
-│  └──────────────────────────────────────────────────────────┘  │
-│                                                              │  │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │                  Kernel Objects (object/)                 │  │
-│  │  ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐  │  │
-│  │  │ VMO  │ │Process│ │Thread│ │Event │ │Timer │ │Channel│  │  │
-│  │  └───┬──┘ └───┬──┘ └───┬──┘ └───┬──┘ └───┬──┘ └───┬──┘  │  │
-│  │      └─────────┴─────────┴─────────┴─────────┴─────────┘  │  │
-│  └──────────────────────────────────────────────────────────┘  │
-│                              │                                  │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │               Process Manager (process/)                  │  │
-│  │  - Process creation/destruction                           │  │
-│  │  - Thread management                                      │  │
-│  │  - Address space management                               │  │
-│  └──────────────────────────────────────────────────────────┘  │
-│                              │                                  │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │                Scheduler (sched/)                         │  │
-│  │  - Thread scheduling                                      │  │
-│  │  - CPU time allocation                                    │  │
-│  │  - Priority management                                    │  │
-│  └──────────────────────────────────────────────────────────┘  │
-│                              │                                  │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │              Memory Manager (mm/)                         │  │
-│  │  - Physical Memory Manager (PMM)                          │  │
-│  │  - Page Allocator                                        │  │
-│  │  - Address space mapping                                  │  │
-│  └──────────────────────────────────────────────────────────┘  │
-│                              │                                  │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │           Architecture Layer (arch/)                      │  │
-│  │  ┌────────────┐  ┌────────────┐  ┌────────────┐         │  │
-│  │  │   amd64    │  │   arm64    │  │  riscv64   │         │  │
-│  │  │ (COMPLETE) │  │ (PLACEHOLDER)│ │ (PLACEHOLDER)│       │  │
-│  │  └─────┬──────┘  └─────┬──────┘  └─────┬──────┘         │  │
-│  │        └──────────────────┴──────────────────┘          │  │
-│  └──────────────────────────────────────────────────────────┘  │
-│                              │                                  │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │              Synchronization (sync/)                      │  │
-│  │  - SpinLock, Mutex                                        │  │
-│  │  - WaitQueue                                             │  │
-│  │  - SyncEvent                                             │  │
-│  └──────────────────────────────────────────────────────────┘  │
-│                              │                                  │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │               Interrupt System (interrupt/)               │  │
-│  │  - 8259 PIC (legacy)                                      │  │
-│  │  - APIC (modern)                                          │  │
-│  │  - IRQ routing                                            │  │
-│  └──────────────────────────────────────────────────────────┘  │
-│                              │                                  │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │                Device Drivers (drivers/)                  │  │
-│  │  - UART (serial console)                                  │  │
-│  │  - Keyboard (IRQ1)                                        │  │
-│  │  - Timer (IRQ0)                                           │  │
-│  └──────────────────────────────────────────────────────────┘  │
-│                              │                                  │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │                    Hardware                               │  │
-│  │  CPU, Memory, APIC, PIC, UART, Keyboard, Timer           │  │
-│  └──────────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
+```text
+src/
+├── main.rs          the UEFI entry: calls arch/<arch>/kmain.rs
+├── lib.rs           the module list
+├── arch/            what differs between architectures
+│   ├── cpu, mmu, percpu, smp, platform, context, msi, types
+│   │                facades: the rest of the kernel uses only these
+│   ├── amd64/       x86-64: kmain (boot flow), init (page allocator,
+│   │                kernel stack, heap), descriptor/idt (GDT, TSS, IDT),
+│   │                apic, smp (AP trampoline, IPIs, TLB shootdowns),
+│   │                mm/kernel_map (page tables), mmu (PAT), tsc, msi,
+│   │                uexc (faults to signals), ioport, fork, context
+│   └── arm64/       aarch64: kmain, mmu, exceptions, gic (v2/v3), msi
+│                    (GICv2m, ITS), timer, smp (PSCI), acpi, uexc
+├── process/         the scheduler side of threads
+│   ├── run.rs       switching, blocking, waking, killing, idle loops
+│   ├── table.rs     one entry per thread (kernel stack, saved state)
+│   └── launch.rs    new processes and threads; starting bin/init
+├── kobj/            kernel objects: task (jobs, processes, threads),
+│                    channel, socket, event, timer, vmo, vmar, handle,
+│                    interrupt, bti, usb, display, debuglog
+├── syscall/         the system calls, by area (SYSCALL.md)
+├── mm/              pmm (page allocator), allocator (kernel heap), dma
+├── drivers/         usb (xHCI, hubs, HID keyboards), keyboard (the
+│                    kernel input channel; PS/2 on x86-64), display
+│                    (frame buffer, text console), iommu (AMD-Vi)
+├── sync/            SpinMutex, IrqMutex, BootCell (CONCURRENCY.md)
+├── klog.rs          the kernel log (debug port and the dmesg ring)
+├── efi.rs           UEFI runtime services after ExitBootServices
+└── time.rs          calendar arithmetic for the boot clocks
 ```
 
----
-
-## Module Organization
-
-### Core Modules
-
-| Module | Purpose | Status |
-|--------|---------|--------|
-| `main.rs` | Kernel entry point | ✅ Complete |
-| `lib.rs` | Module declarations | ✅ Complete |
-| `init.rs` | Boot initialization | ✅ Complete |
-| `test_entry.rs` | Test entry point | ✅ Complete |
-| `traits.rs` | Common traits | ✅ Complete |
-
-### Architecture Modules (`arch/`)
-
-| Module | Description | Status |
-|--------|-------------|--------|
-| `amd64/` | x86_64 architecture (fully implemented) | ✅ Complete |
-| `arm64/` | ARM64 architecture (placeholder) | 🔶 Placeholder |
-| `riscv64/` | RISC-V architecture (placeholder) | 🔶 Placeholder |
-
-### AMD64 Submodules
-
-| File | Purpose | Lines |
-|------|---------|-------|
-| `bootstrap16.rs` | 16-bit boot code | ~150 |
-| `cache.rs` | Cache management | ~100 |
-| `descriptor.rs` | GDT/IDT descriptors | ~300 |
-| `faults.rs` | Exception handlers | ~250 |
-| `idt.rs` | Interrupt Descriptor Table | ~200 |
-| `init.rs` | AMD64 initialization | ~400 |
-| `ioport.rs` | Port I/O | ~100 |
-| `mm/` | Memory management | ~500 |
-| `ops.rs` | CPU operations | ~200 |
-| `registers.rs` | CPU registers | ~150 |
-| `syscall.rs` | System call interface | ~200 |
-| `tsc.rs` | Time Stamp Counter | ~100 |
-| `uspace_entry.rs` | Userspace entry | ~150 |
-
-### Memory Management (`mm/`)
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `pmm.rs` | Physical Memory Manager | ✅ Complete |
-| `allocator.rs` | Page allocator | ✅ Complete |
-
-### Object System (`object/`)
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `handle.rs` | Handle, Rights, HandleTable | ✅ Complete |
-| `event.rs` | Event objects | ✅ Complete |
-| `timer.rs` | Timer objects | ✅ Complete |
-| `channel.rs` | IPC channels | ✅ Complete |
-| `vmo.rs` | Virtual Memory Objects | ✅ Complete |
-| `job.rs` | Job objects | ✅ Complete |
-
-### Process Management (`process/`)
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `process.rs` | Process, Thread, AddressSpace | ✅ Complete |
-
-### Synchronization (`sync/`)
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `spinlock.rs` | SpinLock implementation | ✅ Complete |
-| `event.rs` | Event (SyncEvent) | ✅ Complete |
-| `wait_queue.rs` | WaitQueue | ✅ Complete |
-
----
-
-## Boot Sequence
-
-### Phase 1: UEFI Boot (16-bit → 64-bit)
-
-```
-UEFI Firmware
-    │
-    ├─ Loads BOOTX64.EFI (rustux.efi)
-    │
-    ▼
-rustux.efi Entry Point
-    │
-    ├─ [16-bit] bootstrap16.S
-    │  └─ Set up temporary stack
-    │
-    ├─ [64-bit] Transition to long mode
-    │
-    ▼
-main.rs::uefi_entry()
-```
-
-### Phase 2: Kernel Initialization
-
-```
-main.rs::uefi_entry()
-    │
-    ├─ Discover ACPI tables (RSDP)
-    │
-    ├─ Exit boot services
-    │
-    ▼
-init.rs::kernel_init()
-    │
-    ├─ [1/5] Set up GDT
-    │  └─ Configure code/data segments
-    │
-    ├─ [2/5] Set up IDT
-    │  └─ Install exception handlers
-    │
-    ├─ [3/5] Install timer handler (vector 32)
-    │
-    ├─ [3.5/5] Install keyboard handler (vector 33)
-    │
-    ├─ [4/5] Initialize APIC
-    │  └─ Enable LAPIC
-    │
-    ├─ [4.5/5] Configure keyboard IRQ (IRQ1 → Vector 33)
-    │
-    └─ [5/5] Configure timer (IRQ0 → Vector 32)
-        └─ Start timer interrupts
-```
-
-### Phase 3: Runtime Mode
-
-```
-Kernel Runtime
-    │
-    ├─ Handle timer interrupts (periodic TICK)
-    │
-    ├─ Handle keyboard interrupts (on keypress)
-    │
-    ├─ Process system calls (when userspace exists)
-    │
-    └─ Schedule threads (when scheduler exists)
-```
-
----
-
-## Interrupt System
-
-### Interrupt Routing
-
-| Vector | Source | Handler | Status |
-|--------|--------|---------|--------|
-| 0-31 | Exceptions (x86) | `faults.rs` | ✅ Complete |
-| 32 | IRQ0 (Timer) | `timer_handler` | ✅ Working |
-| 33 | IRQ1 (Keyboard) | `keyboard_handler` | ✅ Installed |
-| 34-47 | IRQ2-15 | `pic.rs` | 🔶 Configured |
-
-### IDT Configuration
-
-```rust
-// Example: Installing timer handler
-idt.set_gate(32, timer_handler as u64, 0x08, 0x8E);
-
-// Example: Installing keyboard handler
-idt.set_gate(33, keyboard_handler as u64, 0x08, 0x8E);
-```
-
-### APIC Configuration
-
-```
-Local APIC (LAPIC)
-    │
-    ├─ Base address: 0xFEE00000
-    │
-    ├─ Spurious Interrupt Vector Register
-    │  └─ Enable APIC
-    │
-    ├─ Timer (LVT Timer)
-    │  └─ Vector 32, periodic mode
-    │
-    └─ I/O APIC (for IRQ routing)
-       ├─ IRQ0 → Vector 32 (Timer)
-       └─ IRQ1 → Vector 33 (Keyboard)
-```
-
----
-
-## Memory Management
-
-### Address Space Layout (AMD64)
-
-| Region | Range | Purpose |
-|--------|-------|---------|
-| Kernel | `0xFFFF800000000000`+ | Kernel code/data |
-| User | `0x0000000000000000`+ | User processes |
-| Physical | `0x0` - `0x100000000` | Physical memory mapping |
-
-### Memory Managers
-
-| Component | Purpose | Status |
-|-----------|---------|--------|
-| PMM | Track free physical pages | 🔶 Stub |
-| Allocator | Allocate/free pages | 🔶 Stub |
-| Page Tables | Virtual → Physical mapping | ✅ AMD64 complete |
-
----
-
-## Process Management
-
-### Data Structures
-
-```rust
-pub struct Process {
-    pub handle_table: HandleTable,
-    pub address_space: AddressSpace,
-    pub threads: Vec<Thread>,
-}
-
-pub struct Thread {
-    pub state: ThreadState,
-    pub registers: Registers,
-    pub stack: usize,
-}
-
-pub struct AddressSpace {
-    pub page_table: PageTable,
-    pub regions: Vec<MemoryRegion>,
-}
-```
-
-### Thread States
-
-```
-Created → Ready → Running → Blocked → Ready
-                      ↓
-                   Terminated
-```
-
----
-
-## System Calls
-
-### System Call Interface (AMD64)
-
-```asm
-; System call via `syscall` instruction
-mov rax, <syscall_number>
-mov rdi, <arg1>
-mov rsi, <arg2>
-mov rdx, <arg3>
-mov r10, <arg4>
-mov r8,  <arg5>
-mov r9,  <arg6>
-syscall  ; Enters kernel at MSR_LSTAR
-```
-
-### Defined System Calls
-
-| Number | Name | Purpose | Status |
-|--------|------|---------|--------|
-| 1 | `sys_handle_create` | Create kernel object | 🔶 Stub |
-| 2 | `sys_handle_close` | Close handle | 🔶 Stub |
-| 3 | `sys_handle_duplicate` | Duplicate handle | 🔶 Stub |
-| 4 | `sys_vmo_create` | Create VMO | 🔶 Stub |
-| 5 | `sys_vmo_read` | Read from VMO | 🔶 Stub |
-| 6 | `sys_vmo_write` | Write to VMO | 🔶 Stub |
-| 7 | `sys_process_create` | Create process | 🔶 Stub |
-| 8 | `sys_thread_create` | Create thread | 🔶 Stub |
-| 9 | `sys_channel_create` | Create IPC channel | 🔶 Stub |
-| 10 | `sys_channel_read` | Read from channel | 🔶 Stub |
-| 11 | `sys_channel_write` | Write to channel | 🔶 Stub |
-
----
-
-## Kernel Objects
-
-### Object Types
-
-| Object | Description | Handle Rights |
-|--------|-------------|---------------|
-| `Vmo` | Virtual Memory Object | READ, WRITE, EXECUTE, MAP |
-| `Process` | Process | READ, WRITE, ENUMERATE |
-| `Thread` | Thread | READ, WRITE, SUSPEND, RESUME |
-| `Event` | Event | READ, WRITE, SIGNAL |
-| `Timer` | Timer | READ, WRITE, SIGNAL |
-| `Channel` | IPC Channel | READ, WRITE |
-| `Job` | Job (process group) | READ, WRITE, ENUMERATE |
-
-### Handle Operations
-
-```rust
-// Create a handle
-let handle: Handle = kernel_object.create_handle(Rights::READ | Rights::WRITE);
-
-// Duplicate with fewer rights
-let dup_handle = handle.duplicate(Rights::READ)?;
-
-// Check rights before operation
-if !handle.has_right(Rights::WRITE) {
-    return Err(Error::AccessDenied);
-}
-```
-
----
-
-## Device Drivers
-
-### Currently Supported
-
-| Device | Driver | IRQ | Status |
-|--------|--------|-----|--------|
-| UART (Serial) | `drivers/uart.rs` | N/A | ✅ Working |
-| Keyboard | IRQ handler | 1 | ✅ Installed |
-| Timer (PIT) | APIC timer | 0 | ✅ Working |
-
-### Driver Architecture
-
-```
-Driver
-    │
-    ├─ Register with kernel
-    │
-    ├─ Set up interrupt handler
-    │
-    ├─ Create device node (optional)
-    │
-    └─ Provide ioctl interface (future)
-```
-
----
-
-## Current Limitations
-
-### Known Limitations
-
-1. **No Userspace Yet:** No process execution, all code runs in kernel mode
-2. **No Scheduler:** Single-threaded execution, no preemption
-3. **No Filesystem:** No storage drivers or VFS layer
-4. **No Networking:** No network stack or drivers
-5. **Stubbed Syscalls:** Syscall handlers exist but are not implemented
-6. **Basic Memory Management:** PMM and allocator are stubs
-
-### Planned Improvements
-
-- [ ] Implement proper PMM with free page tracking
-- [ ] Add scheduler with round-robin or priority-based scheduling
-- [ ] Implement first userspace process
-- [ ] Add filesystem (VFS + ext2 driver)
-- [ ] Implement full syscall suite
-- [ ] Add networking stack
-
----
-
-## Build and Test
-
-### Build Commands
-
-```bash
-# Build kernel (release)
-cd /var/www/rustux.com/prod/rustux
-cargo build --release --bin rustux --features uefi_kernel --target x86_64-unknown-uefi
-
-# Build kernel (debug)
-cargo build --bin rustux --features uefi_kernel --target x86_64-unknown-uefi
-
-# Create bootable image
-./build.sh
-```
-
-### Test Commands
-
-```bash
-# Test in QEMU (UEFI)
-./test-qemu.sh
-
-# Manual QEMU launch
-qemu-system-x86_64 \
-    -bios /usr/share/ovmf/OVMF.fd \
-    -drive file=rustux.img,format=raw \
-    -nographic \
-    -device isa-debugcon,iobase=0xE9,chardev=debug \
-    -chardev file,id=debug,path=/tmp/rustux-debug.log \
-    -m 512M \
-    -machine q35 \
-    -smp 1
-```
-
----
+`build.rs` builds the boot image (bootfs: `bin/init` and what it needs
+before a disk is mounted) into the kernel, and fails the build if a
+`static mut` appears.
+
+## Boot
+
+UEFI loads the kernel, directly or through rboot. On x86-64,
+`arch/amd64/kmain.rs`:
+
+1. records the firmware's memory map and ACPI tables, and leaves boot
+   services;
+2. builds the page allocator from the memory map (`init::pmm_init`);
+3. builds the kernel's own page tables (a direct map of physical memory
+   at `HHDM_BASE`, `mm/kernel_map.rs`), moves the image there and switches
+   to a kernel stack from the page allocator;
+4. loads the PAT and starts the heap (`init::kernel_init_rest`), then the
+   GDT, TSS, IDT, local APIC and timer (10 ms tick);
+5. starts the display console, the USB keyboard driver and the other CPUs;
+6. starts `bin/init` from the boot image with a bootstrap channel, the
+   root resource and the kernel input channel (`[boot] starting /bin/init`).
+
+`arch/arm64/kmain.rs` follows the same order with the aarch64 pieces
+(TTBR1 page tables, VBAR_EL1 vectors, the GIC, PSCI). `PORTING.md` has
+the details and what is still missing there.
+
+## Threads and scheduling
+
+Every thread has its own kernel stack. Switching saves the callee-saved
+registers on the current stack, loads the next thread's page tables and
+stack, and returns into wherever that thread stopped. Each CPU has an
+idle context on its own boot stack. Kernel code runs with interrupts off
+and is never preempted; the timer preempts user mode on every CPU. A
+blocked thread is woken by an atomic flag plus an IPI to idle CPUs.
+Details are in `process/run.rs` and `CONCURRENCY.md`.
+
+Faults in user mode become signals on both architectures (`uexc.rs`, the
+C library's `signal.h`). A program can catch them; one that does not is
+killed, with a report in the kernel log.
+
+## Memory
+
+- **Physical:** arenas built from the UEFI memory map, a record per page,
+  allocation from a per-arena hint; memory below 4 GiB is kept for DMA
+  (`mm/pmm.rs`).
+- **Kernel virtual:** the direct map (HHDM) of all RAM and MMIO, the
+  same in every address space. The kernel heap is one region from the
+  page allocator (1/16 of RAM, 16–256 MB, on x86-64).
+- **User:** each process has an address space (`kobj/vmar.rs`) made of
+  VMO mappings. The lower half is the program's, apart from the kernel
+  image, which is mapped supervisor-only.
+
+## System calls and objects
+
+x86-64 enters the kernel with `int 0x80` (number in `rax`, arguments in
+`rdi, rsi, rdx, r10, r8, r9`); aarch64 with `svc #0` (number in `x8`,
+arguments in `x0`–`x5`). The numbers and their meaning are the same on
+both. `SYSCALL.md` lists the calls; `OBJECTS.md` describes the objects,
+handles and rights.
+
+## Porting
+
+`PORTING.md` has the rules that keep the kernel portable (facades in
+`arch/`, no architecture code outside it, per-architecture C library
+headers) and the state of each port. riscv64 comes after aarch64.
+
+## Tests
+
+`TESTS.md` describes the QEMU tests for both architectures: commands,
+services, the desktop, packages, the boot manager and the aarch64 runs.
 
 ## References
 
-- **Zircon Kernel Objects:** https://fuchsia.dev/fuchsia-src/concepts/kernel/concepts
-- **UEFI Specification:** https://uefi.org/specifications
-- **AMD64 Manuals:** https://www.amd.com/en/developer/manuals
-- **OSDev Wiki:** https://wiki.osdev.org/
-
----
-
-*Last Updated: 2025-01-18*
-*Author: Rustux Kernel Team*
-*License: MIT*
+- Zircon kernel concepts: https://fuchsia.dev/fuchsia-src/concepts/kernel/concepts
+- UEFI specification: https://uefi.org/specifications
+- Intel SDM and AMD64 manuals; the Arm Architecture Reference Manual (A-profile)

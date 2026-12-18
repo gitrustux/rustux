@@ -164,11 +164,6 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Acquire)
 }
 
-/// DMA the IOMMU refused since the start
-pub fn faults() -> u64 {
-    FAULTS.load(Ordering::Relaxed)
-}
-
 // ---- IVRS ----
 
 struct Ivrs {

@@ -131,7 +131,8 @@ struct TssWithIoMap {
 /// process does not copy 8 KiB each time; pass `force` after a change.
 ///
 /// # Safety
-/// Interrupts must be disabled (single CPU, no concurrent TSS writes).
+/// Interrupts must be disabled: the TSS is this CPU's, and an interrupt
+/// that switched threads here would leave the wrong bitmap loaded.
 pub unsafe fn load_io_map(owner: u64, map: Option<&[u8; IO_MAP_BYTES]>, force: bool) {
     let t = my_tables();
     let owner = if map.is_some() { owner } else { 0 };
@@ -313,32 +314,6 @@ pub fn idt_setup_readonly() {
     }
 }
 
-/// Extract the Requested Privilege Level (RPL) from a selector
-///
-/// # Arguments
-///
-/// * `selector` - Segment selector value
-///
-/// # Returns
-///
-/// The RPL value (0-3)
-pub const fn SELECTOR_PL(selector: u16) -> u16 {
-    selector & 3
-}
-
-/// Make a selector from RPL
-///
-/// # Arguments
-///
-/// * `rpl` - Requested Privilege Level (0-3)
-///
-/// # Returns
-///
-/// A selector value with the specified RPL
-pub const fn SELECTOR_FROM_RPL(rpl: u16) -> u16 {
-    rpl & 3
-}
-
 // ============================================================================
 // IDT (Interrupt Descriptor Table) Structures
 // ============================================================================
@@ -465,13 +440,4 @@ pub unsafe fn idt_load(idt_ptr: &IdtPointer) {
 #[inline]
 pub unsafe fn tss_load(selector: u16) {
     core::arch::asm!("ltr {0:x}", in(reg) selector, options(nostack));
-}
-
-/// Get TSS reference for modification
-///
-/// # Safety
-///
-/// Caller must ensure TSS has been initialized
-pub unsafe fn get_tss() -> &'static mut TaskStateSegment {
-    &mut *core::ptr::addr_of_mut!((*my_tables()).tss.tss)
 }

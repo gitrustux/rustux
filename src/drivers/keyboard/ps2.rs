@@ -207,10 +207,6 @@ pub unsafe fn ps2_controller_init() {
     }
 }
 
-/// Keyboard device setup is part of [`ps2_controller_init`] (enable
-/// scanning); kept for existing callers.
-pub unsafe fn ps2_keyboard_init() {}
-
 /// Circular input buffer for keyboard events
 pub struct CircularBuffer<T, const N: usize> {
     data: [T; N],

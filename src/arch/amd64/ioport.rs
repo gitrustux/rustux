@@ -99,27 +99,6 @@ impl IoBitmap {
         }
     }
 
-    /// Disable access to a range of I/O ports
-    ///
-    /// # Arguments
-    ///
-    /// * `start` - Starting port number
-    /// * `end` - Ending port number (inclusive)
-    pub fn disable_port_range(&mut self, start: u16, end: u16) {
-        for port in start..=end {
-            self.disable_port(port);
-        }
-    }
-
-    /// Clear all port permissions (make all ports kernel-only)
-    pub fn clear_all(&mut self) {
-        self.bitmap = [0; IO_BITMAP_SIZE];
-    }
-
-    /// Enable all port permissions (make all ports user-accessible)
-    pub fn enable_all(&mut self) {
-        self.bitmap = [0xFF; IO_BITMAP_SIZE];
-    }
 }
 
 impl Default for IoBitmap {
@@ -128,9 +107,9 @@ impl Default for IoBitmap {
     }
 }
 
-/// ============================================================================
-/// I/O Port Access Functions
-/// ============================================================================
+// ============================================================================
+// I/O Port Access Functions
+// ============================================================================
 
 /// Read a byte from an I/O port
 ///
@@ -256,9 +235,9 @@ pub unsafe fn outl(port: u16, value: u32) {
     );
 }
 
-/// ============================================================================
-/// Common I/O Port Addresses
-/// ============================================================================
+// ============================================================================
+// Common I/O Port Addresses
+// ============================================================================
 
 /// PIC (Programmable Interrupt Controller) ports
 pub mod pic {

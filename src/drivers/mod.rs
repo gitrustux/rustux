@@ -4,15 +4,11 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT
 
-//! Device Drivers
-//!
-//! This module contains device drivers for the Rustux kernel.
-//! Drivers are organized by device type and architecture.
+//! The few drivers inside the kernel: USB keyboards (the keyboard has to
+//! work before any user program does), the display console, and the
+//! IOMMU. Everything else is a user-mode driver (docs/DRIVERS.md).
 
-/// UART (serial) drivers
-pub mod uart;
-
-/// PS/2 keyboard driver
+/// USB keyboards' key events to init (the kernel's input channel)
 pub mod keyboard;
 
 /// Display drivers (framebuffer, console)
@@ -24,6 +20,4 @@ pub mod usb;
 pub mod iommu;
 
 // Re-exports
-pub use uart::{Uart16550, COM1_PORT, COM2_PORT, COM3_PORT, COM4_PORT, init_com1, with_com1};
-pub use keyboard::{KeyEvent, ModifierState, SpecialKey};
 pub use display::{Framebuffer, Color, PixelFormat, init as display_init, write_str as display_write};

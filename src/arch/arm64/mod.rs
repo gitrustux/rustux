@@ -4,17 +4,12 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT
 
-//! ARM64 architecture-specific code
-//!
-//! This module contains all ARM64-specific implementations.
-//!
-//! # Modules
-//!
-//! - [`arch`] - Architecture definitions and CPU features
-//! - [`interrupt`] - GIC (Generic Interrupt Controller) support
-//! - [`mm`] - Memory management unit (MMU) and page tables
+//! aarch64 (docs/PORTING.md): the boot flow (kmain), page tables (mmu),
+//! exceptions and system calls, the GIC (v2 and v3) and message-signalled
+//! interrupts, the generic timer, PSCI for the other CPUs, and ACPI's
+//! MADT/MCFG/SPCR. The rest of the kernel reaches them through the same
+//! `arch::*` facades as x86-64.
 
-pub mod arch;
 #[cfg(target_arch = "aarch64")]
 pub mod cpu;
 #[cfg(target_arch = "aarch64")]
@@ -41,10 +36,4 @@ pub mod percpu;
 pub mod platform;
 #[cfg(target_arch = "aarch64")]
 pub mod context;
-pub mod interrupt;
-pub mod mm;
 
-// Re-exports
-pub use arch::{Arm64ArchInfo, Arm64Features, Arm64SpInfo, Arm64InterruptController, ARM64_MAX_CPUS, ARM64_PAGE_SIZE};
-pub use interrupt::{GicV2, GicV3, GicVersion, GicInfo};
-pub use mm::{PAddr};

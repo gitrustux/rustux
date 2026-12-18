@@ -168,11 +168,11 @@ unsafe fn table(paddr: u64) -> *mut u64 {
 
 fn cpu_has_1g_pages() -> bool {
     // CPUID.80000001H:EDX[26] = Page1GB
-    let max_ext = unsafe { core::arch::x86_64::__cpuid(0x8000_0000) }.eax;
+    let max_ext = core::arch::x86_64::__cpuid(0x8000_0000).eax;
     if max_ext < 0x8000_0001 {
         return false;
     }
-    let r = unsafe { core::arch::x86_64::__cpuid(0x8000_0001) };
+    let r = core::arch::x86_64::__cpuid(0x8000_0001);
     r.edx & (1 << 26) != 0
 }
 

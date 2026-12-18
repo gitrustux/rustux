@@ -1,6 +1,6 @@
 # Design: Kernel Services, IPC and Scheduling
 
-Target design for the scheduler and IPC objects, adapted from the Zircon model. Taken from the project's first design note ("Let us begin"). The current kernel implements only a single-CPU round-robin scheduler (`src/sched/`) and stubs for most object syscalls; this document describes where it is heading.
+Target design for the scheduler and IPC objects, adapted from the Zircon model. Taken from the project's first design note ("Let us begin"). The kernel now has most of it: an SMP scheduler (`src/process/run.rs`) and the objects in `../OBJECTS.md`; where this note and the code differ, the code and `../SYSCALL.md` win.
 
 ## Kernel services
 

@@ -53,7 +53,7 @@ impl DebugLog {
             return;
         }
         for &b in bytes {
-            unsafe { crate::klog::port_put(b) };
+            crate::klog::port_put(b);
         }
     }
 }

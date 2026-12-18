@@ -21,7 +21,7 @@
 //! | Architecture | Syscall Instruction | Arg Registers | Return |
 //! |--------------|---------------------|---------------|--------|
 //! | ARM64 | `svc #0` | x0-x6 | x0 |
-//! | AMD64 | `syscall` | rdi, rsi, rdx, r10, r8, r9 | rax |
+//! | AMD64 | `int 0x80` | rdi, rsi, rdx, r10, r8, r9 | rax |
 //! | RISC-V | `ecall` | a0-a6 | a0 |
 //!
 //! # Error Return Convention
@@ -101,100 +101,6 @@ impl X86Iframe {
     }
 }
 
-/// Syscall general registers
-///
-/// This contains the registers used for syscall arguments.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct X86SyscallGeneralRegs {
-    pub rdi: u64,
-    pub rsi: u64,
-    pub rdx: u64,
-    pub r10: u64,
-    pub r8: u64,
-    pub r9: u64,
-    pub rax: u64,  // syscall number / return value
-    pub r11: u64,  // saved user RFLAGS
-    pub rcx: u64,  // user RIP
-    pub rbx: u64,
-    pub rbp: u64,
-    pub r12: u64,
-    pub r13: u64,
-    pub r14: u64,
-    pub r15: u64,
-    pub rsp: u64,  // user RSP
-    pub rip: u64,  // user RIP
-    pub rflags: u64,  // user RFLAGS
-}
-
-impl X86SyscallGeneralRegs {
-    /// Create a new zeroed syscall register struct
-    pub const fn new() -> Self {
-        Self {
-            rdi: 0,
-            rsi: 0,
-            rdx: 0,
-            r10: 0,
-            r8: 0,
-            r9: 0,
-            rax: 0,
-            r11: 0,
-            rcx: 0,
-            rbx: 0,
-            rbp: 0,
-            r12: 0,
-            r13: 0,
-            r14: 0,
-            r15: 0,
-            rsp: 0,
-            rip: 0,
-            rflags: 0,
-        }
-    }
-}
-
-/// Syscall statistics (for debugging/monitoring)
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct SyscallStats {
-    /// Number of times this syscall was called
-    pub count: u64,
-    /// Total time spent in this syscall (TSC ticks)
-    pub total_time: u64,
-    /// Maximum time spent in a single call (TSC ticks)
-    pub max_time: u64,
-}
-
-impl SyscallStats {
-    /// Create a new zeroed syscall stats struct
-    pub const fn new() -> Self {
-        Self {
-            count: 0,
-            total_time: 0,
-            max_time: 0,
-        }
-    }
-}
-
-/// Per-syscall call counts
-static SYSCALL_COUNTS: [core::sync::atomic::AtomicU64; 256] = [const { core::sync::atomic::AtomicU64::new(0) }; 256];
-
-/// Record a syscall invocation
-#[allow(dead_code)]
-fn record_syscall(num: u32) {
-    if let Some(c) = SYSCALL_COUNTS.get(num as usize) {
-        c.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-/// Statistics for a syscall (only the count is recorded so far)
-pub fn get_syscall_stats(syscall_num: u32) -> Option<SyscallStats> {
-    SYSCALL_COUNTS.get(syscall_num as usize).map(|c| SyscallStats {
-        count: c.load(core::sync::atomic::Ordering::Relaxed),
-        ..SyscallStats::new()
-    })
-}
-
 // Syscall numbers (Stable v1)
 //
 // These numbers are frozen as part of the stable ABI v1.
@@ -269,9 +175,9 @@ pub const fn ok_to_ret_isize(val: isize) -> SyscallRet {
     val
 }
 
-/// ============================================================================
-/// Syscall Dispatcher
-/// ============================================================================
+// ============================================================================
+// Syscall Dispatcher
+// ============================================================================
 
 /// System call dispatcher
 ///
@@ -429,20 +335,9 @@ pub extern "C" fn syscall_dispatch(args: SyscallArgs) -> SyscallRet {
     }
 }
 
-/// ============================================================================
-/// Syscall Handler Implementations (Stubs)
-/// ============================================================================
-
-/// Stub for syscall handlers not yet implemented
-macro_rules! syscall_stub {
-    ($name:ident) => {
-        fn $name(args: SyscallArgs) -> SyscallRet {
-            // TODO: Implement $name
-            let _ = args;
-            err_to_ret(RxStatus::ERR_NOT_SUPPORTED)
-        }
-    };
-}
+// ============================================================================
+// Syscall Handler Implementations (Stubs)
+// ============================================================================
 
 fn sys_handle_close(args: SyscallArgs) -> SyscallRet {
     object::sys_handle_close(args)
@@ -479,7 +374,7 @@ fn sys_debug_write(args: SyscallArgs) -> SyscallRet {
                 core::hint::spin_loop();
             }
             for &c in &bytes {
-                unsafe { crate::klog::put(c) };
+                crate::klog::put(c);
             }
             WRITING.store(false, core::sync::atomic::Ordering::Release);
             crate::arch::cpu::irq_restore(irq);
@@ -502,37 +397,13 @@ fn sys_debug_write(args: SyscallArgs) -> SyscallRet {
 /// This syscall voluntarily gives up the CPU to other processes.
 /// It calls the scheduler to find and switch to the next runnable process.
 fn sys_yield(_args: SyscallArgs) -> SyscallRet {
-    use crate::sched::round_robin;
-
-    match round_robin::yield_cpu() {
-        Ok(()) => ok_to_ret(0),
-        Err(e) => {
-            // Debug output
-            let msg = b"[YIELD] Failed: ";
-            for &b in msg {
-                unsafe {
-                    crate::klog::put(b);
-                }
-            }
-            for b in e.as_bytes() {
-                unsafe {
-                    crate::klog::put(*b);
-                }
-            }
-            let msg = b"\n";
-            for &b in msg {
-                unsafe {
-                    crate::klog::put(b);
-                }
-            }
-            err_to_ret(RxStatus::ERR_INVALID_ARGS)
-        }
-    }
+    crate::process::run::yield_now();
+    ok_to_ret(0)
 }
 
-/// ============================================================================
-/// Module Initialization
-/// ============================================================================
+// ============================================================================
+// Module Initialization
+// ============================================================================
 
 /// Initialize the syscall subsystem
 pub fn init() {
@@ -540,9 +411,9 @@ pub fn init() {
     // TODO: Set up syscall tables, etc.
 }
 
-/// ============================================================================
-/// Syscall Numbers
-/// ============================================================================
+// ============================================================================
+// Syscall Numbers
+// ============================================================================
 
 /// System call numbers (Stable v1)
 pub mod number {

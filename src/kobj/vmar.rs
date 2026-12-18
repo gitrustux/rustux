@@ -473,9 +473,6 @@ impl Aspace {
         (mapped, private, shared)
     }
 
-    pub fn mapping_count(&self) -> usize {
-        self.inner.lock().maps.len()
-    }
 }
 
 fn range_end(addr: u64, len: u64) -> Result<u64, RxStatus> {

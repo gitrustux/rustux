@@ -103,7 +103,7 @@ pub unsafe fn init(alloc: mmu::AllocFn) -> Result<u8, &'static str> {
     VERSION.store(ver, Ordering::Relaxed);
     init_distributor();
     init_cpu()?;
-    IRQ_HANDLER.store(handle_irq as usize as u64, Ordering::Release);
+    IRQ_HANDLER.store(handle_irq as *const () as usize as u64, Ordering::Release);
     Ok(ver)
 }
 

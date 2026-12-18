@@ -49,7 +49,7 @@ pub type Result<T> = core::result::Result<T, UsbError>;
 pub(crate) fn log(s: &str) {
     crate::drivers::display::kernel_message(s);
     for &b in s.as_bytes() {
-        unsafe { crate::klog::put(b) };
+        crate::klog::put(b);
     }
 }
 

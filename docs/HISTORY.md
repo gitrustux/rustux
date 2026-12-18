@@ -21,7 +21,7 @@ The large architecture checklist that grew out of this plan is now [`ROADMAP.md`
 
 ## 2025-01: Wrong directory structure
 
-The first refactor created `rustux/kernel/src/kernel/...` with bootloaders and apps alongside. The kernel was moved to the repository root (`src/arch`, `src/drivers`, `src/interrupt`, `src/sched`, `src/mm`, `src/process`, `lib.rs`). The interrupt-controller abstraction from that refactor (the `InterruptController` trait and `X86_64InterruptController`, using the IOAPIC for routing and sending EOI to the local APIC) survived and is in `src/traits.rs` and `src/arch/amd64/`.
+The first refactor created `rustux/kernel/src/kernel/...` with bootloaders and apps alongside. The kernel was moved to the repository root (`src/arch`, `src/drivers`, `src/interrupt`, `src/sched`, `src/mm`, `src/process`, `lib.rs`). The interrupt-controller abstraction from that refactor (the `InterruptController` trait and `X86_64InterruptController`, using the IOAPIC for routing and sending EOI to the local APIC) survived in `src/traits.rs` until the December 2026 cleanup removed it with the other unused early layers (`src/sched`, `src/interrupt`, `src/acpi`, `src/testing`); interrupts are now routed by `arch/amd64/apic.rs` and `arch/arm64/gic.rs` behind `arch::platform`.
 
 ## 2025-01: "No output from QEMU + OVMF"
 

@@ -10,8 +10,8 @@
 //! (`/bin/ps2kbd`); the kernel only sets up the 8042 controller at boot.
 //! The USB keyboard driver is still in the kernel: it is polled on the
 //! timer tick, its characters collect in a buffer here, and they go out
-//! over the kernel input channel, whose other end belongs to `init`.
-//! The scancode tables in `layout` are kept for reference and tests.
+//! over the kernel input channel, whose other end belongs to `init`
+//! (keyboard layouts are applied in userspace, by `inputd`).
 //!
 //! ## Hardware
 //! - Data port: 0x60
@@ -19,15 +19,9 @@
 //! - IRQ: IRQ1 (interrupt 33)
 //!
 pub mod ps2;
-pub mod layout;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
-// Re-exports
-pub use layout::{
-    KeyEvent, ModifierState, SpecialKey,
-    scancode_to_keyevent,
-};
 pub use ps2::{
     CircularBuffer, INPUT_BUFFER_SIZE,
     PS2_DATA_PORT, PS2_CMD_PORT,
@@ -143,19 +137,4 @@ pub fn push_input(c: u8) {
 /// Check if keyboard driver has been initialized
 pub fn is_initialized() -> bool {
     INITIALIZED.load(Ordering::Acquire)
-}
-
-/// Whether an 8042 controller was found at boot
-pub fn ps2_present() -> bool {
-    PRESENT.load(Ordering::Acquire)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_initialized_flag() {
-        assert!(!is_initialized());
-    }
 }

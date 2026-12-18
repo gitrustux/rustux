@@ -168,7 +168,7 @@ pub unsafe fn prepare_kernel_stack(kernel_stack_top: u64, entry: u64, user_stack
     }
     p.add(0).write(entry); // x19
     p.add(1).write(user_stack_top); // x20
-    p.add(11).write(rustux_enter_user as usize as u64); // x30
+    p.add(11).write(rustux_enter_user as *const () as usize as u64); // x30
     sp
 }
 
@@ -196,6 +196,6 @@ pub unsafe fn prepare_fork_stack(child_top: u64, parent_top: u64, rax: u64) -> u
     for i in 0..12 {
         p.add(i).write(0);
     }
-    p.add(11).write(rustux_fork_return as usize as u64);
+    p.add(11).write(rustux_fork_return as *const () as usize as u64);
     sp
 }

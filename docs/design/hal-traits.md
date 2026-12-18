@@ -1,6 +1,6 @@
 # HAL (Hardware Abstraction Layer) Traits Specification
 
-> **Design target.** Moved from `gitrustux/loader` (`docs/hal_traits_spec.md`). The kernel currently implements only the interrupt-controller part of this (`src/traits.rs`).
+> **Design target.** Moved from `gitrustux/loader` (`docs/hal_traits_spec.md`). The kernel did not adopt traits: each architecture provides the same functions behind the facades in `src/arch/` (`cpu`, `mmu`, `percpu`, `smp`, `platform`, `context`, `msi`), chosen at compile time (`../PORTING.md`).
 
 **Purpose:** Zero-cost, per-arch implementations providing architecture-specific primitives to the portable kernel core.
 
