@@ -186,9 +186,22 @@ x86-64.
   for any architecture; x86-64's division by zero, which aarch64 does not
   trap, tagged and left out of `signals.out`). The command tests now pass
   on aarch64 but `cxx`.
-- **A7 (next)** the ports (libc++, then the browser's) for aarch64; a
-  framebuffer (virtio-gpu, or UEFI's GOP) and the desktop; rboot for
-  aarch64 and a disk image; INTx from ACPI's `_PRT` and IORT.
+- **A7a** the desktop: the kernel reads its command line from UEFI's load
+  options (QEMU's `-append` with `-kernel`) and passes it to init, as on
+  x86-64; with `desktop`, the session runs on virtio-gpu-pci. A machine
+  whose firmware leaves no framebuffer (aarch64's QEMU virt; x86-64 with
+  virtio-gpu-pci alone) had no display claim to give the driver, so the
+  kernel counted the text console as shown and the input service sent
+  every key there, none to the desktop: `display_claim` with neither info
+  nor VMO now gives the claim alone, which devmgr hands such a driver.
+  `ARCH=aarch64 scripts/run-desktop-test.sh` passes (28 checks).
+- **A7 (next)** the ports (libc++, then the browser's) for aarch64; the
+  apps' packages for aarch64; rboot for aarch64 and a disk image; INTx
+  from ACPI's `_PRT` and IORT; the text console on a machine without a
+  firmware framebuffer (Ctrl+Alt+F1 turns the screen off there: the
+  console takes the keys, its text goes to the serial port only, as the
+  kernel's console has no framebuffer to draw into; virtio-gpu could give
+  it one).
 
 Shared names the port added: `arch::types` (PAddr, VAddr, PAGE_SIZE,
 RxStatus, RxResult) and `arch::mmu` (phys_to_virt, virt_to_phys); the

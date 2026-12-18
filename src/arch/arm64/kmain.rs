@@ -131,7 +131,47 @@ fn record_kernel_image() {
     if let Ok(li) = uefi::boot::open_protocol_exclusive::<LoadedImage>(uefi::boot::image_handle()) {
         let (base, size) = li.info();
         mmu::set_kernel_image(base as u64, size);
+        // the command line: the load options (QEMU's -append with -kernel,
+        // a boot manager's entry), as x86-64 takes them
+        if let Ok(opts) = li.load_options_as_cstr16() {
+            let mut text = [0u8; 512];
+            let mut n = 0;
+            for c in opts.iter() {
+                let u = u16::from(*c);
+                if n == text.len() - 1 || !(0x20..0x7f).contains(&u) {
+                    break;
+                }
+                text[n] = u as u8;
+                n += 1;
+            }
+            // (a shell may pass the program's own name first)
+            let mut words = text[..n].split(|&b| b == b' ').filter(|w| !w.is_empty()).peekable();
+            if words.peek().is_some_and(|w| w.len() >= 4 && w[w.len() - 4..].eq_ignore_ascii_case(b".efi")) {
+                words.next();
+            }
+            let cl = unsafe { CMDLINE.boot_mut() };
+            for w in words {
+                if cl.1 + w.len() + 1 > cl.0.len() {
+                    break;
+                }
+                if cl.1 > 0 {
+                    cl.0[cl.1] = b' ';
+                    cl.1 += 1;
+                }
+                cl.0[cl.1..cl.1 + w.len()].copy_from_slice(w);
+                cl.1 += w.len();
+            }
+        }
     }
+}
+
+/// The kernel command line (printable ASCII; kept here: the firmware's
+/// memory is gone after ExitBootServices)
+static CMDLINE: rustux::sync::BootCell<([u8; 512], usize)> = rustux::sync::BootCell::new(([0; 512], 0));
+
+fn cmdline() -> &'static str {
+    let (buf, len) = CMDLINE.get();
+    core::str::from_utf8(&buf[..*len]).unwrap_or("")
 }
 
 #[entry]
@@ -480,9 +520,21 @@ fn start_init() {
         (pa::KERNEL_INPUT, KObject::Channel(rustux::drivers::keyboard::take_input_channel()), Rights(Rights::CHANNEL)),
         (pa::VMO_BOOTFS, KObject::Vmo(bootfs), Rights(read_only)),
     ];
+    // The command line's words become init's arguments (as on x86-64)
     let mut args = launch::ProcArgs::default();
     args.args.extend_from_slice(b"/bin/init\0");
     args.argc = 1;
+    let line = cmdline();
+    if !line.is_empty() {
+        say("[BOOT] Command line: ");
+        say(line);
+        say("\n");
+    }
+    for word in line.split(' ').filter(|w| !w.is_empty()) {
+        args.args.extend_from_slice(word.as_bytes());
+        args.args.push(0);
+        args.argc += 1;
+    }
     match launch::spawn_init("/bin/init", elf, &rustux::kobj::task::Job::root(), extra, args) {
         Ok(_) => {
             say("[INIT] init started\n");

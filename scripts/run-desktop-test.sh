@@ -16,10 +16,41 @@
 # Exit status 0 if all is well.
 #
 #   scripts/run-desktop-test.sh [KERNEL.efi]
+#   ARCH=aarch64 scripts/run-desktop-test.sh [KERNEL.efi]
 #
-# Needs qemu-system-x86_64, OVMF, mtools, python3.
+# Needs qemu-system-x86_64, OVMF, mtools, python3. ARCH=aarch64 (PORTING.md
+# A7): QEMU's virt machine with AAVMF instead, the kernel passed with
+# -kernel and the command line with -append, virtio-gpu-pci for the screen
+# (1280x800 as x86-64's), a USB keyboard (no PS/2), the serial console as
+# the log; the checks are the same.
 set -u
 cd "$(dirname "$0")/.."
+ARCH=${ARCH:-x86_64}
+if [ "$ARCH" = aarch64 ]; then
+    EFI=${1:-target/aarch64-unknown-uefi/release/rustux.efi}
+    [ -f "$EFI" ] || { echo "no $EFI (build it first)"; exit 2; }
+    for t in qemu-system-aarch64 python3 socat; do
+        command -v $t >/dev/null || { echo "$t is needed"; exit 2; }
+    done
+    # (emulated: everything takes about three times as long)
+    export TIME_SCALE=${TIME_SCALE:-3}
+    W=$(mktemp -d)
+    trap 'kill $Q 2>/dev/null; rm -rf "$W"' EXIT
+    cp /usr/share/AAVMF/AAVMF_CODE.no-secboot.fd "$W/code.fd" || exit 2
+    boot() { # name, extra QEMU arguments
+        rm -f "$W/mon" "$W/qmp" "$W/console.log"
+        cp /usr/share/AAVMF/AAVMF_VARS.fd "$W/vars.fd"
+        qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a72 -m "${MEM:-1G}" -smp 2 \
+            -drive if=pflash,format=raw,readonly=on,file="$W/code.fd" -drive if=pflash,format=raw,file="$W/vars.fd" \
+            -kernel "$EFI" -append "desktop nowelcome" -device virtio-gpu-pci \
+            -device qemu-xhci,id=kx -device usb-kbd,bus=kx.0 \
+            -display none -serial file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
+            -qmp unix:"$W/qmp",server,nowait "${@:2}" >/dev/null 2>&1 &
+        Q=$!
+        checks "$W" "$1"
+    }
+fi
+if [ "$ARCH" != aarch64 ]; then
 EFI=${1:-target/x86_64-unknown-uefi/release/rustux.efi}
 [ -f "$EFI" ] || { echo "no $EFI (build it first)"; exit 2; }
 OVMF=""
@@ -44,9 +75,20 @@ boot() { # name, extra QEMU arguments
         -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
         -qmp unix:"$W/qmp",server,nowait "${@:2}" >/dev/null 2>&1 &
     Q=$!
-    python3 - "$W" "$1" <<'PY'
+    checks "$W" "$1"
+}
+fi
+# The checks, on the machine boot() started (QEMU's pid in Q)
+checks() { # work dir, name
+    python3 - "$1" "$2" <<'PY'
 import json, math, os, re, socket, sys, time
 W_DIR = sys.argv[1]
+# Slower machines (aarch64 emulated: TIME_SCALE=3) get proportionally
+# longer pauses between steps and longer time limits
+SCALE = float(os.environ.get('TIME_SCALE', '1'))
+
+def pause(s):
+    time.sleep(s * SCALE)
 LOG, MON = W_DIR + '/console.log', W_DIR + '/mon'
 fails = 0
 
@@ -115,7 +157,7 @@ def log():
         return ''
 
 def wait(pat, t, start=0):
-    end = time.time() + t
+    end = time.time() + t * SCALE
     while time.time() < end:
         m = re.search(pat, log()[start:])
         if m:
@@ -156,10 +198,27 @@ def near(c, want, tol=40):
 def key(k):
     mon('sendkey ' + k)
 
+def rclick_menu(x, y, t=10):
+    """A right click that opens a popup menu above (x, y): waits until the
+    pixels above the click change (the menu drawn), so that the keys sent
+    next reach it rather than a fixed pause's guess"""
+    before = screen()
+    col = [(x + 20, yy) for yy in range(y - 120, y - 10, 10)]
+    old = [before(*p) for p in col]
+    rclick(x, y)
+    end = time.time() + t * SCALE
+    while time.time() < end:
+        now = screen()
+        if any(not near(now(*p), o, 12) for p, o in zip(col, old)):
+            pause(0.5)
+            return True
+        time.sleep(0.5)
+    return False
+
 ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x16141E, 0x16141E  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
 
 def wait_pixel(x, y, want, t, tol=8):
-    end = time.time() + t
+    end = time.time() + t * SCALE
     while time.time() < end:
         if near(screen()(x, y), want, tol):
             return True
@@ -180,12 +239,12 @@ check(not near(px(640, 300), 0x0B0A10, 2), 'the wallpaper (%06x)' % px(640, 300)
 click(25, 782)
 check(wait_pixel(160, 90, 0x16141E, 20), 'Apps opens the menu (its Files favorite; %06x)' % screen()(160, 90))
 click(25, 782)
-time.sleep(3)
+pause(3)
 check(not near(screen()(160, 90), 0x16141E, 2), 'Apps again closes the menu (%06x)' % screen()(160, 90))
 key('meta_l')
 check(wait_pixel(160, 90, 0x16141E, 20), 'the Super key alone opens the menu (%06x)' % screen()(160, 90))
 key('ret')
-time.sleep(4)
+pause(4)
 px = screen()
 check(not near(px(160, 90), 0x16141E, 2) or not near(px(160, 140), 0x0B0A10, 30), 'Enter starts an application and closes the launcher')
 
@@ -197,7 +256,7 @@ def rclick(x, y):
     to(x, y)
     qmp_events([{'type': 'btn', 'data': {'down': True, 'button': 'right'}}])
     qmp_events([{'type': 'btn', 'data': {'down': False, 'button': 'right'}}])
-    time.sleep(0.5)
+    pause(0.5)
 
 def find_in_panel(colour, tol=6, x0=40, x1=900):
     px = screen()
@@ -209,35 +268,33 @@ def find_in_panel(colour, tol=6, x0=40, x1=900):
 FILES_TILE, GEAR_TILE = 0x3478D9, 0x5A6270
 check(find_in_panel(FILES_TILE, 6, 40, 400) is not None, 'the panel: Files pinned with its icon')
 key('ctrl-alt-f1')
-time.sleep(1)
+pause(1)
 n2 = len(log())
 type_('settings about &\n')
-time.sleep(2)
+pause(2)
 key('ctrl-alt-f7')
-time.sleep(6)
+pause(6)
 gx = find_in_panel(GEAR_TILE)
 check(gx is not None, "Settings' window button has its icon, the gear (x %s)" % gx)
 if gx is not None:
-    rclick(gx + 4, 782)
-    time.sleep(3)
+    rclick_menu(gx + 4, 782)
     # New window, Pin to taskbar, Close window (2026-12-09): the second
     key('tab')
     key('tab')
     key('ret')
-    time.sleep(3)
+    pause(3)
     gx2 = find_in_panel(GEAR_TILE, 6, 40, 400)
     check(gx2 is not None, 'a right click on its button, Pin to taskbar: Settings is a launcher (x %s)' % gx2)
     if gx2 is not None:
-        rclick(gx2 + 4, 782)
-        time.sleep(3)
+        rclick_menu(gx2 + 4, 782)
         key('tab')
         key('tab')
         key('ret')
-        time.sleep(3)
+        pause(3)
 key('alt-f4')
-time.sleep(2)
+pause(2)
 key('ctrl-alt-f1')
-time.sleep(1)
+pause(1)
 n3 = len(log())
 type_('logs | grep -E "panel: (menu|pin|unpin)"; echo PIN-$((40-0))\n')
 wait(r'PIN-40', 15, n3)
@@ -245,80 +302,86 @@ out = log()[n3:]
 check('panel: pin settings' in out and 'panel: unpin settings' in out, 'the log: pinned, then unpinned')
 check('panel: menu New window, Pin to taskbar, Close window (settings)' in out, "the window button's menu: New window, Pin to taskbar, Close window")
 key('ctrl-alt-f7')
-time.sleep(2)
+pause(2)
 
 # 3. A notification from the console
 key('ctrl-alt-f1')
-time.sleep(1)
+pause(1)
 n = len(log())
-type_('notify Hello from the console; useradd -m alice; echo alice:secret | chpasswd\n')
-time.sleep(3)
+type_('notify Hello from the console\n')
+pause(1)
 key('ctrl-alt-f7')
-time.sleep(1)
-px = screen()
-check(near(px(SW - 16 - 320 + 200, 30), TOAST, 4), 'the notification, top right')
+# (watched for while it is shown: a toast goes after a few seconds, and
+# the user made next takes long on a slow machine)
+check(wait_pixel(SW - 16 - 320 + 200, 30, TOAST, 8, 4), 'the notification, top right')
+key('ctrl-alt-f1')
+pause(1)
+type_('useradd -m alice; echo alice:secret | chpasswd\n')
+pause(3)
+key('ctrl-alt-f7')
+pause(1)
 
 # 4. Log out (the power button, its menu's Log out), the login, alice
 click(1252, 782)
-time.sleep(3)
+pause(3)
 click(1145, 525)
 check(wait_pixel(SW // 2, 20, 0x0B0A10, 15, 2), 'Log out: the graphical login, full screen')
-time.sleep(2)
+pause(2)
 type_('alice')
 key('tab')
 type_('wrong')
 key('ret')
-time.sleep(3)
+pause(3)
 type_('secret')
 key('ret')
 check(wait_pixel(25, 787, ACCENT, 30), 'alice logs in: her panel')
-time.sleep(2)
+pause(2)
 
 # 5. Lock
 click(25, 782)
-time.sleep(3)
+pause(3)
 key('ret')          # an application in her session, to be killed at logout
-time.sleep(3)
+pause(3)
 click(1252, 782)    # the power button, its menu's Lock screen
-time.sleep(3)
+pause(3)
 click(1145, 487)
-time.sleep(2)
+pause(2)
 px = screen()
 check(px(SW // 2, SH // 2 - 30) == LOCKBOX, 'Lock: the lock screen')
 type_('nope')
 key('ret')
-time.sleep(3)
+pause(3)
 px = screen()
 check(px(SW // 2, SH // 2 - 30) == LOCKBOX, 'a wrong password: still locked')
 type_('secret')
 key('ret')
-time.sleep(2)
+pause(2)
 px = screen()
 check(px(SW // 2, SH // 2 - 30) != LOCKBOX and near(px(25, 787), ACCENT, 8), 'her password unlocks')
 
 # Log out again: her programs go
 click(1252, 782)
-time.sleep(3)
+pause(3)
 click(1145, 525)
-time.sleep(4)
+pause(4)
 
 # 6. The console, and what happened
 key('ctrl-alt-f1')
-time.sleep(1)
+pause(1)
 n = len(log())
 type_('echo console works; ps; logs | grep -E "desktop: |launcher: started|panel: launcher|super: |notification|lock screen|unlocked"\n')
 wait(r'console works', 10, n)
-time.sleep(5)
+pause(5)
 out = log()[n:]
 # The end of her session can come later on a busy machine: ask again
 for _ in range(4):
     if 'desktop: alice logged out' in out:
         break
-    time.sleep(5)
+    pause(5)
     m = len(log())
     type_('logs | grep "logged out"\n')
     wait(r'logged out', 10, m)
-    time.sleep(2)
+    pause(2)
     out = log()[n:]
 check('\nconsole works' in out, 'the console works')
 check(re.search(r'desktop: root logged in \(/etc/autologin\)', out) is not None, 'root\'s session from /etc/autologin')

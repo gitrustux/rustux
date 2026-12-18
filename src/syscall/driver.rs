@@ -578,6 +578,19 @@ pub fn sys_display_claim(args: SyscallArgs) -> SyscallRet {
     let (res, info, vmo_out, claim_out) = (args.arg_u32(0), args.arg(1), args.arg(2), args.arg(3));
     ret((|| {
         require_resource(res)?;
+        // No info and no VMO asked for: the claim alone, which says whether
+        // the text console or graphics have the screen (display_console),
+        // for a display driver on a machine whose firmware left no
+        // framebuffer (virtio-gpu-pci; aarch64's QEMU virt). Without it the
+        // console counted as shown and the input service kept every key
+        // for it, away from the desktop.
+        if info == 0 && vmo_out == 0 {
+            user::check(claim_out, 4, true)?;
+            let claim = crate::kobj::display::DisplayClaim::take().ok_or(RxStatus::ERR_BUSY)?;
+            let c = install(KObject::Display(claim), Rights::DISPLAY)?;
+            user::write_u32(claim_out, c)?;
+            return Ok(0);
+        }
         let fb = crate::kobj::display::boot_framebuffer().ok_or(RxStatus::ERR_NOT_FOUND)?;
         user::check(info, DISPLAY_INFO_SIZE, true)?;
         user::check(vmo_out, 4, true)?;

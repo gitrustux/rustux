@@ -575,6 +575,12 @@ static inline rx_status_t rx_display_claim(rx_handle_t resource, rx_display_info
                                            rx_handle_t *claim) {
     return RX_SYS(0x9B, resource, info, vmo, claim);
 }
+// The claim alone, without the framebuffer (there may be none: a display
+// driver's device that the firmware did not show); it says through
+// display_console whether the text console or graphics have the screen
+static inline rx_status_t rx_display_claim_console(rx_handle_t resource, rx_handle_t *claim) {
+    return RX_SYS(0x9B, resource, 0, 0, claim);
+}
 // display_console(claim, mode): RX_DISPLAY_TEXT shows the kernel's text
 // console, RX_DISPLAY_GRAPHICS the claim holder's pixels (the console
 // stops drawing); RX_DISPLAY_QUERY (no handle needed) returns which is shown

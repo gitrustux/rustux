@@ -657,6 +657,11 @@ static void start_driver(struct pci *p) {
             argv[9] = 0;
             hs[nh++] = (rx_spawn_handle_t){ RX_PA_USER1, vmo };
             hs[nh++] = (rx_spawn_handle_t){ RX_PA_USER2, claim };
+        } else if (rx_display_claim_console(resource, &claim) == RX_OK) {
+            // No framebuffer from the firmware (virtio-gpu-pci; aarch64):
+            // the claim alone, so that the driver can say when graphics
+            // have the screen (the input service sends keys there then)
+            hs[nh++] = (rx_spawn_handle_t){ RX_PA_USER2, claim };
         }
     }
     nh = driver_stdio(hs, nh, &p->out);
