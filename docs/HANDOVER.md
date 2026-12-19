@@ -134,6 +134,7 @@ Everything runs in QEMU (`docs/TESTS.md` describes each). Useful ones:
 | `run-packages-test.sh` | rpg, upgrades | 6 min |
 | `run-rboot-test.sh` | the boot manager, old layout | 1.5 min |
 | `run-install-test.sh` (`ARCH=aarch64`, `PARTS="A1 A2"`, `KEEP_WORK=1`) | installer: erase, upgrades, boot counting, replace, alongside Windows, power cut; F G H: migrating the old layout (B5) | 60-90 min |
+| `run-release-migrate-test.sh OLD.img REPODIR PUB.pem` | a released old-layout install (0.2.54) upgraded to a `release.sh --test` build and migrated | 40 min |
 | `run-arm64-test.sh` | aarch64: GICv3, GICv2, rboot image | 7 min |
 | `run-fat-test.sh` | FAT driver against the host's tools | 1.5 min |
 | `run-browser-b1-test.sh`, `run-browser-b2-test.sh`, `run-lb4-review-test.sh`, `run-appupdates-test.sh` | browser, FoxLabs review, app updates | 4-11 min |
@@ -210,6 +211,24 @@ leave the system unbootable; x86-64 and aarch64 alike):
   root, `/var/www`, the key): `release.sh` itself; `build-live-image.sh`
   was run with stand-ins for parted, losetup and mount. The migrated
   scenario's tests come with B5.
+
+- Release tooling (2026-12-18): `release.sh --test DIR` makes a whole
+  release as rxdev (throwaway key, every output under DIR, `/var/www`
+  refused, nothing published; BUILDING.md); `build-live-image.sh` needs no
+  root (compared with the loop-device image: the same); packages no longer
+  take the builder's umask. Run: the test release 0.2.55 (x86-64 and
+  arm64); `run-install-test.sh` with `LIVE_IMG=` from both images (all
+  parts; the only failures were checks hard-coding a 5-character
+  version's padding, fixed and checked against those runs' logs);
+  `run-release-migrate-test.sh`: the released 0.2.54 installed, upgraded
+  by its own rpg to 0.2.55, migrated (passed 4 of 5; once 0.2.54's
+  rpg failed to write the new image to the EFI partition through its old
+  FAT driver and changed nothing: installed 0.2.54 systems may need a
+  second `rpg upgrade` to reach the next release; the retry is untried,
+  TESTS.md). Still not run: `release.sh` for real
+  (root, the key, `/var/www`: the owner's). `build-apps.sh` and
+  `build-outside-app.sh` had the same umask dependence: fixed the same
+  way (their tests not rerun).
 
 **FAT driver (central to the boot partition):** fixed 2026-12-18: writes
 were quadratic (399 s for 168 MB, now 33 s, like ext4); cached sectors are

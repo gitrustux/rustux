@@ -1,0 +1,207 @@
+#!/bin/bash
+# A released live image's installation, upgraded to a new build and moved
+# to the boot partition (2026-12-18; docs/BOOT.md "Migrating", TESTS.md):
+#
+#   scripts/run-release-migrate-test.sh OLD.img REPODIR PUBKEY.pem [SUITE]
+#
+# OLD.img: a released x86-64 live image of the old layout (0.2.54: a copy,
+# never the published file); REPODIR: the repository of the new build
+# (release.sh --test DIR: DIR/html/download/rustica), signed with the key
+# whose public half is PUBKEY.pem; SUITE: testing (default) or redfox.
+#
+# Four QEMU boots (x86-64, OVMF):
+#  1. OLD.img's live session (its menu: Try Rustica Server): its installer,
+#     manual mode, onto a disk with an EFI partition (512 MiB), a root
+#     (2 GiB) and 1.3 GiB free after them: the old layout;
+#  2. that disk: the old rpg takes the key (rpg key add), the repository as
+#     its source (a second disk), upgrades (once more if the first left the
+#     image out: 0.2.54's FAT driver sometimes fails that write; NOTE:
+#     lines say so);
+#  3. the new build starts (from the EFI partition); rustica-migrate-boot
+#     status, then the migration;
+#  4. the boot partition starts (counted), is blessed, the old files leave
+#     the EFI partition; rpg verify, rpg boot status.
+# Then the host's e2fsck and fsck.fat. KEEP_WORK=1, LOGDIR=DIR as in
+# run-install-test.sh. 2 GiB of memory (MEM=): 0.2.54's live session runs
+# out of 1 GiB while its rpg installs (fixed in B4, after 0.2.54).
+set -u
+cd "$(dirname "$0")/.."
+OLD=${1:?OLD.img} REPO=${2:?REPODIR} PEM=${3:?PUBKEY.pem} SUITE=${4:-testing}
+CODE="" VARS=""
+for d in /usr/share/OVMF /usr/share/edk2/ovmf /usr/share/edk2-ovmf/x64 /usr/share/qemu; do
+    for s in _4M ""; do
+        if [ -z "$CODE" ] && [ -f "$d/OVMF_CODE$s.fd" ] && [ -f "$d/OVMF_VARS$s.fd" ]; then CODE=$d/OVMF_CODE$s.fd; VARS=$d/OVMF_VARS$s.fd; fi
+    done
+done
+[ -n "$CODE" ] || { echo "OVMF not found"; exit 2; }
+export PATH=$PATH:/sbin:/usr/sbin
+for t in qemu-system-x86_64 mkfs.fat fsck.fat mcopy e2fsck socat python3; do
+    command -v $t >/dev/null || { echo "$t is needed"; exit 2; }
+done
+case $(realpath -m "$OLD") in /var/www/*) echo "use a copy of the released image, not the published file"; exit 2 ;; esac
+NEWV=$(find "$REPO/pool" -name 'rustica-system-*_*_x86_64.rpg' -printf '%f\n' | cut -d_ -f2 | sort -V | tail -1)
+[ -n "$NEWV" ] || { echo "$REPO: no x86-64 system image"; exit 2; }
+
+W=$(mktemp -d)
+QPID=""
+BOOTN=0
+[ -n "${LOGDIR:-}" ] && mkdir -p "$LOGDIR"
+keep_log() { [ -n "${LOGDIR:-}" ] && [ -f "$W/dbg.log" ] && BOOTN=$((BOOTN + 1)) && cp "$W/dbg.log" "$LOGDIR/boot$BOOTN.log"; return 0; }
+cleanup() { [ -n "$QPID" ] && kill $QPID 2>/dev/null; keep_log; if [ -n "${KEEP_WORK:-}" ]; then echo "work folder kept: $W"; else rm -rf "$W"; fi; }
+trap cleanup EXIT
+fail=0
+
+# ---- the disks ----
+cp --sparse=always "$OLD" "$W/live.img"
+truncate -s 512M "$W/esp.fat"; mkfs.fat -F 32 -n ESP "$W/esp.fat" >/dev/null
+truncate -s 2G "$W/root.img"
+python3 scripts/gpt-wrap.py --disk 7 "$W/disk.img" esp:"$W/esp.fat" linux:"$W/root.img" free:1300 && rm -f "$W/esp.fat" "$W/root.img"
+mkdir -p "$W/r"
+cp -r "$REPO" "$W/r/repo"; cp "$PEM" "$W/r/test.pem"
+cat > "$W/r/upgrade.sh" <<UP
+rpg key add /mnt/test.pem rpg-test
+rpg source remove 1
+rpg source add file:///mnt/repo $SUITE main
+rpg update
+rpg upgrade -y
+# (0.2.54's FAT driver sometimes fails to write the image to the EFI
+# partition: rpg then changes nothing and says so; a second rpg upgrade,
+# as its message invites, is what a user does. Counted: RETRIED)
+rpg list --installed | grep -q "^rustica-system-$NEWV " || { echo "UPGRADE-RETRIED-1"; rpg upgrade -y; }
+rpg list --installed | grep -q "^rustica-system-$NEWV " || { echo "UPGRADE-RETRIED-2"; rpg upgrade -y; }
+rpg boot list
+UP
+truncate -s $(( $(du -sm "$W/r" | cut -f1) + 64 ))M "$W/repo.fat"
+mkfs.fat -F 32 -n RPGREPO "$W/repo.fat" >/dev/null
+mcopy -i "$W/repo.fat" -s "$W/r/repo" "$W/r/test.pem" "$W/r/upgrade.sh" :: || { echo "mcopy failed"; exit 2; }
+LIVE="-drive file=$W/live.img,if=none,id=l,format=raw -device virtio-blk-pci,drive=l,bootindex=0"
+DISK="-drive file=$W/disk.img,if=none,id=n,format=raw -device nvme,serial=rustica09,drive=n"
+REPOD="-drive file=$W/repo.fat,if=none,id=r,format=raw -device virtio-blk-pci,drive=r"
+
+log() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$W/dbg.log" 2>/dev/null; }
+start_qemu() {
+    [ -f "$W/vars.fd" ] || cp "$VARS" "$W/vars.fd"
+    keep_log
+    rm -f "$W/dbg.log" "$W/mon.sock"
+    qemu-system-x86_64 -machine q35 -m ${MEM:-2G} -smp 2 \
+        -drive if=pflash,format=raw,readonly=on,file="$CODE" -drive if=pflash,format=raw,file="$W/vars.fd" \
+        $* -nic none -display none -debugcon file:"$W/dbg.log" -no-reboot -monitor unix:"$W/mon.sock",server,nowait >/dev/null 2>&1 &
+    QPID=$!
+}
+wait_for() {  # TEXT COUNT SECONDS
+    for _ in $(seq $(($3 * 2))); do
+        [ "$(log | grep -ac -- "$1")" -ge "$2" ] && return 0
+        kill -0 $QPID 2>/dev/null || break
+        sleep 0.5
+    done
+    [ "$(log | grep -ac -- "$1")" -ge "$2" ] && return 0
+    echo "FAIL: no \"$1\" (x$2) within $3 s"; fail=1; return 1
+}
+keymap() {
+    python3 - "$1" <<'PY'
+import sys
+m={' ':'spc','\n':'ret','-':'minus','=':'equal','[':'bracket_left',']':'bracket_right',';':'semicolon',"'":'apostrophe','`':'grave_accent','\\':'backslash',',':'comma','.':'dot','/':'slash'}
+sh={'!':'1','@':'2','#':'3','$':'4','%':'5','^':'6','&':'7','*':'8','(':'9',')':'0','_':'minus','+':'equal','{':'bracket_left','}':'bracket_right',':':'semicolon','"':'apostrophe','~':'grave_accent','|':'backslash','<':'comma','>':'dot','?':'slash'}
+out=[]
+for c in sys.argv[1]:
+    if c.isupper(): out.append('shift-'+c.lower())
+    elif c.isalnum(): out.append(c)
+    elif c in m: out.append(m[c])
+    elif c in sh: out.append('shift-'+m.get(sh[c],sh[c]))
+print(' '.join(out))
+PY
+}
+keys() { for k in "$@"; do echo "sendkey $k" | socat - UNIX-CONNECT:"$W/mon.sock" >/dev/null; sleep 0.12; done; }
+type_text() { keys $(keymap "$1"); }
+answer() { wait_for "$1" 1 "${3:-30}" && type_text "$2"; }
+wait_end() { for _ in $(seq $(($1 * 2))); do kill -0 $QPID 2>/dev/null || { QPID=""; return 0; }; sleep 0.5; done; echo "FAIL: QEMU still running"; kill $QPID; QPID=""; fail=1; }
+expect() { log | grep -aqF -- "$1" || { echo "FAIL: expected \"$1\""; fail=1; }; }
+expect_re() { log | grep -aqE -- "$1" || { echo "FAIL: expected /$1/"; fail=1; }; }
+part_range() { python3 - "$1" "$2" <<'PY'
+import struct, sys
+d = open(sys.argv[1], 'rb'); d.seek(1024 + (int(sys.argv[2]) - 1) * 128 + 32)
+print(*struct.unpack('<QQ', d.read(16)))
+PY
+}
+check_part() {  # N LABEL ext4|fat
+    read -r first last < <(part_range "$W/disk.img" "$1")
+    dd if="$W/disk.img" of="$W/part.img" bs=512 skip=$first count=$((last - first + 1)) conv=sparse status=none
+    if [ "$3" = ext4 ]; then e2fsck -fn "$W/part.img" > "$W/fsck.out" 2>&1; else fsck.fat -n "$W/part.img" > "$W/fsck.out" 2>&1; fi && echo "$2: clean" || { echo "FAIL: $2"; cat "$W/fsck.out"; fail=1; }
+    rm -f "$W/part.img"
+}
+LOGIN="login: "
+OLDV=$(python3 - "$W/live.img" <<'PY'
+import struct, sys
+d = open(sys.argv[1], 'rb'); d.seek(1024 + 32); print(struct.unpack('<Q', d.read(8))[0])
+PY
+)
+OLDV=$(mdir -b -i "$W/live.img@@$((OLDV * 512))" ::/rustica/packages | sed -n 's|.*/rustica-system-\([^_/]*\)_.*|\1|p' | head -1)
+echo "the old image: $OLDV ($OLD); the new: $NEWV ($REPO, suite $SUITE)"
+
+echo "== 1: $OLDV's live session installs the old layout (manual mode)"
+start_qemu $LIVE $DISK
+# (its menu: desktop by default; one row down, Try Rustica Server)
+if wait_for "rboot: booting desktop in" 1 90; then
+    keys down ret
+    if wait_for "rustux:/root > " 1 240; then
+        type_text "rustica-install --disk nvme0n1 --mode manual --esp nvme0n1p1 --root nvme0n1p2 --user dave --password pw4 --hostname oldbox --yes --no-reboot && echo INSTALLED-\$((40+2)); poweroff"$'\n'
+    fi
+fi
+wait_end 2400
+log | grep -a "^Boot:\|installed on\|rustica-install:" | head -5
+expect "Rustica Server is installed on nvme0n1."
+[ "$(log | grep -ac "^INSTALLED-42")" -ge 1 ] || { echo "FAIL: not installed"; fail=1; }
+
+echo "== 2: $OLDV installed: its rpg takes the test key and the repository, upgrades to $NEWV"
+start_qemu $DISK $REPOD
+if answer "oldbox $LOGIN" $'dave\n' 240; then
+    answer "Password: " $'pw4\n'
+    answer "dave@" $'cat /etc/os-release | grep VERSION_ID; rpg boot status; ls /boot/efi/EFI/Rustica\n'
+    wait_for "dave@" 2 60 && type_text $'echo pw4 | sudo -S sh -c "mount \\$(blkid -L RPGREPO) /mnt && sh /mnt/upgrade.sh"; echo UPGRADED-$((40+2)); sudo poweroff\n'
+    wait_for "UPGRADED-42" 1 2400 && answer "assword" $'pw4\n'
+fi
+wait_end 120
+log | grep -a "VERSION_ID\|rpg\|rustica-system" | grep -v '^dave@' | head -20
+expect "VERSION_ID=$OLDV"
+expect "rustica-system: $OLDV -> $NEWV"
+log | grep -a "^UPGRADE-RETRIED\|; nothing was changed" | sed 's/^/NOTE: /'
+
+echo "== 3: $NEWV starts (the old layout); rustica-migrate-boot status, then the migration"
+start_qemu $DISK
+if answer "oldbox $LOGIN" $'dave\n' 240; then
+    answer "Password: " $'pw4\n'
+    answer "dave@" $'cat /etc/os-release | grep VERSION_ID; rpg boot status; rustica-migrate-boot status\n'
+    wait_for "dave@" 2 60 && type_text $'echo pw4 | sudo -S sh -c "rustica-migrate-boot status; rustica-migrate-boot --yes"; echo MIGRATED-$((40+2)); sudo poweroff\n'
+    wait_for "MIGRATED-42" 1 900 && answer "assword" $'pw4\n'
+fi
+wait_end 120
+log | grep -a "rboot: booting\|VERSION_ID\|rustica-migrate-boot\|old layout" | head -20
+expect "rustux-$NEWV.efi"
+expect "VERSION_ID=$NEWV"
+expect "The images are on the EFI partition (the old layout)"
+expect "This Rustica uses the old layout: its kernels are on the EFI partition."
+expect_re "nvme0n1: a boot partition of [0-9.]+ GiB \(nvme0n1p3\) can be made"
+expect "done: restart to start from the boot partition nvme0n1p3."
+
+echo "== 4: the boot partition starts (counted), is blessed; the old files leave the EFI partition"
+start_qemu $DISK
+if answer "oldbox $LOGIN" $'dave\n' 240; then
+    answer "Password: " $'pw4\n'
+    answer "dave@" $'while [ -e /var/lib/rustica/migrate-boot ]; do sleep 1; done; cat /var/log/migrate-boot.log; mount | grep nvme0n1; echo ESPFILES-$(ls /boot/efi/EFI/Rustica | wc -l) ESPENTRIES-$(ls /boot/efi/loader/entries | wc -l); ls /boot/rustica/EFI/Rustica /boot/rustica/loader/entries; rpg boot status; rpg verify; echo pw4 | sudo -S poweroff\n'
+    wait_for "power-off" 1 300
+fi
+wait_end 120
+log | grep -a "^rboot: \|ESPFILES\|done: \|files as installed" | head -20
+expect_re "rboot: boot partition [0-9a-f-]+"
+expect "rboot: rustica: try 1 of 3 (rustica+2-1.conf)"
+expect "done: this Rustica uses the boot partition nvme0n1p3"
+expect "/dev/nvme0n1p3 on /boot/rustica type vfat (rw)"
+expect "ESPFILES-1 ESPENTRIES-0"
+expect_re "newest +$NEWV +good: it started"
+expect_re "rustica-system-$NEWV: [0-9]+ files as installed"
+check_part 2 "the root" ext4
+check_part 1 "the EFI partition" fat
+check_part 3 "the boot partition" fat
+
+[ $fail = 0 ] && echo "run-release-migrate-test: all checks passed"
+exit $fail

@@ -315,6 +315,27 @@ one made from the kernel given; the versions checked are its packages'
 and the next two (the upgrades, made from the kernel given). A1 counts
 the rows from the default entry to Install in rboot's list.
 
+## A released installation upgraded and migrated (2026-12-18)
+
+`scripts/run-release-migrate-test.sh OLD.img REPODIR PUBKEY.pem [SUITE]`
+(BOOT.md "Migrating"): a copy of a released live image of the old layout
+(0.2.54) installs Rustica in manual mode on a disk with an EFI partition
+(512 MiB), a root (2 GiB) and 1.3 GiB free; that installation's own rpg
+takes a test key and a new build's repository (`release.sh --test`) and
+upgrades; the new build starts from the EFI partition, `rustica-migrate-boot
+status` offers the move and the migration is done; the next start is from
+the boot partition (counted), blessed, the EFI partition left with rboot
+only; `rpg verify` and `rpg boot status`; the host's e2fsck and fsck.fat
+are clean on all three partitions. The VM has 2 GiB (`MEM=`): 0.2.54's
+live session runs out of 1 GiB while its rpg installs (its memory was
+fixed in B4, after 0.2.54). First passed 2026-12-18: 0.2.54 to 0.2.55,
+4 of 5 runs at once. In the fifth, 0.2.54's own rpg could not write
+`system-0.2.55.img.rpg-tmp` to the EFI partition (ENOENT, through
+0.2.54's FAT driver, which predates the cache fixes of 2026-12-18) and
+changed nothing; the test now runs `rpg upgrade` again in that case and
+says so (`NOTE: UPGRADE-RETRIED`), as a user would. That retry has not been
+needed since (3 runs), so it is untried.
+
 ## Display test (step F2)
 
 `scripts/run-display-test.sh` (`DISPLAY.md`): one QEMU boot. `fbtest

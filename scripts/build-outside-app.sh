@@ -17,6 +17,9 @@
 # Needs what build-rust.sh needs (Rust with rust-src, gcc, ld), and
 # builds the C library first if it is not built.
 set -euo pipefail
+# A package's modes are what its files have here: the same for every
+# builder (root's 022, a development account's 002: 2026-12-18)
+umask 022
 R=$(cd "$(dirname "$0")/.." && pwd)
 U=$R/userspace
 APP=$(cd "${1:?usage: scripts/build-outside-app.sh APPDIR OUTDIR}" && pwd)

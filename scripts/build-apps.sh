@@ -10,6 +10,9 @@
 # here with cargo). $APPS_SRC: another folder laid out as userspace/apps
 # (the publishing test's).
 set -euo pipefail
+# A package's modes are what its files have here: the same for every
+# builder (root's 022, a development account's 002: 2026-12-18)
+umask 022
 cd "$(dirname "$0")/.."
 OUT=${1:?usage: scripts/build-apps.sh OUTDIR [ID...]}; shift
 mkdir -p "$OUT"
