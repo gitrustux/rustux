@@ -281,10 +281,10 @@ aarch64 toolchain first).
 **Open notes:** the live USB's Installed list; an intermittent malloc
 "bad pointer" once under Tokio on aarch64 (the report now shows the
 pointer and caller); `run-browser-test.sh`'s cookie check fails in the full
-run; as rxdev 6 more of its checks fail (the heavy page, the next site,
-Back, the DuckDuckGo redirect, netd's 2000 handles) because its DNS
-server cannot bind port 53 without root (`ip_unprivileged_port_start`
-1024), the same before and after YT1; the update test has 2 timing failures; the caret in contenteditable;
+run (its DNS checks run as rxdev since 2026-12-19: the test's DNS
+server on a high port, a relay in the guest on port 53;
+`run-network-test.sh` still binds the host's port 53, so as rxdev its
+DNS part cannot run); the update test has 2 timing failures; the caret in contenteditable;
 once a keystroke was lost under a flood of console output
 (`run-lb4-review-test.sh`); memory in the live session (2026-12-18): installing
 right after the live session starts ran a 1 GB machine out of memory,

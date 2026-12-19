@@ -40,7 +40,11 @@
 #
 #   scripts/run-browser-test.sh [KERNEL.efi]
 #
-# Needs qemu-system-x86_64, OVMF, mtools, python3, openssl.
+# Needs qemu-system-x86_64, OVMF, mtools, python3, openssl, gcc and the
+# C library built (userspace/build.sh: userspace/build/libc.a). No root:
+# the test's DNS server listens on a high port of the host and a relay in
+# the guest (scripts/test-progs/dnsrelay.c, fetched over the test's HTTP)
+# answers on the guest's port 53 (2026-12-19).
 set -u
 cd "$(dirname "$0")/.."
 EFI=${1:-target/x86_64-unknown-uefi/release/rustux.efi}
@@ -50,7 +54,7 @@ for p in /usr/share/ovmf/OVMF.fd /usr/share/qemu/OVMF.fd /usr/share/edk2-ovmf/x6
     [ -f "$p" ] && OVMF=$p && break
 done
 [ -n "$OVMF" ] || { echo "OVMF firmware not found"; exit 2; }
-for t in qemu-system-x86_64 mformat mmd mcopy python3 openssl; do
+for t in qemu-system-x86_64 mformat mmd mcopy python3 openssl gcc; do
     command -v $t >/dev/null || { echo "$t is needed"; exit 2; }
 done
 W=$(mktemp -d)
@@ -65,6 +69,17 @@ mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT
 mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
 echo desktop nowelcome > "$W/cmdline.txt"
 mcopy -i "$W/boot.img" "$W/cmdline.txt" ::/EFI/BOOT/cmdline.txt
+
+# The guest's DNS relay (a test's program, not the system's): built as
+# userspace/build.sh builds a program, against the C library built there
+U=userspace
+[ -f $U/build/libc.a ] && [ -f $U/build/libc/crt0.o ] || { echo "the C library is not built (userspace/build.sh)"; exit 2; }
+mkdir -p "$W/www"
+gcc -std=gnu11 -O2 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-pie -fno-pic -fno-asynchronous-unwind-tables -nostdinc \
+    -isystem "$(gcc -print-file-name=include)" -isystem $U/libc/include -c scripts/test-progs/dnsrelay.c -o "$W/dnsrelay.o" &&
+    gcc -static -nostdlib -no-pie -Wl,--build-id=none -Wl,-z,noseparate-code -T $U/libc/rustux.ld \
+        $U/build/libc/crt0.o "$W/dnsrelay.o" $U/build/libc.a "$(gcc -print-libgcc-file-name)" -o "$W/www/dnsrelay" ||
+    { echo "dnsrelay did not build"; exit 2; }
 
 # The web: a page, a file to download, the test CA; and over HTTPS a
 # second page, its certificate for 10.0.2.2 from that CA
@@ -247,16 +262,13 @@ NH = int(os.environ.get('HEAVY_HOSTS', '40'))
 open(W + '/www/heavy.html', 'w').write('<html><body style="margin:0">' + ''.join(
     '<img src="http://h%d.rx.test:%d/img.png?%d" width=16 height=16>' % (i % NH, hk, i) for i in range(max(160, NH))) + '</body></html>')
 threading.Thread(target=webk.serve_forever, daemon=True).start()
-# A DNS server for *.rx.test (the guest asks 10.0.2.2:53, QEMU passes it
-# here): A 10.0.2.2, no AAAA, anything else not found
+# A DNS server for *.rx.test, on a high port (the guest's relay asks
+# 10.0.2.2 at that port, QEMU passes it here; port 53 would need root): A
+# 10.0.2.2, no AAAA, anything else not found
 import socket as so, struct
+d = so.socket(so.AF_INET, so.SOCK_DGRAM)
+d.bind(('127.0.0.1', 0))
 def dns():
-    d = so.socket(so.AF_INET, so.SOCK_DGRAM)
-    try:
-        d.bind(('127.0.0.1', 53))
-    except OSError as e:
-        sys.stderr.write('no DNS server: %s\n' % e)
-        return
     while True:
         q, a = d.recvfrom(512)
         i, labels = 12, []
@@ -276,13 +288,13 @@ threading.Thread(target=dns, daemon=True).start()
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain(W + '/srv.pem', W + '/srv.key')
 webs.socket = ctx.wrap_socket(webs.socket, server_side=True)
-print(web.server_address[1], webs.server_address[1], hk, flush=True)
+print(web.server_address[1], webs.server_address[1], hk, d.getsockname()[1], flush=True)
 threading.Thread(target=webs.serve_forever, daemon=True).start()
 web.serve_forever()
 PY
 SRV=$!
 for _ in $(seq 50); do [ -s "$W/ports" ] && break; sleep 0.1; done
-read -r HP HS HK < "$W/ports"
+read -r HP HS HK HD < "$W/ports"
 # A search result as DuckDuckGo's HTML page links it: through its redirect
 # (duckduckgo.com, answered by the test's DNS, at the test's port), which
 # the browser follows straight to the result (2026-12-04)
@@ -294,9 +306,9 @@ qemu-system-x86_64 -machine q35 -m 1536M -smp 2 -bios "$OVMF" -drive file="$W/bo
     -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
     -qmp unix:"$W/qmp",server,nowait >/dev/null 2>&1 &
 Q=$!
-python3 - "$W" "$HP" "$HS" "$SUM" "$HK" <<'PY'
+python3 - "$W" "$HP" "$HS" "$SUM" "$HK" "$HD" <<'PY'
 import json, math, re, socket, sys, time
-W_DIR, HP, HS, SUM, HK = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+W_DIR, HP, HS, SUM, HK, HD = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
 LOG, MON = W_DIR + '/console.log', W_DIR + '/mon'
 fails = 0
 
@@ -764,7 +776,15 @@ time.sleep(3)
 # each looked up by DNS, connections kept open), then another site in the
 # same window, then Back: they must still load (2026-11-27: after a heavy
 # site the browser could load nothing more)
-console('cp /etc/resolv.conf /tmp/resolv.keep; echo "nameserver 10.0.2.2" > /etc/resolv.conf')
+# (the names from the test's DNS server, through the relay on the
+# guest's port 53: the host's server is on a high port)
+n = console('curltest -o /tmp/dnsrelay http://10.0.2.2:%s/dnsrelay && chmod 755 /tmp/dnsrelay && echo DR-$((40+1))' % HP, 4)
+wait(r'DR-41', 30, n)
+console('/tmp/dnsrelay 10.0.2.2 %s > /tmp/dnsrelay.log 2>&1 &' % HD)
+n = console('sleep 1; cat /tmp/dnsrelay.log; echo DR-$((40+2))', 2)
+wait(r'DR-42', 20, n)
+check('dnsrelay: ready' in log()[n:], 'the test\'s DNS relay answers on the guest\'s port 53 (the host\'s server on port %s)' % HD)
+console('cp /etc/resolv.conf /tmp/resolv.keep; echo "nameserver 127.0.0.1" > /etc/resolv.conf')
 console('browser http://h0.rx.test:%s/heavy.html > /tmp/ns4.log 2>&1 &' % HK)
 desktop()
 orange = wait_colour(0xC87828, 30000, 120)

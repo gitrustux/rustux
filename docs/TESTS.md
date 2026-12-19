@@ -1210,7 +1210,11 @@ into the address bar loads a page over HTTPS; a local file opens by its
 path (`appctl open`); a page with `overflow` on its body has one scrollbar
 (from the page's colour to the window's border no more than the window's
 scrollbar); a heavy page (160 pictures from 40 host names, each looked
-up through a DNS server the script runs on the host, `*.rx.test`, over
+up through a DNS server the script runs on a high port of the host,
+`*.rx.test` (since 2026-12-19: a relay the guest fetches from the test,
+`scripts/test-progs/dnsrelay.c`, answers on the guest's port 53 and asks
+it there, so the test needs no root; it is built against
+`userspace/build/libc.a`, so `userspace/build.sh` first), over
 connections kept open; `HEAVY_HOSTS=300` for more names), then another
 site typed into the same window, then Back (2026-11-27: after a heavy site
 the browser resolved nothing more on the hardware), then a search result
