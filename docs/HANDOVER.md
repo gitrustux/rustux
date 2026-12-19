@@ -62,7 +62,9 @@ Server paths that matter:
    `cd /var/www/rustux.com/prod && scripts/release.sh` (the next 0.2.N in
    the testing channel; `--promote` later makes it stable).
 4. Versions stay `0.2.N` until the public 0.3.0. The last handoff was
-   `_stepA7` (release 0.2.54).
+   `_stepBP1` (2026-12-19, for release 0.2.55: the boot partition; named
+   BP because `_stepB1`/`_stepB2` were the browser's). The one before,
+   `_stepA7` (0.2.54).
 
 **Never package or hand off until the owner gives the word.**
 
@@ -145,10 +147,13 @@ device). Tests make sparse disk images; a full install test needs about
 
 ## Where the work stands (2026-12-18)
 
-Commits since the last handoff (`_stepA7`, rustux `edc8b956`): A8a, A8
-(installing on aarch64, packages per architecture, UEFI runtime services
-on aarch64), B1–B4 (the boot partition: split kernel, rboot, rpg and
-packages, the installer), the FAT write fix, B6 and B5 (2026-12-18). All local; see `git log edc8b956..`.
+Handed off in `_stepBP1` (2026-12-19; on top of `_stepA7`, rustux
+`edc8b956`): A8a, A8 (installing on aarch64, packages per architecture,
+UEFI runtime services on aarch64), B1–B4 (the boot partition: split
+kernel, rboot, rpg and packages, the installer), the FAT write fix, B6
+and B5, the toolchain pin and the release tooling (2026-12-18); see
+`git log edc8b956..`. Until the owner has applied it, the next handoff
+builds on `_stepBP1`'s commits, not on production's.
 
 **The boot partition architecture, B1-B6 done** (`docs/BOOT.md` "The
 boot partition"; the owner's requirements: ESP with rboot only; kernels,
