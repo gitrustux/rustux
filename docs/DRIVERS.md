@@ -220,7 +220,7 @@ txid, op, block, count, vmoid, vmo_offset }`, replies `{ txid, status }`.
 | `ATTACH_VMO` 5 | a VMO handle; reply: `u32 vmoid` |
 | `READ_VMO` 6 / `WRITE_VMO` 7 | `count` blocks between the device and the attached VMO at `vmo_offset` (any size) |
 | `DETACH_VMO` 8 | forget a vmoid |
-| `RESCAN` 9 | read the partition table again and replace the partition devices (whole disks; `EBUSY` while a partition is open) |
+| `RESCAN` 9 | read the partition table again: partitions that are the same as before (number, place, type, GUID, label) stay, open or not; the others are replaced, added or removed (whole disks; `EBUSY`, and nothing changes, when one that changes or goes is open; B5, 2026-12-18: before, any open partition refused it) |
 
 `rx_block_info_t` also carries partition data (step 13): flags
 `PARTITION`, `GPT`, `MBR`; `label`, `type_guid`, `guid` (a disk's: the

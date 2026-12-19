@@ -189,11 +189,16 @@ use them in tests only.
 - the same disk with the **power cut** during the installation: the
   computer still starts "Windows".
 - a disk whose EFI partition (40 MiB) is too small for the kernel:
-  alongside is refused and nothing is written.
+  alongside is refused and nothing is written;
+- (B5) two disks with the **old layout** (installed in manual mode on a
+  root without a boot partition), one with free space after its
+  partitions: `rustica-migrate-boot` moves it to a boot partition, a power
+  cut while copying and a boot partition image that fails are undone; on
+  the one without free space nothing changes (TESTS.md).
 
 `ARCH=aarch64` runs the same on QEMU's virt machine with AAVMF, a USB
 keyboard and the serial console (PORTING.md A8); `PARTS="A1 A2"` runs
-only those parts (A1 A2 A3 A4 B C D E; A3 and A4 need A1 and A2 first).
+only those parts (A1 A2 A3 A4 B C D E F G H; A3 and A4 need A1 and A2 first, G needs F).
 The disks are made only for the parts that run, and sparse.
 
 ## Not done (yet)

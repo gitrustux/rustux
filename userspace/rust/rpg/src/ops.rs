@@ -402,6 +402,16 @@ impl Ctx {
             return Err("changing the system's packages needs root (sudo rpg ...)".into());
         }
         let lock = Lock::take(&self.db)?;
+        // A migration to the boot partition (rustica-migrate-boot, B5)
+        // moves the images: nothing changes meanwhile (it checks this lock
+        // after writing its state, so one of the two always sees the other)
+        if let Ok(t) = std::fs::read_to_string(self.db.path("/var/lib/rustica/migrate-boot")) {
+            let phase = t.lines().find_map(|l| l.strip_prefix("phase ")).unwrap_or("?").to_string();
+            return Err(format!(
+                "the kernels are being moved to the boot partition ({phase}): {}; nothing was changed",
+                if phase == "switched" { "restart first, then try again" } else { "rustica-migrate-boot status says how far it is" }
+            ));
+        }
         self.fix()?;
         Ok(lock)
     }

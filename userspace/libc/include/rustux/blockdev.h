@@ -9,7 +9,8 @@
 // disk to devmgr, serves the block protocol (<rustux/block.h>) to every
 // client, reads the partition table (GPT, else MBR) and serves each
 // partition as a block device of its own (vda1, nvme0n1p2), and re-reads
-// the table on RX_BLOCK_OP_RESCAN.
+// the table on RX_BLOCK_OP_RESCAN (partitions that did not change stay,
+// open or not).
 //
 //     static int rd(void *ctx, uint64_t block, uint32_t count, void *buf) { ... }
 //     rx_blockdev_ops_t ops = { rd, wr, fl };

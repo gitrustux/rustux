@@ -116,7 +116,11 @@ The kernel embeds the boot image (bootfs) built by `build.rs` from
 `userspace/bin` (x86-64) or `userspace/build/aarch64/bin`, plus `files/`.
 Rebuild the kernel after rebuilding programs. `build.rs` fails the build on
 a `static mut`. The kernel builds with **no warnings** on both
-architectures: keep it so (`cargo check` on both targets).
+architectures: keep it so (`cargo check` on both targets). The aarch64
+userspace build is not clean yet (2026-12-18, older than B5): clang warns
+that `-no-pie` is unused (each C file), `libc/src/iconv.c:517`
+(-Wstring-plus-int), `c-progs/useradd.c:354` (unused `n`), and rustc that
+`outline-atomics` (build-rust.sh's flags) is unstable; x86-64 is clean.
 
 ## Testing
 
@@ -129,7 +133,7 @@ Everything runs in QEMU (`docs/TESTS.md` describes each). Useful ones:
 | `run-desktop-test.sh` (`ARCH=aarch64` too) | 28 desktop checks | 3 min |
 | `run-packages-test.sh` | rpg, upgrades | 6 min |
 | `run-rboot-test.sh` | the boot manager, old layout | 1.5 min |
-| `run-install-test.sh` (`ARCH=aarch64`, `PARTS="A1 A2"`, `KEEP_WORK=1`) | installer: erase, upgrades, boot counting, replace, alongside Windows, power cut | 40-70 min |
+| `run-install-test.sh` (`ARCH=aarch64`, `PARTS="A1 A2"`, `KEEP_WORK=1`) | installer: erase, upgrades, boot counting, replace, alongside Windows, power cut; F G H: migrating the old layout (B5) | 60-90 min |
 | `run-arm64-test.sh` | aarch64: GICv3, GICv2, rboot image | 7 min |
 | `run-fat-test.sh` | FAT driver against the host's tools | 1.5 min |
 | `run-browser-b1-test.sh`, `run-browser-b2-test.sh`, `run-lb4-review-test.sh`, `run-appupdates-test.sh` | browser, FoxLabs review, app updates | 4-11 min |
@@ -143,9 +147,9 @@ device). Tests make sparse disk images; a full install test needs about
 Commits since the last handoff (`_stepA7`, rustux `edc8b956`): A8a, A8
 (installing on aarch64, packages per architecture, UEFI runtime services
 on aarch64), B1–B4 (the boot partition: split kernel, rboot, rpg and
-packages, the installer), the FAT write fix. All local; see `git log edc8b956..`.
+packages, the installer), the FAT write fix, B6 and B5 (2026-12-18). All local; see `git log edc8b956..`.
 
-**In progress: the boot partition architecture** (`docs/BOOT.md` "The
+**The boot partition architecture, B1-B6 done** (`docs/BOOT.md` "The
 boot partition"; the owner's requirements: ESP with rboot only; kernels,
 images, entries and staging on an XBOOTLDR FAT32 partition; Windows' ESP
 never written; boot counting and fallback kept; interrupted upgrades never
@@ -167,13 +171,26 @@ leave the system unbootable; x86-64 and aarch64 alike):
   `run-install-test.sh` updated; a failed installation unmounts what it
   mounted, so it can be run again at once; it waits for packagesd's
   preinstalled apps (see the open notes on memory).
-- B5 to do: `rustica-migrate-boot`, in-place migration of old-layout
-  installations (detect, check free space, copy and verify, switch
-  entries, keep the old files until the new layout has booted, roll back
-  after failure or power cut, never resize without consent; otherwise
-  keep the old layout). Most old installations have no free space: the
-  root fills the disk; shrinking ext4 would be needed and is not built
-  (ask the owner before building it).
+- B5 done (2026-12-18, after B6): `rustica-migrate-boot` (BOOT.md
+  "Migrating", man page) moves an old-layout installation to a boot
+  partition when its disk has free space: status, asks, a new XBOOTLDR
+  partition, copies verified through the staging folder, the switch
+  (`rustica-oldlayout` on the ESP as the fallback, the newest image's
+  entries counted on the boot partition, `rustica-boot`, fstab), the old
+  files removed only when a boot from the boot partition is blessed
+  (`bootctl bless` runs `--blessed`); a state file on the root, the
+  `migrate-boot` unit (`--at-startup`) undoes an interrupted migration or
+  one whose image failed its tries; rpg refuses while it runs. No free
+  space: it says why and changes nothing; nothing resizes partitions
+  (shrinking ext4 is not built: ask the owner before building it). Found
+  on the way: the block library refused a rescan while any partition of
+  the disk was open; now unchanged partitions stay (open or not) and only
+  a changed or removed open one refuses (DRIVERS.md). rboot keys failed
+  images by partition and path (the same path on the ESP and the boot
+  partition are different images). Tested: `run-install-test.sh` parts
+  F, G, H (a cut while copying, the migration, the new layout started and
+  the ESP cleaned, `rpg verify` and an upgrade after it; the fallback and
+  undo when the new image fails; a full disk unchanged).
 - B6 done (2026-12-18, before B5 as the owner asked): `release.sh` builds
   the split kernel for the packages and the live image, kept in
   `target/release-kernels/TRIPLE/` (both builds write the same

@@ -111,6 +111,8 @@ static const char *const builtin_units[][2] = {
     // the console; a normal boot takes its result into the project
     { "labtry", "description=FoxLabs: the prepared hardware test (the Lab session)\nexec=/bin/labtry run\nafter=logd netd sound\nconsole=yes\nsystem_job=yes\ntarget=lab\n" },
     { "labtry-import", "description=FoxLabs: the last hardware test's result into its project\ntype=oneshot\nexec=/bin/labtry import\nafter=mounts\ntarget=multi-user\n" },
+    // B5: a migration to the boot partition finished or undone after a restart
+    { "migrate-boot", "description=The boot partition: finish or undo a migration (rustica-migrate-boot)\ntype=oneshot\nexec=/bin/rustica-migrate-boot --at-startup\nafter=mounts\ntarget=multi-user rescue\n" },
 };
 // Never in a file: what init falls back to when nothing else holds the console
 // Built in too (package step E4): once a multi-user or graphical boot has

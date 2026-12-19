@@ -74,8 +74,9 @@ when no operation is in progress).
 installation of the old layout (kernels on the ESP) is migrated in place
 when its disk has room for the boot partition (`rustica-migrate-boot`,
 which changes nothing without the user's yes, verifies every copy before
-switching, and keeps the old files until the new layout has started); one
-that cannot be migrated keeps the old layout and its updates, as below.
+switching, and keeps the old files until the new layout has started:
+"Migrating" below); one that cannot be migrated keeps the old layout and
+its updates, as below.
 
 rboot first asks the firmware to connect every device (firmware that boots
 fast connects only the disk it starts from), so Windows or the boot
@@ -102,7 +103,56 @@ test passes on x86-64); B6 (2026-12-18): `release.sh` builds the split
 kernel for the packages and the live image (and the full one for FoxLabs'
 SDK, whose QEMU starts a kernel directly), `build-live-image.sh` puts its
 `system.img` beside it, the startup check and the staging folder described
-above. Not yet: `rustica-migrate-boot` (B5).
+above; B5 (2026-12-18): `rustica-migrate-boot`, below.
+
+## Migrating an installation of the old layout (B5)
+
+`rustica-migrate-boot` (man page `rustica-migrate-boot`) moves an
+installation whose kernels are on the ESP to a boot partition of its own,
+in place, when its disk has free space outside its partitions. It resizes
+nothing: an installation whose root fills the disk (most of them) keeps
+the old layout, which keeps getting updates, and the command says so
+(how much free space there is, how much a boot partition needs) and
+changes nothing.
+
+- **Detect.** `rustica-migrate-boot status` (and `rpg boot status` on the
+  old layout) says which layout this is and whether it can move. Needed:
+  rboot on the ESP that knows `rustica-boot` (an older one: `rpg upgrade`
+  first), a GPT with a free entry and no XBOOTLDR partition yet, not a live
+  session, rpg not working (its lock).
+- **Space.** The image files on the ESP, twice the largest (an upgrade
+  writes the new image before the oldest goes) and 32 MiB, at least 512
+  MiB; the partition is the installer's size (2 GiB on a disk of 16 GiB or
+  more, else 1 GiB) when the free space allows, else what is free.
+- **Ask.** Nothing is written without a yes (`[y/N]`, or `--yes`).
+- **Copy and verify.** A new XBOOTLDR partition "Rustica boot" in the
+  largest free region (1 MiB aligned), FAT32; each kernel and image is
+  copied through `\rustica\staging`, synced, read back and compared byte
+  for byte, then renamed into `\EFI\Rustica`.
+- **Switch.** On the ESP an entry `rustica-oldlayout` ("Rustica (old
+  layout, before the boot partition)", sort key 10) for the image running
+  now; on the boot partition the ESP's Rustica entries, the newest image's
+  counted (`ID+3.conf`: three tries); `loader.conf` gets `rustica-boot
+  PARTUUID=`; `/etc/fstab` the boot partition's line (pass 2). rboot
+  prefers the boot partition's entries over the ESP's of the same id.
+- **Keep the old files.** The old kernels and entries stay on the ESP until
+  a start from the boot partition is blessed (`bootctl bless`, the
+  boot-complete unit, runs `rustica-migrate-boot --blessed`); then they go.
+- **Roll back.** Every step is recorded first in
+  `/var/lib/rustica/migrate-boot` (on the root, which has a journal). The
+  `migrate-boot` unit (`--at-startup`, after the mounts) undoes a
+  migration that a power cut or an error interrupted before the switch
+  was complete (the fstab line, `rustica-boot`, the fallback entry, the
+  partition, found by its GUID, go), and one whose boot partition image
+  failed its three tries (rboot then starts `rustica-oldlayout`, the
+  fallback, sorted before the other entries); a cut during the finish or
+  an undo is finished at the next start. rpg changes nothing while the
+  state file is there. The log: `/var/log/migrate-boot.log`.
+
+Tested by `run-install-test.sh` parts F (a cut while copying, undone; the
+migration; the new layout starts and the ESP is cleaned; an upgrade
+there), G (the boot partition's image fails: the fallback and the undo) and
+H (a disk without free space: nothing changes).
 
 ## The ESP (the old layout)
 

@@ -270,15 +270,64 @@ static int64_t range(const struct dev *d, const rx_block_req_t *q, uint64_t *lba
     return (int64_t)q->count * d->info.block_size;
 }
 
+// Whether partition device k is open (a client is connected to it)
+static int dev_open(int k) {
+    for (int j = 0; j < nconns; j++) if (conns[j].dev == k) return 1;
+    return 0;
+}
+
+static int same_partition(const rx_block_info_t *a, const rx_block_info_t *b) {
+    return a->number == b->number && a->start == b->start && a->block_count == b->block_count &&
+           !memcmp(a->type_guid, b->type_guid, sizeof a->type_guid) && !memcmp(a->guid, b->guid, sizeof a->guid) &&
+           !memcmp(a->label, b->label, sizeof a->label) &&
+           (a->flags & (RX_BLOCK_FLAG_GPT | RX_BLOCK_FLAG_MBR)) == (b->flags & (RX_BLOCK_FLAG_GPT | RX_BLOCK_FLAG_MBR));
+}
+
+// The table read again (B5, 2026-12-18: rustica-migrate-boot adds a
+// partition to a disk whose others are mounted, as Linux's BLKPG does): a
+// partition that is the same as before (number, place, type, GUID, label)
+// stays as it is, open or not; ones that changed or went are replaced or
+// removed, and if one of those is open nothing changes (EBUSY)
 static int rescan(struct conn *c) {
     struct dev *d = &devs[c->dev];
     struct disk *dk = &disks[d->disk];
     if (c->dev != dk->dev) return -EINVAL;
     if (dk->flags & RX_BLOCKDEV_NO_PARTITIONS) return -ENOTSUP;
-    for (int k = 0; k < nconns; k++)
-        if (devs[conns[k].dev].disk == d->disk && conns[k].dev != dk->dev) return -EBUSY;
-    unpublish_partitions(dk);
+    static char old[MAX_DEVS];   // this disk's partitions before
+    for (int k = 0; k < ndevs; k++) old[k] = devs[k].used && devs[k].disk == d->disk && k != dk->dev;
+    for (int k = ndevs; k < MAX_DEVS; k++) old[k] = 0;
+    rx_block_info_t disk_was = devs[dk->dev].info;
     scan(dk);
+    // The new entries are those used now that were not before; an old one
+    // with a twin among them stays (the twin goes)
+    static char keep[MAX_DEVS], isnew[MAX_DEVS];
+    for (int k = 0; k < ndevs; k++) {
+        keep[k] = 0;
+        isnew[k] = devs[k].used && devs[k].disk == d->disk && k != dk->dev && !old[k];
+    }
+    for (int k = 0; k < ndevs; k++) {
+        if (!isnew[k]) continue;
+        for (int o = 0; o < ndevs; o++) {
+            if (old[o] && !keep[o] && same_partition(&devs[o].info, &devs[k].info)) {
+                keep[o] = 1;
+                memset(&devs[k], 0, sizeof devs[k]);
+                isnew[k] = 0;
+                break;
+            }
+        }
+    }
+    int busy = 0;
+    for (int k = 0; k < ndevs; k++) if (old[k] && !keep[k] && dev_open(k)) busy = 1;
+    if (busy) {
+        for (int k = 0; k < ndevs; k++) if (isnew[k]) memset(&devs[k], 0, sizeof devs[k]);
+        devs[dk->dev].info = disk_was;
+        return -EBUSY;
+    }
+    for (int k = 0; k < ndevs; k++) {
+        if (!old[k] || keep[k]) continue;
+        if (devs[k].listen) rx_handle_close(devs[k].listen);
+        memset(&devs[k], 0, sizeof devs[k]);
+    }
     publish_partitions(dk);
     generation++;
     return 0;

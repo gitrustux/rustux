@@ -34,12 +34,25 @@
 #      last).
 #   E. a disk whose EFI partition (40 MiB, "Windows") cannot hold Rustica's
 #      kernel: the installer refuses alongside before it writes anything.
+#   F. B5 (rustica-migrate-boot, docs/BOOT.md): an installation of the old
+#      layout (kernels on the EFI partition: the installer's manual mode on
+#      a root without a boot partition) on a disk with free space; the
+#      migration cut by a power cut while it copies is undone at the next
+#      start; done again (rpg refuses meanwhile); the next start runs from
+#      the boot partition, counted, and once blessed the old kernels and
+#      entries leave the EFI partition; an upgrade goes to the boot
+#      partition.
+#   G. that disk as it was after the migration, with the boot partition's
+#      entry made to fail (crash=boot): three tries, rboot falls back to
+#      rustica-oldlayout, and the start undoes the migration.
+#   H. the old layout on a disk without free space: nothing is changed,
+#      and it says why (no resizing).
 #
 #   scripts/run-install-test.sh [KERNEL.efi]
 #   ARCH=aarch64 scripts/run-install-test.sh     (PORTING.md A8: QEMU virt
 #        with AAVMF, a USB keyboard, the serial console as the log)
 #   PARTS="A1 A2 C" ...                          (only those parts; default
-#        all: A1 A2 A3 A4 B C D E)
+#        all: A1 A2 A3 A4 B C D E F G H; G and H need F's installation)
 #
 # Needs qemu-system-x86_64 (with nvme), OVMF code and variables, mtools,
 # dosfstools, e2fsprogs, socat, python3, openssl, cargo (rpg for this
@@ -47,7 +60,7 @@
 set -u
 cd "$(dirname "$0")/.."
 ARCH=${ARCH:-x86_64}
-PARTS=" ${PARTS:-A1 A2 A3 A4 B C D E} "
+PARTS=" ${PARTS:-A1 A2 A3 A4 B C D E F G H} "
 part() { [[ $PARTS == *" $1 "* ]]; }
 CODE="" VARS=""
 case $ARCH in
@@ -87,6 +100,7 @@ W=$(mktemp -d)
 QPID=""
 # LOGDIR=DIR keeps each boot's console log there (bootN.log)
 BOOTN=0
+[ -n "${LOGDIR:-}" ] && mkdir -p "$LOGDIR"
 keep_log() { [ -n "${LOGDIR:-}" ] && [ -f "$W/dbg.log" ] && BOOTN=$((BOOTN + 1)) && cp "$W/dbg.log" "$LOGDIR/boot$BOOTN.log"; return 0; }
 # KEEP_WORK=1 leaves the disks and media for a look (the path is printed)
 cleanup() { [ -n "$QPID" ] && kill $QPID 2>/dev/null; keep_log; if [ -n "${KEEP_WORK:-}" ]; then echo "work folder kept: $W"; else rm -rf "$W"; fi; }
@@ -175,6 +189,18 @@ truncate -s 40M "$W/small.fat"; mkfs.fat -F 32 -n SYSTEM "$W/small.fat" >/dev/nu
 python3 scripts/gpt-wrap.py --disk 6 "$W/small.img" esp:"$W/small.fat" free:1200
 fi
 
+# B5: two disks for the old layout: an EFI partition (512 MiB, as the
+# installer made them then) and a root; OLD with 1.3 GiB free after it,
+# FULL without free space
+if part F || part G || part H; then
+    for d in old full; do
+        truncate -s 512M "$W/$d-esp.fat"; mkfs.fat -F 32 -n ESP "$W/$d-esp.fat" >/dev/null
+        truncate -s 1200M "$W/$d-root.img"
+    done
+    python3 scripts/gpt-wrap.py --disk 7 "$W/old.img" esp:"$W/old-esp.fat" linux:"$W/old-root.img" free:1300 && rm -f "$W/old-esp.fat" "$W/old-root.img"
+    python3 scripts/gpt-wrap.py --disk 8 "$W/full.img" esp:"$W/full-esp.fat" linux:"$W/full-root.img" && rm -f "$W/full-esp.fat" "$W/full-root.img"
+fi
+
 # The live medium first, whatever the firmware's boot order says (as choosing
 # the stick in the firmware's boot menu). OVMF then also drops the boot
 # entries QEMU did not name (a real computer keeps them): the installed
@@ -184,6 +210,9 @@ NVME="-drive file=$W/nvme.img,if=none,id=n,format=raw -device nvme,serial=rustic
 DUAL="-drive file=$W/dual.img,if=none,id=d,format=raw -device virtio-blk-pci,drive=d"
 REPO="-drive file=$W/repo.fat,if=none,id=r,format=raw -device virtio-blk-pci,drive=r"
 CUT="-drive file=$W/dual-cut.img,if=none,id=d,format=raw -device virtio-blk-pci,drive=d"
+# (NVMe, one at a time: always nvme0n1, whatever order the virtio disks get)
+OLD="-drive file=$W/old.img,if=none,id=o,format=raw -device nvme,serial=rustica02,drive=o"
+FULL="-drive file=$W/full.img,if=none,id=f,format=raw -device nvme,serial=rustica03,drive=f"
 
 log() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$W/dbg.log" 2>/dev/null; }
 start_qemu() {  # VARS-FILE DEVICES...
@@ -503,6 +532,124 @@ log | grep -a "rustica-install:" | head -3
 # (Windows' small EFI partition does not matter now: the free space does)
 expect "not enough free space"
 [ "$SUM0" = "$(sha256sum < "$W/small.img")" ] && echo "nothing was written" || { echo "FAIL: the disk changed"; fail=1; }
+fi
+
+if part F || part G || part H; then
+echo "== F0: the old layout installed on two disks (the installer's manual mode, a root without a boot partition)"
+for disk in OLD:oldbox:f FULL:fullbox:h; do
+    IFS=: read -r dv host vf <<< "$disk"
+    start_qemu "$W/vars-$vf.fd" $LIVE ${!dv}
+    if wait_for "rboot: booting rustica in 2 s" 1 60 && wait_for "rustux:/root > " 1 120; then
+        type_text "rustica-install --disk nvme0n1 --mode manual --esp nvme0n1p1 --root nvme0n1p2 --user dave --password pw4 --hostname $host --yes --no-reboot && echo INSTALLED-\$((40+2)); poweroff"$'\n'
+    fi
+    wait_end 900
+    expect "Boot: rboot and the kernel in \\EFI\\Rustica on the EFI partition (the earlier layout: no boot partition here)"
+    [ "$(log | grep -ac "^INSTALLED-42")" -ge 1 ] || { echo "FAIL: $host not installed"; fail=1; }
+done
+fi
+
+if part F; then
+echo "== F1: the old layout starts; rustica-migrate-boot offers the move; a power cut while it copies"
+start_qemu "$W/vars-f.fd" $OLD $REPO
+if answer "oldbox $LOGIN" $'dave\n' 120; then
+    answer "Password: " $'pw4\n'
+    answer "dave@" $'mount | grep nvme0n1; rpg boot status; rustica-migrate-boot status\n'
+    wait_for "dave@" 2 60 && type_text $'echo pw4 | sudo -S env MIGRATE_TEST_PAUSE=copy:1 rustica-migrate-boot --yes\n'
+    wait_for "test pause (copy 1)" 1 300
+fi
+stop_qemu
+log | grep -a "rustica-migrate-boot\|old layout" | head -12
+expect "/dev/nvme0n1p1 on /boot/efi type vfat (rw)"
+expect "The images are on the EFI partition (the old layout)"
+expect "This Rustica uses the old layout: its kernels are on the EFI partition."
+expect "(The free space on nvme0n1: sudo rustica-migrate-boot status reads its partition table.)"
+expect_re "nvme0n1: a boot partition of 1\.0 GiB \(nvme0n1p3\) can be made"
+expect "making the boot partition nvme0n1p3 on nvme0n1"
+expect "test pause (copy 1)"
+
+echo "== F2: the start undid it; the migration again (rpg refuses meanwhile)"
+start_qemu "$W/vars-f.fd" $OLD $REPO
+if answer "oldbox $LOGIN" $'dave\n' 120; then
+    answer "Password: " $'pw4\n'
+    answer "dave@" $'cat /var/log/migrate-boot.log; echo PARTS-$(lsblk | grep -c "nvme0n1p[0-9]")\n'
+    wait_for "dave@" 2 60 && type_text $'echo pw4 | sudo -S sh -c "rustica-migrate-boot --yes; rpg remove nosuch; rustica-migrate-boot status"; echo MIGRATED-$((40+2)); sudo poweroff\n'
+    wait_for "MIGRATED-42" 1 600 && answer "assword" $'pw4\n'
+fi
+wait_end 120
+log | grep -a "rustica-migrate-boot\|PARTS-\|being moved" | head -16
+expect "undoing the migration to the boot partition nvme0n1p3: it was interrupted (a power cut?) before it had switched"
+expect "undone: this Rustica keeps the old layout (kernels on the EFI partition)"
+expect "PARTS-2"
+expect "done: restart to start from the boot partition nvme0n1p3."
+expect "the kernels are being moved to the boot partition (switched): restart first, then try again; nothing was changed"
+expect "A migration to the boot partition is under way: switched (partition nvme0n1p3)."
+# (G starts from here: the migration switched, not yet started)
+cp --sparse=always "$W/old.img" "$W/old-g.img"; cp "$W/vars-f.fd" "$W/vars-g.fd"
+
+echo "== F3: the boot partition starts (counted); blessed, the old files leave the EFI partition; an upgrade there"
+start_qemu "$W/vars-f.fd" $OLD $REPO
+if answer "oldbox $LOGIN" $'dave\n' 120; then
+    answer "Password: " $'pw4\n'
+    answer "dave@" $'while [ -e /var/lib/rustica/migrate-boot ]; do sleep 1; done; tail -2 /var/log/migrate-boot.log; mount | grep nvme0n1; echo ESPFILES-$(ls /boot/efi/EFI/Rustica | wc -l) ESPENTRIES-$(ls /boot/efi/loader/entries | wc -l); rpg boot status; grep boot/rustica /etc/fstab; rpg verify\n'
+    wait_for "dave@" 2 180 && type_text $'echo pw4 | sudo -S sh -c "mount \\$(blkid -L RPGREPO) /mnt && sh /mnt/upgrade.sh; echo STAGING-\\$(ls -A /boot/rustica/rustica/staging | wc -l)"; echo UPGRADED-$((40+2)); sudo poweroff\n'
+    wait_for "UPGRADED-42" 1 300 && answer "assword" $'pw4\n'
+fi
+wait_end 120
+log | grep -a "rboot: \|ESPFILES\|done: \|STAGING-" | head -16
+expect_re "rboot: boot partition [0-9a-f-]+"
+expect "rboot: rustica: try 1 of 3 (rustica+2-1.conf)"
+expect "done: this Rustica uses the boot partition nvme0n1p3"
+expect "/dev/nvme0n1p3 on /boot/rustica type vfat (rw)"
+expect "ESPFILES-1 ESPENTRIES-0"
+expect "newest    0.1.1                    good: it started"
+expect_re "UUID=[0-9A-F]{4}-[0-9A-F]{4} /boot/rustica vfat rw,nofail 0 2"
+expect "rpg boot: Rustica Server 0.1.2 (the server edition); 1 previous image in the menu; 0.1.2 starts next, 3 tries before the previous one is used again"
+expect_re "rustica-system-0\.1\.1: [0-9]+ files as installed"
+expect "STAGING-0"
+fsck_part "$W/old.img" 2 "F: the root"
+fat_part "$W/old.img" 3 "F: the boot partition"
+fat_part "$W/old.img" 1 "F: the EFI partition"
+fi
+
+if part G; then
+echo "== G: the boot partition's image fails three times: rboot falls back to the old layout, and the start undoes the migration"
+read -r gf _ < <(part_range "$W/old-g.img" 3)
+GP="$W/old-g.img@@$((gf * 512))"
+mtype -i "$GP" "::/loader/entries/rustica+3.conf" > "$W/g.conf" && echo "options crash=boot" >> "$W/g.conf" && mcopy -o -i "$GP" "$W/g.conf" "::/loader/entries/rustica+3.conf" || { echo "FAIL: G: no rustica+3.conf on the boot partition"; fail=1; }
+G_OLD="-drive file=$W/old-g.img,if=none,id=o,format=raw -device nvme,serial=rustica02,drive=o"
+ALLOW_REBOOT=1 start_qemu "$W/vars-g.fd" $G_OLD
+if wait_for "rboot: rustica failed to start: rustica-oldlayout instead" 1 600 && answer "oldbox $LOGIN" $'dave\n' 120; then
+    answer "Password: " $'pw4\n'
+    answer "dave@" $'tail -2 /var/log/migrate-boot.log; echo PARTS-$(lsblk | grep -c "nvme0n1p[0-9]") FSTAB-$(grep -c boot/rustica /etc/fstab) STATE-$(ls /var/lib/rustica | grep -c migrate); rpg boot status; sudo -S poweroff\n'
+    sleep 1; type_text $'pw4\n'
+fi
+wait_end 120
+log | grep -a "^rboot: \|PARTS-\|undo" | head -16
+expect "rboot: rustica: try 3 of 3 (rustica+0-3.conf)"
+expect "rboot: booting rustica-oldlayout ("
+expect "undoing the migration to the boot partition nvme0n1p3: the boot partition's image did not start (rboot started the old layout's)"
+expect "undone: this Rustica keeps the old layout (kernels on the EFI partition)"
+expect "PARTS-2 FSTAB-0 STATE-0"
+expect "The images are on the EFI partition (the old layout)"
+fsck_part "$W/old-g.img" 2 "G: the root"
+fat_part "$W/old-g.img" 1 "G: the EFI partition"
+fi
+
+if part H; then
+echo "== H: the old layout without free space: nothing changes"
+TABLE0=$( { head -c $((34 * 512)) "$W/full.img"; tail -c $((33 * 512)) "$W/full.img"; } | sha256sum)
+start_qemu "$W/vars-h.fd" $FULL
+if answer "fullbox $LOGIN" $'dave\n' 120; then
+    answer "Password: " $'pw4\n'
+    answer "dave@" $'echo pw4 | sudo -S rustica-migrate-boot --yes; echo PARTS-$(lsblk | grep -c "nvme0n1p[0-9]"); sudo -S poweroff\n'
+    sleep 1; type_text $'pw4\n'
+fi
+wait_end 120
+log | grep -a "rustica-migrate-boot" | head -6
+expect "nvme0n1 has no free space outside its partitions; a boot partition needs"
+expect "This Rustica keeps the old layout (kernels on the EFI partition), which keeps getting updates. Making room would mean shrinking a partition (the root filesystem); rustica-migrate-boot does not resize partitions."
+expect "PARTS-2"
+[ "$TABLE0" = "$( { head -c $((34 * 512)) "$W/full.img"; tail -c $((33 * 512)) "$W/full.img"; } | sha256sum)" ] && echo "H: the partition table is as it was" || { echo "FAIL: H: the partition table changed"; fail=1; }
 fi
 
 [ $fail = 0 ] && echo "run-install-test: all checks passed"

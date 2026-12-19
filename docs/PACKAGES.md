@@ -130,6 +130,14 @@ then the rest of the steps. At `configure`, postinst runs again (so
 scripts must be safe to run twice). Queries (`rpg list`, `show`,
 `verify`...) say an operation was interrupted.
 
+While the kernels are being moved to a boot partition
+(`rustica-migrate-boot`, B5: `/var/lib/rustica/migrate-boot` exists),
+`rpg install`, `remove` and `upgrade` change nothing and say how far it
+is; `rustica-migrate-boot` in turn does not start while rpg's lock is
+fresh. rpg's paths need no change after a migration: a system image's
+files go to the boot partition whenever one is mounted at
+`/boot/rustica`.
+
 The **lock** holds the process ID and the uptime, and its holder writes
 it again every 3 seconds while it works: a lock from before a restart is
 stale and taken over, and so is one whose process cannot be seen and that

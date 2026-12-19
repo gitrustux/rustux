@@ -83,6 +83,7 @@ The image's units:
 | `labtry` | the Lab session's hardware test on the console (`labtry run`, `LAB.md` "AI7"); from `/usr/lib/svc` | lab |
 | `labtry-import` | oneshot: the last hardware test's result into its project (`labtry import`); from `/usr/lib/svc` | multi-user |
 | `timesync` | `timesyncd`, the clock set from the internet (SNTP), after netd; from `/usr/lib/svc`, `enabled=yes` (below) | multi-user |
+| `migrate-boot` | oneshot, after mounts: `rustica-migrate-boot --at-startup`, which finishes or undoes a migration to the boot partition that a restart interrupted, and nothing when there is none (B5, `BOOT.md` "Migrating"); from `/usr/lib/svc` (and built in), `enabled=yes` | multi-user, rescue |
 | `boot-complete` | built in, never in a file (package step E4): `bootctl bless` once a multi-user or graphical boot has started everything (nothing waiting or starting): rboot's boot counter goes, the image is good | started by init |
 
 Without `/etc/svc` init uses the same units built in (`svc list` says

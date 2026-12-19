@@ -604,11 +604,15 @@ fn all_entries(esp: Handle, cfg: &Config) -> Vec<Entry> {
         });
     }
     let mut entries = add_rustica_extras(entries);
-    // Images that failed to start: all their entries last
-    let bad: Vec<String> = entries.iter().filter(|e| e.kind == Kind::Rustica && e.tries.is_some_and(|t| t.0 == 0)).map(|e| e.path.to_ascii_lowercase()).collect();
+    // Images that failed to start: all their entries last. An image is its
+    // partition and path: during a migration (rustica-migrate-boot, B5) the
+    // old layout's copy of the same \EFI\Rustica\rustux-V.efi on the EFI
+    // partition is the fallback, not a failed image
+    let bad: Vec<(Option<Handle>, String)> =
+        entries.iter().filter(|e| e.kind == Kind::Rustica && e.tries.is_some_and(|t| t.0 == 0)).map(|e| (e.fs, e.path.to_ascii_lowercase())).collect();
     if !bad.is_empty() {
         for e in entries.iter_mut() {
-            if e.kind == Kind::Rustica && bad.contains(&e.path.to_ascii_lowercase()) {
+            if e.kind == Kind::Rustica && bad.contains(&(e.fs, e.path.to_ascii_lowercase())) {
                 e.bad = true;
                 e.title = format!("{} (failed to start)", e.title);
             }

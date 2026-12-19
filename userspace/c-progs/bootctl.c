@@ -15,17 +15,20 @@
 //   bootctl reboot-to-firmware [yes|no]   the next boot goes into the firmware setup
 //   bootctl is-installed             rboot is on the EFI partition
 //   bootctl bless                    this boot is good: the entry's boot counter goes
-//                                    (package step E4: ID+LEFT-DONE.conf becomes ID.conf)
+//                                    (package step E4: ID+LEFT-DONE.conf becomes ID.conf;
+//                                    B5: a migration to the boot partition finishes)
 //   --esp-path=DIR                   the EFI partition's mount point (default /boot/efi)
 //   --boot-path=DIR                  the boot partition's (default /boot/rustica; its entries win)
 //
 // Changing needs root.
 
 #include <dirent.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "efivar.h"
@@ -379,7 +382,20 @@ int main(int argc, char **argv) {
         int r = args[1][0] ? ev_set_str(EFI_LOADER_GUID, var, EV_DEFAULT, args[1]) : ev_delete(EFI_LOADER_GUID, var);
         return r < 0 ? fail(var, r) : 0;
     }
-    if (!strcmp(cmd, "bless")) return cmd_bless();
+    if (!strcmp(cmd, "bless")) {
+        int r = cmd_bless();
+        // A migration to the boot partition waits for a complete start of
+        // the new layout to remove the old files (rustica-migrate-boot, B5)
+        struct stat ms;
+        if (stat("/var/lib/rustica/migrate-boot", &ms) == 0) {
+            extern char **environ;
+            char *av[] = { "rustica-migrate-boot", "--blessed", 0 };
+            pid_t pid;
+            int w = 0;
+            if (posix_spawn(&pid, "/bin/rustica-migrate-boot", 0, 0, av, environ) == 0) waitpid(pid, &w, 0);
+        }
+        return r;
+    }
     if (!strcmp(cmd, "reboot-to-firmware")) return cmd_firmware(na > 1 ? args[1] : 0);
     if (!strcmp(cmd, "is-installed")) {
         char p[300];

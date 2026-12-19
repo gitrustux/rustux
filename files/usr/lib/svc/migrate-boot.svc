@@ -1,0 +1,10 @@
+# B5 (2026-12-18, docs/BOOT.md "The boot partition"): a migration to the
+# boot partition that a restart interrupted is finished or undone; one
+# whose new layout did not start (rboot fell back to rustica-oldlayout) is
+# undone. Nothing to do (no /var/lib/rustica/migrate-boot): it ends at once.
+description=The boot partition: finish or undo a migration (rustica-migrate-boot)
+type=oneshot
+exec=/bin/rustica-migrate-boot --at-startup
+after=mounts
+enabled=yes
+target=multi-user rescue

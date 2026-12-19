@@ -292,6 +292,23 @@ to restart, sees three tries end in a panic and a restart (`panic=10`),
 then rboot start 0.1.2 by itself; `rpg boot status` reports 0.1.3 as
 failed and `bootctl list` marks its entry.
 
+B5 (2026-12-18, parts F, G, H; `rustica-migrate-boot`, BOOT.md
+"Migrating"): the installer's manual mode puts the old layout (a root, no
+boot partition: the kernels on the EFI partition) on two NVMe disks, one
+with 1.3 GiB free after its partitions, one without. F: on the first,
+`rpg boot status` and `rustica-migrate-boot status` offer the move; the
+migration is cut after the first copy (QEMU stopped at
+`MIGRATE_TEST_PAUSE=copy:1`), the next start undoes it (two partitions
+again); the migration again, rpg refusing until the restart; that start
+is from the boot partition (counted), blessed, and the old files leave
+the EFI partition; `rpg verify` and an upgrade to 0.1.2 there, the staging
+folder empty; e2fsck and the host's `fsck.fat` clean. G (a copy of F's
+disk just after the switch): the boot partition's entry gets
+`crash=boot`; after its three tries rboot starts `rustica-oldlayout` and
+that start undoes the migration (no boot partition, no fstab line, no
+state). H: on the full disk the command says there is no free space and
+why the old layout stays; the partition table is unchanged, byte for byte.
+
 ## Display test (step F2)
 
 `scripts/run-display-test.sh` (`DISPLAY.md`): one QEMU boot. `fbtest

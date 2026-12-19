@@ -1,0 +1,51 @@
+rustica-migrate-boot - move the kernels to a boot partition of their own
+
+USAGE
+    rustica-migrate-boot [--yes]
+    rustica-migrate-boot status
+
+    Rustica installed before the boot partition (2026-12) keeps its
+    kernels and system images, and rboot's entries for them, on the EFI
+    partition: the old layout. New installations put them on a partition
+    of their own, the boot partition (FAT32, 1-2 GiB, mounted at
+    /boot/rustica), so the EFI partition stays small. rustica-migrate-boot
+    moves an installation of the old layout there, in place, when its
+    disk has free space (outside its partitions) for the boot partition.
+    It never shrinks or moves a partition: without the room, the
+    installation keeps the old layout, which keeps getting updates, and it
+    says so (and why).
+
+    status says which layout this is, whether a migration is under way,
+    and whether the disk has the room. Without status it looks, says what
+    it would do, asks (--yes: does not ask) and does it:
+
+    1. a new partition "Rustica boot" in the free space, formatted;
+    2. each kernel and system image copied there, read back and compared
+       with the original before anything else changes;
+    3. the switch: rboot's entries on the boot partition (the newest
+       image's with three tries), an entry "Rustica (old layout, before the
+       boot partition)" on the EFI partition for the image running now,
+       loader.conf's rustica-boot, /etc/fstab's line for /boot/rustica.
+
+    Then restart. rboot starts the boot partition's entries. Once that
+    start is complete (bootctl bless), the old kernels and entries leave
+    the EFI partition, and the migration is done. If the boot partition's
+    image does not start in its three tries, rboot starts the old layout's
+    entry, and that start undoes the migration (the boot partition is
+    removed again). A power cut before the switch was complete is undone
+    at the next start too; one while finishing or undoing is finished.
+
+    While a migration is under way rpg changes nothing (it says why), and
+    a migration does not start while rpg is working. Its messages are in
+    /var/log/migrate-boot.log and the system log.
+
+    Needs root (status without it says the layout, not the free space:
+    reading the partition table is root's), rboot of 2026-12 or later on
+    the EFI partition (sudo rpg upgrade brings it), and a GPT disk.
+
+FILES
+    /var/lib/rustica/migrate-boot (the migration under way),
+    /var/log/migrate-boot.log, /boot/efi/loader, /boot/rustica
+
+SEE ALSO
+    bootctl, rboot, rpg (rpg boot status), docs/BOOT.md "The boot partition"

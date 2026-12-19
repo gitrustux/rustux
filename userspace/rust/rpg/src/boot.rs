@@ -293,6 +293,9 @@ pub fn status(db: &Db) -> Result<(), String> {
         };
         println!("{}  {:24} {}", if k == 0 { "newest  " } else { "previous" }, label(img), st);
     }
+    if db.boot.is_none() && db.esp.is_none() && db.root == std::path::Path::new("/") {
+        println!("The images are on the EFI partition (the old layout): rustica-migrate-boot status says whether they can move to a boot partition of their own.");
+    }
     if let State::Failed(_) = state_of(&have, &imgs[0].efi) {
         println!("The newest image failed to start; this one runs instead. A newer image comes with rpg upgrade (rpg remove {} takes the failed one away).", imgs[0].version.as_deref().map(|v| format!("rustica-system-{v}")).unwrap_or_default());
     }
