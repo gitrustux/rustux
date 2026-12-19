@@ -315,7 +315,8 @@ fi
 
 # --- the number
 # (a test: the published repository's numbers and the test's own)
-nums() { find "$PUBLISHED_REPO/pool" "$REPO_DIR/pool" -name "$1" -printf '%f\n' 2>/dev/null | cut -d_ -f2 | sort -u -V | tail -n 1; }
+# (a folder that is not there yet, the test's own: nothing from it)
+nums() { { find "$PUBLISHED_REPO/pool" "$REPO_DIR/pool" -name "$1" -printf '%f\n' 2>/dev/null || true; } | cut -d_ -f2 | sort -u -V | tail -n 1; }
 newest=$(nums "rustica-system-${SERIES}.*_*_*.rpg")
 any=$(nums 'rustica-system-*_*_*.rpg')
 if [ -z "$V" ]; then
