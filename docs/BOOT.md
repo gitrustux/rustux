@@ -60,7 +60,15 @@ rboot skips an entry whose files are missing. So a cut leaves either the
 old entry or a new one whose files are whole, and boot counting falls
 back from a new image that does not start. FAT has no journal: entries
 are small separate files, old ones kept, and Rustica checks the boot
-partition (`fsck.fat`) at startup.
+partition at startup (B6, 2026-12-18: its `/etc/fstab` line has pass 2, so
+`mount -a` runs `fsck.fat -a` on it first; lost clusters and files whose
+size and chain disagree are repaired, anything else leaves it mounted
+read-only, FS.md "Mounts"). rpg writes an image's two files in the boot
+partition's staging folder, `\rustica\staging\NAME.rpg-tmp`, reads them
+back there, then renames them into `\EFI\Rustica`: a half-written file is
+never where rboot and the kernel look, and what a cut leaves is in one
+place (`rpg fix` and every rpg command that changes the system remove it
+when no operation is in progress).
 
 **Three kinds of installation.** New installations use this layout; an
 installation of the old layout (kernels on the ESP) is migrated in place
@@ -90,9 +98,11 @@ side (the boot partition found by `rustica-boot` or by type on its disk,
 entries from both, Windows on any disk); the packages and `rpg`; the
 installer (2026-12-18: erase, replace, alongside Windows with Rustica's
 own ESP, manual; `bootctl` reads entries from both partitions; the install
-test passes on x86-64). Not yet: the startup `fsck.fat` of the boot
-partition described above, `rustica-migrate-boot`, release builds of the
-split kernel (`release.sh`, the live medium).
+test passes on x86-64); B6 (2026-12-18): `release.sh` builds the split
+kernel for the packages and the live image (and the full one for FoxLabs'
+SDK, whose QEMU starts a kernel directly), `build-live-image.sh` puts its
+`system.img` beside it, the startup check and the staging folder described
+above. Not yet: `rustica-migrate-boot` (B5).
 
 ## The ESP (the old layout)
 

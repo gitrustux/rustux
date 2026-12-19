@@ -79,7 +79,7 @@ RB=rboot/target/$TARGET/release
 [ -f $RB/rboot.efi ] && [ -f $RB/fakeos.efi ] || { echo "no $RB/rboot.efi or fakeos.efi (build.sh builds them)"; exit 2; }
 [ -n "$CODE" ] || { echo "the firmware's code and variables (OVMF, AAVMF) not found"; exit 2; }
 export PATH=$PATH:/sbin:/usr/sbin
-for t in $QEMU mkfs.fat mcopy mdir e2fsck debugfs socat python3 sha256sum openssl cargo; do
+for t in $QEMU mkfs.fat fsck.fat mcopy mdir mshowfat e2fsck debugfs socat python3 sha256sum openssl cargo; do
     command -v $t >/dev/null || { echo "$t is needed"; exit 2; }
 done
 
@@ -240,6 +240,12 @@ fsck_part() {  # IMAGE N LABEL
     if e2fsck -fn "$W/part.img" > "$W/fsck.out" 2>&1; then echo "$3: e2fsck clean"; else echo "FAIL: $3: e2fsck"; cat "$W/fsck.out"; fail=1; fi
     rm -f "$W/part.img"
 }
+fat_part() {  # IMAGE N LABEL: the host's fsck.fat
+    read -r first last < <(part_range "$1" "$2")
+    dd if="$1" of="$W/part.img" bs=512 skip=$first count=$((last - first + 1)) conv=sparse status=none
+    if fsck.fat -n "$W/part.img" > "$W/fsck.out" 2>&1; then echo "$3: fsck.fat clean"; else echo "FAIL: $3: fsck.fat"; cat "$W/fsck.out"; fail=1; fi
+    rm -f "$W/part.img"
+}
 win_sums() {  # the "Windows" partitions' contents: the data partition and the whole EFI partition, byte for byte
     read -r f1 l1 < <(part_range "$1" 1); read -r f2 l2 < <(part_range "$1" 2)
     { dd if="$1" bs=512 skip=$f2 count=$((l2 - f2 + 1)) status=none | sha256sum
@@ -291,12 +297,12 @@ start_qemu "$W/vars-a.fd" $NVME $REPO
 if answer "testbox $LOGIN" $'alice\n' 120; then
     answer "Password: " $'secret1\n'
     answer "alice@" $'id; cat /etc/timezone; echo kept > notes; mount | grep nvme; bootctl list; rpg list --installed; rpg verify; rpg boot list\n'
-    wait_for "alice@" 2 120 && type_text $'echo secret1 | sudo -S sh -c "grep rpg.boot: /var/log/install.log; mount \\$(blkid -L RPGREPO) /mnt && sh /mnt/upgrade.sh"; echo UPGRADED-$((40+2))\n'
+    wait_for "alice@" 2 120 && type_text $'echo secret1 | sudo -S sh -c "grep rpg.boot: /var/log/install.log; grep fsck.fat /var/log/system.log; mount \\$(blkid -L RPGREPO) /mnt && sh /mnt/upgrade.sh; test -d /boot/rustica/rustica/staging && echo STAGING-\\$(ls -A /boot/rustica/rustica/staging | wc -l)"; echo UPGRADED-$((40+2))\n'
     wait_for "UPGRADED-42" 1 300 && type_text $'sudo poweroff\n'
     answer "assword" $'secret1\n'
 fi
 wait_end 60
-log | grep -a "rboot: booting rustica (\|uid=\|nvme0n1p\|rustica \|power-off" | head -12
+log | grep -a "rboot: booting rustica (\|uid=\|nvme0n1p\|rustica \|power-off\|fsck.fat\|STAGING-" | head -16
 expect "root=UUID="
 expect "nvme=rw panic=10)"
 expect "uid=1000(alice) gid=1000(alice) groups=1000(alice),27(sudo)"
@@ -315,15 +321,26 @@ expect "rustica-system: 0.1.1 -> 0.1.2 (0 files)"
 expect "rpg boot: Rustica Server 0.1.2 (the server edition); 1 previous image in the menu; 0.1.2 starts next, 3 tries before the previous one is used again"
 expect "previous  0.1.1"
 expect "init: power-off"
+# B6: the boot partition checked at startup (fstab's pass 2); the image's
+# files written in its staging folder, which is empty afterwards
+expect "nvme0n1p2 (/boot/rustica): fsck.fat: clean"
+expect "STAGING-0"
 fi
 
 if part A3; then
 echo "== A3: again: the new image starts (counted, then good), the previous one in the menu; the file is there; the next image, made to fail"
+# B6: the boot partition damaged as a power cut while writing can leave it
+# (scripts/fat-damage.py): the startup's check repairs it
+read -r bf _ < <(part_range "$W/nvme.img" 2)
+BP="$W/nvme.img@@$((bf * 512))"
+echo cut > "$W/cut.txt"
+mcopy -o -i "$BP" "$W/cut.txt" ::/rustica/cut.txt
+python3 scripts/fat-damage.py "$BP" lost 3 differ extend "$(mshowfat -i "$BP" ::/rustica/cut.txt | grep -o '<[0-9]*' | tr -d '<')"
 start_qemu "$W/vars-a.fd" $NVME $REPO
 if answer "testbox $LOGIN" $'alice\n' 120; then
     answer "Password: " $'secret1\n'
     answer "alice@" $'cat notes; bootctl list; rpg list --installed | grep system; rpg boot status; ls /boot/efi/loader/entries\n'
-    wait_for "alice@" 2 120 && type_text $'echo secret1 | sudo -S sh -c "mount \\$(blkid -L RPGREPO) /mnt && sh /mnt/upgrade2.sh"; echo UPGRADED-$((40+2))\n'
+    wait_for "alice@" 2 120 && type_text $'echo secret1 | sudo -S sh -c "grep -a -e corrected -e fsck.fat /var/log/system.log; mount \\$(blkid -L RPGREPO) /mnt && sh /mnt/upgrade2.sh"; echo UPGRADED-$((40+2))\n'
     wait_for "UPGRADED-42" 1 300 && type_text $'sudo poweroff\n'
     answer "assword" $'secret1\n'
 fi
@@ -341,6 +358,10 @@ expect "rpg: two system images are kept (the newest and the running one): removi
 expect "0.1.3 starts next, 3 tries before the previous one is used again"
 expect "newest    0.1.3                    new: starts next (3 tries)"
 expect "rustica+3.conf"
+expect "nvme0n1p2 (/boot/rustica): fsck.fat repaired it (above)"
+expect "/RUSTICA/CUT.TXT: 4 bytes in a chain of 2 clusters, cut to 1: corrected"
+expect "FAT copy 2 differs from the first: corrected"
+expect_re "[0-9]+ clusters were in use but belonged to no file \(lost, now free\): corrected"
 fi
 
 if part A4; then
@@ -366,6 +387,8 @@ expect "previous  0.1.2                    good: it started"
 expect "Rustica Server (failed to start)"
 expect "kept"
 fsck_part "$W/nvme.img" 3 "A: nvme0n1p3"
+# (B6: after the upgrades and the repair, dosfstools agrees with ours)
+fat_part "$W/nvme.img" 2 "A: nvme0n1p2 (the boot partition)"
 fi
 
 if part B; then

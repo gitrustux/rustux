@@ -97,7 +97,15 @@ it boots QEMU with a FAT32 disk made by the host's `mkfs.fat` and an
 empty one, has Rustux run `/usr/share/fat/host-check.sh` (about 60 MiB
 of large files and the main programs copied, removals and renames,
 `mkfs.fat` on the empty disk, then filling it up), then runs the host's `fsck.fat -n` on both
-and reads every file back with mtools. It needs dosfstools and mtools.
+and reads every file back with mtools. B6 (2026-12-18): two more disks,
+damaged on the host by `scripts/fat-damage.py` as a power cut while
+writing can leave them: C (lost clusters, FAT copies that differ, a chain
+longer than its file, a file longer than its chain) is checked
+(`fsck.fat`: exit 4), repaired (`fsck.fat -a`: exit 1) and checked again
+(exit 0) in Rustux, then is clean for the host's `fsck.fat -n` with the
+files' data kept; D (a cluster used twice) gets no repair at all (exit 4,
+the disk byte for byte as it was) and, mounted from `/etc/fstab` with
+pass 2, is mounted read-only. It needs dosfstools and mtools.
 
 On a real machine: mount the stick's EFI partition (it is at `/boot/efi`
 after boot), write files, `umount`, then open them in Windows, or run
@@ -256,6 +264,14 @@ the installation, after which the computer still starts "Windows"; and
 (2026-11-26) a disk whose EFI partition (40 MiB) is too small for the
 kernel: alongside refused, nothing written. Writing the 70 MB image to
 the FAT partition takes 8-12 minutes under QEMU (the test waits 20).
+Given a kernel built with `split_image` (as releases are), the medium and
+the packages carry its `system.img` beside it. B6 (2026-12-18): the boot
+partition is checked at every startup (`fsck.fat: clean` in the log of
+the first boot); the upgrade leaves the staging folder empty; before the
+next boot the host damages the boot partition as a power cut can
+(`scripts/fat-damage.py`: lost clusters, FAT copies that differ, a chain
+longer than its file) and that startup repairs it; at the end the host's
+`fsck.fat -n` finds the boot partition clean.
 
 Package step E3 (`PACKAGES.md`): the medium carries the system's
 packages 0.1.1 (made with the host's rpg, so the test needs cargo and

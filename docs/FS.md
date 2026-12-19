@@ -224,6 +224,17 @@ disk (a USB stick Rustux started from) if one appears within those 10
 seconds; else one on a fixed
 disk (Windows' own) is mounted read-only, unless its options say `rw!`.
 
+A vfat line whose sixth field (fstab's pass, `fs_passno`) is not 0 is
+checked with `fsck.fat -a` before it is mounted (B6, 2026-12-18): the
+installer gives the boot partition (`/boot/rustica`, BOOT.md) pass 2, so
+it is checked at every startup, because FAT has no journal and a power cut
+while rpg writes an image can leave lost clusters or a file whose size and
+chain disagree. What `fsck.fat -a` repairs is said in the log
+(`/var/log/system.log`, `mount: DEV (DIR): fsck.fat repaired it`); with
+errors it cannot repair, the filesystem is mounted read-only and the log
+says so, so nothing writes more on it (rpg then fails with "Read-only file
+system", nothing changed).
+
 ### FAT (`fatfs`)
 
 FAT12, FAT16 and FAT32, read and write, as Windows writes them:
@@ -260,7 +271,8 @@ FAT12, FAT16 and FAT32, read and write, as Windows writes them:
 - `statfs` gives cluster size and counts; `df` shows them.
 
 `mkfs.fat` makes FAT filesystems as Windows' format does, `fsck.fat`
-checks them (docs/COMMANDS.md).
+checks them and with `-a` repairs what a power cut while writing leaves
+(docs/COMMANDS.md).
 
 ### ext2 (`ext2fs`)
 

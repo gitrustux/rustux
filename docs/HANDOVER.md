@@ -174,11 +174,25 @@ leave the system unbootable; x86-64 and aarch64 alike):
   keep the old layout). Most old installations have no free space: the
   root fills the disk; shrinking ext4 would be needed and is not built
   (ask the owner before building it).
-- B6 to do: `release.sh` builds the split kernel (and a full one for the
-  FoxLabs SDK, which boots kernels directly), `build-live-image.sh` puts
-  `system.img` beside the kernel; `fsck.fat` of the boot partition at
-  startup (BOOT.md promises it); the staging folder; tests of all three
-  scenarios on both architectures; a handoff when the owner says so.
+- B6 done (2026-12-18, before B5 as the owner asked): `release.sh` builds
+  the split kernel for the packages and the live image, kept in
+  `target/release-kernels/TRIPLE/` (both builds write the same
+  `rustux.efi`), and the full one for the FoxLabs SDK; `publish-repo.sh`
+  takes `SYSTEM_KERNEL_AMD64`/`_ARM64`; `build-live-image.sh` puts
+  `system.img` beside a split kernel (refused with `RBOOT=0`); `mount`
+  runs `fsck.fat -a` on a vfat fstab line with pass ≠ 0 (the installer
+  gives the boot partition 2) and mounts read-only what it cannot repair;
+  `fsck.fat -a` repairs lost clusters, chains and sizes that disagree,
+  differing FAT copies, FSInfo, in a second pass only when nothing else
+  is wrong; rpg stages image files in `\rustica\staging`. Tested:
+  `run-install-test.sh` with the split kernel on both architectures (the
+  startup check clean, then repairing damage from
+  `scripts/fat-damage.py`; the staging folder empty), `run-fat-test.sh`
+  (repairs; a crosslink refused and mounted read-only),
+  `run-command-tests.sh`, `run-packages-test.sh`. Not run here (needs
+  root, `/var/www`, the key): `release.sh` itself; `build-live-image.sh`
+  was run with stand-ins for parted, losetup and mount. The migrated
+  scenario's tests come with B5.
 
 **FAT driver (central to the boot partition):** fixed 2026-12-18: writes
 were quadratic (399 s for 168 MB, now 33 s, like ext4); cached sectors are

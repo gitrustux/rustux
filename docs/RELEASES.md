@@ -53,7 +53,12 @@ scripts/publish-repo.sh --key /root/keys/rustux-archive-2026.key /var/www/rustux
 ```
 
 `scripts/publish-repo.sh` (needs OpenSSL 3, cargo, the kernel and rboot
-built):
+built; `SYSTEM_KERNEL_AMD64` and `SYSTEM_KERNEL_ARM64` name the kernel each
+architecture's image package carries, by default
+`target/TRIPLE/release/rustux.efi`. `release.sh` gives it the split kernel,
+B6 2026-12-18: about 0.5 MB, its `system.img` beside it, both in the
+package as `rustux-V.efi` and `system-V.img`; BOOT.md "The boot
+partition"):
 
 1. checks the key: its public half must be the archive key the image
    trusts (`files/etc/rpg/keys/rustux-archive-2026.pub`), and it must not

@@ -43,6 +43,11 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 const TMP: &str = ".rpg-tmp";
+/// On the boot partition: where a system image's files are written before
+/// they are renamed into EFI/Rustica (B6, docs/BOOT.md "The boot
+/// partition"), so a half-written one is never beside the images rboot
+/// and the kernel look at, and leftovers are in one place
+pub const STAGING: &str = "rustica/staging";
 const NEW: &str = ".rpg-new";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -226,7 +231,10 @@ impl Ctx {
 
     /// Finish (or undo) an interrupted operation. Ok(false): there was none.
     pub fn fix(&self) -> Result<bool, String> {
-        let Some(mut op) = self.load_op()? else { return Ok(false) };
+        let Some(mut op) = self.load_op()? else {
+            self.clean_staging();
+            return Ok(false);
+        };
         match op.phase.as_str() {
             "begin" => {
                 for (a, p) in &op.actions {
@@ -263,9 +271,35 @@ impl Ctx {
     }
 
     fn tmp_of(&self, p: &str) -> PathBuf {
-        let mut s = self.db.path(p).into_os_string();
+        let target = self.db.path(p);
+        if let (Some(b), Some(name)) = (&self.db.boot, target.file_name()) {
+            if target.parent() == Some(b.join("EFI/Rustica").as_path()) {
+                let mut n = name.to_os_string();
+                n.push(TMP);
+                return b.join(STAGING).join(n);
+            }
+        }
+        let mut s = target.into_os_string();
         s.push(TMP);
         PathBuf::from(s)
+    }
+
+    /// With no operation in progress (under the lock), nothing in the boot
+    /// partition's staging folder belongs to one: a file there is left from
+    /// a cut whose journal did not reach the disk, or from a copy that was
+    /// not rpg's (rustica-migrate-boot cleans its own)
+    fn clean_staging(&self) {
+        let Some(b) = &self.db.boot else { return };
+        let Ok(rd) = std::fs::read_dir(b.join(STAGING)) else { return };
+        let mut n = 0;
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().ends_with(TMP) && std::fs::remove_file(e.path()).is_ok() {
+                n += 1;
+            }
+        }
+        if n > 0 {
+            println!("rpg: removed {n} unfinished file{} from the boot partition's {STAGING}", if n == 1 { "" } else { "s" });
+        }
     }
     fn new_of(&self, p: &str) -> PathBuf {
         let mut s = self.db.path(p).into_os_string();
@@ -638,7 +672,8 @@ impl Ctx {
         }
     }
 
-    /// The folders, then each new file beside its place (PATH.rpg-tmp)
+    /// The folders, then each new file beside its place (PATH.rpg-tmp; a
+    /// system image's on the boot partition in its staging folder)
     fn stage(&self, op: &Op, p: &Package, made: &mut Vec<PathBuf>) -> Result<(), String> {
         let root = sys::is_root();
         for f in p.files.iter().filter(|f| f.typ == FType::Dir) {
@@ -674,7 +709,9 @@ impl Ctx {
             }
             let f = byp[path.as_str()];
             let tmp = self.tmp_of(path);
-            if let Some(parent) = tmp.parent() {
+            // (the file's folder too: in the staging folder they differ)
+            let target = self.db.path(path);
+            for parent in [target.parent(), tmp.parent()].into_iter().flatten() {
                 if parent.symlink_metadata().is_err() {
                     std::fs::create_dir_all(parent).map_err(|e| err(parent, e))?;
                     made.push(parent.to_path_buf());

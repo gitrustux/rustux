@@ -108,8 +108,11 @@ if [ $PROMOTE -eq 1 ]; then
     [ -n "$(find "$REPO/pool" -name "rustica-system-${V}_${V}_*.rpg" 2>/dev/null)" ] ||
         die "$V is not in the pool (publish it to testing first): nothing changed"
 else
-    scripts/make-system-packages.sh "$T/new" "$V" > /dev/null
-    [ $ARM -eq 1 ] && { RUSTUX_ARCH=arm64 scripts/make-system-packages.sh "$T/new" "$V" > /dev/null || die "the aarch64 packages were not made"; }
+    # SYSTEM_KERNEL_AMD64, SYSTEM_KERNEL_ARM64: the kernel each architecture's
+    # image package carries (release.sh: the split kernel, its system.img
+    # beside it; default target/TRIPLE/release/rustux.efi)
+    KERNEL="${SYSTEM_KERNEL_AMD64:-}" scripts/make-system-packages.sh "$T/new" "$V" > /dev/null
+    [ $ARM -eq 1 ] && { KERNEL="${SYSTEM_KERNEL_ARM64:-}" RUSTUX_ARCH=arm64 scripts/make-system-packages.sh "$T/new" "$V" > /dev/null || die "the aarch64 packages were not made"; }
     # The server packages (nginx, php, sqlite3: docs/SERVER.md) go with every
     # publish; each keeps its own version, so an unchanged one is the same file
     scripts/make-server-packages.sh "$T/new" > /dev/null

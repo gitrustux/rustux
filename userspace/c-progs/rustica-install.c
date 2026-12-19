@@ -1676,12 +1676,13 @@ static void install_root(void) {
     wfile(TGT "/etc/fstab",
           "# /etc/fstab: what `mount -a` mounts (written by rustica-install).\n"
           "# The root filesystem is root= on the kernel command line (rboot's entry).\n"
-          "# SOURCE      DIRECTORY   TYPE   OPTIONS\n"
+          "# SOURCE      DIRECTORY   TYPE   OPTIONS   [DUMP PASS: PASS not 0, a vfat one is checked first]\n"
           "# EFI: the EFI system partition rboot started from\n"
           "EFI           /boot/efi   vfat   rw,nofail\n", 0644);
     if (boot_dev[0]) {
         // The boot partition (docs/BOOT.md): kernels, images, entries
-        snprintf(buf, sizeof buf, "# The boot partition: kernels, system images, rboot's entries\nUUID=%.4s-%.4s /boot/rustica vfat rw,nofail\n", boot_serial, boot_serial + 4);
+        // (pass 2: mount checks it with fsck.fat -a at every startup, B6)
+        snprintf(buf, sizeof buf, "# The boot partition: kernels, system images, rboot's entries (checked at startup)\nUUID=%.4s-%.4s /boot/rustica vfat rw,nofail 0 2\n", boot_serial, boot_serial + 4);
         append(TGT "/etc/fstab", buf);
     }
     wfile(TGT "/etc/motd", "Rustica Server. man intro, man rustux; sudo for administration.\n", 0644);

@@ -89,7 +89,9 @@ the lists are printed numbered and a number is read.
 4. The root: the top directories; `/etc` copied from the boot image (as
    fsd seeds a fresh disk), without `/etc/autologin` (the installed system
    asks who logs in); `hostname`, `timezone`, `keymap`, `fstab` (the EFI
-   partition rboot started from at `/boot/efi`), `motd`; the user in
+   partition rboot started from at `/boot/efi`; the boot partition at
+   `/boot/rustica` with pass 2, so it is checked with `fsck.fat -a` at
+   every startup: B6, FS.md "Mounts"), `motd`; the user in
    `passwd`, `group` (its own, and `sudo`), `shadow` (SHA-512 crypt); root
    locked (`!`) or its hash; `/home/USER` (0750); with Windows on the disk
    `/etc/adjtime` says LOCAL (Windows keeps the hardware clock in local

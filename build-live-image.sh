@@ -17,6 +17,12 @@
 #                    the kernel as before step E3)
 #   RUSTUX_ARCH      amd64 (default) or arm64 (the aarch64 kernel, rboot and
 #                    system packages, BOOTAA64.EFI: PORTING.md A7b, A8)
+#   KERNEL           the kernel (default target/TRIPLE/release/rustux.efi).
+#                    One built with split_image (releases: B6, docs/BOOT.md
+#                    "The boot partition") carries no system image: its
+#                    image, SYSTEM_IMG (default system.img beside it), goes
+#                    beside it on the medium as \EFI\Rustica\system.img and
+#                    into the packages
 #
 
 set -e
@@ -31,8 +37,10 @@ amd64) EFI_TARGET=x86_64-unknown-uefi BOOT_NAME=BOOTX64.EFI ;;
 arm64) EFI_TARGET=aarch64-unknown-uefi BOOT_NAME=BOOTAA64.EFI ;;
 *) echo "build-live-image: RUSTUX_ARCH is amd64 or arm64" >&2; exit 1 ;;
 esac
-KERNEL_SRC="${SCRIPT_DIR}/target/${EFI_TARGET}/release"
-KERNEL_EFI="${KERNEL_SRC}/rustux.efi"
+KERNEL_EFI="${KERNEL:-${SCRIPT_DIR}/target/${EFI_TARGET}/release/rustux.efi}"
+SYSTEM_IMG="${SYSTEM_IMG:-$(dirname "$KERNEL_EFI")/system.img}"
+# A kernel under 32 MiB has no image of its own (make-system-packages.sh's test)
+SPLIT=0
 # The boot manager (step 19); RBOOT=0 boots the kernel directly as before
 RBOOT_EFI="${SCRIPT_DIR}/rboot/target/${EFI_TARGET}/release/rboot.efi"
 RBOOT="${RBOOT:-1}"
@@ -79,6 +87,20 @@ check_kernel() {
 
     local size=$(du -h "$KERNEL_EFI" | cut -f1)
     log_info "Kernel found: $KERNEL_EFI ($size)"
+    if [ "$(stat -c %s "$KERNEL_EFI")" -lt $((32 * 1024 * 1024)) ]; then
+        SPLIT=1
+        if [ ! -f "$SYSTEM_IMG" ]; then
+            log_error "$KERNEL_EFI carries no system image (split_image) and there is none at $SYSTEM_IMG"
+            exit 1
+        fi
+        # The kernel finds its image by its own name (rustux.efi: system.img),
+        # which BOOTX64.EFI is not
+        if [ "$RBOOT" != 1 ]; then
+            log_error "RBOOT=0 starts the kernel as ${BOOT_NAME}: that needs a kernel with its image built in"
+            exit 1
+        fi
+        log_info "Its system image: $SYSTEM_IMG ($(du -h "$SYSTEM_IMG" | cut -f1))"
+    fi
 }
 
 # Create disk image
@@ -124,6 +146,7 @@ create_disk_image() {
         cp "$RBOOT_EFI" "$mount_dir/EFI/BOOT/${BOOT_NAME}"
         cp "$RBOOT_EFI" "$mount_dir/EFI/Rustica/rboot.efi"
         cp "$KERNEL_EFI" "$mount_dir/EFI/Rustica/rustux.efi"
+        [ "$SPLIT" = 1 ] && cp "$SYSTEM_IMG" "$mount_dir/EFI/Rustica/system.img"
         # The menu (2026-11-26): 1 the desktop from memory (DESKTOP.md step
         # F6), the default after 10 seconds; 2 the server from memory
         # (\EFI\BOOT\cmdline.txt if there is one), with the recovery entry
@@ -137,7 +160,7 @@ create_disk_image() {
         if [ "${PACKAGES:-1}" = 1 ]; then
             log_info "The system's packages in \\rustica\\packages..."
             mkdir -p "$mount_dir/rustica/packages"
-            RUSTUX_ARCH="$ARCH" KERNEL="$KERNEL_EFI" RBOOT_EFI="$RBOOT_EFI" \
+            RUSTUX_ARCH="$ARCH" KERNEL="$KERNEL_EFI" SYSTEM_IMG="$SYSTEM_IMG" RBOOT_EFI="$RBOOT_EFI" \
                 "${SCRIPT_DIR}/scripts/make-system-packages.sh" "$mount_dir/rustica/packages" ${PKG_VERSION:+"$PKG_VERSION"}
         fi
     else

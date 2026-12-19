@@ -510,7 +510,10 @@ Candidate drivers are built and tested on a Linux server of the user's
   `crt0.o`, `rustux.ld`, `bin/rx-cc` and `bin/rxld` (gcc and ld set up for
   Rustica, as `build.sh` and `build-rust.sh` use them), `cflags`, the
   `rustica-driver` crate, `bin/rx-checkbin`, and with `--efi` the system
-  itself in `qemu/` for emulated tests. Every program built with it carries
+  itself in `qemu/` for emulated tests (a kernel with its image built in:
+  the builder's QEMU starts it directly, with no boot partition beside
+  it; `release.sh` passes the full kernel it builds beside the split one
+  it ships, B6 2026-12-18). Every program built with it carries
   a stamp, `RUSTICA-SDK-STAMP V`, in its read-only data. `release.sh`
   makes one per release into `/var/lib/labbuild/sdk` when the builder is
   installed (the newest three kept), then runs the builder's self-test.

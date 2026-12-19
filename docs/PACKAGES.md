@@ -99,7 +99,12 @@ Then, for each one:
    scripts, and `actions`: a line per path: `rename`, `new`, `skip`,
    `delete`, `keep` or `rmdir`) and `journal` says `phase begin`.
 2. **Staging**: the folders are made; each new file is written beside
-   its place as `PATH.rpg-tmp`, with its mode and owner, and synced.
+   its place as `PATH.rpg-tmp`, with its mode and owner, and synced. A
+   system image's two files on the boot partition go to its staging
+   folder instead, `/boot/rustica/rustica/staging/NAME.rpg-tmp` (B6,
+   2026-12-18; BOOT.md), and are read back there before the rename moves
+   them into `EFI/Rustica`; leftovers there with no operation in progress
+   are removed by the next rpg command that changes the system.
 3. `journal` says `phase staged`.
 4. **Each `.rpg-tmp` is renamed over its file**: one rename, so a
    program sees the old file or the new one, never half of one. Old files

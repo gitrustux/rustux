@@ -27,6 +27,13 @@
 // removable disk before it takes a fixed disk's); nofail entries that never come are
 // skipped quietly.
 //
+// fstab's sixth field (fs_passno): a vfat filesystem with one other than
+// 0 is checked with `fsck.fat -a` before it is mounted, from fstab (mount
+// -a, mount DIR). B6, 2026-12-18: the installer gives the boot partition
+// 2, so it is checked at every startup (FAT has no journal; docs/BOOT.md).
+// What fsck.fat cannot repair leaves it mounted read-only, and said, so
+// nothing writes more on a damaged filesystem.
+//
 // The filesystem itself is served by a program per type (/bin/fatfs,
 // /bin/ext2fs),
 // which mount starts and hands to fsd.
@@ -42,7 +49,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <spawn.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "efivar.h"
@@ -188,8 +197,25 @@ static int find_device(const char *src, char *out, size_t cap, int *fixed_esp) {
     return r;
 }
 
-// Start the server for `type` on `dev` and mount it at `dir`
-static int do_mount(const char *src, const char *type, const char *opts, const char *dir, int quiet) {
+// fsck.fat -a DEV: 0 clean or repaired, else what was left (said)
+static int check_fat(const char *dev, const char *dir) {
+    char *argv[] = { "fsck.fat", "-a", (char *)dev, 0 };
+    extern char **environ;
+    pid_t pid;
+    int st = 0;
+    if (posix_spawn(&pid, "/bin/fsck.fat", 0, 0, argv, environ) != 0 || waitpid(pid, &st, 0) < 0) {
+        fprintf(stderr, "%s: %s: fsck.fat did not run: %s\n", prog, dev, strerror(errno));
+        return 0;   // (not known to be damaged: mounted as usual)
+    }
+    int code = WIFEXITED(st) ? WEXITSTATUS(st) : 8;
+    if (code == 0) printf("%s: %s (%s): fsck.fat: clean\n", prog, dev, dir);
+    else if (code == 1) printf("%s: %s (%s): fsck.fat repaired it (above)\n", prog, dev, dir);
+    return code & ~1;
+}
+
+// Start the server for `type` on `dev` and mount it at `dir` (check: fsck
+// a vfat one first, fstab's pass field)
+static int do_mount(const char *src, const char *type, const char *opts, const char *dir, int quiet, int check) {
     char dev[64];
     int fixed_esp = 0;
     int r = find_device(src, dev, sizeof dev, &fixed_esp);
@@ -210,6 +236,11 @@ static int do_mount(const char *src, const char *type, const char *opts, const c
         type = probed;
     }
     if (!strcmp(type, "fat") || !strcmp(type, "msdos") || !strcmp(type, "fat32") || !strcmp(type, "fat16")) type = "vfat";
+    if (check && !ro && !strcmp(type, "vfat") && check_fat(dev, dir)) {
+        ro = 1;
+        fprintf(stderr, "%s: %s (%s) has errors fsck.fat cannot repair (above): mounted read-only, nothing is written to it "
+                        "(repair it with fsck.fat -a or dosfstools' fsck.vfat -a)\n", prog, dev, dir);
+    }
     const char *server_path, *server_name;
     if (!strcmp(type, "vfat")) {
         server_path = "/bin/fatfs";
@@ -282,6 +313,7 @@ static int do_mount(const char *src, const char *type, const char *opts, const c
 
 struct fsent {
     char src[256], dir[256], type[32], opts[64];
+    int pass;
 };
 
 static int read_fstab(struct fsent *e, int max) {
@@ -290,13 +322,14 @@ static int read_fstab(struct fsent *e, int max) {
     char line[700];
     int n = 0;
     while (n < max && fgets(line, sizeof line, f)) {
-        char *fl[4];
-        int k = fields(line, fl, 4);
+        char *fl[6];
+        int k = fields(line, fl, 6);
         if (k < 2) continue;
         snprintf(e[n].src, sizeof e[n].src, "%s", fl[0]);
         snprintf(e[n].dir, sizeof e[n].dir, "%s", fl[1]);
         snprintf(e[n].type, sizeof e[n].type, "%s", k > 2 ? fl[2] : "auto");
         snprintf(e[n].opts, sizeof e[n].opts, "%s", k > 3 ? fl[3] : "defaults");
+        e[n].pass = k > 5 ? atoi(fl[5]) : 0;
         n++;
     }
     fclose(f);
@@ -328,7 +361,7 @@ int main(int argc, char **argv) {
         uint64_t until = rx_clock_get_monotonic() + (uint64_t)wait_s * 1000000000ull;
         int r;
         for (;;) {
-            r = do_mount(root_spec, type, opts, "/", 1);
+            r = do_mount(root_spec, type, opts, "/", 1, 0);
             if (r != -ENOENT || rx_clock_get_monotonic() >= until) break;
             usleep(250000);
         }
@@ -352,7 +385,7 @@ int main(int argc, char **argv) {
             int r;
             for (;;) {
                 want_removable = rx_clock_get_monotonic() < until;
-                r = do_mount(tab[i].src, tab[i].type, tab[i].opts, tab[i].dir, 1);
+                r = do_mount(tab[i].src, tab[i].type, tab[i].opts, tab[i].dir, 1, tab[i].pass);
                 if (r != -ENOENT || !want_removable) break;
                 usleep(250000);
             }
@@ -368,11 +401,11 @@ int main(int argc, char **argv) {
         int n = read_fstab(tab, 32);
         for (int i = 0; i < n; i++) {
             if (!strcmp(tab[i].dir, argv[optind]) || !strcmp(tab[i].src, argv[optind]))
-                return do_mount(tab[i].src, type ? type : tab[i].type, *opts ? opts : tab[i].opts, tab[i].dir, 0) < 0;
+                return do_mount(tab[i].src, type ? type : tab[i].type, *opts ? opts : tab[i].opts, tab[i].dir, 0, tab[i].pass) < 0;
         }
         fprintf(stderr, "mount: %s: not in /etc/fstab\n", argv[optind]);
         return 1;
     }
     if (rest != 2) { usage(); return 2; }
-    return do_mount(argv[optind], type, opts, argv[optind + 1], 0) < 0;
+    return do_mount(argv[optind], type, opts, argv[optind + 1], 0, 0) < 0;
 }

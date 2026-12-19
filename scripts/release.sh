@@ -24,8 +24,10 @@
 #
 # A build:
 # 1. checks: on main, no uncommitted changes, the archive key readable
-# 2. builds rboot and the kernel, the build's number in its
-#    /etc/os-release (Settings > About, rpg, uname's users)
+# 2. builds rboot and the kernels, the build's number in their
+#    /etc/os-release (Settings > About, rpg, uname's users): the split
+#    kernel and its system.img for the packages and the live image, the
+#    full kernel for FoxLabs' SDK (B6: docs/BOOT.md "The boot partition")
 # 3. publishes the system packages as version V into `testing`
 #    (scripts/publish-repo.sh: the signed repository, newest five kept)
 # 4. builds the live image testing/rustica-live-amd64-V.img
@@ -302,29 +304,51 @@ if [ $ARM -eq 1 ]; then
 fi
 layout
 
-# --- 2. rboot and the kernel
-say "Building rboot and the kernel"
+# --- 2. rboot and the kernels (B6, 2026-12-18; docs/BOOT.md "The boot
+# partition"): the split kernel (split_image: about 0.5 MB, its system
+# image beside it as system.img) is what releases ship, in the packages and
+# on the live image; the full kernel (the image built in) is for FoxLabs'
+# SDK, whose emulated tests start a kernel directly, and stays in target/
+# for the QEMU tests. Both builds write target/TRIPLE/release/rustux.efi,
+# so the split pair is kept in target/release-kernels/TRIPLE/ first.
+kernels() {   # TRIPLE
+    local t=$1 k=target/release-kernels/$1
+    rm -rf "$k"; mkdir -p "$k"
+    # RUSTICA_VERSION: the build's number in /etc/os-release (build.rs)
+    RUSTICA_VERSION="$V" cargo build --release --bin rustux --features "uefi_kernel split_image" --target "$t" || die "the $t kernel (split_image) did not build"
+    cp target/"$t"/release/rustux.efi target/"$t"/release/system.img "$k/" || die "no $t split kernel and system.img"
+    [ "$(stat -c %s "$k/rustux.efi")" -lt $((32 * 1024 * 1024)) ] || die "the $t split kernel still carries its image"
+    RUSTICA_VERSION="$V" cargo build --release --bin rustux --features uefi_kernel --target "$t" || die "the $t kernel did not build"
+    # (the full build leaves the split build's system.img: not beside a full kernel)
+    rm -f target/"$t"/release/system.img
+    cp target/"$t"/release/rustux.efi "$k/rustux-full.efi"
+}
+say "Building rboot and the kernels"
 # The programs kept out of git (the browser: userspace/apps/prebuilt)
 scripts/fetch-prebuilt.sh || die "a program kept out of git is missing (above)"
 (cd rboot && cargo build --release --target x86_64-unknown-uefi) || die "rboot did not build"
-# RUSTICA_VERSION: the build's number in /etc/os-release (build.rs)
-RUSTICA_VERSION="$V" cargo build --release --bin rustux --features uefi_kernel --target x86_64-unknown-uefi || die "the kernel did not build"
+kernels x86_64-unknown-uefi
 if [ $ARM -eq 1 ]; then
-    say "Building for aarch64: the programs, rboot and the kernel"
+    say "Building for aarch64: the programs, rboot and the kernels"
     # (into userspace/build/aarch64: nothing committed changes)
     (cd userspace && ARCH=aarch64 ./build.sh >/dev/null) || die "the aarch64 C programs did not build"
     (cd userspace && ARCH=aarch64 ./build-rust.sh >/dev/null) || die "the aarch64 Rust programs did not build"
     (cd rboot && cargo build --release --target aarch64-unknown-uefi) || die "rboot did not build for aarch64"
-    RUSTICA_VERSION="$V" cargo build --release --bin rustux --features uefi_kernel --target aarch64-unknown-uefi || die "the aarch64 kernel did not build"
+    kernels aarch64-unknown-uefi
 fi
+# What the packages and the live images take (make-system-packages.sh and
+# build-live-image.sh read KERNEL and SYSTEM_IMG)
+KX=target/release-kernels/x86_64-unknown-uefi
+KA=target/release-kernels/aarch64-unknown-uefi
 
 # --- 3. the system packages, published as V in the testing channel
 say "Publishing the system as $V (testing)"
-scripts/publish-repo.sh --key "$KEY" --suite testing --keep "$KEEP_TESTING" --version "$V" $([ $ARM -eq 1 ] && echo --arm64) "$REPO_DIR" || die "publishing failed; the previous index is still in place"
+SYSTEM_KERNEL_AMD64="$KX/rustux.efi" SYSTEM_KERNEL_ARM64="$KA/rustux.efi" \
+    scripts/publish-repo.sh --key "$KEY" --suite testing --keep "$KEEP_TESTING" --version "$V" $([ $ARM -eq 1 ] && echo --arm64) "$REPO_DIR" || die "publishing failed; the previous index is still in place"
 
 # --- 4. the live image
 say "Building the live image $V"
-RUSTUX_VERSION="$V" PKG_VERSION="$V" OUTPUT_DIR="$TESTING" ./build-live-image.sh || die "the live image did not build (the packages are published: run this again with --version $V)"
+KERNEL="$KX/rustux.efi" RUSTUX_VERSION="$V" PKG_VERSION="$V" OUTPUT_DIR="$TESTING" ./build-live-image.sh || die "the live image did not build (the packages are published: run this again with --version $V)"
 IMG="$TESTING/rustica-live-amd64-$V.img"
 [ -f "$IMG" ] || die "no $IMG"
 SUM=$(sha256sum "$IMG" | cut -d' ' -f1)
@@ -332,7 +356,7 @@ echo "$SUM  rustica-live-amd64-$V.img" > "$IMG.sha256"
 if [ $ARM -eq 1 ]; then
     say "Building the aarch64 live image $V (preview)"
     mkdir -p "$TESTING/arm64"
-    if RUSTUX_ARCH=arm64 RUSTUX_VERSION="$V" PKG_VERSION="$V" OUTPUT_DIR="$TESTING/arm64" ./build-live-image.sh; then
+    if KERNEL="$KA/rustux.efi" RUSTUX_ARCH=arm64 RUSTUX_VERSION="$V" PKG_VERSION="$V" OUTPUT_DIR="$TESTING/arm64" ./build-live-image.sh; then
         AIMG="$TESTING/arm64/rustica-live-arm64-$V.img"
         echo "$(sha256sum "$AIMG" | cut -d' ' -f1)  rustica-live-arm64-$V.img" > "$AIMG.sha256"
         prune "$TESTING/arm64" "$KEEP_TESTING" - arm64
@@ -352,7 +376,9 @@ if [ -d /var/lib/labbuild/sdk ]; then
     if [ ! -f userspace/build/libc.a ]; then
         (cd userspace && SKIP_TESTS=1 ./build.sh >/dev/null) && git checkout -q -- userspace/bin
     fi
-    if scripts/make-sdk.sh --version "$V" --efi target/x86_64-unknown-uefi/release/rustux.efi /var/lib/labbuild/sdk; then
+    # (the full kernel: the builder's QEMU starts it directly, with no
+    # boot partition to read an image from)
+    if scripts/make-sdk.sh --version "$V" --efi "$KX/rustux-full.efi" /var/lib/labbuild/sdk; then
         ls -d /var/lib/labbuild/sdk/rustica-sdk-*/ 2>/dev/null | sort -V | head -n -3 | xargs -r rm -rf
         rm -f /var/lib/labbuild/sdk/rustica-sdk-*.tar.gz.old
         bash /var/lib/labbuild/bin/setup.sh --self-test "$PROD" || echo "release: the builder's self-test failed (above); the release itself is fine"
