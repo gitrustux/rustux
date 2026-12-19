@@ -221,14 +221,20 @@ leave the system unbootable; x86-64 and aarch64 alike):
   parts; the only failures were checks hard-coding a 5-character
   version's padding, fixed and checked against those runs' logs);
   `run-release-migrate-test.sh`: the released 0.2.54 installed, upgraded
-  by its own rpg to 0.2.55, migrated (passed 4 of 5; once 0.2.54's
-  rpg failed to write the new image to the EFI partition through its old
-  FAT driver and changed nothing: installed 0.2.54 systems may need a
-  second `rpg upgrade` to reach the next release; the retry is untried,
-  TESTS.md). Still not run: `release.sh` for real
+  by its own rpg to 0.2.55, migrated. The upgrade from 0.2.54 fails
+  in about a third of first attempts (8 of 24: 0.2.54's rpg cannot write
+  the image through its old FAT driver; rboot is already upgraded, the
+  image not, nothing left behind) and the second attempt succeeded in all
+  8 (TESTS.md); the release note is in the 0.2.55 section of
+  `files/usr/share/rustica/help/02-whatsnew.md` (it assumes the next
+  build is 0.2.55). Still not run: `release.sh` for real
   (root, the key, `/var/www`: the owner's). `build-apps.sh` and
   `build-outside-app.sh` had the same umask dependence: fixed the same
-  way (their tests not rerun).
+  way; `make-server-packages.sh` copies with `cp -a` (the checkout's
+  modes): its files now get git's 644/755. Built as rxdev, the 11 apps and
+  7 server packages are byte for byte the root-built published ones (the
+  system's packages: 0.2.54 rebuilt from its parts, the same); without
+  the umask line an app's folders come out 775.
 
 **FAT driver (central to the boot partition):** fixed 2026-12-18: writes
 were quadratic (399 s for 168 MB, now 33 s, like ext4); cached sectors are

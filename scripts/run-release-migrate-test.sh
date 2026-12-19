@@ -71,9 +71,23 @@ rpg list --installed | grep -q "^rustica-system-$NEWV " || { echo "UPGRADE-RETRI
 rpg list --installed | grep -q "^rustica-system-$NEWV " || { echo "UPGRADE-RETRIED-2"; rpg upgrade -y; }
 rpg boot list
 UP
+# (UPGRADE_FROM: the upgrade alone, no second try in it)
+cat > "$W/r/upgrade1.sh" <<UP
+rpg key add /mnt/test.pem rpg-test
+rpg source remove 1
+rpg source add file:///mnt/repo $SUITE main
+rpg update
+rpg upgrade -y
+rpg list --installed | grep -q "^rustica-system-$NEWV " && echo FIRST-OK || echo FIRST-FAILED
+UP
+cat > "$W/r/upgrade2.sh" <<UP
+rpg upgrade -y
+rpg list --installed | grep -q "^rustica-system-$NEWV " && echo SECOND-OK || echo SECOND-FAILED
+rpg boot status
+UP
 truncate -s $(( $(du -sm "$W/r" | cut -f1) + 64 ))M "$W/repo.fat"
 mkfs.fat -F 32 -n RPGREPO "$W/repo.fat" >/dev/null
-mcopy -i "$W/repo.fat" -s "$W/r/repo" "$W/r/test.pem" "$W/r/upgrade.sh" :: || { echo "mcopy failed"; exit 2; }
+mcopy -i "$W/repo.fat" -s "$W/r/repo" "$W/r/test.pem" "$W/r/upgrade.sh" "$W/r/upgrade1.sh" "$W/r/upgrade2.sh" :: || { echo "mcopy failed"; exit 2; }
 LIVE="-drive file=$W/live.img,if=none,id=l,format=raw -device virtio-blk-pci,drive=l,bootindex=0"
 DISK="-drive file=$W/disk.img,if=none,id=n,format=raw -device nvme,serial=rustica09,drive=n"
 REPOD="-drive file=$W/repo.fat,if=none,id=r,format=raw -device virtio-blk-pci,drive=r"
@@ -138,6 +152,57 @@ PY
 OLDV=$(mdir -b -i "$W/live.img@@$((OLDV * 512))" ::/rustica/packages | sed -n 's|.*/rustica-system-\([^_/]*\)_.*|\1|p' | head -1)
 echo "the old image: $OLDV ($OLD); the new: $NEWV ($REPO, suite $SUITE)"
 
+# ---- UPGRADE_FROM=DIR: only the upgrade, from a disk SAVE_BEFORE_UPGRADE
+# saved (2026-12-18: 0.2.54's rpg sometimes fails to write the new image):
+# one attempt; the EFI partition looked at from the host (its files with
+# their SHA-256, the free space, fsck.fat); after a failure a second
+# attempt in a new boot, looked at again. One line: RESULT ...
+esp_state() {  # NAME: $W/esp-NAME.{files,free,fsck}
+    local first last
+    read -r first last < <(part_range "$W/disk.img" 1)
+    dd if="$W/disk.img" of="$W/esp.part" bs=512 skip=$first count=$((last - first + 1)) conv=sparse status=none
+    local d="$W/esp-$1.d"; rm -rf "$d"; mkdir -p "$d"
+    mcopy -s -n -i "$W/esp.part" ::/ "$d/" 2>/dev/null
+    (cd "$d" && find . -type f | sort | xargs -r sha256sum) > "$W/esp-$1.files"
+    mdir -i "$W/esp.part" :: | sed -n 's/^ *\([0-9 ]*\) bytes free.*/\1/p' | tr -d ' ' > "$W/esp-$1.free"
+    fsck.fat -n "$W/esp.part" > "$W/esp-$1.fsck" 2>&1 && echo clean >> "$W/esp-$1.fsck" || echo errors >> "$W/esp-$1.fsck"
+    rm -rf "$d" "$W/esp.part"
+}
+esp_report() {  # NAME BASE
+    echo "  ESP after $1: $(cat "$W/esp-$1.free") bytes free (before: $(cat "$W/esp-$2.free")); fsck.fat: $(tail -1 "$W/esp-$1.fsck")"
+    diff <(awk '{print $2, $1}' "$W/esp-$2.files") <(awk '{print $2, $1}' "$W/esp-$1.files") | sed -n 's/^[<>] /  &/p'
+}
+if [ -n "${UPGRADE_FROM:-}" ]; then
+    cp --sparse=always "$UPGRADE_FROM/disk.img" "$W/disk.img"; cp "$UPGRADE_FROM/vars.fd" "$W/vars.fd"
+    esp_state before
+    start_qemu $DISK $REPOD
+    if answer "oldbox $LOGIN" $'dave\n' 240; then
+        answer "Password: " $'pw4\n'
+        answer "dave@" $'echo pw4 | sudo -S sh -c "mount \\$(blkid -L RPGREPO) /mnt && sh /mnt/upgrade1.sh"; echo UPGRADED-$((40+2)); sudo poweroff\n'
+        wait_for "UPGRADED-42" 1 2400 && answer "assword" $'pw4\n'
+    fi
+    wait_end 120
+    att1=$(log | grep -ao "^FIRST-[A-Z]*" | head -1); att1=${att1#FIRST-}
+    why=$(log | grep -a "nothing was changed" | head -1 | tr -d '\r')
+    esp_state first
+    att2=-
+    if [ "$att1" = FAILED ]; then
+        start_qemu $DISK $REPOD
+        if answer "oldbox $LOGIN" $'dave\n' 240; then
+            answer "Password: " $'pw4\n'
+            answer "dave@" $'echo pw4 | sudo -S sh -c "mount \\$(blkid -L RPGREPO) /mnt && sh /mnt/upgrade2.sh"; echo UPGRADED-$((40+2)); sudo poweroff\n'
+            wait_for "UPGRADED-42" 1 2400 && answer "assword" $'pw4\n'
+        fi
+        wait_end 120
+        att2=$(log | grep -ao "^SECOND-[A-Z]*" | head -1); att2=${att2#SECOND-}
+        esp_state second
+    fi
+    echo "RESULT first=${att1:-NONE} second=${att2:-NONE}${why:+ ($why)}"
+    esp_report first before
+    [ "$att1" = FAILED ] && esp_report second before
+    exit 0
+fi
+
 echo "== 1: $OLDV's live session installs the old layout (manual mode)"
 start_qemu $LIVE $DISK
 # (its menu: desktop by default; one row down, Try Rustica Server)
@@ -151,6 +216,15 @@ wait_end 2400
 log | grep -a "^Boot:\|installed on\|rustica-install:" | head -5
 expect "Rustica Server is installed on nvme0n1."
 [ "$(log | grep -ac "^INSTALLED-42")" -ge 1 ] || { echo "FAIL: not installed"; fail=1; }
+# SAVE_BEFORE_UPGRADE=DIR: the installed disk (and the firmware's
+# variables), just before the upgrade, for UPGRADE_FROM; then stop
+if [ -n "${SAVE_BEFORE_UPGRADE:-}" ]; then
+    [ $fail = 0 ] || exit 1
+    mkdir -p "$SAVE_BEFORE_UPGRADE"
+    cp --sparse=always "$W/disk.img" "$SAVE_BEFORE_UPGRADE/disk.img"; cp "$W/vars.fd" "$SAVE_BEFORE_UPGRADE/vars.fd"
+    echo "saved: $SAVE_BEFORE_UPGRADE (the installed $OLDV, before its upgrade)"
+    exit 0
+fi
 
 echo "== 2: $OLDV installed: its rpg takes the test key and the repository, upgrades to $NEWV"
 start_qemu $DISK $REPOD

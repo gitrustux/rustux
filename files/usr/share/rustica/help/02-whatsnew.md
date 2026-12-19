@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.55
+
+- Upgrading from 0.2.54 can fail with 'No such file or directory' while writing the new image; nothing is changed, run the upgrade again.
+
 ## 0.2.31
 
 - Document Viewer: PDF files, fitted to the window, zoomed, page by page.

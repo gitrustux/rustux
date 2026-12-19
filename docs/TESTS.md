@@ -328,13 +328,28 @@ the boot partition (counted), blessed, the EFI partition left with rboot
 only; `rpg verify` and `rpg boot status`; the host's e2fsck and fsck.fat
 are clean on all three partitions. The VM has 2 GiB (`MEM=`): 0.2.54's
 live session runs out of 1 GiB while its rpg installs (its memory was
-fixed in B4, after 0.2.54). First passed 2026-12-18: 0.2.54 to 0.2.55,
-4 of 5 runs at once. In the fifth, 0.2.54's own rpg could not write
-`system-0.2.55.img.rpg-tmp` to the EFI partition (ENOENT, through
-0.2.54's FAT driver, which predates the cache fixes of 2026-12-18) and
-changed nothing; the test now runs `rpg upgrade` again in that case and
-says so (`NOTE: UPGRADE-RETRIED`), as a user would. That retry has not been
-needed since (3 runs), so it is untried.
+fixed in B4, after 0.2.54). First passed 2026-12-18: 0.2.54 to 0.2.55.
+In a full run, when 0.2.54's rpg cannot write the image (below) the test
+runs `rpg upgrade` again and says so (`NOTE: UPGRADE-RETRIED`).
+
+The upgrade alone, repeatable: `SAVE_BEFORE_UPGRADE=DIR` stops after the
+installation and keeps its disk and firmware variables;
+`UPGRADE_FROM=DIR` (the same arguments) runs only the upgrade from a copy
+of them, looks at the EFI partition from the host (each file's SHA-256,
+the free space, `fsck.fat -n`), and after a failure upgrades again in a
+new boot and looks again: one line `RESULT first=OK|FAILED second=...`.
+2026-12-18, 24 runs (four at a time): the first attempt failed in 8
+(`rpg: rustica-system-0.2.55: /boot/efi/EFI/Rustica/system-0.2.55.img.rpg-tmp:
+No such file or directory (os error 2); nothing was changed`), the second
+succeeded in all 8. A failed attempt leaves no temporary file and a clean
+filesystem; the one change on the EFI partition is rboot, upgraded in the
+same run before the image (one cluster less free: the new rboot is 5 KiB
+larger), and the system starts as before. After the second attempt the
+EFI partition is as after a first that succeeded. The failures came in
+clusters (batches of four: 1, 0, 3, 0, 4, 0 failed), so timing matters;
+every attempt replaces rboot's file in the same folder just before, and
+0.2.54's FAT driver predates the cache fixes of 2026-12-18 (cached
+sectors kept when clusters are freed): likely the cause, not shown.
 
 ## Display test (step F2)
 
@@ -753,8 +768,14 @@ the host with the host's rpg, on a second disk. `rpg install` puts it in
 `/apps/org.rustica.example/` and nowhere else, `rpg list --apps` shows it
 and `rpg verify` is clean; Applications lists it beside the system's
 applications and starts it (`appctl run`, in its sandbox); `rpg remove --purge` removes
-its folder and the user's data for it, and Applications lists no app
-afterwards. The refusals (files outside the folder, scripts, set-user
+its folder and the user's data for it, and Applications lists only the
+apps that come with the system afterwards. 2026-12-18: it first waits
+until the installer service has installed every app of
+`userspace/apps/preinstalled` (11), checks `rpg list --apps` against that
+list, and takes the launcher's counts from it and from
+`files/usr/share/applications` (12); it had counted 5 and 9 by hand,
+stale since AP1-AP3 and LB2 (2026-12-10), and waited only for the fifth
+app, so it failed while six were still being installed. The refusals (files outside the folder, scripts, set-user
 bits, links out, relations, a newer platform, a bad manifest) are `cargo
 test`'s, in `userspace/rust/rpg/src/app.rs` (`docs/FOXDEN.md`).
 

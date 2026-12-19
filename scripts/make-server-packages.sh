@@ -58,6 +58,10 @@ make() {
     esac
     # rpg's files are root's: the tree's modes (git keeps 644 and 755)
     find "$d" -type d -exec chmod 755 {} +
+    # (files as git has them, 755 or 644: cp -a keeps the checkout's
+    # modes, 664 in a checkout made with umask 002)
+    find "$d" -type f -perm /111 -exec chmod 755 {} +
+    find "$d" -type f ! -perm /111 -exec chmod 644 {} +
     v=$(sed -n 's/^Version: //p' "$d/RPG/control")
     "$RPG" build "$d" -o "$OUT/${name}_${v}_x86_64.rpg" > /dev/null
     echo "  ${name}_${v}_x86_64.rpg"

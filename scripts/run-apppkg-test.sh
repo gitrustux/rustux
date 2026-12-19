@@ -8,7 +8,8 @@
 #   2. Applications (the launcher) lists it beside the system's and starts
 #      it (appctl run: in its sandbox, step FD2): its window comes;
 #   3. rpg remove --purge: its folder and the user's data for it are gone,
-#      rpg list --apps and the launcher have only the five apps that come with the system;
+#      rpg list --apps and the launcher have only the apps that come with the
+#      system (all of userspace/apps/preinstalled, waited for first);
 #   4. the console works throughout.
 # Exit status 0 if all is well.
 #
@@ -57,9 +58,18 @@ qemu-system-x86_64 -machine q35 -m "${MEM:-1G}" -smp 2 -bios "$OVMF" -drive file
     -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
     -qmp unix:"$W/qmp",server,nowait >/dev/null 2>&1 &
 Q=$!
-python3 - "$W" <<'PY'
+# The apps that come with the system (userspace/apps/preinstalled) and the
+# system's own applications (files/usr/share/applications): what the
+# launcher and rpg must show, read from the build rather than counted by
+# hand (2026-12-18: 5 and 9 had gone stale when AP1-AP3 and LB2 added
+# six apps and three applications)
+PRE=$(grep -v '^ *#' userspace/apps/preinstalled | tr -s ' \n' ' ')
+NSYS=$(ls files/usr/share/applications/*.app | wc -l)
+PRE="$PRE" NSYS="$NSYS" python3 - "$W" <<'PY'
 import json, math, os, re, socket, sys, time
 W_DIR = sys.argv[1]
+PRE = os.environ['PRE'].split()
+NAPPS, NSYS = len(PRE), int(os.environ['NSYS'])
 LOG, MON = W_DIR + '/console.log', W_DIR + '/mon'
 fails = 0
 
@@ -189,7 +199,14 @@ time.sleep(3)
 # typed as APP""-DONE so the command's own echo on the screen does not
 # match them.
 n0 = len(log())
-out = console('for i in $(seq 240); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done; mount LABEL=APPDISK /mnt && rpg install /mnt/example.rpg; find /apps; rpg list --apps; rpg verify org.rustica.example; mkdir -p /root/.local/share/apps/org.rustica.example; echo APP""-DONE', 420, r'APP-DONE\r?\n')
+# (every one of them installed by the installer service first: before, the
+# wait was for org.rustica.sysmon, the last of five, now the fifth of 11)
+wait_all = 'for i in $(seq 600); do n=0; for a in %s; do grep -qx $a /var/lib/rpg/preinstalled 2>/dev/null && n=$((n+1)); done; test $n = %d && break; sleep 1; done; echo PRE-$n' % (' '.join(PRE), NAPPS)
+out = console(wait_all + '; mount LABEL=APPDISK /mnt && rpg install /mnt/example.rpg; find /apps; rpg list --apps; rpg verify org.rustica.example; mkdir -p /root/.local/share/apps/org.rustica.example; echo APP""-DONE', 900, r'APP-DONE\r?\n')
+check(('\nPRE-%d' % NAPPS) in out, 'the installer service installs the %d apps that come with the system' % NAPPS)
+listed = set(re.findall(r'\n(org\.rustica\.[a-z0-9]+) +[0-9]', out.split('rpg list --apps')[-1]))
+diff = ' '.join(sorted(listed ^ (set(PRE) | {'org.rustica.example'})))
+check(not diff, 'rpg list --apps: those apps and the new one' + (' (differs: %s)' % diff if diff else ''))
 check('org.rustica.example 1.0: installed (2 files)' in out, 'rpg install installs the app')
 check('/apps/org.rustica.example/bin/example' in out and '/apps/org.rustica.example/manifest' in out, 'its files are in /apps/org.rustica.example/')
 check(re.search(r'org\.rustica\.example +1\.0 +Example: an example app \(a window\)', out) is not None, 'rpg list --apps shows it')
@@ -204,7 +221,7 @@ for ch in 'example':
 time.sleep(1)
 key('ret'); time.sleep(5)
 out = console('logs | grep -E "launcher: |wintest Example"; ps | grep example', 4)
-check('launcher: 9 applications, 6 apps' in out, 'the launcher lists the app beside the system\'s')
+check('launcher: %d applications, %d apps' % (NSYS, NAPPS + 1) in out, 'the launcher lists the app beside the system\'s')
 check('launcher: started /bin/appctl run org.rustica.example' in out, 'the launcher starts it (appctl run, in its sandbox)')
 check(re.search(r'wintest Example: (configure|focus|frame|size)', out) is not None or re.search(r'\bexample\b', out.split('ps | grep example')[-1]) is not None, 'its window comes (the program runs)')
 
@@ -212,13 +229,13 @@ check(re.search(r'wintest Example: (configure|focus|frame|size)', out) is not No
 out = console('rpg remove --purge org.rustica.example; echo LEFT $(ls /apps | wc -l) $(ls /root/.local/share/apps | wc -l); rpg list --apps; echo RM""-DONE', 15, r'RM-DONE\r?\n')
 check('org.rustica.example: removed /root/.local/share/apps/org.rustica.example' in out, 'the user\'s data for it goes with --purge')
 check('org.rustica.example 1.0: removed' in out, 'rpg remove --purge removes it')
-check('org.rustica.example ' not in out.split('\nLEFT')[-1] and re.search(r'\nLEFT +5 +0\r?\n', out) is not None, 'nothing of it is left in /apps (the five apps that come with the system) or the home')
+check('org.rustica.example ' not in out.split('\nLEFT')[-1] and re.search(r'\nLEFT +%d +0\r?\n' % NAPPS, out) is not None, 'nothing of it is left in /apps (the %d apps that come with the system) or the home' % NAPPS)
 n = len(log())
 qmp_click(25, 782)
 time.sleep(4)
 key('esc'); time.sleep(1)
 out = console('logs | grep "launcher: "', 4)
-check('launcher: 9 applications, 5 apps' in out, 'the launcher lists only the apps that come with the system')
+check('launcher: %d applications, %d apps' % (NSYS, NAPPS) in out, 'the launcher lists only the apps that come with the system')
 
 # 4. The console
 out = console('echo console works', 2)
