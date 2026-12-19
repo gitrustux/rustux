@@ -429,6 +429,25 @@ desktop`: the desktop's log says it closes the windows, the browser's
 that it closed as from its close button (ended 0), and after `svc start
 desktop` its next start is not "after a crash". About eight minutes.
 
+`scripts/run-browser-yt1-test.sh` (2026-12-19, `BROWSER.md` "YT1"):
+Servo's IntersectionObserver in the browser in QEMU. A. The first
+callbacks (in view, out of view), rootMargin, a scroll into view,
+thresholds, unobserve, disconnect, an observed element removed, 300
+observers (green; red with `io: FAIL` in the log). B. A YouTube-like
+page: a custom element that throws without IntersectionObserver as
+YouTube's does and shows 12 green thumbnails on intersection; with
+`intersection_observer=0` in browser.conf no green, the TypeError in
+`page-errors.txt` and the log saying it is off. C. With `YT_REPLAY=DIR`,
+a YouTube watch page recorded with `YT_RECORD=DIR`
+(`scripts/web-replay.py`: an HTTPS server answering for YouTube's names
+with a certificate from the test's own CA, which the guest trusts; the
+guest's hosts file points the names at it; video data, ads and logging
+answered 204): its related column has thumbnails with it on, is blank
+with it off, and no `late,app` page error. The guest has no other
+network (`restrict=on`). Recordings are kept out of git (YouTube's
+content, about 20 MB); requests the recording lacks are counted at the
+end. About six minutes.
+
 `scripts/run-browser-extras-test.sh` (2026-12-09, `BROWSER.md`): Servo
 in the browser against servers on the host: a WOFF2 web font drawn, a
 WebSocket echo (text, binary, a long message, close), local storage kept

@@ -12,7 +12,8 @@
 //!   servotest                 the built-in checks
 //!   servotest URL [OUT.png]   load URL and save what it looks like
 
-// (the browser's: one copy)
+// (the browser's: one copy; copy_frame is the browser's alone)
+#[allow(dead_code)]
 #[path = "../../browser/src/swgl_context.rs"]
 mod swgl_context;
 #[path = "../../browser/src/media.rs"]

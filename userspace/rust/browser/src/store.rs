@@ -63,6 +63,11 @@ pub struct Settings {
     /// The engine that draws the pages (2026-12-07, W4e): "servo", or
     /// "netsurf" (lighter, older)
     pub renderer: String,
+    /// Servo's IntersectionObserver (2026-12-19, YT1; docs/BROWSER.md): on
+    /// unless browser.conf says intersection_observer=0. Experimental in
+    /// Servo (off by its default); YouTube's lazy parts need it. No switch
+    /// in the settings' page: a way back without a new build.
+    pub intersection_observer: bool,
 }
 
 pub const ZOOMS: [i32; 13] = [30, 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
@@ -83,6 +88,7 @@ impl Settings {
             zoom: 100,
             font_size: 128,
             renderer: "servo".into(),
+            intersection_observer: true,
         };
         if let Ok(text) = std::fs::read_to_string(config_dir().join("browser.conf")) {
             for l in text.lines() {
@@ -102,6 +108,7 @@ impl Settings {
                     "zoom" => s.zoom = v.parse().ok().filter(|z| ZOOMS.contains(z)).unwrap_or(100),
                     "font_size" => s.font_size = v.parse().ok().filter(|z| (60..=400).contains(z)).unwrap_or(128),
                     "renderer" if v == "servo" || v == "netsurf" => s.renderer = v.into(),
+                    "intersection_observer" => s.intersection_observer = on,
                     _ => {}
                 }
             }
@@ -111,7 +118,7 @@ impl Settings {
 
     pub fn save(&self) {
         let text = format!(
-            "# The web browser's settings\nhome={}\nsearch={}\nbookmarks_bar={}\nstartup={}\njavascript={}\nimages={}\ncookies={}\ndo_not_track={}\nreferer={}\nzoom={}\nfont_size={}\nrenderer={}\n",
+            "# The web browser's settings\nhome={}\nsearch={}\nbookmarks_bar={}\nstartup={}\njavascript={}\nimages={}\ncookies={}\ndo_not_track={}\nreferer={}\nzoom={}\nfont_size={}\nrenderer={}\nintersection_observer={}\n",
             self.home,
             self.engine,
             self.bookmarks_bar as u8,
@@ -123,7 +130,8 @@ impl Settings {
             self.referer as u8,
             self.zoom,
             self.font_size,
-            self.renderer
+            self.renderer,
+            self.intersection_observer as u8
         );
         let _ = std::fs::write(config_dir().join("browser.conf"), text);
     }

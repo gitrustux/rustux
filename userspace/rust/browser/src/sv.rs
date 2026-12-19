@@ -267,6 +267,7 @@ thread_local! {
     static SERVO: RefCell<Option<Servo>> = const { RefCell::new(None) };
     static SV: RefCell<Option<Sv>> = const { RefCell::new(None) };
     static PRIVATE: Cell<bool> = const { Cell::new(false) };
+    static INTERSECTION_OBSERVER: Cell<bool> = const { Cell::new(true) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Sv) -> R) -> R {
@@ -297,6 +298,12 @@ pub fn set_private(on: bool) {
     PRIVATE.with(|p| p.set(on));
 }
 
+/// IntersectionObserver on or off (browser.conf's intersection_observer;
+/// before init)
+pub fn set_intersection_observer(on: bool) {
+    INTERSECTION_OBSERVER.with(|p| p.set(on));
+}
+
 pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
     let private = PRIVATE.with(|p| p.get());
     let mut prefs = servo::Preferences::default();
@@ -313,6 +320,14 @@ pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
     // in @container rules; a container is taken as the viewport's size
     // (ports/servo/patch.py: Servo's layout does not measure containers)
     prefs.layout_css_container_queries_enabled = true;
+    // IntersectionObserver (YT1, 2026-12-19): YouTube's pages throw without
+    // it ("if (window.IntersectionObserver) ...; throw new TypeError") as
+    // each lazy part is attached, so its thumbnails, the watch page's
+    // related videos and its comments never came. Servo has it, off by
+    // default (experimental): on, unless browser.conf turns it off
+    let io = INTERSECTION_OBSERVER.with(|p| p.get());
+    prefs.dom_intersection_observer_enabled = io;
+    crate::say(&format!("IntersectionObserver {}", if io { "on" } else { "off (browser.conf)" }));
     let mut opts = servo::Opts::default();
     opts.certificate_path = Some("/etc/ssl/certs/ca-certificates.crt".into());
     if !private {
@@ -1636,8 +1651,8 @@ pub fn set_font_size(tenths: i32) {
     }
 }
 
-/// What goes into every page: Media Source Extensions (media.rs), saved
-/// passwords (passwords.rs)
+// What goes into every page: Media Source Extensions (media.rs), saved
+// passwords (passwords.rs), popovers (B1)
 thread_local!(static UCM: RefCell<Option<Rc<servo::UserContentManager>>> = const { RefCell::new(None) });
 
 fn user_content(servo: &Servo) -> Rc<servo::UserContentManager> {

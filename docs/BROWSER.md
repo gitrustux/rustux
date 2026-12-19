@@ -789,6 +789,60 @@ From the PC's FoxLabs reports of 2026-12-17 (0.2.52):
   FoxLabs browser report holds the newest 150 (reviewed before sending,
   as all of it).
 
+## YT1: IntersectionObserver for YouTube (2026-12-19, Web Browser 4.1.0-15)
+
+The PC (2026-12-18): on YouTube the thumbnails were missing, and a video's
+page had no related videos at the right and no comments. Not a regression
+of 4.1.0-12 to -14: in QEMU, against today's YouTube, 4.1.0-11 (built
+again from LB8's commit), -12, -13, -14 and the current code all showed
+the same, and switching off popover.js, popover.css or container queries
+in the current code changed nothing. The pages' errors (page-errors.txt)
+had one, on every YouTube page: `TypeError: ki` from YouTube's
+`ytmainappweb` script, `if (window.IntersectionObserver) return new ...;
+throw new TypeError("ki")`, as each lazily shown part (a visibility
+root) is attached. Servo 0.8 has IntersectionObserver but keeps it off
+(`dom_intersection_observer_enabled`, experimental), and no version of
+ours turned it on; YouTube has evidently begun to require it (4.0.0-2 of
+2026-12-07 showed the page whole; its old scripts cannot be had to
+compare).
+
+Now on (`sv.rs`), with a way back without a new build: `browser.conf`'s
+`intersection_observer=0` turns it off (the browser's log says which:
+`IntersectionObserver on` or `off (browser.conf)`); there is no switch
+in the settings' page. Nothing of B1 or B2 is undone: popovers,
+container queries and the media element's readyState stay as they were.
+
+What it was checked against (2026-12-19), before it may be handed off:
+
+- **The fix, offline:** a YouTube watch page recorded once
+  (`scripts/web-replay.py`, kept out of git: a copy of YouTube's pages)
+  and served to QEMU with the network cut off: the related videos'
+  thumbnails show, no page error; with `intersection_observer=0` the
+  column is empty, as on the PC (`run-browser-yt1-test.sh`, part C).
+- **IntersectionObserver itself:** the first callbacks, scrolling into
+  view, rootMargin, thresholds, unobserve, disconnect, an observed
+  element removed, 300 observers (part A); YouTube's pattern in a page of
+  our own, on and off (part B).
+- **Live YouTube:** its search and a video page, 10 times each with a
+  fresh profile: the browser never ended, no page error. The video page
+  is whole (title, related videos with thumbnails, comments). Once,
+  before that, a browser ended on the search page while a second one was
+  being started (the test's doing: it did not wait for the first to
+  close); not seen again.
+- **Unchanged:** run-browser-b1-test (editors, popovers, Google's rail),
+  -b2 (YouTube's seeks, readyState and waiting; the search box; cookies
+  kept), -extras (storage, its stale lock; LB8's deadlock check),
+  servotest (Wikipedia's language lists wrap, masks), the command tests
+  (threadtest among them); live, Google's results beside the rail with
+  the search box, Wikipedia's icons.
+
+Not yet: **YouTube's search results** stay empty (the filter chips and
+Filters show, no result list, no page error): a second thing missing,
+not IntersectionObserver; turning on Servo's IndexedDB, Web Animations,
+adoptedStyleSheets and FontFace too (an experiment) did not bring them. And the home page's thumbnails were seen only
+signed out (YouTube's home is then nearly empty): the PC, signed in, is
+the check.
+
 ## Not yet
 
 - **Modern JavaScript** in NetSurf: Duktape is ES5.1 (above); Servo
@@ -800,6 +854,11 @@ From the PC's FoxLabs reports of 2026-12-17 (0.2.52):
 - SVG and WebP images in NetSurf.
 
 ## Test
+
+`scripts/run-browser-yt1-test.sh` (YT1): IntersectionObserver's own cases,
+YouTube's pattern with it on and off (`browser.conf`), and with
+`YT_REPLAY=DIR` (or `YT_RECORD=DIR` to record first) a recorded YouTube
+watch page served offline: its related videos' thumbnails, on and off.
 
 `scripts/run-browser-b2-test.sh` (B2): the textarea's rows as lines, a
 YouTube-like page's seeks while playing (it appends only on `waiting`)

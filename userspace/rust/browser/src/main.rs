@@ -2139,6 +2139,7 @@ fn main() {
     start_servo_log();
     let settings = Settings::load();
     ns::set_private(private, settings.cookies == "session");
+    sv::set_intersection_observer(settings.intersection_observer);
     let want_servo = match force.as_deref() {
         Some("--netsurf") => false,
         Some(_) => true,

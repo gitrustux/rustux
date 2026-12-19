@@ -117,7 +117,13 @@ cargo build --release --bin rustux --features "uefi_kernel split_image" --target
 The kernel embeds the boot image (bootfs) built by `build.rs` from
 `userspace/bin` (x86-64) or `userspace/build/aarch64/bin`, plus `files/`.
 Rebuild the kernel after rebuilding programs. `build.rs` fails the build on
-a `static mut`. The kernel builds with **no warnings** on both
+a `static mut`. The browser, servotest and jstest need clang 19 and its
+libclang (mozjs's bindings); `rustux-build` defaults to
+`/usr/lib/llvm-19/lib`, elsewhere set `LIBCLANG_PATH` and put `clang-19`
+on PATH. rxdev (no root) has the LLVM 19.1.7 release in `~/opt/llvm-19`,
+its `clang-19`, `clang++-19`, `ld.lld-19`, `llvm-ar-19` in `~/opt/bin`:
+`PATH=$HOME/opt/bin:$PATH LIBCLANG_PATH=$HOME/opt/llvm-19/lib
+./build-rust.sh browser`. The kernel builds with **no warnings** on both
 architectures: keep it so (`cargo check` on both targets). The aarch64
 userspace build is not clean yet (2026-12-18, older than B5): clang warns
 that `-no-pie` is unused (each C file), `libc/src/iconv.c:517`
@@ -140,6 +146,7 @@ Everything runs in QEMU (`docs/TESTS.md` describes each). Useful ones:
 | `run-arm64-test.sh` | aarch64: GICv3, GICv2, rboot image | 7 min |
 | `run-fat-test.sh` | FAT driver against the host's tools | 1.5 min |
 | `run-browser-b1-test.sh`, `run-browser-b2-test.sh`, `run-lb4-review-test.sh`, `run-appupdates-test.sh` | browser, FoxLabs review, app updates | 4-11 min |
+| `run-browser-yt1-test.sh` (`YT_REPLAY=DIR`: a recording made with `YT_RECORD=DIR`, kept out of git) | IntersectionObserver; a recorded YouTube page offline | 6 min |
 
 QEMU 8.2 or newer is needed (Debian 12's 7.2 aborts on the `edu` test
 device). Tests make sparse disk images; a full install test needs about
@@ -241,6 +248,21 @@ leave the system unbootable; x86-64 and aarch64 alike):
   system's packages: 0.2.54 rebuilt from its parts, the same); without
   the umask line an app's folders come out 775.
 
+- YT1 (2026-12-19, Web Browser 4.1.0-15; committed locally, **not
+  handed off**: the owner holds the next handoff, and `_stepBP1` in
+  `~/handoff` would have to be redone to carry it): YouTube's pages
+  missed their thumbnails, related videos and comments because they
+  throw without IntersectionObserver, which Servo has off by default.
+  Now on, with `intersection_observer=0` in browser.conf to turn it off
+  without a new build (`BROWSER.md` "YT1"). Not a regression of -12 to
+  -14: -11 to -14 all fail the same on today's YouTube. Checked:
+  `run-browser-yt1-test.sh` (IntersectionObserver cases; a recorded
+  YouTube watch page served offline, thumbnails with it on, none off),
+  10 live rounds each of a video and a search page (no exit, no page
+  error), B1, B2, extras, servotest, command tests, live Google and
+  Wikipedia. Still open: YouTube's search results stay empty (not
+  IntersectionObserver); the home page signed in was not checked.
+
 **FAT driver (central to the boot partition):** fixed 2026-12-18: writes
 were quadratic (399 s for 168 MB, now 33 s, like ext4); cached sectors are
 dropped when clusters are freed, zeroed or written directly; a failed
@@ -259,7 +281,10 @@ aarch64 toolchain first).
 **Open notes:** the live USB's Installed list; an intermittent malloc
 "bad pointer" once under Tokio on aarch64 (the report now shows the
 pointer and caller); `run-browser-test.sh`'s cookie check fails in the full
-run; the update test has 2 timing failures; the caret in contenteditable;
+run; as rxdev 6 more of its checks fail (the heavy page, the next site,
+Back, the DuckDuckGo redirect, netd's 2000 handles) because its DNS
+server cannot bind port 53 without root (`ip_unprivileged_port_start`
+1024), the same before and after YT1; the update test has 2 timing failures; the caret in contenteditable;
 once a keystroke was lost under a flood of console output
 (`run-lb4-review-test.sh`); memory in the live session (2026-12-18): installing
 right after the live session starts ran a 1 GB machine out of memory,
