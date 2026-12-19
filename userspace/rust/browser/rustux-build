@@ -30,3 +30,6 @@ export PKG_CONFIG_PATH="$U/build/sysroot/lib/pkgconfig" PKG_CONFIG_ALLOW_CROSS=1
 # browser instead. Unwinding through libgcc_eh (rxld.sh), as C++ does.
 export RUSTFLAGS="${RUSTFLAGS/-C panic=abort/-C panic=unwind}"
 BUILD_STD=std,panic_unwind,panic_abort
+# (x86-64 only, as the ports it links: on aarch64 skipped, also where the
+# x86-64 ports are built; docs/PORTING.md)
+[ "${ARCH:-x86_64}" = x86_64 ] || RUSTUX_SKIP="x86-64 only (the ports: docs/PORTING.md)"

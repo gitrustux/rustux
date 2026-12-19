@@ -128,7 +128,10 @@ architectures: keep it so (`cargo check` on both targets). The aarch64
 userspace build is not clean yet (2026-12-18, older than B5): clang warns
 that `-no-pie` is unused (each C file), `libc/src/iconv.c:517`
 (-Wstring-plus-int), `c-progs/useradd.c:354` (unused `n`), and rustc that
-`outline-atomics` (build-rust.sh's flags) is unstable; x86-64 is clean.
+`outline-atomics` (build-rust.sh's flags) is unstable; x86-64 is clean. The browser, servotest and jstest are skipped on aarch64
+(2026-12-19: before, only a missing `build/mozjs_sys` skipped them, so
+`ARCH=aarch64 build-rust.sh`, and `release.sh --arm64`, failed in
+SpiderMonkey on a machine where the x86-64 ports are built).
 
 ## Testing
 

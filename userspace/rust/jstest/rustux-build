@@ -12,3 +12,6 @@ export MOZJS_FROM_SOURCE=1
 # the target's compilers from these names first)
 export CC_x86_64_unknown_linux_musl="$TARGET_CC" CXX_x86_64_unknown_linux_musl="$TARGET_CXX"
 unset CFLAGS_x86_64_unknown_linux_musl
+# (x86-64 only, as the ports it links: on aarch64 skipped, also where the
+# x86-64 ports are built; docs/PORTING.md)
+[ "${ARCH:-x86_64}" = x86_64 ] || RUSTUX_SKIP="x86-64 only (the ports: docs/PORTING.md)"
