@@ -57,6 +57,34 @@ If the image fails after the packages were published, fix the cause and
 run `scripts/release.sh --version 0.2.N` with the same number: the
 published packages are left as they are and only the image is built.
 
+## A test release (`--test`, 2026-12-18)
+
+A development account (no root, no archive key, no web root) can make a
+whole release, to try it before the real one:
+
+```sh
+scripts/release.sh --test ~/work/release-test [--arm64]
+```
+
+Everything goes into that folder: the signed repository
+(`html/download/rustica`), the images and the page (`html/rustica`), the
+SDK (`sdk/`). It is signed with a throwaway key made there (`key/`); the
+archive key is never used (`--key` and `RUSTUX_ARCHIVE_KEY` are refused),
+so an installed Rustica trusts it only after `rpg key add
+key/test-archive.pem`. Nothing is published: every output path is resolved
+first and the run refuses one outside the folder or under `/var/www`, and
+FoxLabs' builder is not touched. The number is the one the real build
+would get (the published repository is only read). Without `--test`
+nothing changes. Since 2026-12-18 the live image needs no root either
+(parted on the file, `mkfs.fat --offset`, mtools): the same partition
+table, boot sector and files as the loop device made (compared on 0.2.54
+rebuilt from its own parts), and the packages' modes no longer depend on
+the builder's umask.
+
+`scripts/run-install-test.sh` takes such an image: `LIVE_IMG=FILE` boots
+it (a copy, its menu set to the server entry) and installs from it; the
+upgrades are the next two numbers, made from the kernel given.
+
 ## Why 0.2 and not 0.1.1
 
 Before numbered builds, each publish was numbered `0.1.<commits so far>`

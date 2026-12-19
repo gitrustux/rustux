@@ -108,15 +108,42 @@ trap cleanup EXIT
 fail=0
 
 # ---- the media ----
+# LIVE_IMG=FILE: a live image release.sh made (its rboot, kernel,
+# system image and packages as released) instead of the medium made here
+# from the kernel given; the kernel given then only makes the upgrades'
+# packages. Its copy gets the menu this test drives (loader.conf: the
+# server entry by default, 2 s), nothing else changes.
+HOSTT=$(rustc -vV | sed -n 's/^host: //p')
+(cd userspace/rust/rpg && cargo build -q --release --target "$HOSTT" --target-dir "$PWD/../../build/rpg-host") || { echo "rpg did not build for this computer"; exit 2; }
+export RPG="$PWD/userspace/build/rpg-host/$HOSTT/release/rpg"
+SLIM=0
+[ "$(stat -c %s "$EFI")" -lt $((32 * 1024 * 1024)) ] && SLIM=1
+if [ -n "${LIVE_IMG:-}" ]; then
+    cp --sparse=always "$LIVE_IMG" "$W/live.img" || exit 2
+    read -r lf _ < <(python3 - "$W/live.img" <<'PY'
+import struct, sys
+d = open(sys.argv[1], 'rb'); d.seek(1024 + 32)
+print(*struct.unpack('<QQ', d.read(16)))
+PY
+)
+    LP="$W/live.img@@$((lf * 512))"
+    printf 'default rustica\ntimeout 2\n' > "$W/loader.conf"
+    mcopy -o -i "$LP" "$W/loader.conf" ::/loader/loader.conf || { echo "$LIVE_IMG: no loader.conf on its first partition"; exit 2; }
+    # Its image's version: the base; the upgrades are the next two numbers
+    V1=$(mdir -b -i "$LP" ::/rustica/packages | sed -n 's|.*/rustica-system-\([^_/]*\)_.*|\1|p' | head -1)
+    [ -n "$V1" ] || { echo "$LIVE_IMG: no rustica-system package in \\rustica\\packages"; exit 2; }
+    mtype -i "$LP" ::/EFI/Rustica/rustux.efi > /dev/null || exit 2
+    V2=${V1%.*}.$((${V1##*.} + 1)) V3=${V1%.*}.$((${V1##*.} + 2))
+    echo "the live medium: $LIVE_IMG (image $V1); the upgrades: $V2, $V3"
+else
+V1=0.1.1 V2=0.1.2 V3=0.1.3
 mkdir -p "$W/live/EFI/BOOT" "$W/live/EFI/Rustica" "$W/live/loader/entries"
 cp $RB/rboot.efi "$W/live/EFI/BOOT/$FALLBACK"
 cp $RB/rboot.efi "$W/live/EFI/Rustica/rboot.efi"
 cp "$EFI" "$W/live/EFI/Rustica/rustux.efi"
 # A kernel without its image (built with split_image, as releases are): its
 # system.img beside it on the medium, and in the packages
-SLIM=0
-if [ "$(stat -c %s "$EFI")" -lt $((32 * 1024 * 1024)) ]; then
-    SLIM=1
+if [ $SLIM = 1 ]; then
     cp "$(dirname "$EFI")/system.img" "$W/live/EFI/Rustica/system.img" || { echo "$EFI carries no image and there is no system.img beside it"; exit 2; }
 fi
 printf 'default rustica\ntimeout 2\n' > "$W/live/loader/loader.conf"
@@ -124,20 +151,20 @@ printf 'title Try Rustica Server\nefi /EFI/Rustica/rustux.efi\nsort-key 1\n' > "
 printf 'title Install Rustica\nefi /EFI/Rustica/rustux.efi\noptions installer\nsort-key 2\n' > "$W/live/loader/entries/install.conf"
 # The system's packages (package step E3), as build-live-image.sh puts them
 # (built where make-system-packages.sh and publish-repo.sh build it)
-HOSTT=$(rustc -vV | sed -n 's/^host: //p')
-(cd userspace/rust/rpg && cargo build -q --release --target "$HOSTT" --target-dir "$PWD/../../build/rpg-host") || { echo "rpg did not build for this computer"; exit 2; }
-export RPG="$PWD/userspace/build/rpg-host/$HOSTT/release/rpg"
-KERNEL="$EFI" RBOOT_EFI=$RB/rboot.efi scripts/make-system-packages.sh "$W/live/rustica/packages" 0.1.1 || { echo "make-system-packages.sh failed"; exit 2; }
+KERNEL="$EFI" RBOOT_EFI=$RB/rboot.efi scripts/make-system-packages.sh "$W/live/rustica/packages" $V1 || { echo "make-system-packages.sh failed"; exit 2; }
 # (512M as build-live-image.sh's: the kernel and its image package; mcopy
 # stops the test when they do not fit)
 truncate -s 512M "$W/live.fat"; mkfs.fat -F 32 -n RUSTICA "$W/live.fat" >/dev/null
 mcopy -i "$W/live.fat" -s "$W/live/EFI" "$W/live/loader" "$W/live/rustica" :: || { echo "the live medium is too small (mcopy)"; exit 2; }
-# Repositories with image 0.1.2 (repo) and 0.1.3 (repo2) on a disk of
+python3 scripts/gpt-wrap.py --disk 9 "$W/live.img" esp:"$W/live.fat" && rm -f "$W/live.fat"
+fi
+V1RE=${V1//./\\.} V2RE=${V2//./\\.} V3RE=${V3//./\\.}
+# Repositories with image V2 (repo) and V3 (repo2) on a disk of
 # their own, signed with a test key
 mkdir -p "$W/repo"
 openssl genpkey -algorithm ed25519 -out "$W/test.key" 2>/dev/null
 openssl pkey -in "$W/test.key" -pubout -out "$W/repo/test.pub.pem" || { echo "openssl failed"; exit 2; }
-for rv in repo:0.1.2 repo2:0.1.3; do
+for rv in repo:$V2 repo2:$V3; do
     rd=${rv%%:*}; v=${rv#*:}
     rm -rf "$W/new"
     KERNEL="$EFI" RBOOT_EFI=$RB/rboot.efi scripts/make-system-packages.sh "$W/new" $v > /dev/null || { echo "make-system-packages.sh failed"; exit 2; }
@@ -169,7 +196,6 @@ ls $E
 echo "options crash=boot" >> $E/rustica+3.conf
 UP
 truncate -s 256M "$W/repo.fat"; mkfs.fat -F 32 -n RPGREPO "$W/repo.fat" >/dev/null; mcopy -i "$W/repo.fat" -s "$W/repo/repo" "$W/repo/repo2" "$W/repo/test.pub.pem" "$W/repo/upgrade.sh" "$W/repo/upgrade2.sh" ::
-python3 scripts/gpt-wrap.py --disk 9 "$W/live.img" esp:"$W/live.fat" && rm -f "$W/live.fat"
 truncate -s 2G "$W/nvme.img"
 # (the disks for parts C, D and E only when they run: they are large)
 if part C || part D || part E; then
@@ -289,7 +315,12 @@ if part A1; then
 echo "== A1: install on the empty NVMe disk from the menu's Install entry"
 start_qemu "$W/vars-a.fd" $LIVE $NVME
 if wait_for "rboot: booting rustica in 2 s" 1 60; then
-    keys down down ret
+    # (from the default, rustica, down to install: as many rows as rboot's
+    # list has between them; the release medium has its desktop entry too)
+    ents=" $(log | sed -n 's/^rboot: [0-9]* entries: //p' | head -1 | tr -d '\r') "
+    pre=${ents%% install *}; from=${ents%% rustica *}
+    for _ in $(seq $(( $(wc -w <<< "$pre") - $(wc -w <<< "$from") ))); do keys down; done
+    keys ret
     answer "Edition" $'\n' 120
     answer "Keyboard layout" $'\n' 30
     answer "Host name" $'testbox\n'
@@ -315,7 +346,7 @@ expect "  - create nvme0n1p1: EFI system partition, 256M, FAT32"
 expect "  - create nvme0n1p2: \"Rustica boot\", 1.0G, FAT32 (kernels and system images)"
 expect "Boot: rboot on the EFI partition, the kernel and system image on the boot partition"
 expect "nvme0n1: writes allowed"
-expect "Edition: server; the system image 0.1.1, installed as packages (rpg)"
+expect "Edition: server; the system image $V1, installed as packages (rpg)"
 expect "Rustica Server is installed on nvme0n1."
 expect "\"Rustica\" is first in the boot order."
 fi
@@ -340,15 +371,15 @@ expect "/dev/nvme0n1p3 on / type ext4 (rw)"
 expect "/dev/nvme0n1p1 on /boot/efi type vfat (rw)"
 expect "/dev/nvme0n1p2 on /boot/rustica type vfat (rw)"
 expect "Rustica Server  (default)  (selected)"
-expect "rpg boot: Rustica Server 0.1.1 (the server edition)"
-expect_re "rustica-system-0\.1\.1 +0\.1\.1 +$PKG_ARCH +the Rustica system image 0\.1\.1"
-expect_re "rustica-server +0\.1\.1 +all +Rustica's server edition"
-expect "rustica-system-0.1.1: $((1 + SLIM)) files as installed"
-expect "newest    0.1.1"
+expect "rpg boot: Rustica Server $V1 (the server edition)"
+expect_re "rustica-system-$V1RE +$V1RE +$PKG_ARCH +the Rustica system image $V1RE"
+expect_re "rustica-server +$V1RE +all +Rustica's server edition"
+expect "rustica-system-$V1: $((1 + SLIM)) files as installed"
+expect "newest    $V1"
 expect "file:///mnt/repo redfox: 5 packages"
-expect "rustica-system: 0.1.1 -> 0.1.2 (0 files)"
-expect "rpg boot: Rustica Server 0.1.2 (the server edition); 1 previous image in the menu; 0.1.2 starts next, 3 tries before the previous one is used again"
-expect "previous  0.1.1"
+expect "rustica-system: $V1 -> $V2 (0 files)"
+expect "rpg boot: Rustica Server $V2 (the server edition); 1 previous image in the menu; $V2 starts next, 3 tries before the previous one is used again"
+expect "previous  $V1"
 expect "init: power-off"
 # B6: the boot partition checked at startup (fstab's pass 2); the image's
 # files written in its staging folder, which is empty afterwards
@@ -375,17 +406,17 @@ if answer "testbox $LOGIN" $'alice\n' 120; then
 fi
 wait_end 60
 expect "kept"
-expect "rboot: booting rustica (\\EFI\\Rustica\\rustux-0.1.2.efi root="
+expect "rboot: booting rustica (\\EFI\\Rustica\\rustux-$V2.efi root="
 expect "rboot: rustica: try 1 of 3 (rustica+2-1.conf)"
-expect "Rustica 0.1.1 (previous)"
-expect "rustica-0.1.1-recovery"
+expect "Rustica $V1 (previous)"
+expect "rustica-$V1-recovery"
 expect "rustica-recovery"
-expect_re "rustica-system-0\.1\.2 +0\.1\.2"
-expect "Running: 0.1.2 (/EFI/Rustica/rustux-0.1.2.efi)"
-expect "newest    0.1.2                    good: it started"
-expect "rpg: two system images are kept (the newest and the running one): removing rustica-system-0.1.1"
-expect "0.1.3 starts next, 3 tries before the previous one is used again"
-expect "newest    0.1.3                    new: starts next (3 tries)"
+expect_re "rustica-system-$V2RE +$V2RE"
+expect "Running: $V2 (/EFI/Rustica/rustux-$V2.efi)"
+expect "newest    $V2                    good: it started"
+expect "rpg: two system images are kept (the newest and the running one): removing rustica-system-$V1"
+expect "$V3 starts next, 3 tries before the previous one is used again"
+expect "newest    $V3                    new: starts next (3 tries)"
 expect "rustica+3.conf"
 expect "nvme0n1p2 (/boot/rustica): fsck.fat repaired it (above)"
 expect "/RUSTICA/CUT.TXT: 4 bytes in a chain of 2 clusters, cut to 1: corrected"
@@ -394,9 +425,9 @@ expect_re "[0-9]+ clusters were in use but belonged to no file \(lost, now free\
 fi
 
 if part A4; then
-echo "== A4: 0.1.3 fails to start three times (panic=10 restarts it); rboot falls back to 0.1.2"
+echo "== A4: $V3 fails to start three times (panic=10 restarts it); rboot falls back to $V2"
 ALLOW_REBOOT=1 start_qemu "$W/vars-a.fd" $NVME
-if wait_for "rboot: rustica failed to start: rustica-0.1.2 instead" 1 600 && answer "testbox $LOGIN" $'alice\n' 120; then
+if wait_for "rboot: rustica failed to start: rustica-$V2 instead" 1 600 && answer "testbox $LOGIN" $'alice\n' 120; then
     answer "Password: " $'secret1\n'
     answer "alice@" $'cat notes; rpg boot status; bootctl list; sudo -S poweroff\n'
     sleep 1; type_text $'secret1\n'
@@ -409,10 +440,10 @@ expect "rboot: rustica: try 3 of 3 (rustica+0-3.conf)"
 expect "[PANIC] panicked at src/"
 expect "crash=boot on the command line"
 expect "Restarting in 10 s (panic=10)"
-expect "rboot: booting rustica-0.1.2 (\\EFI\\Rustica\\rustux-0.1.2.efi"
-expect "Running: 0.1.2 (/EFI/Rustica/rustux-0.1.2.efi)"
-expect "newest    0.1.3                    FAILED to start (3 tries): not started by default"
-expect "previous  0.1.2                    good: it started"
+expect "rboot: booting rustica-$V2 (\\EFI\\Rustica\\rustux-$V2.efi"
+expect "Running: $V2 (/EFI/Rustica/rustux-$V2.efi)"
+expect "newest    $V3                    FAILED to start (3 tries): not started by default"
+expect "previous  $V2                    good: it started"
 expect "Rustica Server (failed to start)"
 expect "kept"
 fsck_part "$W/nvme.img" 3 "A: nvme0n1p3"
@@ -434,13 +465,13 @@ log | sed -n '/====== The installation/,/installed on/p' | head -20
 expect "  - keep nvme0n1p1 (EFI"
 expect "  - FORMAT nvme0n1p2 (1.0G) as the boot partition (FAT32)"
 expect "  - FORMAT nvme0n1p3"
-expect "Edition: desktop; the system image 0.1.1, installed as packages (rpg)"
+expect "Edition: desktop; the system image $V1, installed as packages (rpg)"
 expect "Rustica Desktop is installed on nvme0n1."
 expect "COUNT=1"
 start_qemu "$W/vars-a.fd" $NVME
 # The desktop edition: the graphical login by default; the text console
 # (Ctrl+Alt+F1) has its own
-if wait_for "rboot: booting rustica-desktop (.EFI.Rustica.rustux-0.1.1.efi" 1 120 && wait_for "again $LOGIN" 1 120; then
+if wait_for "rboot: booting rustica-desktop (.EFI.Rustica.rustux-$V1.efi" 1 120 && wait_for "again $LOGIN" 1 120; then
     sleep 5; keys ctrl-alt-f1; sleep 1
     type_text $'carol\n' 
     answer "Password: " $'pw2\n'
@@ -601,10 +632,10 @@ expect "rboot: rustica: try 1 of 3 (rustica+2-1.conf)"
 expect "done: this Rustica uses the boot partition nvme0n1p3"
 expect "/dev/nvme0n1p3 on /boot/rustica type vfat (rw)"
 expect "ESPFILES-1 ESPENTRIES-0"
-expect "newest    0.1.1                    good: it started"
+expect "newest    $V1                    good: it started"
 expect_re "UUID=[0-9A-F]{4}-[0-9A-F]{4} /boot/rustica vfat rw,nofail 0 2"
-expect "rpg boot: Rustica Server 0.1.2 (the server edition); 1 previous image in the menu; 0.1.2 starts next, 3 tries before the previous one is used again"
-expect_re "rustica-system-0\.1\.1: [0-9]+ files as installed"
+expect "rpg boot: Rustica Server $V2 (the server edition); 1 previous image in the menu; $V2 starts next, 3 tries before the previous one is used again"
+expect_re "rustica-system-$V1RE: [0-9]+ files as installed"
 expect "STAGING-0"
 fsck_part "$W/old.img" 2 "F: the root"
 fat_part "$W/old.img" 3 "F: the boot partition"

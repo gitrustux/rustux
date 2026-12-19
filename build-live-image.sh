@@ -42,7 +42,7 @@ SYSTEM_IMG="${SYSTEM_IMG:-$(dirname "$KERNEL_EFI")/system.img}"
 # A kernel under 32 MiB has no image of its own (make-system-packages.sh's test)
 SPLIT=0
 # The boot manager (step 19); RBOOT=0 boots the kernel directly as before
-RBOOT_EFI="${SCRIPT_DIR}/rboot/target/${EFI_TARGET}/release/rboot.efi"
+RBOOT_EFI="${RBOOT_EFI:-${SCRIPT_DIR}/rboot/target/${EFI_TARGET}/release/rboot.efi}"
 RBOOT="${RBOOT:-1}"
 OUTPUT_DIR="${OUTPUT_DIR:-/var/www/rustux.com/html/rustica}"
 BUILD_DIR="${SCRIPT_DIR}/.build-live"
@@ -103,85 +103,84 @@ check_kernel() {
     fi
 }
 
-# Create disk image
+# Create disk image (2026-12-18: without root: the partition table with
+# parted on the file, the FAT32 made inside it with mkfs.fat --offset, the
+# files written with mtools; no loop device, no mount)
 create_disk_image() {
     log_step "Creating disk image (${IMG_SIZE})..."
 
     local img_path="$BUILD_DIR/$IMG_NAME"
+    local tree="$BUILD_DIR/tree"
+    export PATH="$PATH:/sbin:/usr/sbin"
+    local t
+    for t in parted mkfs.fat mcopy; do
+        command -v $t >/dev/null || { log_error "$t is needed (parted, dosfstools, mtools)"; exit 1; }
+    done
 
     # Create sparse disk image
-    dd if=/dev/zero of="$img_path" bs=1 count=0 seek="$IMG_SIZE" 2>/dev/null
+    rm -f "$img_path"
+    truncate -s "$IMG_SIZE" "$img_path"
 
     # Create GPT partition table with single EFI System Partition
     log_info "Creating GPT partition table..."
-    parted "$img_path" mklabel gpt 2>/dev/null || true
-    parted "$img_path" mkpart primary fat32 1MiB 100% 2>/dev/null || true
-    parted "$img_path" set 1 esp on 2>/dev/null || true
+    parted -s "$img_path" mklabel gpt mkpart primary fat32 1MiB 100% set 1 esp on
+    local first last
+    read -r first last < <(parted -m -s "$img_path" unit s print | sed -n 's/^1:\([0-9]*\)s:\([0-9]*\)s:.*/\1 \2/p')
+    [ -n "$first" ] && [ -n "$last" ] || { log_error "parted made no partition 1"; exit 1; }
 
-    # Setup loop device
-    local loop_dev
-    loop_dev=$(losetup -f --show "$img_path")
-    partprobe "$loop_dev" 2>/dev/null || true
-    sleep 1
-
-    # Format partition as FAT32
+    # Format partition as FAT32 (in place; hidden sectors: its start, as on
+    # a partition device)
     log_info "Formatting partition as FAT32..."
-    mkfs.vfat -F32 "${loop_dev}p1" 2>/dev/null
+    mkfs.fat -F 32 --offset="$first" -h "$first" "$img_path" $(( (last - first + 1) / 2 )) >/dev/null
+    local part="$img_path@@$((first * 512))"
 
-    # Mount partition
-    local mount_dir="$BUILD_DIR/mount"
-    mkdir -p "$mount_dir"
-    mount "${loop_dev}p1" "$mount_dir" 2>/dev/null
-
-    # Create EFI directory structure
-    log_info "Creating EFI directory structure..."
-    mkdir -p "$mount_dir/EFI/BOOT"
+    # The files, laid out in a folder first, then copied in
+    rm -rf "$tree"
+    mkdir -p "$tree/EFI/BOOT"
 
     if [ "$RBOOT" = 1 ] && [ -f "$RBOOT_EFI" ]; then
         # rboot first (${BOOT_NAME}), the kernel in \EFI\Rustica, one entry
         # with no options: the kernel then reads \EFI\BOOT\cmdline.txt if
         # there is one, and otherwise runs from memory (live)
         log_info "Installing rboot as ${BOOT_NAME}, the kernel as \\EFI\\Rustica\\rustux.efi..."
-        mkdir -p "$mount_dir/EFI/Rustica" "$mount_dir/loader/entries"
-        cp "$RBOOT_EFI" "$mount_dir/EFI/BOOT/${BOOT_NAME}"
-        cp "$RBOOT_EFI" "$mount_dir/EFI/Rustica/rboot.efi"
-        cp "$KERNEL_EFI" "$mount_dir/EFI/Rustica/rustux.efi"
-        [ "$SPLIT" = 1 ] && cp "$SYSTEM_IMG" "$mount_dir/EFI/Rustica/system.img"
+        mkdir -p "$tree/EFI/Rustica" "$tree/loader/entries"
+        cp "$RBOOT_EFI" "$tree/EFI/BOOT/${BOOT_NAME}"
+        cp "$RBOOT_EFI" "$tree/EFI/Rustica/rboot.efi"
+        cp "$KERNEL_EFI" "$tree/EFI/Rustica/rustux.efi"
+        [ "$SPLIT" = 1 ] && cp "$SYSTEM_IMG" "$tree/EFI/Rustica/system.img"
         # The menu (2026-11-26): 1 the desktop from memory (DESKTOP.md step
         # F6), the default after 10 seconds; 2 the server from memory
         # (\EFI\BOOT\cmdline.txt if there is one), with the recovery entry
         # rboot adds after it; then installing (step 20)
-        printf 'default desktop\ntimeout 10\n' > "$mount_dir/loader/loader.conf"
-        printf 'title Try Rustica Desktop\nefi /EFI/Rustica/rustux.efi\noptions desktop\nsort-key 1\n' > "$mount_dir/loader/entries/desktop.conf"
-        printf 'title Try Rustica Server\nefi /EFI/Rustica/rustux.efi\nsort-key 2\n' > "$mount_dir/loader/entries/rustica.conf"
-        printf 'title Install Rustica\nefi /EFI/Rustica/rustux.efi\noptions installer\nsort-key 3\n' > "$mount_dir/loader/entries/install.conf"
+        printf 'default desktop\ntimeout 10\n' > "$tree/loader/loader.conf"
+        printf 'title Try Rustica Desktop\nefi /EFI/Rustica/rustux.efi\noptions desktop\nsort-key 1\n' > "$tree/loader/entries/desktop.conf"
+        printf 'title Try Rustica Server\nefi /EFI/Rustica/rustux.efi\nsort-key 2\n' > "$tree/loader/entries/rustica.conf"
+        printf 'title Install Rustica\nefi /EFI/Rustica/rustux.efi\noptions installer\nsort-key 3\n' > "$tree/loader/entries/install.conf"
         # The system's packages (package step E3): the installer installs
         # them with rpg, so the installed system knows its image
         if [ "${PACKAGES:-1}" = 1 ]; then
             log_info "The system's packages in \\rustica\\packages..."
-            mkdir -p "$mount_dir/rustica/packages"
+            mkdir -p "$tree/rustica/packages"
             RUSTUX_ARCH="$ARCH" KERNEL="$KERNEL_EFI" SYSTEM_IMG="$SYSTEM_IMG" RBOOT_EFI="$RBOOT_EFI" \
-                "${SCRIPT_DIR}/scripts/make-system-packages.sh" "$mount_dir/rustica/packages" ${PKG_VERSION:+"$PKG_VERSION"}
+                "${SCRIPT_DIR}/scripts/make-system-packages.sh" "$tree/rustica/packages" ${PKG_VERSION:+"$PKG_VERSION"}
         fi
     else
         [ "$RBOOT" = 1 ] && log_warn "rboot not built ($RBOOT_EFI): the kernel boots directly"
         # Copy kernel as ${BOOT_NAME}
         log_info "Installing kernel as ${BOOT_NAME}..."
-        cp "$KERNEL_EFI" "$mount_dir/EFI/BOOT/${BOOT_NAME}"
+        cp "$KERNEL_EFI" "$tree/EFI/BOOT/${BOOT_NAME}"
     fi
+
+    log_info "Writing the files to the FAT32 partition..."
+    (cd "$tree" && mcopy -s -i "$part" * ::) || { log_error "the files do not fit in ${IMG_SIZE} (mcopy)"; exit 1; }
 
     local kernel_size=$(du -h "$KERNEL_EFI" | cut -f1)
     log_info "Kernel installed: ${BOOT_NAME} ($kernel_size)"
 
-    # Unmount and cleanup
-    log_info "Cleaning up..."
-    sync
-    umount "$mount_dir" 2>/dev/null || true
-    losetup -d "$loop_dev" 2>/dev/null || true
-    rm -rf "$mount_dir"
+    rm -rf "$tree"
 
     # Copy to output
-    cp "$img_path" "$OUTPUT_DIR/$IMG_NAME"
+    cp --sparse=always "$img_path" "$OUTPUT_DIR/$IMG_NAME"
     ln -sf "$IMG_NAME" "$OUTPUT_DIR/rustica-live-${ARCH}.img"
 
     # Generate checksum

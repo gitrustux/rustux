@@ -309,6 +309,12 @@ that start undoes the migration (no boot partition, no fstab line, no
 state). H: on the full disk the command says there is no free space and
 why the old layout stays; the partition table is unchanged, byte for byte.
 
+`LIVE_IMG=FILE` (2026-12-18): the medium is that live image (a copy; its
+loader.conf set to the server entry, 2 s), as `release.sh` made it, not
+one made from the kernel given; the versions checked are its packages'
+and the next two (the upgrades, made from the kernel given). A1 counts
+the rows from the default entry to Install in rboot's list.
+
 ## Display test (step F2)
 
 `scripts/run-display-test.sh` (`DISPLAY.md`): one QEMU boot. `fbtest

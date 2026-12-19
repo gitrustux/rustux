@@ -37,3 +37,4 @@ Thumbs.db
 # Programs too large for git (2026-12-08): named with their SHA-256 in
 # userspace/apps/prebuilt, fetched by scripts/fetch-prebuilt.sh
 /userspace/apps/bin/netsurf
+/.build-live/

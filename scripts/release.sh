@@ -7,6 +7,19 @@
 #   scripts/release.sh [--key KEYFILE] [--version V] [--arm64] [--dry-run]
 #   scripts/release.sh --promote [V] [--key KEYFILE] [--dry-run]
 #   scripts/release.sh --page
+#   scripts/release.sh --test DIR [--version V] [--arm64] [--promote [V]]
+#
+# --test DIR (2026-12-18): a release made as a development account can,
+# into DIR and nothing else: the signed repository in
+# DIR/html/download/rustica, the images and the page in DIR/html/rustica,
+# the SDK in DIR/sdk. It is signed with a throwaway key made for the test
+# (DIR/key: never the archive key; --key and RUSTUX_ARCHIVE_KEY are
+# refused), so nothing it makes is trusted by an installed Rustica unless
+# that key is added (rpg key add DIR/key/test-archive.pem). Nothing is
+# published: the web root and FoxLabs' builder (/var/lib/labbuild) are not
+# touched. The number is the one the real build would get (the published
+# repository is only read), unless --version. DIR must not be under
+# /var/www.
 #
 # Two channels (2026-12-05, docs/RELEASES.md "Channels"):
 #   testing  every build goes here first: the repository's suite
@@ -37,8 +50,9 @@
 #    only this), keeps the newest five testing images and three stable
 #    ones (older stable images move to html/rustica/archive/)
 #
-# Needs what publish-repo.sh and build-live-image.sh need (root for the
-# image's loop device, openssl 3, cargo).
+# Needs what publish-repo.sh and build-live-image.sh need (openssl 3,
+# cargo, parted, dosfstools, mtools; no root since 2026-12-18), and to
+# write the web root (not with --test).
 #
 # --arm64 (PORTING.md A8; off unless given): the same build for aarch64
 # too: its programs, rboot and kernel, its system packages published under
@@ -60,20 +74,52 @@ V=""
 DRY=0
 ARM=0
 MODE=build
+TEST=""
+KEY_GIVEN=0
+[ -n "${RUSTUX_ARCHIVE_KEY:-}" ] && KEY_GIVEN=1
 while [ $# -gt 0 ]; do
     case $1 in
-        --key) KEY=${2:-}; shift 2 ;;
+        --key) KEY=${2:-}; KEY_GIVEN=1; shift 2 ;;
+        --test) TEST=${2:-}; [ -n "$TEST" ] || { echo "release.sh: --test DIR"; exit 2; }; shift 2 ;;
         --version) V=${2:-}; shift 2 ;;
         --dry-run) DRY=1; shift ;;
         --arm64) ARM=1; shift ;;
         --promote) MODE=promote; shift; case ${1:-} in [0-9]*) V=$1; shift ;; esac ;;
         --page) MODE=page; shift ;;
-        -h|--help) sed -n 2,38p "$0"; exit 0 ;;
-        *) echo "release.sh: $1? (--key PATH, --version V, --arm64, --promote [V], --page, --dry-run)"; exit 2 ;;
+        -h|--help) sed -n "2,/^set -euo/p" "$0" | sed "\$d"; exit 0 ;;
+        *) echo "release.sh: $1? (--key PATH, --version V, --arm64, --promote [V], --page, --dry-run, --test DIR)"; exit 2 ;;
     esac
 done
+# The published repository: where the number comes from (only read in a test)
+PUBLISHED_REPO=$REPO_DIR
+PUB_ARGS=()
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[1;31mrelease.sh: %s\033[0m\n' "$*"; exit 1; }
+
+# --- a test build (--test DIR): everything in DIR, a throwaway key
+if [ -n "$TEST" ]; then
+    [ $KEY_GIVEN -eq 0 ] || die "--test signs with a throwaway key of its own: --key and RUSTUX_ARCHIVE_KEY are refused"
+    # Every output path, resolved (symbolic links followed, before anything
+    # is made): under DIR, never under /var/www; else nothing is done
+    TEST=$(realpath -m "$TEST")
+    REPO_DIR="$TEST/html/download/rustica"
+    OUTPUT_DIR="$TEST/html/rustica"
+    KEY="$TEST/key/test-archive.key"
+    for o in "$TEST" "$REPO_DIR" "$REPO_DIR/.staging" "$OUTPUT_DIR" "$OUTPUT_DIR/testing" "$OUTPUT_DIR/testing/arm64" "$OUTPUT_DIR/stable" "$OUTPUT_DIR/archive" "$TEST/key" "$KEY" "$TEST/sdk"; do
+        r=$(realpath -m "$o")
+        case $r/ in /var/www/*) die "--test: $o is $r, under /var/www: refused, nothing done" ;; esac
+        case $r/ in "$TEST"/*) ;; *) die "--test: $o is $r, outside $TEST (a symbolic link?): refused, nothing done" ;; esac
+    done
+    mkdir -p "$TEST"
+    if [ ! -f "$KEY" ]; then
+        mkdir -p "$TEST/key"; chmod 700 "$TEST/key"
+        (umask 077; openssl genpkey -algorithm ed25519 -out "$KEY") || die "openssl could not make the test key"
+    fi
+    openssl pkey -in "$KEY" -pubout -out "$TEST/key/test-archive.pem" 2>/dev/null || die "$KEY: not a key openssl reads"
+    echo "rpg-ed25519 $(openssl pkey -in "$KEY" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n') test-archive" > "$TEST/key/test-archive.pub"
+    PUB_ARGS=(--pub "$TEST/key/test-archive.pub")
+    echo "release.sh: a TEST build into $TEST (signed with the throwaway key $KEY; nothing published)"
+fi
 TESTING="$OUTPUT_DIR/testing"
 STABLE="$OUTPUT_DIR/stable"
 
@@ -256,7 +302,7 @@ if [ "$MODE" = promote ]; then
     [ $DRY -eq 1 ] && { echo "(--dry-run: nothing changed)"; exit 0; }
     [ -r "$KEY" ] || die "no archive key at $KEY (--key PATH)"
     say "Publishing $V in the stable channel"
-    scripts/publish-repo.sh --key "$KEY" --suite redfox --keep "$KEEP_STABLE" --promote --version "$V" "$REPO_DIR" || die "publishing failed; the stable index is as it was"
+    scripts/publish-repo.sh --key "$KEY" "${PUB_ARGS[@]}" --suite redfox --keep "$KEEP_STABLE" --promote --version "$V" "$REPO_DIR" || die "publishing failed; the stable index is as it was"
     ln -f "$TESTING/$IMG" "$STABLE/$IMG" 2>/dev/null || cp -f "$TESTING/$IMG" "$STABLE/$IMG"
     cp -f "$TESTING/$IMG.sha256" "$STABLE/$IMG.sha256"
     echo "$line" >> "$STABLE/BUILDS.txt"
@@ -268,8 +314,10 @@ if [ "$MODE" = promote ]; then
 fi
 
 # --- the number
-newest=$(find "$REPO_DIR/pool" -name "rustica-system-${SERIES}.*_*_*.rpg" -printf '%f\n' 2>/dev/null | cut -d_ -f2 | sort -V | tail -n 1)
-any=$(find "$REPO_DIR/pool" -name 'rustica-system-*_*_*.rpg' -printf '%f\n' 2>/dev/null | cut -d_ -f2 | sort -V | tail -n 1)
+# (a test: the published repository's numbers and the test's own)
+nums() { find "$PUBLISHED_REPO/pool" "$REPO_DIR/pool" -name "$1" -printf '%f\n' 2>/dev/null | cut -d_ -f2 | sort -u -V | tail -n 1; }
+newest=$(nums "rustica-system-${SERIES}.*_*_*.rpg")
+any=$(nums 'rustica-system-*_*_*.rpg')
 if [ -z "$V" ]; then
     if [ -n "$newest" ]; then V="${SERIES}.$(( ${newest##*.} + 1 ))"; else V="${SERIES}.1"; fi
 fi
@@ -344,7 +392,7 @@ KA=target/release-kernels/aarch64-unknown-uefi
 # --- 3. the system packages, published as V in the testing channel
 say "Publishing the system as $V (testing)"
 SYSTEM_KERNEL_AMD64="$KX/rustux.efi" SYSTEM_KERNEL_ARM64="$KA/rustux.efi" \
-    scripts/publish-repo.sh --key "$KEY" --suite testing --keep "$KEEP_TESTING" --version "$V" $([ $ARM -eq 1 ] && echo --arm64) "$REPO_DIR" || die "publishing failed; the previous index is still in place"
+    scripts/publish-repo.sh --key "$KEY" "${PUB_ARGS[@]}" --suite testing --keep "$KEEP_TESTING" --version "$V" $([ $ARM -eq 1 ] && echo --arm64) "$REPO_DIR" || die "publishing failed; the previous index is still in place"
 
 # --- 4. the live image
 say "Building the live image $V"
@@ -369,7 +417,12 @@ fi
 # is installed (scripts/lab-builder/setup.sh): this build's SDK and system
 # for its emulated tests, the newest three kept; then its self-test (a
 # failure there does not undo the release)
-if [ -d /var/lib/labbuild/sdk ]; then
+if [ -n "$TEST" ]; then
+    # (a test: the SDK in DIR/sdk; the builder and its self-test untouched)
+    say "The SDK $V (test: $TEST/sdk)"
+    [ -f userspace/build/libc.a ] || { (cd userspace && SKIP_TESTS=1 ./build.sh >/dev/null) && git checkout -q -- userspace/bin; }
+    scripts/make-sdk.sh --version "$V" --efi "$KX/rustux-full.efi" "$TEST/sdk" || echo "release: the SDK was not made (above)"
+elif [ -d /var/lib/labbuild/sdk ]; then
     say "The SDK $V for FoxLabs' builder"
     # (the C library it carries: built here if missing; the programs it
     # rebuilds on the way are put back as committed)
@@ -397,6 +450,12 @@ prune "$TESTING" "$KEEP_TESTING" -
 page
 
 say "Build $V done (testing)"
+if [ -n "$TEST" ]; then
+    echo "  A TEST build: nothing was published. Signed with $KEY (throwaway)."
+    echo "  image:  $IMG ($(du -h "$IMG" | cut -f1))"
+    echo "  repository: $REPO_DIR (suite testing); to try it on a Rustica: rpg key add $TEST/key/test-archive.pem"
+    exit 0
+fi
 echo "  image:  $IMG ($(du -h "$IMG" | cut -f1))"
 echo "  sha256: $SUM"
 echo "  published: rustica-system-$V in $REPO_DIR, suite testing"

@@ -22,6 +22,9 @@
 # (PORTING.md A8) makes the aarch64 packages (TARGET aarch64-unknown-uefi,
 # Architecture: aarch64); the default is amd64 (x86_64-unknown-uefi).
 set -eu
+# A package's modes are what its files have here: the same for every
+# builder (root's 022, a development account's 002: 2026-12-18)
+umask 022
 cd "$(dirname "$0")/.."
 OUT=${1:?usage: scripts/make-system-packages.sh OUTDIR [VERSION]}
 V=${2:-0.1.$(git rev-list --count HEAD 2>/dev/null || echo 0)}
