@@ -105,6 +105,18 @@ it); `testing/rustica-live-amd64.img` to the newest test build and
 `rustica/rustica-live-amd64.img` to the newest stable build (the newest
 test build while there is none). release.sh keeps them on every run.
 
+Moving production's images to this layout is the first run's work
+(`scripts/release.sh --index` is enough; a build or `--promote` does it
+too): it only moves files (renames, in the same filesystem) and makes
+links; nothing is deleted (the one link it replaces is
+`rustica/rustica-live-amd64.img`, which pointed at 0.2.10, long gone).
+Run again with nothing new, it changes nothing: no file or link is
+rewritten. Stopped halfway, every old address still works (a moved
+image's link is made right after its move; `testing/rustica-live-amd64.img`
+reaches it through that link) and running it again finishes the move.
+Later runs delete only what they always did: images past the number
+kept, and the links of images gone.
+
 The stable suite keeps the name `redfox` so systems installed before the
 channels keep updating with nothing changed on them. Both channels share
 one number sequence, `0.2.N` until the first public release (0.3.0):

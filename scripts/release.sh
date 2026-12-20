@@ -56,7 +56,10 @@
 #   html/rustica/testing/{amd64,arm64}/rustica-live-ARCH-V.img (and .sha256)
 #   html/rustica/stable/{amd64,arm64}/  html/rustica/archive/ARCH/
 # riscv64/ is made with the first riscv64 image (docs/PORTING.md), not
-# before. Each channel's BUILDS.txt stays at its top (testing/BUILDS.txt).
+# before. Moving production's images (the first run after 2026-12-20,
+# --index is enough) only moves files and makes links; a run with
+# nothing to move or list differently changes nothing (no file or link
+# is rewritten; "generated" in releases.json is the last change's time). Each channel's BUILDS.txt stays at its top (testing/BUILDS.txt).
 # Installed systems update from the package repository
 # (html/download/rustica), not from these.
 #
@@ -162,8 +165,6 @@ layout() {
     local f d a
     for d in "$TESTING" "$STABLE"; do
         for a in amd64 arm64; do mkdir -p "$d/$a"; chmod 755 "$d/$a"; done
-        # (riscv64/ only with an image: an empty one, made before, goes)
-        rmdir "$d/riscv64" 2>/dev/null || true
     done
     for f in "$OUTPUT_DIR"/rustica-live-amd64-[0-9]*.img "$OUTPUT_DIR"/rustica-live-amd64-[0-9]*.img.sha256; do
         [ -f "$f" ] && [ ! -L "$f" ] || continue
@@ -182,7 +183,7 @@ layout() {
         cat "$OUTPUT_DIR/BUILDS.txt" >> "$STABLE/BUILDS.txt"
         rm -f "$OUTPUT_DIR/BUILDS.txt"
     fi
-    touch "$TESTING/BUILDS.txt" "$STABLE/BUILDS.txt"
+    for f in "$TESTING/BUILDS.txt" "$STABLE/BUILDS.txt"; do [ -e "$f" ] || touch "$f"; done
     chmod 644 "$TESTING/BUILDS.txt" "$STABLE/BUILDS.txt"
     chmod 755 "$TESTING" "$STABLE"
 }
@@ -190,6 +191,9 @@ layout() {
 # --- the old addresses (before 2026-12-20) as links: a moved image's old
 # name follows it to archive/amd64/ and goes when it is deleted; the
 # fixed names point at the newest amd64 image
+link() {   # TARGET NAME: NAME a link to TARGET, unless it is one already
+    [ "$(readlink "$2" 2>/dev/null)" = "$1" ] || ln -sfn "$1" "$2"
+}
 newest() {   # DIR ARCH: the newest image's file name in DIR (none: empty)
     ls "$1" 2>/dev/null | sed -n "s/^rustica-live-$2-\(.*\)\.img\$/\1/p" | sort -V | tail -n 1 | sed "s/.*/rustica-live-$2-&.img/"
 }
@@ -201,17 +205,17 @@ old_links() {
             [ -e "$f" ] && continue
             # (gone from where it pointed: to the archive, or deleted)
             t=$(realpath -m --relative-to="$d" "$ARCHIVE/amd64/${f##*/}")
-            if [ -f "$ARCHIVE/amd64/${f##*/}" ]; then ln -sfn "$t" "$f"; else rm -f "$f"; fi
+            if [ -f "$ARCHIVE/amd64/${f##*/}" ]; then link "$t" "$f"; else rm -f "$f"; fi
         done
     done
     n=$(newest "$TESTING/amd64" amd64)
-    if [ -n "$n" ]; then ln -sfn "amd64/$n" "$TESTING/rustica-live-amd64.img"; else rm -f "$TESTING/rustica-live-amd64.img"; fi
+    if [ -n "$n" ]; then link "amd64/$n" "$TESTING/rustica-live-amd64.img"; else rm -f "$TESTING/rustica-live-amd64.img"; fi
     n=$(newest "$STABLE/amd64" amd64)
     if [ -n "$n" ]; then
-        ln -sfn "stable/amd64/$n" "$OUTPUT_DIR/rustica-live-amd64.img"
+        link "stable/amd64/$n" "$OUTPUT_DIR/rustica-live-amd64.img"
     else
         n=$(newest "$TESTING/amd64" amd64)
-        if [ -n "$n" ]; then ln -sfn "testing/amd64/$n" "$OUTPUT_DIR/rustica-live-amd64.img"; fi
+        if [ -n "$n" ]; then link "testing/amd64/$n" "$OUTPUT_DIR/rustica-live-amd64.img"; fi
     fi
     # (an old link to an image long gone stays only if there is none)
     [ -e "$OUTPUT_DIR/rustica-live-amd64.img" ] || rm -f "$OUTPUT_DIR/rustica-live-amd64.img"
@@ -246,8 +250,13 @@ index() {
             done
             find "$d/$a" -maxdepth 1 -type f -name "rustica-live-$a-*.img.sha256" -printf '%f\n' | sort -V \
                 | (cd "$d/$a" && xargs -r cat) > "$d/$a/SHA256SUMS.new"
-            chmod 644 "$d/$a/SHA256SUMS.new"
-            mv -f "$d/$a/SHA256SUMS.new" "$d/$a/SHA256SUMS"
+            # (rewritten only when it changes: a second run touches nothing)
+            if cmp -s "$d/$a/SHA256SUMS.new" "$d/$a/SHA256SUMS"; then
+                rm -f "$d/$a/SHA256SUMS.new"
+            else
+                chmod 644 "$d/$a/SHA256SUMS.new"
+                mv -f "$d/$a/SHA256SUMS.new" "$d/$a/SHA256SUMS"
+            fi
         done
     done
     python3 -I - "$OUTPUT_DIR" $ARCHES > "$OUTPUT_DIR/releases.json.new" <<'PY' || die "releases.json was not written"
@@ -298,15 +307,22 @@ for channel in ('stable', 'testing', 'archive'):
 json.dump(out, sys.stdout, indent=2)
 sys.stdout.write('\n')
 PY
-    chmod 644 "$OUTPUT_DIR/releases.json.new"
-    mv -f "$OUTPUT_DIR/releases.json.new" "$OUTPUT_DIR/releases.json"
+    # (rewritten only when what it lists changes, "generated" aside)
+    if python3 -I -c 'import json, sys
+a, b = (json.load(open(f)) for f in sys.argv[1:])
+sys.exit(0 if a.get("channels") == b.get("channels") else 1)' "$OUTPUT_DIR/releases.json.new" "$OUTPUT_DIR/releases.json" 2>/dev/null; then
+        rm -f "$OUTPUT_DIR/releases.json.new"
+    else
+        chmod 644 "$OUTPUT_DIR/releases.json.new"
+        mv -f "$OUTPUT_DIR/releases.json.new" "$OUTPUT_DIR/releases.json"
+    fi
     old_links
 }
 
 if [ "$MODE" = index ]; then
     layout
     index
-    echo "Wrote $OUTPUT_DIR/releases.json"
+    echo "releases.json: $OUTPUT_DIR/releases.json"
     exit 0
 fi
 
