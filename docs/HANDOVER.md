@@ -38,7 +38,8 @@ Server paths that matter:
   bundles); the owner's PC mirrors it at `H:\SERVER\netCup\www\rustux.com\step`
 - `/var/www/rustux.com/html/download/rustica`: the signed system
   repository; `…/download/apps`: FoxDen's
-- `/var/www/rustux.com/html/rustica/{testing,stable}`: live images
+- `/var/www/rustux.com/html/rustica/{testing,stable,archive}/{amd64,arm64}`:
+  live images; `…/html/rustica/releases.json` lists them for the site
 - `/var/www/rustux.com/diag-inbox`: FoxLabs reports sent by users
   (private: only PHP's user reads it)
 - `/root/keys/rustux-archive-2026.key`, `/root/keys/rustux-apps-2026.key`:
@@ -181,6 +182,14 @@ kernel, rboot, rpg and packages, the installer), the FAT write fix, B6
 and B5, the toolchain pin and the release tooling (2026-12-18); see
 `git log edc8b956..`. Until the owner has applied it, the next handoff
 builds on `_stepBP2`'s commits, not on production's.
+
+Since `_stepBP2`, in no handoff yet: the Rumble findings (BROWSER.md,
+not fixed), the images in a folder per architecture
+(`html/rustica/{testing,stable,archive}/{amd64,arm64}/`, riscv64/ with
+its first image; old addresses kept as links; `releases.json` and
+`SHA256SUMS` instead of `index.html`, which is the site's now:
+RELEASES.md "releases.json"; tested with `--test` and `--promote` on a
+copy of production's folders).
 
 The final build for 0.2.55 (2026-12-19/20, at 4ee291c9; later commits
 change only tests and docs): all built from that commit (kernels full

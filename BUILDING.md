@@ -49,12 +49,15 @@ both, with the same number.
 5. **Builds the live image** `html/rustica/testing/amd64/rustica-live-amd64-0.2.N.img`
    (its system packages have the same version) and its `.sha256`. Each
    architecture has its folder in each channel (2026-12-20): `testing/`
-   and `stable/` hold `amd64/`, `arm64/` and `riscv64/` (`archive/` too),
-   named as the images are; the first run moves older images there.
+   and `stable/` hold `amd64/` and `arm64/` (`archive/` too; `riscv64/`
+   once there is a riscv64 image), named as the images are; the first run
+   moves older images there and leaves links at their old addresses.
 6. **Notes the build** in `html/rustica/testing/BUILDS.txt`: number, date,
-   the rustux and rustica commits, the image and its SHA-256; writes the
-   download page `html/rustica/index.html` from both channels and keeps the
-   newest five test images (three stable ones).
+   the rustux and rustica commits, the image and its SHA-256; keeps the
+   newest five test images (three stable ones); writes each image
+   folder's `SHA256SUMS` and `html/rustica/releases.json`, which the
+   site's download page reads (docs/RELEASES.md "releases.json"; the page
+   itself is the site's, `index.html` is not written any more).
 
 If the image fails after the packages were published, fix the cause and
 run `scripts/release.sh --version 0.2.N` with the same number: the

@@ -10,7 +10,9 @@
 #
 # Environment Variables:
 #   RUSTUX_VERSION   Version string (default: 0.1.0)
-#   OUTPUT_DIR       Output directory (default: /var/www/rustux.com/html/rustica)
+#   OUTPUT_DIR       Output directory (default: the testing channel's
+#                    folder, /var/www/rustux.com/html/rustica/testing/ARCH;
+#                    scripts/release.sh passes it)
 #   PKG_VERSION      The system packages' version (default: 0.1.N, N the
 #                    commits so far; scripts/make-system-packages.sh)
 #   PACKAGES=0       No packages on the medium (the installer then copies
@@ -44,10 +46,10 @@ SPLIT=0
 # The boot manager (step 19); RBOOT=0 boots the kernel directly as before
 RBOOT_EFI="${RBOOT_EFI:-${SCRIPT_DIR}/rboot/target/${EFI_TARGET}/release/rboot.efi}"
 RBOOT="${RBOOT:-1}"
-OUTPUT_DIR="${OUTPUT_DIR:-/var/www/rustux.com/html/rustica}"
 BUILD_DIR="${SCRIPT_DIR}/.build-live"
 VERSION="${RUSTUX_VERSION:-0.1.0}"
 ARCH="${RUSTUX_ARCH:-amd64}"
+OUTPUT_DIR="${OUTPUT_DIR:-/var/www/rustux.com/html/rustica/testing/${ARCH}}"
 
 # Image configuration
 IMG_SIZE="${IMG_SIZE:-512M}"  # the kernel holds the desktop and the browser with Servo (about 180 MB), and the system packages hold it again

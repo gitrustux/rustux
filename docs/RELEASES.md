@@ -90,11 +90,20 @@ index per suite:
 | stable | `redfox` | `html/rustica/stable/ARCH/` | newest 3 (older images to `html/rustica/archive/ARCH/`) | every installed Rustica (the default `sources.list`) |
 | testing | `testing` | `html/rustica/testing/ARCH/` | newest 5 | systems with Settings > Updates > *Get test builds* on (`sudo updates set channel testing`) |
 
-ARCH is `amd64`, `arm64` or `riscv64` (2026-12-20: one folder per
-architecture, named as the images are, `rustica-live-ARCH-V.img`; each
-channel's `BUILDS.txt` stays at its top; `riscv64/` waits for the RISC-V
-port). Installed systems never read these folders: they update from the
-package repository.
+ARCH is `amd64` or `arm64` (2026-12-20: one folder per architecture,
+named as the images are, `rustica-live-ARCH-V.img`, each with its
+`.sha256` and the folder's `SHA256SUMS`; each channel's `BUILDS.txt` stays
+at its top; `riscv64/` is made with the first riscv64 image). Installed
+systems never read these folders: they update from the package
+repository.
+
+The old addresses (before 2026-12-20, x86-64 only) stay as symbolic
+links, at least until 0.3.0: `testing/rustica-live-amd64-V.img`,
+`stable/rustica-live-amd64-V.img` and their `.sha256` lead to the image
+in its `amd64/` folder (to `archive/amd64/` once it moves there; gone with
+it); `testing/rustica-live-amd64.img` to the newest test build and
+`rustica/rustica-live-amd64.img` to the newest stable build (the newest
+test build while there is none). release.sh keeps them on every run.
 
 The stable suite keeps the name `redfox` so systems installed before the
 channels keep updating with nothing changed on them. Both channels share
@@ -110,18 +119,50 @@ was not tried. A version's files leave the pool when no suite lists it.
 same number for aarch64 too: its system packages go into the same pool
 and signed index (each architecture has its own index; an installed
 system reads its own), and its image is a preview,
-`testing/arm64/rustica-live-arm64-V.img`, the newest five kept, offered on
-the page below the test build; `--promote` takes it to `stable/arm64/`
+`testing/arm64/rustica-live-arm64-V.img`, the newest five kept, listed in
+`releases.json`; `--promote` takes it to `stable/arm64/`
 too when that number has one. It needs the aarch64 Rust targets, clang,
 lld and the aarch64 libgcc, and stops before building anything when one is
 missing. A build without `--arm64` leaves the aarch64 index as it was:
 aarch64 systems stay on the last aarch64 build. Promotion to stable is
 x86-64 only for now.
 
-`html/rustica/index.html` is written by `release.sh` from both channels'
-`BUILDS.txt` (`scripts/release.sh --page` writes only the page): the stable
-build first, the newest test build below with a warning, how to write the
-image to a stick, and how to switch channels.
+### releases.json
+
+The download page is the site's (2026-12-20; `release.sh` wrote
+`html/rustica/index.html` before and no longer touches it).
+`release.sh` writes `html/rustica/releases.json` for it at every build and
+promotion (`scripts/release.sh --index` writes only it and the
+`SHA256SUMS`): for each channel, `stable`, `testing` and `archive` (the
+older stable images), and each architecture folder there, the folder's
+`SHA256SUMS` path and its images newest first. Paths are from
+`html/rustica` (the site's `/rustica/`):
+
+    {
+      "generated": "2026-12-20T14:05Z",
+      "channels": {
+        "stable": {
+          "amd64": {
+            "sha256sums": "stable/amd64/SHA256SUMS",
+            "images": [
+              { "version": "0.2.55", "date": "2026-12-20",
+                "file": "rustica-live-amd64-0.2.55.img",
+                "path": "stable/amd64/rustica-live-amd64-0.2.55.img",
+                "size": 536870912, "sha256": "…",
+                "sha256_file": "stable/amd64/rustica-live-amd64-0.2.55.img.sha256" }
+            ]
+          },
+          "arm64": { "sha256sums": "stable/arm64/SHA256SUMS", "images": [] }
+        },
+        "testing": { … },
+        "archive": { … }
+      }
+    }
+
+`date` is the build's (its channel's `BUILDS.txt`; the file's date if it
+is not listed), `size` in bytes. An architecture appears once its folder
+exists. A test build no newer than the stable one is still listed: the
+page decides what to offer.
 
 Switching on a Rustica: the installer service (`config channel
 stable|testing`, an administrator's) sets the suite of the Rustica lines
