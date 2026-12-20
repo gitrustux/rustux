@@ -344,9 +344,18 @@ fn hex(v: u64) {
     crate::klog::write(&buf);
 }
 
-/// Called by the entry with the saved frame
+/// Called by the entry with the saved frame. Back to U-mode, the frame's
+/// tp is the running thread's thread pointer (the scheduler keeps it in
+/// `Cpu::user_tp`; another thread may run by now)
 #[no_mangle]
 extern "C" fn riscv64_trap(frame: &mut Frame) {
+    handle(frame);
+    if frame.from_user() {
+        frame.x[3] = super::percpu::this().user_tp.load(Ordering::Relaxed);
+    }
+}
+
+fn handle(frame: &mut Frame) {
     let (cause, tval): (u64, u64);
     unsafe {
         asm!("csrr {}, scause", out(reg) cause, options(nomem, nostack, preserves_flags));

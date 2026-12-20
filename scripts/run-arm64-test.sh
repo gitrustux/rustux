@@ -8,7 +8,7 @@
 # 2 and 3 in two boots, and the generic timer: 100 ticks in about 1 s),
 # A4 (four CPUs started through PSCI, each one's own timer ticking), A5b
 # (the portable kernel's scheduler and system calls: six copies of an EL0
-# test program, src/arch/arm64/eltest.c, demand-paged BSS, FP/SIMD state
+# test program, src/arch/eltest.c, demand-paged BSS, FP/SIMD state
 # kept across preemption and moves between CPUs), A5c (/bin/init from the
 # boot image, built by `ARCH=aarch64 userspace/build.sh`: the services,
 # PCI through ECAM, a USB keyboard on QEMU's xHCI, the shell; the C test

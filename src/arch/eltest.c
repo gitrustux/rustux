@@ -4,15 +4,19 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT
 
-// The aarch64 kernel's first user program (step A5b): no C library, only
-// system calls (svc #0: number in x8, arguments x0-x5, result x0). Built by
-// build.rs with clang for aarch64 and started by src/arch/arm64/kmain.rs,
-// four at once. It checks, from EL0: printing, the FP/SIMD registers kept
-// across preemption, a zeroed BSS paged in on demand, running on several
-// CPUs (preempted by the timer, picked by the scheduler), and exit.
+// The first user program of the aarch64 and riscv64 kernels (steps A5b,
+// R5): no C library, only system calls (aarch64: svc #0, number in x8,
+// arguments x0-x5, result x0; riscv64: ecall, number in a7, arguments
+// a0-a5, result a0). Built by build.rs with clang for the kernel's
+// architecture and started by its kmain.rs, six at once. It checks, from
+// EL0 or U-mode: printing, the FP registers kept across preemption, a
+// zeroed BSS paged in on demand, running on several CPUs (preempted by
+// the timer, picked by the scheduler), and exit.
 
 typedef unsigned long u64;
 
+#if defined(__aarch64__)
+#define WHERE "EL0"
 static inline long sc(long n, long a, long b, long c) {
     register long x8 __asm__("x8") = n;
     register long x0 __asm__("x0") = a;
@@ -21,6 +25,17 @@ static inline long sc(long n, long a, long b, long c) {
     __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory");
     return x0;
 }
+#elif defined(__riscv)
+#define WHERE "U-mode"
+static inline long sc(long n, long a, long b, long c) {
+    register long a7 __asm__("a7") = n;
+    register long a0 __asm__("a0") = a;
+    register long a1 __asm__("a1") = b;
+    register long a2 __asm__("a2") = c;
+    __asm__ volatile("ecall" : "+r"(a0) : "r"(a7), "r"(a1), "r"(a2) : "memory");
+    return a0;
+}
+#endif
 
 #define SYS_PROCESS_EXIT 0x06
 #define SYS_CLOCK_GET 0x40
@@ -62,7 +77,7 @@ static volatile unsigned char big[256 * 1024];
 
 void _start(long boot, long arg2) {
     (void)arg2;
-    say("eltest: hello from EL0\n");
+    say("eltest: hello from " WHERE "\n");
 
     // the BSS: zero, then written and read back
     int bss_ok = 1;

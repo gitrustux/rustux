@@ -19,8 +19,13 @@
 //!   ticks and the UART's interrupt.
 //! - R4 (2026-12-20): the other harts (`smp`: SBI HSM), each with its own
 //!   tick and PLIC context; IPIs and remote TLB flushes through SBI.
+//! - R5 (2026-12-20): U-mode programs: `ecall` to the portable system
+//!   call dispatch, page faults to the address space, preemption, the
+//!   context switch (`context`); six copies of the first test program
+//!   (src/arch/eltest.c) on every hart.
 //!
-//! Next: R5 U-mode programs, R6 devices (and the AIA's APLIC and IMSIC).
+//! Next: /bin/init from the boot image (`ARCH=riscv64
+//! userspace/build.sh`), R6 devices (and the AIA's APLIC and IMSIC).
 
 extern crate alloc;
 use core::arch::{asm, global_asm};
@@ -450,9 +455,122 @@ extern "C" fn kernel_main_high() -> ! {
     traps_and_interrupts();
     other_harts();
 
-    say("[R4] done: powering off (SBI system reset)\n");
-    platform::power_off();
-    fatal("the firmware did not power off (no SBI SRST)")
+    // R5: user programs. The trap hooks, then six copies of the first
+    // test program; every CPU then runs the scheduler.
+    trap::SVC_HANDLER.store(on_svc as *const () as usize as u64, Ordering::Release);
+    trap::USER_FAULT.store(on_user_fault as *const () as usize as u64, Ordering::Release);
+    trap::PREEMPT.store(on_preempt as *const () as usize as u64, Ordering::Release);
+    static ELTEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eltest.elf"));
+    if ELTEST.is_empty() {
+        fatal("no test program (clang did not build src/arch/eltest.c)");
+    }
+    // six copies: more than four CPUs, so threads queue and move between CPUs
+    for i in 0..ELTEST_COPIES {
+        let name = ["/eltest-0", "/eltest-1", "/eltest-2", "/eltest-3", "/eltest-4", "/eltest-5"][i];
+        match rustux::process::launch::spawn_init(name, ELTEST, &rustux::kobj::task::Job::root(), alloc::vec::Vec::new(), rustux::process::launch::ProcArgs::default()) {
+            Ok((_, tid)) => {
+                say("[USER] started ");
+                say(name);
+                say(" (thread ");
+                say_dec(tid as u64);
+                say(")\n");
+            }
+            Err(_) => fatal("could not start the test program"),
+        }
+    }
+    smp::run_scheduler();
+    rustux::process::run::idle_loop()
+}
+
+/// Copies of the U-mode test program started (R5)
+const ELTEST_COPIES: usize = 6;
+static ELTEST_EXITS: AtomicU64 = AtomicU64::new(0);
+
+/// `ecall` from U-mode: the portable system call dispatch (number in a7,
+/// arguments a0-a5, result in a0), as x86-64's `int 0x80` entry does. The
+/// return is past the `ecall` (sepc moved first: a fork copies the frame)
+fn on_svc(f: &mut trap::Frame) {
+    use rustux::syscall::{syscall_dispatch, SyscallArgs};
+    f.sepc += 4;
+    let num = f.reg(17) as u32;
+    // process_exec: a new program in this process, started here
+    if num == 0x3A {
+        match rustux::syscall::task::exec_into(f.reg(10) as u32, f.reg(11) as u32) {
+            Ok(boot) => {
+                let (entry, sp) = (f.reg(12), f.reg(13));
+                f.x = [0; 31];
+                f.f = [0; 32];
+                f.fcsr = 0;
+                f.set_reg(10, boot as u64);
+                f.set_reg(2, sp);
+                f.sepc = entry;
+            }
+            Err(e) => f.set_reg(10, rustux::syscall::err_to_ret(e) as u64),
+        }
+        rustux::process::run::exit_if_killed();
+        return;
+    }
+    // exception_return: no fault handlers on riscv64 yet
+    // (RX_ARCH_FAULT_SIGNALS 0 in the C library)
+    if num == 0x35 {
+        f.set_reg(10, rustux::syscall::err_to_ret(rustux::arch::types::RxStatus::ERR_NOT_SUPPORTED) as u64);
+        return;
+    }
+    // the test programs' exits are counted: after the last, R5 is done
+    // (only they run until then, so the sixth exit is theirs)
+    if num == 0x06 && ELTEST_EXITS.fetch_add(1, Ordering::AcqRel) + 1 == ELTEST_COPIES as u64 {
+        say("[USER] all ");
+        say_dec(ELTEST_COPIES as u64);
+        say(" test programs exited\n");
+        say("[R5] done: powering off (SBI system reset)\n");
+        platform::power_off();
+    }
+    let args = SyscallArgs::new(num, [f.reg(10) as usize, f.reg(11) as usize, f.reg(12) as usize, f.reg(13) as usize, f.reg(14) as usize, f.reg(15) as usize]);
+    rustux::process::run::syscall_enter(args.number);
+    let r = syscall_dispatch(args) as u64;
+    f.set_reg(10, r);
+    rustux::process::run::syscall_exit();
+    rustux::process::run::exit_if_killed();
+}
+
+/// A program's exception: a page fault its address space may satisfy
+/// (demand paging, copy on write), else the program ends
+fn on_user_fault(f: &mut trap::Frame, cause: u64, tval: u64) {
+    let paging = matches!(cause, trap::EXC_INST_PAGE_FAULT | trap::EXC_LOAD_PAGE_FAULT | trap::EXC_STORE_PAGE_FAULT);
+    let mut oom = false;
+    if paging {
+        let write = cause == trap::EXC_STORE_PAGE_FAULT;
+        let exec = cause == trap::EXC_INST_PAGE_FAULT;
+        if let Some((_, t)) = rustux::process::run::current_thread() {
+            match t.process.aspace.fault_in(tval, write, exec) {
+                Ok(()) => return,
+                Err(e) => oom = e == rustux::arch::types::RxStatus::ERR_NO_MEMORY,
+            }
+        }
+    }
+    say("[FAULT] user program ");
+    if let Some((_, t)) = rustux::process::run::current_thread() {
+        say(&t.process.name());
+    }
+    say(": ");
+    say(trap::cause_name(cause));
+    say(" at ");
+    say_hex(f.sepc);
+    say(", address ");
+    say_hex(tval);
+    // the caller (a jump to 0 is a null function pointer: ra says whose)
+    say(", ra ");
+    say_hex(f.reg(1));
+    say(", sp ");
+    say_hex(f.reg(2));
+    say(if oom { " (out of memory)\n" } else { "\n" });
+    rustux::process::run::exit_current(rustux::kobj::task::RETCODE_EXCEPTION);
+}
+
+/// After an interrupt that came from U-mode: the scheduler may switch threads
+fn on_preempt(_f: &mut trap::Frame) {
+    rustux::process::run::yield_now();
+    rustux::process::run::exit_if_killed();
 }
 
 /// R3: the trap entry (a breakpoint stepped over, the registers kept),

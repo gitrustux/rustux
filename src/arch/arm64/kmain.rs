@@ -434,7 +434,7 @@ extern "C" fn kernel_main_high() -> ! {
     exceptions::PREEMPT.store(on_preempt as *const () as usize as u64, Ordering::Release);
     static ELTEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eltest.elf"));
     if ELTEST.is_empty() {
-        fatal("no test program (clang did not build src/arch/arm64/eltest.c)");
+        fatal("no test program (clang did not build src/arch/eltest.c)");
     }
     // six copies: more than four CPUs, so threads queue and move between CPUs
     for i in 0..ELTEST_COPIES {

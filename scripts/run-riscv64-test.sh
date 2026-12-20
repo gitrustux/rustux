@@ -47,6 +47,19 @@ if [ "$#" -eq 0 ]; then
     fails=$((fails + 1))
   fi
 fi
+# The kernel never uses gp (it is the program's: the trap entry saves and
+# restores it, a new program starts with 0): no gp-relative code from
+# linker relaxation, no __global_pointer$. Its only uses are the trap
+# frame's save and restore and the new program's zero.
+if [ -f "$ELF" ] && command -v llvm-objdump >/dev/null; then
+  gp=$(llvm-objdump -d --no-show-raw-insn "$ELF" | grep -E '[[:space:]](gp,|.*[(, ]gp\b)' | grep -vE '[[:space:]](sd[[:space:]]+gp, 0x10\(sp\)|ld[[:space:]]+gp, 0x10\(sp\)|li[[:space:]]+gp, 0x0)$')
+  if [ -z "$gp" ] && ! llvm-objdump -t "$ELF" | grep -q '__global_pointer\$'; then
+    echo "  ok   the kernel does not use gp (only the trap frame's save and restore)"
+  else
+    echo "  FAIL the kernel uses gp:"; printf '%s\n' "$gp" | head -5
+    fails=$((fails + 1))
+  fi
+fi
 [ -f "$CODE" ] || { echo "run-riscv64-test: no RISC-V UEFI firmware ($CODE; Debian/Ubuntu: qemu-efi-riscv64)"; exit 2; }
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
@@ -125,8 +138,19 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   check '  ok   every CPU.s own timer ticks' "self-test: every CPU's own tick"
   check '  ok   an IPI to every other CPU' "self-test: IPIs"
   check '  ok   a TLB flush on every hart' "self-test: a remote TLB flush"
-  check '\[R4\] done: powering off' "R4 done, power off asked"
-  if printf '%s\n' "$LOG" | grep -qE 'FAIL|PANIC|FATAL|\[TRAP\] early|KERNEL EXCEPTION'; then
+  check '^\[USER\] started /eltest-5' "R5: six programs started in U-mode"
+  check '^eltest: hello from U-mode' "R5: a program's system call (ecall)"
+  local n set_all cpus v i
+  n=$(printf '%s\n' "$LOG" | grep -cE '^eltest: boot channel [0-9]+, BSS ok, FP ok, ran on [0-9]+ CPUs \(set [0-9]+\), done$')
+  if [ "$n" -eq 6 ]; then echo "  ok   R5: all six report BSS ok (demand paging), FP ok (kept across preemption), done"; else echo "  FAIL R5: $n of six report BSS ok, FP ok, done"; fails=$((fails + 1)); fi
+  # the CPUs the programs ran on, together: more than one
+  set_all=0
+  for v in $(printf '%s\n' "$LOG" | sed -nE 's/^eltest: .*\(set ([0-9]+)\), done$/\1/p'); do set_all=$((set_all | v)); done
+  cpus=0; for i in 0 1 2 3; do [ $(((set_all >> i) & 1)) -eq 1 ] && cpus=$((cpus + 1)); done
+  if [ "$cpus" -ge 2 ]; then echo "  ok   R5: the programs ran on $cpus CPUs"; else echo "  FAIL R5: the programs ran on $cpus CPU"; fails=$((fails + 1)); fi
+  check '^\[USER\] all 6 test programs exited' "R5: every program exited"
+  check '\[R5\] done: powering off' "R5 done, power off asked"
+  if printf '%s\n' "$LOG" | grep -qE 'FAIL|PANIC|FATAL|\[TRAP\] early|KERNEL EXCEPTION|\[FAULT\]'; then
     echo "  FAIL no failures, panics or fatal errors in the log"
     fails=$((fails + 1))
   fi

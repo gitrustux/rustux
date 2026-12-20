@@ -957,7 +957,7 @@ and tablet; the same 28 checks, its pauses and time limits three times
 x86-64's: `TIME_SCALE`).
 docs/PORTING.md.
 
-## riscv64 test (port steps R0-R4)
+## riscv64 test (port steps R0-R5)
 
 `scripts/run-riscv64-test.sh` (QEMU `virt` with EDK2's RISC-V firmware
 on OpenSBI, four harts with Sv39 and no Svadu (`-cpu
@@ -986,8 +986,16 @@ device interrupts and says so), the tick by `stimecmp` or SBI TIME (100
 ticks in about a second by the counter), the UART's interrupt through
 the PLIC (claimed and completed), no interrupt without a handler; and
 R4: the other three harts started with SBI HSM (whichever one booted),
-each one's own tick, an IPI to each, a TLB flush on every hart; power
-off through SBI. An early trap or a kernel exception fails it. Without the firmware it stops after the builds with exit code 2
+each one's own tick, an IPI to each, a TLB flush on every hart; and R5:
+six copies of `src/arch/eltest.c` in U-mode (a system call, the BSS paged
+in on demand, FP kept across preemption, the programs together on more
+than one CPU, every one exited); power off through SBI. An early trap, a
+kernel exception or a program's fault fails it. Before booting, it
+checks that the kernel never uses gp (`llvm-objdump`: only the trap
+frame's save and restore, and a new program's zero). The device-tree
+boots are the ones that count (the first board has one); the ACPI boot
+checks ACPI's tables. Without the firmware it stops after the builds
+with exit code 2
 (`RISCV64_FIRMWARE=DIR` names another folder holding
 `RISCV_VIRT_CODE.fd` and `RISCV_VIRT_VARS.fd`). docs/PORTING.md.
 

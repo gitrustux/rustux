@@ -119,7 +119,7 @@ x86-64.
   the address space's `fault_in` (demand paging, copy on write); an IRQ
   taken from EL0 may preempt. The exception frame keeps q0–q31,
   FPCR/FPSR on every entry (the kernel uses SIMD). The test,
-  `arm64/eltest.c` (no libc, built by `build.rs` with clang), runs six
+  `src/arch/eltest.c` (no libc, built by `build.rs` with clang), runs six
   copies on four CPUs: BSS demand-paged, FP results kept across
   preemption and moves between CPUs; after the last exit the kernel powers
   off through PSCI. Two lessons: CPUs started by PSCI have FP/SIMD off
@@ -355,7 +355,10 @@ other harts, power off) is asked of the firmware through SBI.
   User page tables take the x86 flag bits as on aarch64. Until R3 a trap
   reports scause, stval and sepc and powers off. Tested on QEMU's `virt`
   with `-cpu rv64,sv48=off,svadu=off` (Sv39 only, no Svadu, as the U74),
-  so the tests match real boards; with `svpbmt=on` by hand. Sv48 on
+  so the tests match real boards; with `svpbmt=on` by hand. The device
+  tree (`-machine virt,acpi=off`) is the configuration that counts, as
+  the first board's: its PLIC, timebase and harts; the ACPI boot checks
+  only that ACPI's tables are read (its PLIC path is untested). Sv48 on
   boards that have it: later (a second layout, chosen at boot).
 - **R3** traps and the timer (done 2026-12-20): `src/arch/riscv64/trap.rs`,
   one `stvec` entry for exceptions and interrupts that saves every
@@ -386,11 +389,28 @@ other harts, power off) is asked of the firmware through SBI.
   up its trap entry, PLIC context and tick. Wake-ups are SBI IPIs;
   `tlb_shootdown` flushes the other online harts with SBI RFENCE (every
   entry: no ASIDs yet), which returns once they are done.
-- **R5** U-mode: `ecall` (number in a7, arguments a0-a5, result a0, as
-  `rustux/arch/riscv64.h` already makes them) to `syscall_dispatch`, page
-  faults to `fault_in`, the context switch and fork; `ARCH=riscv64
-  userspace/build.sh` (the cross libgcc: `libgcc-13-dev-riscv64-cross`,
-  installed) and `/bin/init`.
+- **R5** U-mode (first part done 2026-12-20): `ecall` (number in a7,
+  arguments a0-a5, result a0, as `rustux/arch/riscv64.h` makes them; sepc
+  moved past it first, so a fork's copy of the frame returns there) to
+  `syscall_dispatch`; page faults (causes 12, 13, 15) to `fault_in`, any
+  other exception ends the program; an interrupt from U-mode may preempt.
+  `src/arch/riscv64/context.rs`: the switch keeps ra, s0-s11 and fs0-fs11
+  and loads the next root into satp; a new thread enters U-mode through
+  `rustux_enter_user` (fresh registers), a forked one returns through the
+  trap exit. A program's `tp` is the thread pointer the kernel keeps for
+  it (the C library sets it with the REGISTER_FS property; the scheduler
+  puts it in `Cpu::user_tp`, and every return to U-mode writes it into
+  the frame); its `gp` is its own, saved and restored with the frame.
+  The kernel never uses gp (no gp relaxation: lld does it only with
+  `--relax-gp`; the test checks the binary). The first test program,
+  `src/arch/eltest.c` (shared with aarch64; built by `build.rs` with
+  clang), runs six copies on four harts: system calls, a BSS paged in on
+  demand, FP kept across preemption, all CPUs used, exit. Still to do:
+  `ARCH=riscv64 userspace/build.sh` (clang and lld as aarch64, the cross
+  libgcc: `libgcc-13-dev-riscv64-cross`, installed) and `/bin/init`; the
+  C library's riscv64 entry sets gp from a weak `__global_pointer$` (for
+  programs linked with GNU ld, which relaxes to gp); faults delivered to
+  a program's handler (exception_entry: `RX_ARCH_FAULT_SIGNALS` is 0).
 - **R6** devices: PCI through ECAM (the device tree's `pci-host-ecam-generic`
   or ACPI's MCFG), MSI through the IMSIC, virtio, the Rust programs
   (`ARCH=riscv64 build-rust.sh`).
