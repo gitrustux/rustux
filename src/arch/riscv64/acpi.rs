@@ -57,3 +57,37 @@ pub unsafe fn table_nth(sig: &[u8; 4], mut n: usize) -> Option<u64> {
 pub unsafe fn table(sig: &[u8; 4]) -> Option<u64> {
     table_nth(sig, 0)
 }
+
+/// The timebase frequency from RHCT (the RISC-V Hart Capabilities
+/// Table: flags at 36, the frequency at 40)
+pub unsafe fn rhct_timebase() -> Option<u64> {
+    let t = table(b"RHCT")?;
+    let hz = rd64(t + 40);
+    (hz > 0).then_some(hz)
+}
+
+/// The harts the MADT lists as enabled (its RINTC entries, type 0x18:
+/// flags at 4, bit 0 enabled; the hart ID at 8): (count, the first few
+/// hart IDs)
+pub unsafe fn harts() -> (usize, [u64; super::percpu::MAX_CPUS]) {
+    let mut ids = [u64::MAX; super::percpu::MAX_CPUS];
+    let mut n = 0;
+    let Some(t) = table(b"APIC") else { return (0, ids) };
+    let end = t + rd32(t + 4) as u64;
+    let mut at = t + 44;
+    while at + 2 <= end {
+        let p = phys_to_virt(at) as *const u8;
+        let (ty, len) = (core::ptr::read(p), core::ptr::read(p.add(1)) as u64);
+        if len < 2 {
+            break;
+        }
+        if ty == 0x18 && len >= 16 && rd32(at + 4) & 1 != 0 {
+            if n < ids.len() {
+                ids[n] = rd64(at + 8);
+            }
+            n += 1;
+        }
+        at += len;
+    }
+    (n, ids)
+}

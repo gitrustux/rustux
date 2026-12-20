@@ -138,6 +138,11 @@ impl FpuArea {
                 "fscsr {t}",
                 p = in(reg) p,
                 t = out(reg) _,
+                // (every FP register changes: the compiler keeps nothing in them)
+                out("f0") _, out("f1") _, out("f2") _, out("f3") _, out("f4") _, out("f5") _, out("f6") _, out("f7") _,
+                out("f8") _, out("f9") _, out("f10") _, out("f11") _, out("f12") _, out("f13") _, out("f14") _, out("f15") _,
+                out("f16") _, out("f17") _, out("f18") _, out("f19") _, out("f20") _, out("f21") _, out("f22") _, out("f23") _,
+                out("f24") _, out("f25") _, out("f26") _, out("f27") _, out("f28") _, out("f29") _, out("f30") _, out("f31") _,
                 options(nostack, preserves_flags),
             )
         };

@@ -302,14 +302,17 @@ other harts, power off) is asked of the firmware through SBI.
   then `elf2efi.py target/riscv64gc-unknown-uefi-elf/release/rustux
   ….efi`. The target has `os` "none" (rustc allows "uefi" only with
   Windows-like PE linking); the uefi crate does not depend on it.
-- **R1 the boot** (written, built; not yet booted: no RISC-V UEFI
-  firmware on the development server). `src/arch/riscv64/kmain.rs`:
+- **R1 the boot** (done 2026-12-20: boots on QEMU 8.2's `virt` with
+  EDK2 2024.02 and OpenSBI 1.3). `src/arch/riscv64/kmain.rs`:
   SBI's version and the debug console (`sbi.rs`: DBCN's write_byte, or
-  the legacy console byte), the device tree from UEFI's configuration
-  table copied before ExitBootServices (`fdt.rs`: properties by path, the
-  harts), ACPI's RSDP when given (`acpi.rs`), the boot hart (`/chosen
-  boot-hartid`) and the timebase (`/cpus timebase-frequency`; `timer.rs`
-  reads the `time` CSR), the command line, ExitBootServices, the page
+  the legacy console byte), the firmware's tables: the device tree from
+  UEFI's configuration table copied before ExitBootServices (`fdt.rs`:
+  properties by path, the harts), or ACPI (`acpi.rs`: RHCT's timebase,
+  MADT's RINTC entries; EDK2 on QEMU's `virt` gives ACPI and no device
+  tree unless `acpi=off`), the boot hart from EFI's RISC-V boot protocol
+  (else the tree's `/chosen boot-hartid`; OpenSBI may boot on any hart,
+  so CPU 0 is not always hart 0), the timebase (`timer.rs` reads the
+  `time` CSR), the command line, ExitBootServices, the page
   allocator and the heap through the firmware's identity map, self-tests
   (heap, pages, the clock, the FP registers), power off through SBI SRST.
   The facades (`cpu`, `percpu`, `platform`, `smp`, `mmu`, `context`,
@@ -320,11 +323,14 @@ other harts, power off) is asked of the firmware through SBI.
   kernel `tp` holds the CPU's number; a program's `tp` and the kernel
   stack for traps are per-CPU fields the trap entry will use (R5). The
   kernel is built with the D extension, so `sstatus.FS` is turned on
-  first. `build.rs` takes a non-x86 kernel's programs from
+  first; `FpuArea::restore` tells the compiler every FP register changes
+  (the self-test found a value kept in one across it). `build.rs` takes a non-x86 kernel's programs from
   `userspace/build/ARCH/bin` (it took aarch64's for any non-x86 kernel);
   riscv64 builds without them until R5. Test:
   `scripts/run-riscv64-test.sh` (builds both, converts both, boots the
-  kernel with `-kernel`; needs `qemu-efi-riscv64`, exits 2 without it).
+  kernel with `-kernel` on two harts, with ACPI and with a device tree;
+  needs `qemu-efi-riscv64`, exits 2 without it). rboot itself is not
+  booted on riscv64 yet (R8, with an image).
 - **R2** page tables: Sv48 with the x86-64 layout (the direct map at
   `HHDM_BASE`, the device window, the image moved to `KERNEL_VBASE` by
   its PE relocations, the firmware's identity map dropped), user page

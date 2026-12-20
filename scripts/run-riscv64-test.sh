@@ -3,8 +3,10 @@
 # targets/riscv64gc-unknown-uefi-elf.json, made a UEFI application by
 # scripts/elf2efi.py, booted on the `virt` machine with EDK2 and OpenSBI
 # (QEMU's -kernel: the firmware runs it as a UEFI application), its
-# serial console read. Checks what the port does so far: R1 (the device
-# tree, SBI and its debug console, the boot hart and the timebase,
+# serial console read, twice (two harts): with ACPI (QEMU's default) and
+# with acpi=off (a device tree). Checks what the port does so far: R1 (the
+# firmware's tables, SBI and its debug console, the boot hart, the harts
+# and the timebase,
 # ExitBootServices, the page allocator, the heap, the clock and the FP
 # registers' self-tests, power off through SBI). Also that rboot builds
 # for riscv64 and converts (R0); booting it comes with the image (R8).
@@ -45,12 +47,6 @@ fi
 [ -f "$CODE" ] || { echo "run-riscv64-test: no RISC-V UEFI firmware ($CODE; Debian/Ubuntu: qemu-efi-riscv64)"; exit 2; }
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-cp "$VARS" "$W/vars.fd"
-timeout 120 qemu-system-riscv64 -M virt -m 1G -smp 1 -nographic -no-reboot \
-  -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
-  -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
-  -kernel "$EFI" -serial file:"$W/serial.log" -monitor none >/dev/null 2>&1
-LOG=$(tr -d '\r' <"$W/serial.log")
 check() {
   if printf '%s\n' "$LOG" | grep -qE -- "$1"; then
     echo "  ok   $2"
@@ -59,22 +55,45 @@ check() {
     fails=$((fails + 1))
   fi
 }
-check 'Rustux \(riscv64\): starting' "the firmware runs the kernel (a UEFI application made by elf2efi)"
-check 'rustux: riscv64, SBI [0-9]+\.[0-9]+ .*debug console: (DBCN|legacy)' "SBI: its version and the debug console"
-check 'device tree 0x[0-9a-f]+ \([0-9]+ bytes, kept\)' "the device tree from UEFI's configuration table"
-check 'boot hart [0-9]+, [1-9][0-9]* harts in the device tree, timebase [1-9][0-9]* Hz' "the boot hart and the timebase"
-check 'left the firmware \(ExitBootServices\)' "ExitBootServices"
-check '\[MM\] page allocator: [1-9][0-9]* MiB free' "the page allocator from the memory map"
-check '\[MM\] heap: 32 MiB' "the kernel heap"
-check '  ok   heap: a 10 000-entry Vec' "self-test: the heap"
-check '  ok   pages: allocated and freed' "self-test: pages"
-check '  ok   clock: 50 ms by the time CSR' "self-test: the clock"
-check '  ok   FP registers: saved and restored' "self-test: the FP registers"
-check '\[R1\] done: powering off' "R1 done, power off asked"
-if printf '%s\n' "$LOG" | grep -qE 'FAIL|PANIC|FATAL'; then
-  echo "  FAIL no failures, panics or fatal errors in the log"
-  fails=$((fails + 1))
-fi
+LOGS=""
+# (OpenSBI starts on whichever hart wins its lottery: the boot hart is
+# 0 or 1.) Two boots, two harts: with ACPI (QEMU's default: EDK2 then gives ACPI
+# and no device tree) and with acpi=off (a device tree, as most boards)
+boot() { # NAME MACHINE WHERE: the firmware tables the kernel must find
+  local name=$1 machine=$2 where=$3
+  echo "--- boot: $name"
+  cp "$VARS" "$W/vars.fd"
+  timeout 120 qemu-system-riscv64 -M "$machine" -m 1G -smp 2 -nographic -no-reboot \
+    -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
+    -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
+    -kernel "$EFI" -serial file:"$W/serial-$name.log" -monitor none >/dev/null 2>&1
+  LOG=$(tr -d '\r' <"$W/serial-$name.log")
+  LOGS+="--- $name"$'\n'"$LOG"$'\n'
+  check 'Rustux \(riscv64\): starting' "the firmware runs the kernel (a UEFI application made by elf2efi)"
+  check 'rustux: riscv64, SBI [0-9]+\.[0-9]+ .*debug console: (DBCN|legacy)' "SBI: its version and the debug console"
+  if [ "$where" = acpi ]; then
+    check 'ACPI RSDP 0x0*[1-9a-f][0-9a-f]*' "ACPI from UEFI's configuration table"
+    check 'boot hart [01] \(EFI boot protocol\), 2 harts \(ACPI MADT\), timebase 10000000 Hz \(ACPI RHCT\)' "the boot hart, the harts and the timebase from ACPI"
+  else
+    check 'device tree 0x[0-9a-f]+ \([0-9]+ bytes, kept\)' "the device tree from UEFI's configuration table"
+    check 'boot hart [01] \(EFI boot protocol\), 2 harts \(device tree\), timebase 10000000 Hz \(device tree\)' "the boot hart, the harts and the timebase from the device tree"
+  fi
+  check 'left the firmware \(ExitBootServices\)' "ExitBootServices"
+  check '\[MM\] page allocator: [1-9][0-9]* MiB free' "the page allocator from the memory map"
+  check '\[MM\] heap: 32 MiB' "the kernel heap"
+  check '  ok   heap: a 10 000-entry Vec' "self-test: the heap"
+  check '  ok   pages: allocated and freed' "self-test: pages"
+  check '  ok   clock: 50 ms by the time CSR' "self-test: the clock"
+  check '  ok   FP registers: saved and restored' "self-test: the FP registers"
+  check '\[R1\] done: powering off' "R1 done, power off asked"
+  if printf '%s\n' "$LOG" | grep -qE 'FAIL|PANIC|FATAL'; then
+    echo "  FAIL no failures, panics or fatal errors in the log"
+    fails=$((fails + 1))
+  fi
+}
+boot acpi virt acpi
+boot devicetree virt,acpi=off fdt
+LOG=$LOGS
 if [ "$fails" -ne 0 ]; then
   echo "--- serial log (last 40 lines)"
   printf '%s\n' "$LOG" | tail -40

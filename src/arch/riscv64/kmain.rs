@@ -75,6 +75,26 @@ fn config_table(guid: uefi::Guid) -> Option<u64> {
     found
 }
 
+/// RISCV_EFI_BOOT_PROTOCOL: the boot hart's ID (S-mode cannot read it;
+/// the firmware tells it here, and in the device tree's /chosen)
+#[repr(C)]
+#[uefi::proto::unsafe_protocol("ccd15fec-6f73-4eec-8395-3e69e4b940bf")]
+struct RiscvBoot {
+    revision: u64,
+    get_boot_hartid: unsafe extern "efiapi" fn(*mut RiscvBoot, *mut usize) -> Status,
+}
+
+fn efi_boot_hartid() -> Option<u64> {
+    use uefi::boot::{OpenProtocolAttributes, OpenProtocolParams};
+    let h = uefi::boot::get_handle_for_protocol::<RiscvBoot>().ok()?;
+    let params = OpenProtocolParams { handle: h, agent: uefi::boot::image_handle(), controller: None };
+    let mut p = unsafe { uefi::boot::open_protocol::<RiscvBoot>(params, OpenProtocolAttributes::GetProtocol) }.ok()?;
+    let mut id = 0usize;
+    let this: *mut RiscvBoot = &mut *p;
+    let st = unsafe { ((*this).get_boot_hartid)(this, &mut id) };
+    (st == Status::SUCCESS).then_some(id as u64)
+}
+
 /// UEFI's clock at boot (seconds since 1970, UTC; 0 if it gave none)
 static BOOT_UTC_S: AtomicU64 = AtomicU64::new(0);
 
@@ -180,22 +200,45 @@ fn main() -> Status {
     say(", ACPI RSDP ");
     say_hex(rsdp.unwrap_or(0));
     say("\n");
-    let hart = fdt::prop(&["chosen"], "boot-hartid").and_then(fdt::number);
+    // The boot hart, the timebase and the harts: from the device tree, or
+    // ACPI (EDK2 on QEMU's virt gives ACPI and no tree unless acpi=off)
+    let (hart, hart_from) = match efi_boot_hartid() {
+        Some(h) => (Some(h), "EFI boot protocol"),
+        None => (fdt::prop(&["chosen"], "boot-hartid").and_then(fdt::number), "device tree"),
+    };
     percpu::register_boot_cpu(hart.unwrap_or(0));
-    if let Some(hz) = fdt::prop(&["cpus"], "timebase-frequency").and_then(fdt::number) {
+    let tb_from = if let Some(hz) = fdt::prop(&["cpus"], "timebase-frequency").and_then(fdt::number) {
         timer::set_frequency(hz);
-    }
-    let (harts, _) = fdt::harts();
+        "device tree"
+    } else if let Some(hz) = unsafe { acpi::rhct_timebase() } {
+        timer::set_frequency(hz);
+        "ACPI RHCT"
+    } else {
+        "assumed"
+    };
+    let (harts, harts_from) = match fdt::harts() {
+        (0, _) => (unsafe { acpi::harts() }.0, "ACPI MADT"),
+        (n, _) => (n, "device tree"),
+    };
     say("rustux: boot hart ");
     match hart {
-        Some(h) => say_dec(h),
-        None => say("unknown (no /chosen boot-hartid; taken as 0)"),
+        Some(h) => {
+            say_dec(h);
+            say(" (");
+            say(hart_from);
+            say(")");
+        }
+        None => say("unknown (taken as 0)"),
     }
     say(", ");
     say_dec(harts as u64);
-    say(" harts in the device tree, timebase ");
+    say(" harts (");
+    say(harts_from);
+    say("), timebase ");
     say_dec(timer::frequency());
-    say(" Hz\n");
+    say(" Hz (");
+    say(tb_from);
+    say(")\n");
 
     record_kernel_image();
     let (base, size) = mmu::kernel_image();

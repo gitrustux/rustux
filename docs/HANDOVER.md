@@ -164,7 +164,7 @@ Everything runs in QEMU (`docs/TESTS.md` describes each). Useful ones:
 | `run-install-test.sh` (`ARCH=aarch64`, `PARTS="A1 A2"`, `KEEP_WORK=1`) | installer: erase, upgrades, boot counting, replace, alongside Windows, power cut; F G H: migrating the old layout (B5) | 60-90 min |
 | `run-release-migrate-test.sh OLD.img REPODIR PUB.pem` | a released old-layout install (0.2.54) upgraded to a `release.sh --test` build and migrated | 40 min |
 | `run-arm64-test.sh` | aarch64: GICv3, GICv2, rboot image | 7 min |
-| `run-riscv64-test.sh` | riscv64: R0-R1 (needs `qemu-efi-riscv64`) | 1.5 min builds |
+| `run-riscv64-test.sh` | riscv64: R0-R1, ACPI and device tree boots | 1.5 min |
 | `run-fat-test.sh` | FAT driver against the host's tools | 1.5 min |
 | `run-browser-b1-test.sh`, `run-browser-b2-test.sh`, `run-lb4-review-test.sh`, `run-appupdates-test.sh` | browser, FoxLabs review, app updates | 4-11 min |
 | `run-browser-yt1-test.sh` (`YT_REPLAY=DIR`: a recording made with `YT_RECORD=DIR`, kept out of git) | IntersectionObserver; a recorded YouTube page offline | 6 min; 25 with `YT_REPLAY` |
@@ -195,8 +195,9 @@ commits, not on production's.
 
 Since `_stepBP3`, in no handoff yet: the riscv64 port's start, R0-R1
 (PORTING.md "riscv64": the toolchain, `scripts/elf2efi.py`, rboot and
-the kernel built for riscv64; not booted yet, the RISC-V UEFI firmware
-`qemu-efi-riscv64` is not installed on the development server).
+the kernel built for riscv64; R1 boots in QEMU with EDK2, with ACPI and
+with a device tree: `run-riscv64-test.sh`, `qemu-efi-riscv64` installed
+2026-12-20).
 
 The final build for 0.2.55 (2026-12-19/20, at 4ee291c9; later commits
 change only tests and docs): all built from that commit (kernels full

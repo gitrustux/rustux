@@ -960,12 +960,14 @@ docs/PORTING.md.
 ## riscv64 test (port steps R0-R1)
 
 `scripts/run-riscv64-test.sh` (QEMU `virt` with EDK2's RISC-V firmware
-on OpenSBI, one hart; needs `qemu-system-riscv64` and `qemu-efi-riscv64`,
+on OpenSBI, two harts, booted twice: with ACPI, QEMU's default, and with
+`acpi=off`, a device tree; needs `qemu-system-riscv64` and `qemu-efi-riscv64`,
 `python3`). It runs `check-ports.sh --quick`, builds the kernel for
 `targets/riscv64gc-unknown-uefi-elf.json` and makes it a UEFI
 application with `scripts/elf2efi.py`, checks that rboot builds and
 converts too (R0), then boots the kernel with `-kernel` and checks R1:
-SBI and its debug console, the device tree, the boot hart and the
+SBI and its debug console, the firmware's tables (ACPI's RHCT and MADT,
+or the device tree), the boot hart (0 or 1: OpenSBI's pick) and the
 timebase, ExitBootServices, the page allocator, the heap, the
 self-tests (heap, pages, the clock, the FP registers), power off through
 SBI. Without the firmware it stops after the builds with exit code 2
