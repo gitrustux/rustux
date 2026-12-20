@@ -87,8 +87,14 @@ index per suite:
 
 | Channel | Suite (`dists/`) | Download folder | Kept | Who gets it |
 |---|---|---|---|---|
-| stable | `redfox` | `html/rustica/stable/` | newest 3 (older images to `html/rustica/archive/`) | every installed Rustica (the default `sources.list`) |
-| testing | `testing` | `html/rustica/testing/` | newest 5 | systems with Settings > Updates > *Get test builds* on (`sudo updates set channel testing`) |
+| stable | `redfox` | `html/rustica/stable/ARCH/` | newest 3 (older images to `html/rustica/archive/ARCH/`) | every installed Rustica (the default `sources.list`) |
+| testing | `testing` | `html/rustica/testing/ARCH/` | newest 5 | systems with Settings > Updates > *Get test builds* on (`sudo updates set channel testing`) |
+
+ARCH is `amd64`, `arm64` or `riscv64` (2026-12-20: one folder per
+architecture, named as the images are, `rustica-live-ARCH-V.img`; each
+channel's `BUILDS.txt` stays at its top; `riscv64/` waits for the RISC-V
+port). Installed systems never read these folders: they update from the
+package repository.
 
 The stable suite keeps the name `redfox` so systems installed before the
 channels keep updating with nothing changed on them. Both channels share
@@ -105,7 +111,8 @@ same number for aarch64 too: its system packages go into the same pool
 and signed index (each architecture has its own index; an installed
 system reads its own), and its image is a preview,
 `testing/arm64/rustica-live-arm64-V.img`, the newest five kept, offered on
-the page below the test build. It needs the aarch64 Rust targets, clang,
+the page below the test build; `--promote` takes it to `stable/arm64/`
+too when that number has one. It needs the aarch64 Rust targets, clang,
 lld and the aarch64 libgcc, and stops before building anything when one is
 missing. A build without `--arm64` leaves the aarch64 index as it was:
 aarch64 systems stay on the last aarch64 build. Promotion to stable is

@@ -20,7 +20,7 @@ scripts/release.sh              # builds it and publishes it to testing
 Every build goes to the **testing** channel first (2026-12-05,
 `docs/RELEASES.md` "Channels"). Once you have tried it (an installed
 Rustica with Settings > Updates > *Get test builds* on, or the image from
-`html/rustica/testing/`), make it the stable build that every installed
+`html/rustica/testing/amd64/`), make it the stable build that every installed
 Rustica gets:
 
 ```sh
@@ -46,8 +46,11 @@ both, with the same number.
 4. **Publishes the system packages** as that version in the testing
    suite (`scripts/publish-repo.sh --suite testing`: signed, checked as a
    client would, the newest five versions kept).
-5. **Builds the live image** `html/rustica/testing/rustica-live-amd64-0.2.N.img`
-   (its system packages have the same version) and its `.sha256`.
+5. **Builds the live image** `html/rustica/testing/amd64/rustica-live-amd64-0.2.N.img`
+   (its system packages have the same version) and its `.sha256`. Each
+   architecture has its folder in each channel (2026-12-20): `testing/`
+   and `stable/` hold `amd64/`, `arm64/` and `riscv64/` (`archive/` too),
+   named as the images are; the first run moves older images there.
 6. **Notes the build** in `html/rustica/testing/BUILDS.txt`: number, date,
    the rustux and rustica commits, the image and its SHA-256; writes the
    download page `html/rustica/index.html` from both channels and keeps the

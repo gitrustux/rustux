@@ -23,11 +23,11 @@
 #
 # Two channels (2026-12-05, docs/RELEASES.md "Channels"):
 #   testing  every build goes here first: the repository's suite
-#            `testing`, the image in html/rustica/testing/
+#            `testing`, the images in html/rustica/testing/ARCH/
 #   stable   a build the owner has tried, promoted from testing with
 #            --promote (the newest testing build, or V): the same build and
 #            number, nothing rebuilt; the suite `redfox` that installed
-#            systems follow, the image in html/rustica/stable/
+#            systems follow, the images in html/rustica/stable/ARCH/
 # Installed systems get stable builds only, unless Settings > Updates >
 # "Get test builds" (updates set channel testing) is on.
 #
@@ -43,12 +43,22 @@
 #    full kernel for FoxLabs' SDK (B6: docs/BOOT.md "The boot partition")
 # 3. publishes the system packages as version V into `testing`
 #    (scripts/publish-repo.sh: the signed repository, newest five kept)
-# 4. builds the live image testing/rustica-live-amd64-V.img
+# 4. builds the live image testing/amd64/rustica-live-amd64-V.img
 #    (build-live-image.sh, its packages the same version), its SHA-256
 # 5. notes the build in testing/BUILDS.txt (number, date, commits, image)
 # 6. writes html/rustica/index.html from both channels (--page alone does
 #    only this), keeps the newest five testing images and three stable
-#    ones (older stable images move to html/rustica/archive/)
+#    ones (older stable images move to html/rustica/archive/ARCH/)
+#
+# The images' folders (2026-12-20, the owner's layout): one per
+# architecture in each channel, named as the images are (Debian's names):
+#   html/rustica/testing/{amd64,arm64,riscv64}/rustica-live-ARCH-V.img
+#   html/rustica/stable/{amd64,arm64,riscv64}/  html/rustica/archive/ARCH/
+# Each channel's BUILDS.txt stays at its top (testing/BUILDS.txt). The
+# first run moves images from the old places (testing/, stable/,
+# archive/ themselves) into amd64/. riscv64/ is made empty, for the
+# RISC-V port's images (docs/PORTING.md). Installed systems update from
+# the package repository (html/download/rustica), not from these.
 #
 # Needs what publish-repo.sh and build-live-image.sh need (openssl 3,
 # cargo, parted, dosfstools, mtools; no root since 2026-12-18), and to
@@ -57,7 +67,8 @@
 # --arm64 (PORTING.md A8; off unless given): the same build for aarch64
 # too: its programs, rboot and kernel, its system packages published under
 # the same number in the same signed index (rpg picks its architecture's),
-# and testing/arm64/rustica-live-arm64-V.img, a preview on the page.
+# and testing/arm64/rustica-live-arm64-V.img, a preview on the page;
+# --promote also takes it to stable/arm64/ when it was built.
 # Needs: rustup target add aarch64-unknown-uefi; rustup component add
 # rust-src; clang, lld and the aarch64 libgcc (Debian/Ubuntu: apt install
 # clang lld libgcc-13-dev-arm64-cross). Checked before anything is built.
@@ -105,7 +116,7 @@ if [ -n "$TEST" ]; then
     REPO_DIR="$TEST/html/download/rustica"
     OUTPUT_DIR="$TEST/html/rustica"
     KEY="$TEST/key/test-archive.key"
-    for o in "$TEST" "$REPO_DIR" "$REPO_DIR/.staging" "$OUTPUT_DIR" "$OUTPUT_DIR/testing" "$OUTPUT_DIR/testing/arm64" "$OUTPUT_DIR/stable" "$OUTPUT_DIR/archive" "$TEST/key" "$KEY" "$TEST/sdk"; do
+    for o in "$TEST" "$REPO_DIR" "$REPO_DIR/.staging" "$OUTPUT_DIR" "$OUTPUT_DIR/testing" "$OUTPUT_DIR/testing/amd64" "$OUTPUT_DIR/testing/arm64" "$OUTPUT_DIR/testing/riscv64" "$OUTPUT_DIR/stable" "$OUTPUT_DIR/stable/amd64" "$OUTPUT_DIR/stable/arm64" "$OUTPUT_DIR/stable/riscv64" "$OUTPUT_DIR/archive" "$OUTPUT_DIR/archive/amd64" "$TEST/key" "$KEY" "$TEST/sdk"; do
         r=$(realpath -m "$o")
         case $r/ in /var/www/*) die "--test: $o is $r, under /var/www: refused, nothing done" ;; esac
         case $r/ in "$TEST"/*) ;; *) die "--test: $o is $r, outside $TEST (a symbolic link?): refused, nothing done" ;; esac
@@ -122,15 +133,29 @@ if [ -n "$TEST" ]; then
 fi
 TESTING="$OUTPUT_DIR/testing"
 STABLE="$OUTPUT_DIR/stable"
+ARCHIVE="$OUTPUT_DIR/archive"
+ARCHES="amd64 arm64 riscv64"
 
 # --- the download folders (2026-12-05): images and BUILDS.txt that were
 # in html/rustica itself are stable builds (everything went to everyone)
 layout() {
-    mkdir -p "$TESTING" "$STABLE"
-    local f
+    local f d a
+    for d in "$TESTING" "$STABLE"; do
+        for a in $ARCHES; do mkdir -p "$d/$a"; chmod 755 "$d/$a"; done
+    done
     for f in "$OUTPUT_DIR"/rustica-live-amd64-*.img "$OUTPUT_DIR"/rustica-live-amd64-*.img.sha256; do
         [ -e "$f" ] || continue
-        mv -f "$f" "$STABLE/"
+        mv -f "$f" "$STABLE/amd64/"
+    done
+    # (2026-12-20: the images of each folder itself go to its amd64/; the
+    # arm64 ones were in testing/arm64/ already)
+    for d in "$TESTING" "$STABLE" "$ARCHIVE"; do
+        for f in "$d"/rustica-live-amd64-*.img "$d"/rustica-live-amd64-*.img.sha256; do
+            [ -e "$f" ] || continue
+            mkdir -p "$d/amd64"
+            mv -f "$f" "$d/amd64/"
+        done
+        rm -f "$d/rustica-live-amd64.img"
     done
     if [ -f "$OUTPUT_DIR/BUILDS.txt" ]; then
         cat "$OUTPUT_DIR/BUILDS.txt" >> "$STABLE/BUILDS.txt"
@@ -157,12 +182,13 @@ prune() {   # DIR KEEP TO [ARCH: amd64]
 
 # --- index.html, from both channels' BUILDS.txt (the builds whose image
 # is still there)
-rows() {   # DIR: NUMBER DATE IMAGE SHA MB, newest first
+rows() {   # DIR: NUMBER DATE IMAGE SHA MB, newest first (the x86-64
+    # images, in DIR/amd64; IMAGE is that path from DIR)
     local dir=$1 v d img sum
     [ -f "$dir/BUILDS.txt" ] || return 0
     awk '{ print $1, $2, $7, $9 }' "$dir/BUILDS.txt" | sort -u -k1,1Vr | while read -r v d img sum; do
-        [ -f "$dir/$img" ] || continue
-        echo "$v ${d%%T*} $img $sum $(du -m "$dir/$img" | cut -f1)"
+        [ -f "$dir/amd64/$img" ] || continue
+        echo "$v ${d%%T*} amd64/$img $sum $(du -m "$dir/amd64/$img" | cut -f1)"
     done
 }
 card() {   # CLASS LABEL DIR ROW BUTTON-CLASS
@@ -172,7 +198,7 @@ card() {   # CLASS LABEL DIR ROW BUTTON-CLASS
     [ "$cls" = testing ] && echo "<p class=\"warn\">A test build: the newest work, not yet tried on real hardware. It may have bugs; use the stable build unless you want to help test.</p>"
     echo "<div class=\"ver\">$label $v</div>"
     echo "<div class=\"meta\">Built $d &middot; $mb MB &middot; UEFI, x86-64 (AMD64)</div>"
-    echo "<a class=\"btn${5:-}\" href=\"$dir/$img\">Download $img</a><a class=\"btn alt\" href=\"$dir/$img.sha256\">SHA-256</a>"
+    echo "<a class=\"btn${5:-}\" href=\"$dir/$img\">Download ${img##*/}</a><a class=\"btn alt\" href=\"$dir/$img.sha256\">SHA-256</a>"
     echo "<p class=\"meta sum\">SHA-256: $sum</p>"
     echo "</div>"
 }
@@ -182,7 +208,7 @@ older() {   # DIR ROWS: all but the first
     echo "<h3 class=\"meta\">Earlier builds</h3><table>"
     while read -r v d img sum mb; do
         n=$((n + 1)); [ $n -eq 1 ] && continue
-        echo "<tr><td>$v</td><td>$d</td><td><a href=\"$dir/$img\">$img</a> ($mb MB)</td><td><a href=\"$dir/$img.sha256\">SHA-256</a></td></tr>"
+        echo "<tr><td>$v</td><td>$d</td><td><a href=\"$dir/$img\">${img##*/}</a> ($mb MB)</td><td><a href=\"$dir/$img.sha256\">SHA-256</a></td></tr>"
     done <<< "$2"
     echo "</table>"
 }
@@ -290,7 +316,7 @@ if [ "$MODE" = promote ]; then
     line=$(awk -v v="$V" '$1 == v' "$TESTING/BUILDS.txt" | tail -n 1)
     [ -n "$line" ] || die "$V is not a testing build (testing/BUILDS.txt)"
     IMG="rustica-live-amd64-$V.img"
-    [ -f "$TESTING/$IMG" ] || die "$TESTING/$IMG is gone (only the newest $KEEP_TESTING testing images are kept)"
+    [ -f "$TESTING/amd64/$IMG" ] || die "$TESTING/amd64/$IMG is gone (only the newest $KEEP_TESTING testing images are kept)"
     newest=$(awk '{ print $1 }' "$STABLE/BUILDS.txt" | sort -V | tail -n 1)
     if [ -n "$newest" ]; then
         if [ "$newest" = "$V" ] || [ "$(printf '%s\n%s\n' "$newest" "$V" | sort -V | tail -n 1)" != "$V" ]; then
@@ -303,10 +329,16 @@ if [ "$MODE" = promote ]; then
     [ -r "$KEY" ] || die "no archive key at $KEY (--key PATH)"
     say "Publishing $V in the stable channel"
     scripts/publish-repo.sh --key "$KEY" "${PUB_ARGS[@]}" --suite redfox --keep "$KEEP_STABLE" --promote --version "$V" "$REPO_DIR" || die "publishing failed; the stable index is as it was"
-    ln -f "$TESTING/$IMG" "$STABLE/$IMG" 2>/dev/null || cp -f "$TESTING/$IMG" "$STABLE/$IMG"
-    cp -f "$TESTING/$IMG.sha256" "$STABLE/$IMG.sha256"
+    # each architecture's image of V that was built (amd64 always)
+    for a in $ARCHES; do
+        i="rustica-live-$a-$V.img"
+        [ -f "$TESTING/$a/$i" ] || continue
+        ln -f "$TESTING/$a/$i" "$STABLE/$a/$i" 2>/dev/null || cp -f "$TESTING/$a/$i" "$STABLE/$a/$i"
+        cp -f "$TESTING/$a/$i.sha256" "$STABLE/$a/$i.sha256"
+        prune "$STABLE/$a" "$KEEP_STABLE" "$ARCHIVE/$a" "$a"
+        echo "  stable/$a/$i"
+    done
     echo "$line" >> "$STABLE/BUILDS.txt"
-    prune "$STABLE" "$KEEP_STABLE" "$OUTPUT_DIR/archive"
     page
     say "$V is the stable build"
     echo "  installed systems on the stable channel are offered it at their next check"
@@ -325,14 +357,14 @@ fi
 if [ -n "$any" ] && [ "$(printf '%s\n%s\n' "$any" "$V" | sort -V | tail -n 1)" != "$V" ] || [ "$any" = "$V" ]; then
     # (the same number again is allowed only to build a missing image of
     # a published build, as the image step's message says)
-    if ! { [ "$any" = "$V" ] && [ ! -f "$TESTING/rustica-live-amd64-$V.img" ]; }; then
+    if ! { [ "$any" = "$V" ] && [ ! -f "$TESTING/amd64/rustica-live-amd64-$V.img" ]; }; then
         die "version $V is not higher than the newest published ($any): installed systems would not take it"
     fi
 fi
 echo "This build: $V, for the testing channel (the newest published: ${any:-none})"
 echo "  rustux  $(git -C "$PROD" log --oneline -1)"
 echo "  rustica $(git -C "$PROD/rustica" log --oneline -1 2>/dev/null || echo '(none)')"
-echo "  image   $TESTING/rustica-live-amd64-$V.img"
+echo "  image   $TESTING/amd64/rustica-live-amd64-$V.img"
 echo "  (once tried: scripts/release.sh --promote $V makes it the stable build)"
 [ $DRY -eq 1 ] && { echo "(--dry-run: nothing built or published)"; exit 0; }
 
@@ -397,8 +429,8 @@ SYSTEM_KERNEL_AMD64="$KX/rustux.efi" SYSTEM_KERNEL_ARM64="$KA/rustux.efi" \
 
 # --- 4. the live image
 say "Building the live image $V"
-KERNEL="$KX/rustux.efi" RUSTUX_VERSION="$V" PKG_VERSION="$V" OUTPUT_DIR="$TESTING" ./build-live-image.sh || die "the live image did not build (the packages are published: run this again with --version $V)"
-IMG="$TESTING/rustica-live-amd64-$V.img"
+KERNEL="$KX/rustux.efi" RUSTUX_VERSION="$V" PKG_VERSION="$V" OUTPUT_DIR="$TESTING/amd64" ./build-live-image.sh || die "the live image did not build (the packages are published: run this again with --version $V)"
+IMG="$TESTING/amd64/rustica-live-amd64-$V.img"
 [ -f "$IMG" ] || die "no $IMG"
 SUM=$(sha256sum "$IMG" | cut -d' ' -f1)
 echo "$SUM  rustica-live-amd64-$V.img" > "$IMG.sha256"
@@ -447,7 +479,7 @@ printf '%s  %s  rustux %s  rustica %s  %s  sha256 %s\n' "$V" "$(date -u +%Y-%m-%
     "rustica-live-amd64-$V.img" "$SUM" >> "$TESTING/BUILDS.txt"
 
 # --- 6. the page, and the old images
-prune "$TESTING" "$KEEP_TESTING" -
+prune "$TESTING/amd64" "$KEEP_TESTING" -
 page
 
 say "Build $V done (testing)"
