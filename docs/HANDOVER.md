@@ -174,22 +174,23 @@ device). Tests make sparse disk images; a full install test needs about
 
 ## Where the work stands (2026-12-20)
 
-Handed off in `_stepBP2` (2026-12-20; on top of `_stepA7`, rustux
-`edc8b956`; it replaced `_stepBP1`, never applied, and adds YT1, the
-test fixes below and build-rust.sh's aarch64 skip): A8a, A8 (installing on aarch64, packages per architecture,
-UEFI runtime services on aarch64), B1–B4 (the boot partition: split
-kernel, rboot, rpg and packages, the installer), the FAT write fix, B6
-and B5, the toolchain pin and the release tooling (2026-12-18); see
-`git log edc8b956..`. Until the owner has applied it, the next handoff
-builds on `_stepBP2`'s commits, not on production's.
+Applied: `_stepBP2` (2026-12-20; rustux `b1c81188`, rustica `5cac3a8`;
+0.2.55 built, the PC on it): A8a, A8 (installing on aarch64, packages per
+architecture, UEFI runtime services on aarch64), B1–B6 (the boot
+partition), the FAT write fix, the toolchain pin, the release tooling,
+YT1.
 
-Since `_stepBP2`, in no handoff yet: the Rumble findings (BROWSER.md,
-not fixed), the images in a folder per architecture
+Handed off in `_stepBP3` (2026-12-20; on top of `_stepBP2`, rustux
+`b1c81188`, rustica `5cac3a8`): the Rumble findings (BROWSER.md, not
+fixed), the images in a folder per architecture
 (`html/rustica/{testing,stable,archive}/{amd64,arm64}/`, riscv64/ with
 its first image; old addresses kept as links; `releases.json` and
 `SHA256SUMS` instead of `index.html`, which is the site's now:
-RELEASES.md "releases.json"; tested with `--test` and `--promote` on a
-copy of production's folders).
+RELEASES.md "releases.json"). No system code changes: no new release is
+needed, `release.sh --index` once moves production's images. The
+riscv64 port (R0-R1) follows in a later handoff with its own tests.
+Until the owner has applied it, the next handoff builds on `_stepBP3`'s
+commits, not on production's.
 
 The final build for 0.2.55 (2026-12-19/20, at 4ee291c9; later commits
 change only tests and docs): all built from that commit (kernels full
