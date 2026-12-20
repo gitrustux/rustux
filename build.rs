@@ -220,14 +220,28 @@ fn main() {
         }
     }
     // The programs for the kernel's architecture: x86-64's committed in
-    // userspace/bin/; aarch64's built by `ARCH=aarch64 userspace/build.sh`
-    // into userspace/build/aarch64/bin/ (PORTING.md, A5c; C programs only so
-    // far, so no preinstalled apps and no boot manager yet)
-    let x86 = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64");
-    let bin_dir = if x86 { "userspace/bin" } else { "userspace/build/aarch64/bin" };
+    // userspace/bin/; another's built by `ARCH=aarch64 userspace/build.sh`
+    // (or riscv64) into userspace/build/ARCH/bin/ (PORTING.md, A5c; C
+    // programs only so far, so no preinstalled apps and no boot manager
+    // yet). A riscv64 kernel builds without them until its user programs
+    // run (the R steps): its image then has the files above only.
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let x86 = arch == "x86_64";
+    let bin_dir = if x86 { "userspace/bin".to_string() } else { format!("userspace/build/{}/bin", arch) };
+    let bin_dir = bin_dir.as_str();
     println!("cargo:rerun-if-changed={}", bin_dir);
-    let mut programs: Vec<(String, String)> = fs::read_dir(bin_dir)
-        .unwrap_or_else(|_| panic!("{}/ is missing (run userspace/build.sh, with ARCH= for another architecture)", bin_dir))
+    let listing = match fs::read_dir(bin_dir) {
+        Ok(l) => Some(l),
+        Err(_) if arch == "riscv64" => {
+            println!("cargo:warning={}/ is missing: a riscv64 kernel without programs (ARCH=riscv64 userspace/build.sh)", bin_dir);
+            None
+        }
+        Err(_) => panic!("{}/ is missing (run userspace/build.sh, with ARCH= for another architecture)", bin_dir),
+    };
+    let no_programs = listing.is_none();
+    let mut programs: Vec<(String, String)> = listing
+        .into_iter()
+        .flatten()
         .filter_map(|e| e.ok())
         .filter(|e| e.path().is_file())
         .map(|e| {
@@ -326,7 +340,9 @@ fn main() {
     // stored as entries that share the program's data
     println!("cargo:rerun-if-changed=userspace/links");
     let mut links: Vec<(String, String)> = Vec::new();
-    for line in fs::read_to_string("userspace/links").unwrap_or_default().lines() {
+    // (none for a kernel without programs: their targets are missing)
+    let link_lines = if no_programs { String::new() } else { fs::read_to_string("userspace/links").unwrap_or_default() };
+    for line in link_lines.lines() {
         let mut w = line.split_whitespace();
         if let (Some(name), Some(target)) = (w.next(), w.next()) {
             if !name.starts_with('#') {

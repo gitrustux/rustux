@@ -1,0 +1,35 @@
+// Copyright 2026 The Rustux Authors
+//
+// Use of this source code is governed by a MIT-style
+// license that can be found in the LICENSE file or at
+// https://opensource.org/licenses/MIT
+
+//! riscv64 (docs/PORTING.md, the R steps): SBI (the firmware's calls),
+//! the CPU and the clock, each CPU's state, the device tree and ACPI. The
+//! rest of the kernel reaches them through the same `arch::*` facades as
+//! x86-64 and aarch64; page tables (R2), traps and the timer (R3), the
+//! other CPUs (R4), user programs (R5) and MSI (R6) are still to come.
+
+#[cfg(target_arch = "riscv64")]
+pub mod sbi;
+#[cfg(target_arch = "riscv64")]
+pub mod cpu;
+#[cfg(target_arch = "riscv64")]
+pub mod timer;
+#[cfg(target_arch = "riscv64")]
+pub mod percpu;
+#[cfg(target_arch = "riscv64")]
+pub mod platform;
+#[cfg(target_arch = "riscv64")]
+pub mod acpi;
+#[cfg(target_arch = "riscv64")]
+pub mod fdt;
+#[cfg(target_arch = "riscv64")]
+pub mod mmu;
+#[cfg(target_arch = "riscv64")]
+pub mod context;
+#[cfg(target_arch = "riscv64")]
+pub mod smp;
+/// Message-signalled interrupts: the IMSIC (R6)
+#[cfg(target_arch = "riscv64")]
+pub mod msi;

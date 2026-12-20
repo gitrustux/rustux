@@ -68,8 +68,8 @@ The kernel calls the CPU through `crate::arch::cpu` (`src/arch/cpu.rs`):
 interrupts on and off, waiting and halting, the fault address, the page
 table root, the FPU save area, the user thread pointer and the debug
 console. On x86-64 that is `src/arch/amd64/cpu.rs`; a port adds its own
-file and one `pub use` line. `src/arch/arm64` and `src/arch/riscv64` have
-the beginnings of the interrupt controllers (GIC, PLIC) and page tables.
+file and one `pub use` line. `src/arch/arm64` is the aarch64 port (below);
+`src/arch/riscv64` the start of riscv64's (R1, below).
 
 ## The rules
 
@@ -269,6 +269,86 @@ x86-64.
 Shared names the port added: `arch::types` (PAddr, VAddr, PAGE_SIZE,
 RxStatus, RxResult) and `arch::mmu` (phys_to_virt, virt_to_phys); the
 x86-64 boot flow moved from `src/main.rs` to `src/arch/amd64/kmain.rs`.
+
+## riscv64: where it is (2026-12-20)
+
+The plan follows aarch64's steps, on QEMU's `virt` machine with EDK2
+(RISC-V UEFI, on OpenSBI) first, then boards with UEFI (U-Boot's or
+EDK2's). Machines describe themselves with a device tree (EDK2 on `virt`
+gives ACPI too). The kernel runs in S-mode; what M-mode does (the timer,
+other harts, power off) is asked of the firmware through SBI.
+
+- **R0 the toolchain** (done). Rust has no riscv64 UEFI target and LLVM
+  cannot write RISC-V COFF, so a riscv64 UEFI program is linked as a
+  static-PIE ELF with `targets/riscv64gc-unknown-uefi-elf.json` (the
+  bare-metal target's ISA, RV64GC, lp64d; PIC, linked at 0x1000 with its
+  relocations applied in place) and made a PE32+ by
+  `scripts/elf2efi.py` (machine 0x5064, subsystem 10, one section per
+  segment, `.reloc` DIR64 from R_RISCV_RELATIVE; reproducible), as EDK2's
+  GenFw and systemd's elf2efi do. rboot builds this way
+  (`BOOTRISCV64.EFI`; the Linux loaders' names end in `riscv64`):
+
+      cd rboot && cargo build --release \
+        --target ../targets/riscv64gc-unknown-uefi-elf.json \
+        -Zbuild-std=core,alloc,compiler_builtins \
+        -Zbuild-std-features=compiler-builtins-mem
+      python3 ../scripts/elf2efi.py \
+        target/riscv64gc-unknown-uefi-elf/release/rboot \
+        target/riscv64gc-unknown-uefi-elf/release/rboot.efi
+
+  The kernel the same way, from the top: `cargo build --release --bin
+  rustux --features uefi_kernel --target
+  targets/riscv64gc-unknown-uefi-elf.json` with the same `-Z` options,
+  then `elf2efi.py target/riscv64gc-unknown-uefi-elf/release/rustux
+  ….efi`. The target has `os` "none" (rustc allows "uefi" only with
+  Windows-like PE linking); the uefi crate does not depend on it.
+- **R1 the boot** (written, built; not yet booted: no RISC-V UEFI
+  firmware on the development server). `src/arch/riscv64/kmain.rs`:
+  SBI's version and the debug console (`sbi.rs`: DBCN's write_byte, or
+  the legacy console byte), the device tree from UEFI's configuration
+  table copied before ExitBootServices (`fdt.rs`: properties by path, the
+  harts), ACPI's RSDP when given (`acpi.rs`), the boot hart (`/chosen
+  boot-hartid`) and the timebase (`/cpus timebase-frequency`; `timer.rs`
+  reads the `time` CSR), the command line, ExitBootServices, the page
+  allocator and the heap through the firmware's identity map, self-tests
+  (heap, pages, the clock, the FP registers), power off through SBI SRST.
+  The facades (`cpu`, `percpu`, `platform`, `smp`, `mmu`, `context`,
+  `msi`) have riscv64 versions, so the whole portable kernel builds for
+  riscv64; what later steps bring fails clearly until then (user page
+  tables return "page tables come with step R2", the context switch
+  panics "threads come with step R5", MSI is "not supported"). In the
+  kernel `tp` holds the CPU's number; a program's `tp` and the kernel
+  stack for traps are per-CPU fields the trap entry will use (R5). The
+  kernel is built with the D extension, so `sstatus.FS` is turned on
+  first. `build.rs` takes a non-x86 kernel's programs from
+  `userspace/build/ARCH/bin` (it took aarch64's for any non-x86 kernel);
+  riscv64 builds without them until R5. Test:
+  `scripts/run-riscv64-test.sh` (builds both, converts both, boots the
+  kernel with `-kernel`; needs `qemu-efi-riscv64`, exits 2 without it).
+- **R2** page tables: Sv48 with the x86-64 layout (the direct map at
+  `HHDM_BASE`, the device window, the image moved to `KERNEL_VBASE` by
+  its PE relocations, the firmware's identity map dropped), user page
+  tables taking the x86 flag bits as aarch64 does (R/W/X/U/G/A/D;
+  Svpbmt where there is one for uncached pages). Boards with Sv39 only
+  (SiFive U74, JH7110) need a 39-bit layout: decided at R2.
+- **R3** traps and the timer: `stvec` with a full register frame, the
+  timer through SBI TIME (or `stimecmp` with Sstc), the interrupt
+  controller: the PLIC, or the AIA's APLIC and IMSIC (QEMU `virt` has
+  both: `aia=aplic-imsic`).
+- **R4** the other harts: SBI HSM `hart_start`, IPIs (SBI IPI, or the
+  IMSIC), remote TLB flushes (SBI RFENCE).
+- **R5** U-mode: `ecall` (number in a7, arguments a0-a5, result a0, as
+  `rustux/arch/riscv64.h` already makes them) to `syscall_dispatch`, page
+  faults to `fault_in`, the context switch and fork; `ARCH=riscv64
+  userspace/build.sh` (the cross libgcc: `libgcc-13-dev-riscv64-cross`,
+  installed) and `/bin/init`.
+- **R6** devices: PCI through ECAM (the device tree's `pci-host-ecam-generic`
+  or ACPI's MCFG), MSI through the IMSIC, virtio, the Rust programs
+  (`ARCH=riscv64 build-rust.sh`).
+- **R7** the desktop (virtio-gpu), **R8** the image (rboot as
+  `\EFI\BOOT\BOOTRISCV64.EFI`), installing, packages for riscv64
+  (`rpg` knows it already), and `release.sh --riscv64` into
+  `testing/riscv64/` (the folder exists; release.sh makes it).
 
 ## What a port still has to do
 

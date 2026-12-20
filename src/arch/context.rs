@@ -13,3 +13,5 @@
 pub use super::amd64::context::*;
 #[cfg(target_arch = "aarch64")]
 pub use super::arm64::context::*;
+#[cfg(target_arch = "riscv64")]
+pub use super::riscv64::context::*;

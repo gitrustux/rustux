@@ -6,8 +6,8 @@
 
 //! rboot: Rustica's boot manager (checklist step 19), a UEFI application
 //! in the style of systemd-boot. It lives at `\EFI\Rustica\rboot.efi` (or
-//! `\EFI\BOOT\BOOTX64.EFI`, `BOOTAA64.EFI` on aarch64) on an EFI system
-//! partition and offers:
+//! `\EFI\BOOT\BOOTX64.EFI`, `BOOTAA64.EFI` on aarch64, `BOOTRISCV64.EFI` on
+//! riscv64) on an EFI system partition and offers:
 //!
 //! - the entries in `\loader\entries\*.conf` on its own partition:
 //!   `title`, `efi` (the program), `options` (its command line), `bootfs`
@@ -134,11 +134,13 @@ fn debugcon(s: &str) {
 }
 
 /// The architecture's suffix in UEFI program names (BOOTX64.EFI,
-/// BOOTAA64.EFI; shimx64.efi, grubaa64.efi)
+/// BOOTAA64.EFI, BOOTRISCV64.EFI; shimx64.efi, grubaa64.efi)
 #[cfg(target_arch = "x86_64")]
 const ARCH_SUFFIX: &str = "x64";
 #[cfg(target_arch = "aarch64")]
 const ARCH_SUFFIX: &str = "aa64";
+#[cfg(target_arch = "riscv64")]
+const ARCH_SUFFIX: &str = "riscv64";
 
 fn put(s: &str) {
     if let Ok(c) = CString16::try_from(s) {

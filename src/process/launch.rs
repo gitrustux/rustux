@@ -186,7 +186,7 @@ fn rd64(b: &[u8], o: usize) -> Option<u64> {
 /// return its entry point. All PT_LOAD segments go into one VMO; each page
 /// is mapped with the union of the permissions of the segments covering it.
 pub fn load_elf(process: &Process, elf: &[u8]) -> Result<u64, &'static str> {
-    // EM_X86_64 or EM_AARCH64: this kernel's own
+    // EM_X86_64, EM_AARCH64 or EM_RISCV: this kernel's own
     #[cfg(target_arch = "x86_64")]
     const BAD: &str = "not a static x86-64 ELF executable";
     #[cfg(target_arch = "x86_64")]
@@ -195,6 +195,10 @@ pub fn load_elf(process: &Process, elf: &[u8]) -> Result<u64, &'static str> {
     const BAD: &str = "not a static aarch64 ELF executable";
     #[cfg(target_arch = "aarch64")]
     const MACHINE: u64 = 0xB7;
+    #[cfg(target_arch = "riscv64")]
+    const BAD: &str = "not a static riscv64 ELF executable";
+    #[cfg(target_arch = "riscv64")]
+    const MACHINE: u64 = 0xF3;
     if elf.get(0..4) != Some(b"\x7fELF") || elf.get(4) != Some(&2) || rd16(elf, 18) != Some(MACHINE) {
         return Err(BAD);
     }

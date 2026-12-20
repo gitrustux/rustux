@@ -12,3 +12,5 @@
 pub use super::amd64::percpu::*;
 #[cfg(target_arch = "aarch64")]
 pub use super::arm64::percpu::*;
+#[cfg(target_arch = "riscv64")]
+pub use super::riscv64::percpu::*;

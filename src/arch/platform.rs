@@ -10,3 +10,5 @@
 pub use super::amd64::platform::{boot_ns, power_off, reboot, set_utc, utc_now};
 #[cfg(target_arch = "aarch64")]
 pub use super::arm64::platform::{boot_ns, power_off, reboot, set_utc, utc_now};
+#[cfg(target_arch = "riscv64")]
+pub use super::riscv64::platform::{boot_ns, power_off, reboot, set_utc, utc_now};

@@ -13,3 +13,5 @@ pub(crate) use super::amd64::smp::{find_table, find_table_nth};
 pub use super::amd64::smp::{tlb_shootdown, wake_cpus};
 #[cfg(target_arch = "aarch64")]
 pub use super::arm64::smp::{find_table, find_table_nth, tlb_shootdown, wake_cpus};
+#[cfg(target_arch = "riscv64")]
+pub use super::riscv64::smp::{find_table, find_table_nth, tlb_shootdown, wake_cpus};

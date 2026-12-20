@@ -33,3 +33,5 @@ pub fn now_ns() -> u64 {
 }
 #[cfg(target_arch = "aarch64")]
 pub use super::arm64::cpu::*;
+#[cfg(target_arch = "riscv64")]
+pub use super::riscv64::cpu::*;

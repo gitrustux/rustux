@@ -16,7 +16,8 @@
 //! ├── arch/          what differs between architectures, behind
 //! │   │              arch::{cpu, mmu, percpu, smp, platform, context, msi}
 //! │   ├── amd64/     x86-64 (APIC, ACPI)
-//! │   └── arm64/     aarch64 (GICv2/v3, PSCI; docs/PORTING.md)
+//! │   ├── arm64/     aarch64 (GICv2/v3, PSCI; docs/PORTING.md)
+//! │   └── riscv64/   riscv64 (SBI, the device tree; docs/PORTING.md, R steps)
 //! ├── process/       processes, the run queue and scheduler (run.rs), loading
 //! ├── kobj/          kernel objects (channels, events, VMOs, VMARs, ...)
 //! ├── syscall/       the system calls (docs/SYSCALL.md)

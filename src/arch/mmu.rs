@@ -17,3 +17,5 @@
 pub use super::amd64::mm::kernel_map::*;
 #[cfg(target_arch = "aarch64")]
 pub use super::arm64::mmu::*;
+#[cfg(target_arch = "riscv64")]
+pub use super::riscv64::mmu::*;

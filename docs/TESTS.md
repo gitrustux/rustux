@@ -957,6 +957,21 @@ and tablet; the same 28 checks, its pauses and time limits three times
 x86-64's: `TIME_SCALE`).
 docs/PORTING.md.
 
+## riscv64 test (port steps R0-R1)
+
+`scripts/run-riscv64-test.sh` (QEMU `virt` with EDK2's RISC-V firmware
+on OpenSBI, one hart; needs `qemu-system-riscv64` and `qemu-efi-riscv64`,
+`python3`). It runs `check-ports.sh --quick`, builds the kernel for
+`targets/riscv64gc-unknown-uefi-elf.json` and makes it a UEFI
+application with `scripts/elf2efi.py`, checks that rboot builds and
+converts too (R0), then boots the kernel with `-kernel` and checks R1:
+SBI and its debug console, the device tree, the boot hart and the
+timebase, ExitBootServices, the page allocator, the heap, the
+self-tests (heap, pages, the clock, the FP registers), power off through
+SBI. Without the firmware it stops after the builds with exit code 2
+(`RISCV64_FIRMWARE=DIR` names another folder holding
+`RISCV_VIRT_CODE.fd` and `RISCV_VIRT_VARS.fd`). docs/PORTING.md.
+
 ## Apps from outside FoxDen test (FoxDen step FD7c)
 
 `scripts/run-sideload-test.sh` (QEMU, the live desktop, a FAT disk: a

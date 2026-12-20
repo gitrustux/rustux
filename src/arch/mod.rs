@@ -6,7 +6,8 @@
 
 //! What differs between architectures. The rest of the kernel uses the
 //! facades here (cpu, mmu, percpu, smp, platform, context, msi, types);
-//! each picks the implementation from amd64/ or arm64/ (docs/PORTING.md).
+//! each picks the implementation from amd64/, arm64/ or riscv64/
+//! (docs/PORTING.md).
 
 #[cfg(target_arch = "x86_64")]
 pub mod amd64;
@@ -20,4 +21,5 @@ pub mod platform;
 pub mod msi;
 pub mod context;
 pub mod arm64;
+pub mod riscv64;
 
