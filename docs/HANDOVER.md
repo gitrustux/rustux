@@ -123,7 +123,13 @@ libclang (mozjs's bindings); `rustux-build` defaults to
 on PATH. rxdev (no root) has the LLVM 19.1.7 release in `~/opt/llvm-19`,
 its `clang-19`, `clang++-19`, `ld.lld-19`, `llvm-ar-19` in `~/opt/bin`:
 `PATH=$HOME/opt/bin:$PATH LIBCLANG_PATH=$HOME/opt/llvm-19/lib
-./build-rust.sh browser`. The kernel builds with **no warnings** on both
+./build-rust.sh browser`. **The shipped browser (Web Browser 4.1.0-15, `prebuilt`
+SHA-256 `8c7662c2…`) was built with that LLVM, 19.1.7** (the official
+release, `LLVM-19.1.7-Linux-X64.tar.xz`, sha256
+`4a5ec53951a584ed36f80240f6fbf8fdd46b4cf6c7ee87cc2d5018dc37caf679`). Ubuntu 24.04's `clang-19` is
+19.1.1, so a build with the system's packages would likely come out different (not tried). Future
+browser builds should use one pinned LLVM version, recorded with the
+build. Not yet pinned in the scripts; 19.1.7 is what was tested. The kernel builds with **no warnings** on both
 architectures: keep it so (`cargo check` on both targets). The aarch64
 userspace build is not clean yet (2026-12-18, older than B5): clang warns
 that `-no-pie` is unused (each C file), `libc/src/iconv.c:517`
@@ -297,6 +303,47 @@ browser), FoxDen apps per architecture, INTx from ACPI `_PRT` and IORT,
 the text console without a framebuffer (Ctrl+Alt+F1 blanks the screen
 there). `release.sh --arm64` exists, off by default (the server needs the
 aarch64 toolchain first).
+
+**Building the server ports from scratch (2026-12-19; not fixed in
+0.2.55, the published packages are not affected).** The owner's
+decision: mariadb and php are not rebuilt this release, their published
+binaries stay. After BP2 is applied the owner installs `apt install
+libgnutls28-dev re2c clang-19 lld-19 libclang-19-dev`, and the mariadb
+recipe fix (the header search and the GnuTLS client link) is a task of
+its own:
+
+- mariadb's cross build takes headers from the build machine.
+  `ports/mariadb/recipe.sh` points pkg-config at the sysroot, but it
+  sets no `CMAKE_FIND_ROOT_PATH`, so CMake's own `find_path` searches
+  the build machine's `/usr`. Where `libpcre2-dev`, `libzstd-dev`,
+  `libbz2-dev` or `liblzma-dev` are installed (this server has all four),
+  `PCRE2_INCLUDE_DIR`, `ZSTD_INCLUDE_DIRS`, `BZIP2_INCLUDE_DIR` and
+  `LIBLZMA_INCLUDE_DIR` come out as `/usr/include`. That `-I/usr/include`
+  comes before the Rustux C library's headers, so glibc's `pthread.h`
+  replaces ours and the build stops (`bits/wordsize.h` not found). With
+  `PCRE2_INCLUDE_DIR`/`ZSTD_*` pointed at the sysroot and the other two
+  unset, mariadbd builds.
+- With `-DWITH_SSL=bundled`, MariaDB's `mariadb_connector_c.cmake`
+  picks GnuTLS for the client library. So both stages need GnuTLS's
+  headers (`libgnutls28-dev`), and the client then links the host's
+  `libgnutls.so` into a static program, which fails. The recipe's
+  `client-without-tls.patch` covers only the OpenSSL branch (wolfSSL's
+  OpenSSL layer, no TLS). `-DCONC_WITH_SSL=OPENSSL` should select that
+  branch and leave GnuTLS out: the host stage then builds without
+  GnuTLS; the cross stage was not run to the end.
+- The published `mariadbd`, `mariadb` and `mariadb-dump` (2026-12-09)
+  are static and hold no host library: no glibc symbols, no GnuTLS, no
+  zstd/lzma/bzip2 code (the client's two "zstd" strings are option
+  names); their pcre2 is the port's. They were built on a machine where
+  none of this leaked.
+- The recipe's error report runs `tail -20` on two files (it needs
+  `tail -n 20`), so a failure of the host stage shows only tail's own
+  error.
+- php: `ext/pdo_mysql/mysql_sql_parser.c`, made by re2c, was never
+  committed with SV3 (the other generated parsers are). Without `re2c`
+  the port does not build. With it, configure finds it and only that
+  file is generated (the committed scanners stay byte for byte).
+  Committing the file would drop the need.
 
 **Open notes:** the live USB's Installed list; an intermittent malloc
 "bad pointer" once under Tokio on aarch64 (the report now shows the
