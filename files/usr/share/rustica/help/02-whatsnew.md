@@ -2,7 +2,10 @@
 
 ## 0.2.55
 
-- Upgrading from 0.2.54 can fail with 'No such file or directory' while writing the new image; nothing is changed, run the upgrade again.
+- New installations get a boot partition for the kernels and system images; the EFI partition keeps only the boot manager. Existing installations keep their layout and its updates.
+- `rustica-migrate-boot` moves an installation to a boot partition when its disk has free space outside the partitions (nothing is resized).
+- Web Browser: YouTube's thumbnails, related videos and comments show again.
+- Upgrading from 0.2.54 can fail with 'No such file or directory' while writing the new image. The boot manager is already updated then, the system is not, and it still starts as before: run the upgrade again.
 
 ## 0.2.31
 

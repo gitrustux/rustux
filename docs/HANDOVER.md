@@ -59,12 +59,22 @@ Server paths that matter:
    `RX_STEPS=~rxdev/handoff`), after reading it.
 3. The owner runs `bash /var/www/rustux.com/step/_stepXX/apply.sh --yes`
    (checks, fast-forward, build, push to GitHub, publish apps), then
-   `cd /var/www/rustux.com/prod && scripts/release.sh` (the next 0.2.N in
+   `cd /var/www/rustux.com/prod && scripts/release.sh` (`--arm64`: the aarch64 image too; the next 0.2.N in
    the testing channel; `--promote` later makes it stable).
 4. Versions stay `0.2.N` until the public 0.3.0. The last handoff was
-   `_stepBP1` (2026-12-19, for release 0.2.55: the boot partition; named
-   BP because `_stepB1`/`_stepB2` were the browser's). The one before,
+   `_stepBP2` (2026-12-20, for release 0.2.55: the boot partition and
+   Web Browser 4.1.0-15; it replaced `_stepBP1`, never applied; named BP
+   because `_stepB1`/`_stepB2` were the browser's). The one before,
    `_stepA7` (0.2.54).
+5. A new browser program (kept out of git; `userspace/apps/prebuilt`
+   holds its size and SHA-256) travels with the handoff as
+   `netsurf.gz.part00`, `part01`: `apply.sh` runs
+   `scripts/fetch-prebuilt.sh`, which takes it from the published
+   browser package if that version is published, else
+   `--from` the step's folder, and accepts it only if its SHA-256 is
+   git's. Production never builds the browser (no LLVM or `~rxdev`
+   needed); `publish-apps.sh` packages it (the Web Browser app's new
+   version) when `apply.sh` publishes the apps.
 
 **Never package or hand off until the owner gives the word.**
 
@@ -161,15 +171,30 @@ QEMU 8.2 or newer is needed (Debian 12's 7.2 aborts on the `edu` test
 device). Tests make sparse disk images; a full install test needs about
 2 GB free.
 
-## Where the work stands (2026-12-18)
+## Where the work stands (2026-12-20)
 
-Handed off in `_stepBP1` (2026-12-19; on top of `_stepA7`, rustux
-`edc8b956`): A8a, A8 (installing on aarch64, packages per architecture,
+Handed off in `_stepBP2` (2026-12-20; on top of `_stepA7`, rustux
+`edc8b956`; it replaced `_stepBP1`, never applied, and adds YT1, the
+test fixes below and build-rust.sh's aarch64 skip): A8a, A8 (installing on aarch64, packages per architecture,
 UEFI runtime services on aarch64), B1–B4 (the boot partition: split
 kernel, rboot, rpg and packages, the installer), the FAT write fix, B6
 and B5, the toolchain pin and the release tooling (2026-12-18); see
 `git log edc8b956..`. Until the owner has applied it, the next handoff
-builds on `_stepBP1`'s commits, not on production's.
+builds on `_stepBP2`'s commits, not on production's.
+
+The final build for 0.2.55 (2026-12-19/20, at 4ee291c9; later commits
+change only tests and docs): all built from that commit (kernels full
+and split on both architectures, userspace, rboot, the ports but php
+and mariadb, the browser reproduced as 8c7662c2), `release.sh --test
+--arm64`. Passed, one test at a time: the install tests on both
+architectures (all parts), `run-release-migrate-test.sh`, browser (79
+of 80: the known cookie check), B1, B2, yt1 (5 in a row), extras,
+servotest, command (24), packages, FAT, rboot, arm64, desktop (both
+architectures), apps, services, users, menus; live YouTube (a video:
+related videos; the home page: YouTube's "Try searching" signed out;
+search: no results, known), Google and Wikipedia (the portal's
+languages, an article). Not built or run: php and mariadb (the
+published ones stay), real hardware, `release.sh` as root.
 
 **The boot partition architecture, B1-B6 done** (`docs/BOOT.md` "The
 boot partition"; the owner's requirements: ESP with rboot only; kernels,
@@ -257,9 +282,7 @@ leave the system unbootable; x86-64 and aarch64 alike):
   system's packages: 0.2.54 rebuilt from its parts, the same); without
   the umask line an app's folders come out 775.
 
-- YT1 (2026-12-19, Web Browser 4.1.0-15; committed locally, **not
-  handed off**: the owner holds the next handoff, and `_stepBP1` in
-  `~/handoff` would have to be redone to carry it): YouTube's pages
+- YT1 (2026-12-19, Web Browser 4.1.0-15; in `_stepBP2`): YouTube's pages
   missed their thumbnails, related videos and comments because they
   throw without IntersectionObserver, which Servo has off by default.
   Now on, with `intersection_observer=0` in browser.conf to turn it off
