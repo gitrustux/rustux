@@ -20,6 +20,7 @@
 //   RX_ARCH_TLS_VARIANT, _GAP    where thread-local storage sits
 //   RX_ARCH_FAULT_SIGNALS        faults as signals (exception_entry)
 //   RX_ARCH_START_SP_GAP         a program's first SP, below its stack's top
+//   RX_ARCH_USER_TOP             the end of user space (the kernel's USER_TOP)
 //   RX_ARCH_HAS_PORT_IO          x86 only: rx_inb() and the like exist
 //
 // x86-64 runs, aarch64 runs under QEMU (docs/PORTING.md); riscv64 is

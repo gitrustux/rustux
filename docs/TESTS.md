@@ -989,8 +989,11 @@ R4: the other three harts started with SBI HSM (whichever one booted),
 each one's own tick, an IPI to each, a TLB flush on every hart; and R5:
 six copies of `src/arch/eltest.c` in U-mode (a system call, the BSS paged
 in on demand, FP kept across preemption, the programs together on more
-than one CPU, every one exited); power off through SBI. An early trap, a
-kernel exception or a program's fault fails it. Before booting, it
+than one CPU, every one exited), then `/bin/init` from the boot image
+to the shell's prompt (init starting every service it starts; the C
+programs from `ARCH=riscv64 userspace/build.sh`, the boot image built
+into the kernel), where QEMU is stopped (up to 180 s a boot). An early
+trap, a kernel exception or a program's fault fails it. Before booting, it
 checks that the kernel never uses gp (`llvm-objdump`: only the trap
 frame's save and restore, and a new program's zero). The device-tree
 boots are the ones that count (the first board has one); the ACPI boot

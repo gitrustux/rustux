@@ -389,7 +389,7 @@ other harts, power off) is asked of the firmware through SBI.
   up its trap entry, PLIC context and tick. Wake-ups are SBI IPIs;
   `tlb_shootdown` flushes the other online harts with SBI RFENCE (every
   entry: no ASIDs yet), which returns once they are done.
-- **R5** U-mode (first part done 2026-12-20): `ecall` (number in a7,
+- **R5** U-mode (done 2026-12-20): `ecall` (number in a7,
   arguments a0-a5, result a0, as `rustux/arch/riscv64.h` makes them; sepc
   moved past it first, so a fork's copy of the frame returns there) to
   `syscall_dispatch`; page faults (causes 12, 13, 15) to `fault_in`, any
@@ -405,12 +405,20 @@ other harts, power off) is asked of the firmware through SBI.
   `--relax-gp`; the test checks the binary). The first test program,
   `src/arch/eltest.c` (shared with aarch64; built by `build.rs` with
   clang), runs six copies on four harts: system calls, a BSS paged in on
-  demand, FP kept across preemption, all CPUs used, exit. Still to do:
-  `ARCH=riscv64 userspace/build.sh` (clang and lld as aarch64, the cross
-  libgcc: `libgcc-13-dev-riscv64-cross`, installed) and `/bin/init`; the
-  C library's riscv64 entry sets gp from a weak `__global_pointer$` (for
-  programs linked with GNU ld, which relaxes to gp); faults delivered to
-  a program's handler (exception_entry: `RX_ARCH_FAULT_SIGNALS` is 0).
+  demand, FP kept across preemption, all CPUs used, exit. Then
+  `/bin/init` from the boot image built in (with the root resource, the
+  kernel input channel and the boot image's VMO, as on the other ports),
+  which starts fsd, devmgr, logd, authd and the rest, and the shell's
+  prompt comes. The C programs: `ARCH=riscv64 userspace/build.sh` (clang
+  and lld as aarch64, the cross libgcc: `libgcc-13-dev-riscv64-cross`)
+  into `build/riscv64/`; the C library's riscv64 `_start` and
+  `__thread_entry` set gp from a weak `__global_pointer$` (0 without it;
+  for programs linked with GNU ld, which relaxes to gp). The end of user
+  space is `RX_ARCH_USER_TOP` in `<rustux/arch/*.h>`, the kernel's
+  `USER_TOP` (the stack goes below it). Not yet: typing (the keyboard is
+  USB, through PCI: R6), the Rust programs (`coreutils`, `tools`: their
+  link names are left out of the image), faults delivered to a program's
+  handler (exception_entry: `RX_ARCH_FAULT_SIGNALS` is 0).
 - **R6** devices: PCI through ECAM (the device tree's `pci-host-ecam-generic`
   or ACPI's MCFG), MSI through the IMSIC, virtio, the Rust programs
   (`ARCH=riscv64 build-rust.sh`).

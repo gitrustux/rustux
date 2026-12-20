@@ -224,8 +224,8 @@ fn main() {
     // userspace/bin/; another's built by `ARCH=aarch64 userspace/build.sh`
     // (or riscv64) into userspace/build/ARCH/bin/ (PORTING.md, A5c; C
     // programs only so far, so no preinstalled apps and no boot manager
-    // yet). A riscv64 kernel builds without them until its user programs
-    // run (the R steps): its image then has the files above only.
+    // yet). A riscv64 kernel still builds without them: its image then
+    // has the files above only, and no /bin/init (it starts none).
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let x86 = arch == "x86_64";
     let bin_dir = if x86 { "userspace/bin".to_string() } else { format!("userspace/build/{}/bin", arch) };
@@ -351,13 +351,26 @@ fn main() {
             }
         }
     }
+    // (a missing program's names in one line: riscv64 has no Rust
+    // programs until build-rust.sh builds them for it)
+    let mut missing: Vec<(String, usize)> = Vec::new();
     links.retain(|(name, target)| {
-        let ok = files.iter().any(|(_, n)| n == target) && !files.iter().any(|(_, n)| n == name);
+        if !files.iter().any(|(_, n)| n == target) {
+            match missing.iter_mut().find(|(t, _)| t == target) {
+                Some(m) => m.1 += 1,
+                None => missing.push((target.clone(), 1)),
+            }
+            return false;
+        }
+        let ok = !files.iter().any(|(_, n)| n == name);
         if !ok {
-            println!("cargo:warning=userspace/links: skipping {} ({} missing, or a program of that name exists)", name, target);
+            println!("cargo:warning=userspace/links: skipping {} (a program of that name exists)", name);
         }
         ok
     });
+    for (target, n) in &missing {
+        println!("cargo:warning=userspace/links: {} is missing: its {} names left out", target, n);
+    }
 
     let table = 12usize;
     let count = files.len() + links.len();

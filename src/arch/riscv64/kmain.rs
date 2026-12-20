@@ -522,8 +522,7 @@ fn on_svc(f: &mut trap::Frame) {
         say("[USER] all ");
         say_dec(ELTEST_COPIES as u64);
         say(" test programs exited\n");
-        say("[R5] done: powering off (SBI system reset)\n");
-        platform::power_off();
+        start_init();
     }
     let args = SyscallArgs::new(num, [f.reg(10) as usize, f.reg(11) as usize, f.reg(12) as usize, f.reg(13) as usize, f.reg(14) as usize, f.reg(15) as usize]);
     rustux::process::run::syscall_enter(args.number);
@@ -531,6 +530,57 @@ fn on_svc(f: &mut trap::Frame) {
     f.set_reg(10, r);
     rustux::process::run::syscall_exit();
     rustux::process::run::exit_if_killed();
+}
+
+/// The boot image built in (build.rs's bootfs-embed.img: whole pages)
+#[repr(C, align(4096))]
+struct PageAligned<B: ?Sized>(B);
+static BOOT_PAGES: &PageAligned<[u8]> = &PageAligned(*include_bytes!(concat!(env!("OUT_DIR"), "/bootfs-embed.img")));
+
+/// R5: /bin/init from the boot image, with the handles x86-64 and arm64
+/// give it (the root resource, the kernel input channel, the boot image's
+/// VMO) and the command line's words as its arguments. No input devices
+/// yet (R6): the input channel stays quiet
+fn start_init() {
+    use rustux::kobj::{KObject, Rights};
+    use rustux::process::launch::{self, pa};
+    let image: &[u8] = &BOOT_PAGES.0;
+    if image.is_empty() {
+        say("[INIT] this kernel carries no boot image\n");
+        return;
+    }
+    let Some(elf) = launch::boot_image_find(image, "bin/init") else {
+        say("[INIT] no bin/init in the boot image (ARCH=riscv64 userspace/build.sh)\n");
+        return;
+    };
+    let base = mmu::virt_to_phys(image.as_ptr() as u64);
+    // SAFETY: the image is whole pages in the kernel image, never freed,
+    // and only read through the VMO's mappings
+    let bootfs = match unsafe { rustux::kobj::Vmo::new_wired(base, image.len() as u64) } {
+        Ok(v) => v,
+        Err(_) => {
+            say("[INIT] no VMO for the boot image\n");
+            return;
+        }
+    };
+    let read_only = Rights::BASIC | Rights::READ | Rights::MAP | Rights::GET_PROPERTY;
+    let extra = alloc::vec![
+        (pa::ROOT_RESOURCE, KObject::Resource(rustux::kobj::interrupt::Resource::root()), Rights(Rights::RESOURCE)),
+        (pa::KERNEL_INPUT, KObject::Channel(rustux::drivers::keyboard::take_input_channel()), Rights(Rights::CHANNEL)),
+        (pa::VMO_BOOTFS, KObject::Vmo(bootfs), Rights(read_only)),
+    ];
+    let mut args = launch::ProcArgs::default();
+    args.args.extend_from_slice(b"/bin/init\0");
+    args.argc = 1;
+    for word in cmdline().split(' ').filter(|w| !w.is_empty()) {
+        args.args.extend_from_slice(word.as_bytes());
+        args.args.push(0);
+        args.argc += 1;
+    }
+    match launch::spawn_init("/bin/init", elf, &rustux::kobj::task::Job::root(), extra, args) {
+        Ok(_) => say("[INIT] init started\n"),
+        Err(_) => say("[INIT] could not start /bin/init\n"),
+    }
 }
 
 /// A program's exception: a page fault its address space may satisfy

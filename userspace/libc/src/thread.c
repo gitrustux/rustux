@@ -31,7 +31,7 @@
 #define DEFAULT_STACK (256u * 1024u)
 #define GUARD 4096u
 #define MAIN_STACK_SIZE (256u * 1024u)
-#define ROOT_END 0x7ffffffff000ull
+#define ROOT_END (RX_ARCH_USER_TOP - 0x1000)  // the root VMAR's end (<rustux/arch.h>)
 
 // ---- thread-local storage ----
 

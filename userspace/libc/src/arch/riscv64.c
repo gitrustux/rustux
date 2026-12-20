@@ -4,12 +4,18 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT
 
-// RISC-V 64's part of the library (not running yet: docs/PORTING.md):
-// where a thread starts, the control block in a0.
+// RISC-V 64's part of the library (docs/PORTING.md, step R5): where a
+// thread starts (the control block in a0; gp set as _start sets it: the
+// kernel starts every thread with 0), setjmp and longjmp.
 #if defined(__riscv) && __riscv_xlen == 64
 __asm__(".text\n"
         ".globl __thread_entry\n"
         "__thread_entry:\n"
+        ".weak __global_pointer$\n"
+        ".option push\n"
+        ".option norelax\n"
+        "    lla gp, __global_pointer$\n"
+        ".option pop\n"
         "    li fp, 0\n"
         "    li ra, 0\n"
         "    andi sp, sp, -16\n"

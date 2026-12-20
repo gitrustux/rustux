@@ -24,6 +24,9 @@
 // architecture's part of the C library has the entry: arch/x86_64.c)
 #define RX_ARCH_FAULT_SIGNALS 1
 #define RX_ARCH_START_SP_GAP 8
+// The end of user space: the lower half of the 48-bit space (the kernel's
+// USER_TOP)
+#define RX_ARCH_USER_TOP 0x800000000000ull
 
 static inline int64_t rx_syscall(int64_t n, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f) {
     register int64_t r10 __asm__("r10") = d;

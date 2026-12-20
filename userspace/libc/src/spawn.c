@@ -26,7 +26,7 @@
 
 #define MAX_SPAWN_HANDLES 24
 #define STACK_SIZE (256 * 1024)
-#define ROOT_END 0x7ffffffff000ull
+#define ROOT_END (RX_ARCH_USER_TOP - 0x1000)  // the root VMAR's end (<rustux/arch.h>)
 // (2026-12-07: 512 MB, for Servo: the browser engine is about 90 MB)
 #define MAX_IMAGE (512ull << 20)
 

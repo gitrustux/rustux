@@ -10,6 +10,9 @@
 # for aarch64, with clang and lld (no cross gcc needed) and the cross
 # libgcc (Debian/Ubuntu: libgcc-13-dev-arm64-cross), into build/aarch64/
 # (bin/ there; not committed). Programs in X86-ONLY are left out.
+#
+# ARCH=riscv64 (docs/PORTING.md, step R5): the same for RV64GC (lp64d),
+# with the cross libgcc libgcc-13-dev-riscv64-cross, into build/riscv64/.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -40,8 +43,20 @@ aarch64)
     LIBGCC=$(ls /usr/lib/gcc-cross/aarch64-linux-gnu/*/libgcc.a 2>/dev/null | sort -V | tail -1)
     [ -n "$LIBGCC" ] || { echo "build.sh: no aarch64 libgcc.a (libgcc-13-dev-arm64-cross)" >&2; exit 1; }
     ;;
+riscv64)
+    # (RV64GC, lp64d: the kernel's ISA; clang and lld as for aarch64)
+    CC="${CC:-clang} --target=riscv64-linux-gnu -march=rv64gc -mabi=lp64d"
+    AR=${AR:-llvm-ar}
+    LD=$CC
+    LDFLAGS="-fuse-ld=lld"
+    OUT=build/riscv64
+    BIN=$OUT/bin
+    INCS="-isystem libc/include -isystem $(clang -print-resource-dir)/include"
+    LIBGCC=$(ls /usr/lib/gcc-cross/riscv64-linux-gnu/*/libgcc.a 2>/dev/null | sort -V | tail -1)
+    [ -n "$LIBGCC" ] || { echo "build.sh: no riscv64 libgcc.a (libgcc-13-dev-riscv64-cross)" >&2; exit 1; }
+    ;;
 *)
-    echo "build.sh: ARCH is x86_64 or aarch64" >&2
+    echo "build.sh: ARCH is x86_64, aarch64 or riscv64" >&2
     exit 1
     ;;
 esac

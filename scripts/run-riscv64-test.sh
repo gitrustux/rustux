@@ -10,7 +10,10 @@
 # the harts and the timebase, ExitBootServices, the page allocator, the
 # heap, the clock and the FP registers' self-tests), R2 (Sv39 page tables,
 # the kernel high, user address spaces), R3 (traps, the tick, the PLIC),
-# R4 (the other harts, IPIs, remote TLB flushes), power off through SBI.
+# R4 (the other harts, IPIs, remote TLB flushes), R5 (six test programs
+# in U-mode, then /bin/init from the boot image to the shell's prompt;
+# the programs from ARCH=riscv64 userspace/build.sh). No typing yet: the
+# keyboard comes with PCI (R6).
 # Also that rboot builds for riscv64 and converts (R0); booting it comes
 # with the image (R8).
 #
@@ -81,11 +84,23 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   cp "$VARS" "$W/vars.fd"
   # Sv39 harts without Svadu, as the likely first board's (the
   # VisionFive 2's U74: no Sv48, A and D not set by the hardware)
-  timeout 120 qemu-system-riscv64 -M "$machine" -cpu rv64,sv48=off,svadu=off$cpuopt -m 1G -smp 4 -nographic -no-reboot \
+  # (in the background: the kernel runs until stopped. Up to 180 s for
+  # the shell's prompt, or a failure, then this QEMU is stopped)
+  local log="$W/serial-$name.log" pid t
+  qemu-system-riscv64 -M "$machine" -cpu rv64,sv48=off,svadu=off$cpuopt -m 1G -smp 4 -nographic -no-reboot \
     -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
     -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
-    -kernel "$EFI" -serial file:"$W/serial-$name.log" -monitor none >/dev/null 2>&1
-  LOG=$(tr -d '\r\0' <"$W/serial-$name.log")
+    -kernel "$EFI" -serial file:"$log" -monitor none </dev/null >/dev/null 2>&1 &
+  pid=$!
+  for t in $(seq 180); do
+    grep -aqE 'rustux.*:.*/root.* > |PANIC|FATAL|KERNEL EXCEPTION|\[TRAP\] early' "$log" 2>/dev/null && break
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+  done
+  sleep 1
+  kill "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
+  LOG=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log" | tr -d '\r\0')
   LOGS+="--- $name"$'\n'"$LOG"$'\n'
   check 'Rustux \(riscv64\): starting' "the firmware runs the kernel (a UEFI application made by elf2efi)"
   check 'rustux: riscv64, SBI [0-9]+\.[0-9]+ .*debug console: (DBCN|legacy)' "SBI: its version and the debug console"
@@ -149,7 +164,14 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   cpus=0; for i in 0 1 2 3; do [ $(((set_all >> i) & 1)) -eq 1 ] && cpus=$((cpus + 1)); done
   if [ "$cpus" -ge 2 ]; then echo "  ok   R5: the programs ran on $cpus CPUs"; else echo "  FAIL R5: the programs ran on $cpus CPU"; fails=$((fails + 1)); fi
   check '^\[USER\] all 6 test programs exited' "R5: every program exited"
-  check '\[R5\] done: powering off' "R5 done, power off asked"
+  check '^\[INIT\] init started' "R5: /bin/init from the boot image"
+  check '^Init process \(PID 1\) starting' "R5: init runs"
+  check 'Welcome to Rustica OS' "R5: the shell started (fsd, the programs from /bin through it)"
+  check 'rustux.*:.*/root.* > ' "R5: the shell's prompt"
+  if printf '%s\n' "$LOG" | grep -qE '^init: .*(cannot|failed)'; then
+    echo "  FAIL init started all its services:"; printf '%s\n' "$LOG" | grep -E '^init: .*(cannot|failed)' | head -5 | sed 's/^/        /'
+    fails=$((fails + 1))
+  fi
   if printf '%s\n' "$LOG" | grep -qE 'FAIL|PANIC|FATAL|\[TRAP\] early|KERNEL EXCEPTION|\[FAULT\]'; then
     echo "  FAIL no failures, panics or fatal errors in the log"
     fails=$((fails + 1))

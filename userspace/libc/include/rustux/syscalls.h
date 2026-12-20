@@ -107,7 +107,8 @@ typedef int64_t rx_status_t;
 // Shared with a child made by rx_process_fork instead of copied (MAP_SHARED)
 #define RX_VM_FORK_SHARE   (1u << 20)
 
-// Every process's root VMAR is [0x10000, 0x7ffffffff000). Mappings
+// Every process's root VMAR is [0x10000, RX_ARCH_USER_TOP - 0x1000):
+// 0x7ffffffff000 on x86-64 and aarch64, 0x3ffffff000 on riscv64. Mappings
 // without RX_VM_SPECIFIC go at or above 4 GiB when there is room.
 #define RX_ROOT_VMAR_BASE  0x10000ull
 #define RX_VM_ALLOC_HINT   0x100000000ull
