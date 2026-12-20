@@ -896,6 +896,16 @@ and fpsr, fpcr (848 bytes); the thread goes on at `entry` with x0 and sp
 at the frame. `exception_return` (x0) loads them all back, the SIMD
 registers included, and of pstate only the condition flags.
 
+On riscv64 (PORTING.md R6) they are page faults demand paging does not
+resolve, access faults, misaligned accesses, illegal instructions and
+`ebreak`; the frame (16-byte aligned, 128 bytes below the stack) is pc,
+x1-x31 (Linux's `user_regs_struct` order), scause, stval, whether the
+address was mapped (a page fault on a mapping without that access:
+SEGV_ACCERR, else SEGV_MAPERR) and a spare word, then f0-f31, fcsr and a
+spare word (70 `uint64_t`, 560 bytes); the thread goes on at `entry`
+with a0 and sp at the frame. `exception_return` (a0) loads them all
+back, of fcsr the flags and rounding mode; tp stays the thread's own.
+
 The C library builds signals on this (`libc/src/posix.c`, `arch/*.c`):
 `sigaction` with a handler for SIGSEGV, SIGILL, SIGFPE, SIGBUS or SIGTRAP
 sets the entry; its trampoline saves the FPU registers, gives the handler

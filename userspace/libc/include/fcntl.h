@@ -27,17 +27,23 @@ extern "C" {
 #define O_APPEND    0x400
 #define O_NONBLOCK  0x800
 #define O_CLOEXEC   0x80000
-// (these four differ between architectures in Linux's ABI)
+// (these four differ between architectures in Linux's ABI: aarch64 has
+// its own; riscv64 the generic ones, x86-64's but for O_LARGEFILE)
 #if defined(__x86_64__)
 #define O_DIRECTORY 0x10000
 #define O_NOFOLLOW  0x20000
 #define O_DIRECT    0x4000
 #define O_LARGEFILE 0
-#else
+#elif defined(__aarch64__)
 #define O_DIRECTORY 0x4000
 #define O_NOFOLLOW  0x8000
 #define O_DIRECT    0x10000
 #define O_LARGEFILE 0x20000
+#else
+#define O_DIRECTORY 0x10000
+#define O_NOFOLLOW  0x20000
+#define O_DIRECT    0x4000
+#define O_LARGEFILE 0x8000
 #endif
 
 #define O_PATH      0x200000

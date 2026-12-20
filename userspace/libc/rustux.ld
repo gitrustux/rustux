@@ -15,6 +15,7 @@ SECTIONS {
     }
     .rodata : {
         *(.rodata .rodata.*)
+        *(.srodata .srodata.*)
         *(.gcc_except_table .gcc_except_table.*)
     }
     /* Unwind tables (C++ exceptions, 2026-12-03, W3): libunwind finds them
@@ -64,10 +65,14 @@ SECTIONS {
     .got : {
         *(.got) *(.got.plt)
     }
+    /* (riscv64's small data, .sdata and .sbss, with the rest: named here,
+       so that lld does not place them among the sections above) */
     .data : {
         *(.data .data.*)
+        *(.sdata .sdata.*)
     }
     .bss : {
+        *(.sbss .sbss.*)
         *(.bss .bss.*)
         *(COMMON)
     }

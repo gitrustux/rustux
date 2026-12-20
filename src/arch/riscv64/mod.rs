@@ -40,6 +40,8 @@ pub mod plic;
 pub mod pci;
 #[cfg(target_arch = "riscv64")]
 pub mod uart;
+#[cfg(target_arch = "riscv64")]
+pub mod uexc;
 /// Message-signalled interrupts: the IMSIC (R6)
 #[cfg(target_arch = "riscv64")]
 pub mod msi;

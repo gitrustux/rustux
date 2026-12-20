@@ -21,7 +21,7 @@
 #define RX_ARCH_TLS_GAP 0
 // Faults delivered to the program as signals (exception_entry; the
 // architecture's part of the C library has the entry: arch/riscv64.c)
-#define RX_ARCH_FAULT_SIGNALS 0
+#define RX_ARCH_FAULT_SIGNALS 1
 #define RX_ARCH_START_SP_GAP 16
 // The end of user space: Sv39's lower half (256 GiB; the kernel's
 // USER_TOP, src/arch/riscv64/mmu.rs)

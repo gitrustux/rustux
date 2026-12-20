@@ -43,6 +43,20 @@ on each of them until the headers followed musl's per-architecture
 A new architecture starts by checking these against musl's `arch/<name>/`
 headers.
 
+`ARCH=riscv64` (2026-12-20, PORTING.md R6), `riscv64gc-unknown-linux-musl`
+into `userspace/build/riscv64/`: `struct stat`, the system call numbers
+and `epoll_event` are aarch64's (the generic ones), but not the open
+flags: riscv64 has Linux's generic `O_DIRECTORY` 0x10000, `O_NOFOLLOW`
+0x20000, `O_DIRECT` 0x4000 (x86-64's) and `O_LARGEFILE` 0x8000. `<fenv.h>`
+is fcsr's (`libc/src/arch/riscv64.c`), `ucontext_t` musl's riscv64 one.
+The linker script names riscv64's small-data sections (`.sdata`, `.sbss`,
+`.srodata`), and `rxld.sh` links riscv64 programs with `-z norelro`: lld
+found the relro sections "not contiguous" for coreutils though they were
+in a row in the map (the cause is not found); nothing reads
+PT_GNU_RELRO on Rustux (the kernel loads PT_LOAD segments, there is no
+dynamic loader). The browser, jstest and servotest are x86-64 only (the
+ports).
+
 ## Building
 
 ```sh

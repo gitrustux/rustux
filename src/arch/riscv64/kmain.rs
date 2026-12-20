@@ -511,10 +511,10 @@ fn on_svc(f: &mut trap::Frame) {
         rustux::process::run::exit_if_killed();
         return;
     }
-    // exception_return: no fault handlers on riscv64 yet
-    // (RX_ARCH_FAULT_SIGNALS 0 in the C library)
+    // exception_return: the registers of a fault handler's frame
     if num == 0x35 {
-        f.set_reg(10, rustux::syscall::err_to_ret(rustux::arch::types::RxStatus::ERR_NOT_SUPPORTED) as u64);
+        rustux::arch::riscv64::uexc::exception_return(f);
+        rustux::process::run::exit_if_killed();
         return;
     }
     // the test programs' exits are counted: after the last, R5 is done
@@ -630,16 +630,23 @@ fn start_init() {
 /// (demand paging, copy on write), else the program ends
 fn on_user_fault(f: &mut trap::Frame, cause: u64, tval: u64) {
     let paging = matches!(cause, trap::EXC_INST_PAGE_FAULT | trap::EXC_LOAD_PAGE_FAULT | trap::EXC_STORE_PAGE_FAULT);
-    let mut oom = false;
+    let (mut oom, mut mapped) = (false, false);
     if paging {
         let write = cause == trap::EXC_STORE_PAGE_FAULT;
         let exec = cause == trap::EXC_INST_PAGE_FAULT;
         if let Some((_, t)) = rustux::process::run::current_thread() {
             match t.process.aspace.fault_in(tval, write, exec) {
                 Ok(()) => return,
-                Err(e) => oom = e == rustux::arch::types::RxStatus::ERR_NO_MEMORY,
+                Err(e) => {
+                    oom = e == rustux::arch::types::RxStatus::ERR_NO_MEMORY;
+                    mapped = e == rustux::arch::types::RxStatus::ERR_ACCESS_DENIED;
+                }
             }
         }
+    }
+    // the program's own handler, if it set one (not when memory ran out)
+    if !oom && rustux::arch::riscv64::uexc::deliver(f, cause, tval, mapped) {
+        return;
     }
     say("[FAULT] user program ");
     if let Some((_, t)) = rustux::process::run::current_thread() {

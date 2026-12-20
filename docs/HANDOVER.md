@@ -205,7 +205,8 @@ end of user space per architecture, `RX_ARCH_USER_TOP`); R6 PCI from
 the device tree with wired interrupts (INTx) through the PLIC
 (`RX_INTERRUPT_PCI_INTX`, devmgr's `RX_DEV_IRQ_OR_INTX`, virtio-blk and
 virtio-net), the serial console's input by the UART's interrupt (text
-records to inputd). The x86-64 binaries in `userspace/bin` rebuilt for
+records to inputd); the Rust programs (`ARCH=riscv64 build-rust.sh`),
+faults as signals, the command tests passing on riscv64. The x86-64 binaries in `userspace/bin` rebuilt for
 it (devmgr, inputd, the drivers: x86-64 behaves as before, MSI there):
 `run-riscv64-test.sh`, `qemu-efi-riscv64`
 installed 2026-12-20). It goes in a handoff of its own, with its own

@@ -44,7 +44,7 @@ typedef struct {
     unsigned int __fpsr;
 } fenv_t;
 #else
-// riscv64: fflags and frm in fcsr (implemented with that port)
+// riscv64: fflags and frm in fcsr (src/arch/riscv64.c)
 #define FE_INEXACT 1
 #define FE_UNDERFLOW 2
 #define FE_OVERFLOW 4
@@ -57,7 +57,7 @@ typedef struct {
 #define FE_UPWARD 3
 typedef unsigned int fexcept_t;
 typedef struct {
-    unsigned int __fsr;
+    unsigned int __fsr;   // fcsr
 } fenv_t;
 #endif
 #define FE_DFL_ENV ((const fenv_t *)-1)

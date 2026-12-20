@@ -4,14 +4,26 @@
 # start files and libraries replaced by the Rustux C library (which
 # provides the part of musl's ABI that Rust's std uses; docs/RUST.md).
 U=$(cd "$(dirname "$0")/.." && pwd)
-# ARCH=aarch64 (build-rust.sh sets it): ld.lld, the aarch64 C library and
-# the cross libgcc
+# ARCH=aarch64 or riscv64 (build-rust.sh sets it): ld.lld, that
+# architecture's C library and the cross libgcc
 case ${ARCH:-x86_64} in
 aarch64)
     L=$U/build/aarch64
     LINK=${LD:-ld.lld}
     G=$(ls -d /usr/lib/gcc-cross/aarch64-linux-gnu/* 2>/dev/null | sort -V | tail -1)
     LIBGCC_EH=$G/libgcc_eh.a LIBGCC=$G/libgcc.a
+    ;;
+riscv64)
+    L=$U/build/riscv64
+    LINK=${LD:-ld.lld}
+    G=$(ls -d /usr/lib/gcc-cross/riscv64-linux-gnu/* 2>/dev/null | sort -V | tail -1)
+    LIBGCC_EH=$G/libgcc_eh.a LIBGCC=$G/libgcc.a
+    # (lld finds the relro sections "not contiguous" for some riscv64
+    # programs (coreutils) though the map shows them in a row, cause not
+    # found; nothing on Rustux reads PT_GNU_RELRO: the kernel loads the
+    # PT_LOAD segments alone and there is no dynamic loader). After
+    # rustc's arguments: its -z relro would win
+    EXTRA_LD=(-z norelro)
     ;;
 *)
     L=$U/build
@@ -21,6 +33,7 @@ aarch64)
 esac
 args=()
 cxx=()
+[ -n "${EXTRA_LD+x}" ] || EXTRA_LD=()
 for a in "$@"; do
     case "$a" in
     # C++ (2026-12-07: SpiderMonkey through mozjs_sys): LLVM's libc++ from
@@ -40,5 +53,5 @@ done
 [ ${#cxx[@]} -gt 0 ] && args+=(--eh-frame-hdr)
 # (-lz and the like: the ports' libraries in the sysroot, 2026-12-07)
 exec $LINK -static -nostdlib -z noseparate-code --build-id=none -T "$U/libc/rustux.ld" \
-    "$L/libc/crt0.o" -L"$L/sysroot/lib" "${args[@]}" \
+    "$L/libc/crt0.o" -L"$L/sysroot/lib" "${args[@]}" "${EXTRA_LD[@]}" \
     --start-group "${cxx[@]}" "$L/libc.a" "$LIBGCC_EH" "$LIBGCC" --end-group

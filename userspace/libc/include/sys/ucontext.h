@@ -93,13 +93,42 @@ typedef struct ucontext_t {
     mcontext_t uc_mcontext;
 } ucontext_t;
 #else
-typedef struct { unsigned long __regs[64]; } mcontext_t;
+// riscv64: Linux's (and musl's) layout: pc and x1-x31 (index n is xn),
+// then the FP state (the D extension's: f0-f31 and fcsr; the union is as
+// large as the Q extension's)
+typedef unsigned long greg_t, gregset_t[32];
+#define REG_PC 0
+#define REG_RA 1
+#define REG_SP 2
+#define REG_TP 4
+#define REG_S0 8
+#define REG_S1 9
+#define REG_A0 10
+#define REG_S2 18
+#define REG_NARGS 8
+struct __riscv_mc_f_ext_state { unsigned int __f[32]; unsigned int __fcsr; };
+struct __riscv_mc_d_ext_state { unsigned long long __f[32]; unsigned int __fcsr; };
+struct __riscv_mc_q_ext_state {
+    unsigned long long __f[64] __attribute__((aligned(16)));
+    unsigned int __fcsr;
+    unsigned int __reserved[3];
+};
+union __riscv_mc_fp_state {
+    struct __riscv_mc_f_ext_state __f;
+    struct __riscv_mc_d_ext_state __d;
+    struct __riscv_mc_q_ext_state __q;
+};
+typedef union __riscv_mc_fp_state fpregset_t;
+typedef struct mcontext_t {
+    unsigned long __gregs[32];
+    union __riscv_mc_fp_state __fpregs;
+} mcontext_t;
 typedef struct ucontext_t {
     unsigned long uc_flags;
     struct ucontext_t *uc_link;
     stack_t uc_stack;
-    mcontext_t uc_mcontext;
     sigset_t uc_sigmask;
+    mcontext_t uc_mcontext;
 } ucontext_t;
 #endif
 

@@ -15,6 +15,10 @@
 # library (ARCH=aarch64 build.sh), into build/aarch64/bin/ (not committed;
 # apps and server programs: build/aarch64/apps/bin, server/bin). C code
 # in crates is compiled by clang.
+#
+# ARCH=riscv64 (docs/PORTING.md, step R6): the same for
+# riscv64gc-unknown-linux-musl into build/riscv64/ (the C library from
+# ARCH=riscv64 build.sh; the cross libgcc libgcc-13-dev-riscv64-cross).
 set -euo pipefail
 cd "$(dirname "$0")"
 U=$PWD
@@ -42,8 +46,19 @@ aarch64)
     EXTRA_RUSTFLAGS="-C target-feature=-outline-atomics"
     STRIP=llvm-strip
     ;;
+riscv64)
+    # (RV64GC, lp64d: the C library's ISA and ABI)
+    TARGET=riscv64gc-unknown-linux-musl
+    OUTDIR=build/riscv64
+    LIBC_DIR=build/riscv64
+    CCX="clang --target=riscv64-linux-gnu -march=rv64gc -mabi=lp64d"
+    ARX=llvm-ar
+    CINC="-I$U/libc/include -isystem $(clang -print-resource-dir)/include"
+    EXTRA_RUSTFLAGS=""
+    STRIP=llvm-strip
+    ;;
 *)
-    echo "build-rust.sh: ARCH is x86_64 or aarch64" >&2
+    echo "build-rust.sh: ARCH is x86_64, aarch64 or riscv64" >&2
     exit 1
     ;;
 esac

@@ -15,7 +15,10 @@
 # the programs from ARCH=riscv64 userspace/build.sh), R6 so far (PCI:
 # a virtio disk and network card on their wired interrupts through the
 # PLIC; commands typed on the serial terminal, by the UART's interrupt:
-# lsblk, mkfs.ext2 and fsck.ext2 on the disk).
+# lsblk, ip addr and ping (netd, a Rust program, on virtio-net), every
+# service running, the command tests (runtests, with the Rust programs
+# from ARCH=riscv64 build-rust.sh; faults as signals), mkfs.ext2 and
+# fsck.ext2 on the disk).
 # Also that rboot builds for riscv64 and converts (R0); booting it comes
 # with the image (R8).
 #
@@ -78,6 +81,10 @@ check() {
   fi
 }
 LOGS=""
+# The command tests typed in the device-tree boots: all but cxx (libc++ is
+# not built for riscv64)
+RUNTESTS_SKIP="cxx"
+RUNTESTS=$(cd files/usr/share/tests && for f in *.sh; do n=${f%.sh}; [[ " $RUNTESTS_SKIP " == *" $n "* ]] || printf '%s ' "$n"; done)
 # (OpenSBI starts on whichever hart wins its lottery: the boot hart is
 # any of the four.) With ACPI (QEMU's default: EDK2 then gives ACPI and
 # no device tree) and with acpi=off (a device tree, as most boards)
@@ -92,12 +99,13 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   # on the serial terminal (a socket); then this QEMU is stopped.) A
   # virtio disk and network card on PCI (R6)
   local log="$W/serial-$name.log" sock="$W/serial-$name.sock" pid t
-  rm -f "$W/disk.img"
-  truncate -s 64M "$W/disk.img"
+  # (the command tests' disk: disks.sh checks it; snapshot=on keeps it as
+  # made, so mkfs.ext2 below writes to the snapshot)
+  [ -f "$W/disk.img" ] || python3 scripts/make-test-disk.py make "$W/disk.img" >/dev/null
   qemu-system-riscv64 -M "$machine" -cpu rv64,sv48=off,svadu=off$cpuopt -m 1G -smp 4 -nographic -no-reboot \
     -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
     -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
-    -drive file="$W/disk.img",if=none,id=d0,format=raw -device virtio-blk-pci,drive=d0 \
+    -drive file="$W/disk.img",if=none,id=d0,format=raw,snapshot=on -device virtio-blk-pci,drive=d0 \
     -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
     -chardev socket,id=c0,path="$sock",server=on,wait=off,logfile="$log" -serial chardev:c0 \
     -kernel "$EFI" -monitor none </dev/null >/dev/null 2>&1 &
@@ -112,7 +120,17 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
     # (typed slowly: one command at a time, each given time to finish)
     { printf 'echo typed-on-the-serial-terminal\r'; sleep 3
       printf 'lsblk\r'; sleep 3
-      printf 'mkfs.ext2 /dev/vda && echo mkfs-done\r'; sleep 10
+      printf 'ip addr\r'; sleep 3
+      printf 'ping -c 3 10.0.2.2\r'; sleep 6
+      printf 'echo failed-services: $(svc list | grep -c failed)\r'; sleep 3; } | socat - UNIX-CONNECT:"$sock" >/dev/null 2>&1
+    # the command tests (as the aarch64 test: all but cxx), up to 25 min
+    local mark
+    mark=$(wc -c <"$log")
+    { printf 'runtests -v %s\r' "$RUNTESTS"; sleep 1; } | socat - UNIX-CONNECT:"$sock" >/dev/null 2>&1
+    for t in $(seq 1500); do tail -c +"$mark" "$log" | grep -aqE '^runtests: [0-9]+ passed' && break; sleep 1; done
+    # then a filesystem made on the whole disk (-I: it has partitions;
+    # the snapshot) and checked
+    { printf 'mkfs.ext2 -I /dev/vda && echo mkfs-done\r'; sleep 10
       printf 'fsck.ext2 /dev/vda && echo fsck-done\r'; sleep 10; } | socat - UNIX-CONNECT:"$sock" >/dev/null 2>&1
   fi
   sleep 1
@@ -195,16 +213,20 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
       echo "  --   no MCFG in QEMU's ACPI tables (QEMU before 9.0): PCI not tested with ACPI"
     else
       check '\[PCI\] ECAM at 0x0*30000000, buses 0-255 \(ACPI MCFG' "R6: PCI from ACPI's MCFG"
-      check 'virtio-blk 00:0[0-9a-f]\.0: 131072 sectors, interrupts: none \(polled\)' "R6: the virtio disk (polled: no INTx routing from ACPI)"
+      check 'virtio-blk 00:0[0-9a-f]\.0: [0-9]+ sectors, interrupts: none \(polled\)' "R6: the virtio disk (polled: no INTx routing from ACPI)"
       check 'virtio-net 00:0[0-9a-f]\.0: .*, link up \(polling\)' "R6: the virtio network card (polled)"
     fi
   else
     check '\[PCI\] ECAM at 0x0*30000000, buses 0-255 \(device tree' "R6: PCI from the device tree (an MCFG made for it)"
-    check 'virtio-blk 00:0[0-9a-f]\.0: 131072 sectors, interrupts: INTx' "R6: the virtio disk on its wired interrupt (PLIC, by the interrupt-map)"
+    check 'virtio-blk 00:0[0-9a-f]\.0: [0-9]+ sectors, interrupts: INTx' "R6: the virtio disk on its wired interrupt (PLIC, by the interrupt-map)"
     check 'virtio-net 00:0[0-9a-f]\.0: .*, link up \(INTx\)' "R6: the virtio network card on its wired interrupt"
     check '\[INPUT\] serial console: UART at 0x0*10000000, PLIC source 10' "R6: the serial console's input by the UART's interrupt"
     check '^typed-on-the-serial-terminal$' "R6: a command typed on the serial terminal ran"
-    check '^vda +0 +64M +0 disk' "R6: lsblk lists the virtio disk"
+    check '^vda +0 +[0-9]+M +0 disk' "R6: lsblk lists the virtio disk"
+    check 'inet 10\.0\.2\.15/24 .*eth0' "R6: netd: eth0 has its address (DHCP over virtio-net, Rust programs)"
+    check '^3 packets transmitted, 3 received' "R6: ping the gateway: 3 replies"
+    check '^failed-services: 0$' "R6: no service failed (svc list)"
+    check '^runtests: [0-9]+ passed, 0 failed' "R6: the command tests (runtests, all but $RUNTESTS_SKIP: the Rust programs, faults as signals)"
     check '^mkfs-done$' "R6: mkfs.ext2 on the virtio disk (writes by interrupt)"
     check '^fsck-done$' "R6: fsck.ext2 finds it clean (reads by interrupt)"
     # (a driver whose interrupt never came falls back to polling, and says so)
@@ -219,7 +241,8 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
     echo "  FAIL init started all its services:"; printf '%s\n' "$LOG" | grep -E '^init: .*(cannot|failed)' | head -5 | sed 's/^/        /'
     fails=$((fails + 1))
   fi
-  if printf '%s\n' "$LOG" | grep -qE 'FAIL|PANIC|FATAL|\[TRAP\] early|KERNEL EXCEPTION|\[FAULT\]'; then
+  # (vmtest and sigtest fault on purpose: their programs' faults are theirs)
+  if printf '%s\n' "$LOG" | grep -E 'FAIL|PANIC|FATAL|\[TRAP\] early|KERNEL EXCEPTION|\[FAULT\]' | grep -qvE '^\[FAULT\] user program (vmtest|sigtest): '; then
     echo "  FAIL no failures, panics or fatal errors in the log"
     fails=$((fails + 1))
   fi

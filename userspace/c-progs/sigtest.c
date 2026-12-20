@@ -63,13 +63,18 @@ static void check(int ok, const char *what) {
 #define ILL_CODE ILL_ILLOPC
 #define CTX_REG(uc) ((uc)->uc_mcontext.regs[19])
 #define CTX_PC(uc) ((uc)->uc_mcontext.pc)
+#elif defined(__riscv)
+// (4 bytes each, never compressed: unimp is csrrw x0, cycle, x0, a write
+// to a read-only register; the PC stays on the ebreak, as on aarch64)
+#define UNDEFINED ".4byte 0xc0001073"
+#define UNDEFINED_LEN 4
+#define BREAKPOINT ".4byte 0x00100073"
+#define BREAKPOINT_SKIP 4
+#define ILL_CODE ILL_ILLOPC
+#define CTX_REG(uc) ((uc)->uc_mcontext.__gregs[REG_S2])
+#define CTX_PC(uc) ((uc)->uc_mcontext.__gregs[REG_PC])
 #endif
-// (riscv64: faults as signals come with that port; its checks wait)
-#if defined(__x86_64__) || defined(__aarch64__)
 #define FAULT_SIGNALS 1
-#else
-#define FAULT_SIGNALS 0
-#endif
 
 static volatile int last_sig, last_code, skip;
 static volatile uintptr_t last_addr;
@@ -354,7 +359,7 @@ int main(int argc, char **argv) {
                      : "=r"(reg_out), "=r"(reg2_out)
                      : "r"(reg_in)
                      : "rbx", "r12");
-#else
+#elif defined(__aarch64__)
     __asm__ volatile("mov x19, %2\n"
                      "mov x20, #0x5a5a\n"
                      "udf #0\n"
@@ -363,6 +368,15 @@ int main(int argc, char **argv) {
                      : "=r"(reg_out), "=r"(reg2_out)
                      : "r"(reg_in)
                      : "x19", "x20");
+#else
+    __asm__ volatile("mv s2, %2\n"
+                     "li s3, 0x5a5a\n"
+                     UNDEFINED "\n"
+                     "mv %0, s2\n"
+                     "mv %1, s3\n"
+                     : "=r"(reg_out), "=r"(reg2_out)
+                     : "r"(reg_in)
+                     : "s2", "s3");
 #endif
     check(last_sig == SIGILL && last_code == ILL_CODE, "an undefined instruction: SIGILL (ILL_ILLOPN; ILL_ILLOPC on aarch64)");
     check(last_reg == reg_in && reg_out == reg_in && reg2_out == 0x5a5a, "the handler sees the registers; they come back as they were; the PC moved on");
@@ -401,7 +415,7 @@ int main(int argc, char **argv) {
                      : "=m"(y)
                      : "m"(x)
                      : "xmm7");
-#else
+#elif defined(__aarch64__)
     double xin = x;
     __asm__ volatile("fmov d8, %d1\n"
                      "udf #0\n"
@@ -409,6 +423,14 @@ int main(int argc, char **argv) {
                      : "=w"(y)
                      : "w"(xin)
                      : "v8");
+#else
+    double xin = x;
+    __asm__ volatile("fmv.d fs2, %1\n"
+                     UNDEFINED "\n"
+                     "fmv.d %0, fs2\n"
+                     : "=f"(y)
+                     : "f"(xin)
+                     : "fs2");
 #endif
     check(y == 1.5, "a vector register keeps its value across the handler");
 

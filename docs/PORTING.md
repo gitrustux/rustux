@@ -417,7 +417,7 @@ other harts, power off) is asked of the firmware through SBI.
   space is `RX_ARCH_USER_TOP` in `<rustux/arch/*.h>`, the kernel's
   `USER_TOP` (the stack goes below it). Not yet: faults delivered to a
   program's handler (exception_entry: `RX_ARCH_FAULT_SIGNALS` is 0).
-- **R6** devices (first part done 2026-12-20), by interrupt, not polled,
+- **R6** devices and the Rust programs (second part done 2026-12-20), by interrupt, not polled,
   as on the first board (`-machine virt,acpi=off`: the device tree's
   PLIC, timer and harts). PCI through ECAM: the device tree's
   `pci-host-ecam-generic`, for which the kernel makes an MCFG
@@ -435,10 +435,16 @@ other harts, power off) is asked of the firmware through SBI.
   the UART's receive interrupt (`src/arch/riscv64/uart.rs`: a 16550, or
   the JH7110's DesignWare UART, untested) sends what is typed as text
   records over the kernel input channel (INPUT.md), so commands can be
-  typed on the board's serial terminal. Still to do: the Rust programs
-  (`ARCH=riscv64 build-rust.sh`: `netd`, `coreutils`, `tools`, sshd; their
-  link names are left out of the image until then), NVMe and xHCI (USB
-  keyboards, by interrupt) on INTx, MSI through the IMSIC (QEMU's
+  typed on the board's serial terminal. The Rust programs:
+  `ARCH=riscv64 build-rust.sh` (RUST.md: riscv64's open flags, its
+  `<fenv.h>`, the linker's small-data sections, `-z norelro`): netd,
+  sshd, coreutils, tools and the apps (not the browser, jstest and
+  servotest: the ports are x86-64's). Faults as signals
+  (`src/arch/riscv64/uexc.rs`, the C library's trampoline;
+  SYSCALL.md "Exceptions"). The command tests (runtests, all but cxx:
+  libc++ is not built for riscv64) pass, with the network (DHCP, ping)
+  on virtio-net. Still to do: NVMe and xHCI (USB keyboards, by interrupt)
+  on INTx, MSI through the IMSIC (QEMU's
   `aia=aplic-imsic`; the JH7110 has none: its PCIe bridge has an MSI
   controller of its own, not driven yet), devices behind a bridge (the
   pin swizzled), and DMA on the JH7110, whose peripherals are not cache
