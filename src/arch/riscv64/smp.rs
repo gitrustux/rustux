@@ -45,13 +45,14 @@ pub fn set_cpu_number(n: usize) {
 }
 
 /// ACPI tables (physical addresses), as x86-64's smp module gives them
+/// (with a device tree, the MCFG made from its PCI host: super::pci)
 pub unsafe fn find_table(sig: &[u8; 4]) -> Option<u64> {
-    super::acpi::table(sig)
+    find_table_nth(sig, 0)
 }
 
 /// The `n`th table with this signature
 pub unsafe fn find_table_nth(sig: &[u8; 4], n: usize) -> Option<u64> {
-    super::acpi::table_nth(sig, n)
+    super::acpi::table_nth(sig, n).or_else(|| if sig == b"MCFG" && n == 0 { super::pci::made_mcfg() } else { None })
 }
 
 /// The harts of the online CPUs other than this one, as an SBI hart mask

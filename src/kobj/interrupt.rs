@@ -69,7 +69,8 @@ pub const BINDABLE_IRQS: &[u32] = &[1, 12];
 pub const ISA_VECTOR_BASE: u32 = 32;
 /// MSI slots handed out by `bind_msi`: x86-64's vectors (each has a
 /// handler, arch/amd64/msi.rs); aarch64 maps each to a GICv2m SPI or an
-/// ITS LPI (arch/arm64/msi.rs)
+/// ITS LPI (arch/arm64/msi.rs). `bind_intx` takes its slots from the
+/// same range (riscv64: arch/riscv64/pci.rs fires them)
 pub const MSI_FIRST: u32 = 0x40;
 pub const MSI_COUNT: u32 = 64;
 
@@ -92,6 +93,8 @@ pub struct Interrupt {
     pub irq: u32,
     pub vector: u32,
     pub msi: bool,
+    /// A PCI wired interrupt (arch::intx): held back until acked
+    pub intx: bool,
     /// MSI: what the device must write (arch::msi::prepare)
     msi_message: (u64, u32),
     /// Fired since the last successful wait
@@ -114,6 +117,7 @@ impl Interrupt {
             irq,
             vector,
             msi,
+            intx: false,
             msi_message,
             triggered: AtomicBool::new(false),
             timestamp: AtomicU64::new(0),
@@ -156,6 +160,27 @@ impl Interrupt {
         };
         let i = Self::make_with(0, v, true, message);
         BOUND.lock()[v as usize] = Arc::as_ptr(&i) as usize;
+        Ok(i)
+    }
+
+    /// A new interrupt object on the PCI device `rid`'s wired interrupt
+    /// (pin 1-4: INTA-INTD), for machines without MSI (arch::intx:
+    /// riscv64 with the PLIC alone). Level-triggered: after it fires the
+    /// line is held back until `ack`, which the driver calls once it has
+    /// quieted the device. NOT_SUPPORTED where there is no such path.
+    pub fn bind_intx(rid: u32, pin: u32) -> Result<Arc<Self>, RxStatus> {
+        let mut bound = BOUND.lock();
+        let v = (MSI_FIRST..MSI_FIRST + MSI_COUNT).find(|&v| bound[v as usize] == 0).ok_or(RxStatus::ERR_NO_RESOURCES)?;
+        bound[v as usize] = 1;
+        drop(bound);
+        let mut i = Self::make(0, v, false);
+        Arc::get_mut(&mut i).expect("a new object").intx = true;
+        // (in the table before the line is on: its first firing finds it)
+        BOUND.lock()[v as usize] = Arc::as_ptr(&i) as usize;
+        if let Err(e) = crate::arch::intx::bind(rid, pin, v) {
+            // (Drop clears the slot and releases nothing bound)
+            return Err(e);
+        }
         Ok(i)
     }
 
@@ -233,10 +258,14 @@ impl Interrupt {
     }
 
     /// interrupt_ack: ISA IRQs and MSIs are edge-triggered and never
-    /// masked, so there is nothing to re-enable
+    /// masked, so there is nothing to re-enable; a wired PCI interrupt's
+    /// line is let through again
     pub fn ack(&self) -> Result<(), RxStatus> {
         if self.destroyed.load(Ordering::Acquire) {
             return Err(RxStatus::ERR_CANCELED);
+        }
+        if self.intx {
+            crate::arch::intx::ack(self.vector);
         }
         Ok(())
     }
@@ -252,6 +281,9 @@ impl Drop for Interrupt {
         drop(bound);
         if self.msi {
             crate::arch::msi::release(self.vector);
+        }
+        if self.intx {
+            crate::arch::intx::release(self.vector);
         }
     }
 }

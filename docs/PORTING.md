@@ -415,13 +415,34 @@ other harts, power off) is asked of the firmware through SBI.
   `__thread_entry` set gp from a weak `__global_pointer$` (0 without it;
   for programs linked with GNU ld, which relaxes to gp). The end of user
   space is `RX_ARCH_USER_TOP` in `<rustux/arch/*.h>`, the kernel's
-  `USER_TOP` (the stack goes below it). Not yet: typing (the keyboard is
-  USB, through PCI: R6), the Rust programs (`coreutils`, `tools`: their
-  link names are left out of the image), faults delivered to a program's
-  handler (exception_entry: `RX_ARCH_FAULT_SIGNALS` is 0).
-- **R6** devices: PCI through ECAM (the device tree's `pci-host-ecam-generic`
-  or ACPI's MCFG), MSI through the IMSIC, virtio, the Rust programs
-  (`ARCH=riscv64 build-rust.sh`).
+  `USER_TOP` (the stack goes below it). Not yet: faults delivered to a
+  program's handler (exception_entry: `RX_ARCH_FAULT_SIGNALS` is 0).
+- **R6** devices (first part done 2026-12-20), by interrupt, not polled,
+  as on the first board (`-machine virt,acpi=off`: the device tree's
+  PLIC, timer and harts). PCI through ECAM: the device tree's
+  `pci-host-ecam-generic`, for which the kernel makes an MCFG
+  (`src/arch/riscv64/pci.rs`), so the kernel's PCI code and devmgr find it
+  as on the other ports; or ACPI's MCFG (QEMU 8.2's riscv64 ACPI tables
+  have none: 9.0 added it, as the PLIC; untested). No MSI without the
+  AIA, so PCI devices interrupt by their pin (INTx): the kernel finds the
+  PLIC source in the host's `interrupt-map` (root bus only; no `_PRT`
+  with ACPI) and gives a level-triggered interrupt object
+  (`RX_INTERRUPT_PCI_INTX`, `arch::intx`): the source is masked (its
+  priority 0) when it fires and let through once every object on it has
+  been acked. devmgr gives INTx to a driver that asks for it
+  (`RX_DEV_IRQ_OR_INTX`: virtio-blk and virtio-net, which read the ISR
+  register before the ack; DRIVERS.md). The serial console takes input:
+  the UART's receive interrupt (`src/arch/riscv64/uart.rs`: a 16550, or
+  the JH7110's DesignWare UART, untested) sends what is typed as text
+  records over the kernel input channel (INPUT.md), so commands can be
+  typed on the board's serial terminal. Still to do: the Rust programs
+  (`ARCH=riscv64 build-rust.sh`: `netd`, `coreutils`, `tools`, sshd; their
+  link names are left out of the image until then), NVMe and xHCI (USB
+  keyboards, by interrupt) on INTx, MSI through the IMSIC (QEMU's
+  `aia=aplic-imsic`; the JH7110 has none: its PCIe bridge has an MSI
+  controller of its own, not driven yet), devices behind a bridge (the
+  pin swizzled), and DMA on the JH7110, whose peripherals are not cache
+  coherent (QEMU's are).
 - **R7** the desktop (virtio-gpu), **R8** the image (rboot as
   `\EFI\BOOT\BOOTRISCV64.EFI`), installing, packages for riscv64
   (`rpg` knows it already), and `release.sh --riscv64` into

@@ -11,7 +11,9 @@
 //   uncached physical VMO mapped a bus at a time) or, without MCFG,
 //   through ports 0xCF8/0xCFC; walks bus 0 and every bus behind a bridge.
 // - Records each function: IDs, class, BARs (sized, except for devices
-//   the kernel itself uses: display and USB controllers), MSI/MSI-X.
+//   the kernel itself uses: display and USB controllers), MSI/MSI-X;
+//   INTx (the pin) for a driver that asks for it where there is no MSI
+//   (riscv64 with the PLIC alone).
 // - Starts a driver for each device that /etc/drivers names, giving it
 //   one channel (the device channel) through which it gets only its own
 //   device's resources; restarts a driver that ends (up to 5 quick
@@ -933,18 +935,44 @@ static int setup_msix(struct pci *p, uint32_t index, const rx_info_msi_t *m) {
     return 0;
 }
 
+// The device's wired interrupt (INTx, its pin): where the kernel has no
+// MSI (riscv64 with the PLIC alone). Level-triggered: the kernel holds
+// the line back from its firing until the driver acks
+static rx_handle_t get_intx(struct pci *p, uint32_t index, uint32_t *used, int *err) {
+    rx_pci_info_t *i = &p->info;
+    if (index != 0 || i->irq_pin < 1 || i->irq_pin > 4) { *err = -ENOTSUP; return 0; }
+    uint32_t rid = (uint32_t)i->bus << 8 | (uint32_t)i->dev << 3 | i->func;
+    rx_handle_t irq;
+    rx_status_t s = rx_interrupt_create(resource, rid | (uint32_t)i->irq_pin << 16, RX_INTERRUPT_PCI_INTX, &irq);
+    if (s != RX_OK) { *err = -rx_status_to_errno(s); return 0; }
+    // MSI and MSI-X off, INTx on (command bit 10 clear)
+    if (i->msi) cfg_write(i, i->msi + 2, 2, R16(i, i->msi + 2) & ~1u);
+    if (i->msix) cfg_write(i, i->msix + 2, 2, R16(i, i->msix + 2) & ~0x8000u);
+    cfg_write(i, 4, 2, R16(i, 4) & ~0x400u);
+    *err = 0;
+    *used = RX_DEV_IRQ_INTX;
+    return irq;
+}
+
 static rx_handle_t get_interrupt(struct pci *p, uint32_t mode, uint32_t index, uint32_t *used, int *err) {
     rx_pci_info_t *i = &p->info;
     *err = 0;
+    // (RX_DEV_IRQ_OR_INTX: the driver takes the wired interrupt when the
+    // message one is not to be had)
+    int or_intx = (mode & RX_DEV_IRQ_OR_INTX) != 0;
+    mode &= ~RX_DEV_IRQ_OR_INTX;
+    if (mode == RX_DEV_IRQ_INTX) return get_intx(p, index, used, err);
     if (mode == RX_DEV_IRQ_ANY) mode = i->msix ? RX_DEV_IRQ_MSIX : RX_DEV_IRQ_MSI;
     if ((mode == RX_DEV_IRQ_MSI && (!i->msi || index != 0)) || (mode == RX_DEV_IRQ_MSIX && !i->msix) ||
         (mode != RX_DEV_IRQ_MSI && mode != RX_DEV_IRQ_MSIX)) {
-        *err = -ENOTSUP; // INTx needs routing from ACPI (_PRT), not done yet
+        if (or_intx) return get_intx(p, index, used, err);
+        *err = -ENOTSUP;
         return 0;
     }
     rx_handle_t irq;
     uint32_t rid = (uint32_t)i->bus << 8 | (uint32_t)i->dev << 3 | i->func;
     rx_status_t s = rx_interrupt_create(resource, rid, RX_INTERRUPT_MSI, &irq);
+    if (s == RX_ERR_NOT_SUPPORTED && or_intx) return get_intx(p, index, used, err);
     if (s != RX_OK) { *err = -rx_status_to_errno(s); return 0; }
     rx_info_msi_t m;
     if (rx_object_get_info(irq, RX_INFO_INTERRUPT_MSI, &m, sizeof m, 0, 0) != RX_OK) {

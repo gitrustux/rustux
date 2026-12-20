@@ -251,6 +251,17 @@ pub struct Node {
 }
 
 impl Node {
+    /// The node at this path (up to 6 levels, names up to 48 bytes)
+    fn of(p: &[&str]) -> Node {
+        let mut n = Node { names: [[0; 48]; 6], lens: [0; 6], depth: p.len().min(6) };
+        for (i, s) in p.iter().take(6).enumerate() {
+            let l = s.len().min(48);
+            n.names[i][..l].copy_from_slice(&s.as_bytes()[..l]);
+            n.lens[i] = l;
+        }
+        n
+    }
+
     fn matches(&self, p: &[&str]) -> bool {
         p.len() == self.depth && p.iter().enumerate().all(|(i, n)| n.as_bytes() == &self.names[i][..self.lens[i]])
     }
@@ -308,12 +319,7 @@ pub fn find_compatible(compat: &[&str]) -> Option<Node> {
     let mut found: Option<Node> = None;
     walk(|p, name, value| {
         if name == "compatible" && p.len() <= 6 && value.split(|&b| b == 0).any(|w| compat.iter().any(|c| c.as_bytes() == w)) {
-            let mut n = Node { names: [[0; 48]; 6], lens: [0; 6], depth: p.len() };
-            for (i, s) in p.iter().enumerate() {
-                let l = s.len().min(48);
-                n.names[i][..l].copy_from_slice(&s.as_bytes()[..l]);
-                n.lens[i] = l;
-            }
+            let n = Node::of(p);
             let disabled = n.prop("status").is_some_and(|s| s.starts_with(b"disabled"));
             if !disabled {
                 found = Some(n);
@@ -338,4 +344,22 @@ pub fn hart_of_intc(phandle: u32) -> Option<u64> {
     });
     let cpu = cpu?;
     prop(&["cpus", cpu], "reg").and_then(number)
+}
+
+/// The node whose `phandle` is this (an interrupt parent, say)
+pub fn node_with_phandle(phandle: u32) -> Option<Node> {
+    let mut found: Option<Node> = None;
+    walk(|p, name, value| {
+        if (name == "phandle" || name == "linux,phandle") && p.len() <= 6 && be32(value, 0) == Some(phandle) {
+            found = Some(Node::of(p));
+            return true;
+        }
+        false
+    });
+    found
+}
+
+/// Cell `i` (big-endian 32 bits) of a property's value
+pub fn cell(v: &[u8], i: usize) -> Option<u32> {
+    be32(v, i * 4)
 }

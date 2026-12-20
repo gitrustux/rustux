@@ -36,8 +36,8 @@ uint8_t rx_drv_find_cap(rx_handle_t dev, uint8_t id, uint8_t from);
 // Map memory BAR `index` (uncached); its registers at the returned
 // address, NULL on failure. *bar gets its description if not NULL.
 volatile uint8_t *rx_drv_map_bar(rx_handle_t dev, uint32_t index, rx_pci_bar_t *bar);
-// An interrupt: mode RX_DEV_IRQ_ANY / MSI / MSIX, vector `index`; the mode
-// used in *used. 0 or a negative errno.
+// An interrupt: mode RX_DEV_IRQ_ANY / MSI / MSIX / INTX (| OR_INTX),
+// vector `index`; the mode used in *used. 0 or a negative errno.
 int rx_drv_interrupt(rx_handle_t dev, uint32_t mode, uint32_t index, rx_handle_t *irq, uint32_t *used);
 int rx_drv_bti(rx_handle_t dev, rx_handle_t *bti);
 int rx_drv_bus_master(rx_handle_t dev, int on);
@@ -45,6 +45,9 @@ int rx_drv_bus_master(rx_handle_t dev, int on);
 // Wait for the interrupt at most `ms` milliseconds: 1 if it fired (and is
 // acknowledged), 0 on time-out, negative on error
 int rx_drv_wait_irq(rx_handle_t irq, uint32_t ms);
+// The same without the acknowledgement: for INTx, which the driver acks
+// (rx_interrupt_ack) once it has quieted its device
+int rx_drv_wait_irq_unacked(rx_handle_t irq, uint32_t ms);
 
 // Physically contiguous, zeroed memory mapped into the driver and pinned
 // for the device: `va` for the driver, `pa` for the device

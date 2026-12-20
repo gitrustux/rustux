@@ -16,7 +16,9 @@
 //                        restarts) for the PS/2 keyboard and mouse
 //
 // Both sources send 4-byte key records (usage, modifiers, flags, 0) and
-// 8-byte pointer records (buttons, wheel, flags, 0x81, x, y). inputd
+// 8-byte pointer records (buttons, wheel, flags, 0x81, x, y); the kernel
+// also 4-byte text records (byte, 0, 0, 0x82): what a serial terminal
+// typed (riscv64's console UART), given to the console as it is. inputd
 // applies the layout (keymap.h, /etc/keymap) and the pointer speed
 // (/etc/input.conf, inputctl), repeats held keys (USB; a
 // PS/2 keyboard repeats by itself) and gives every event to the consumer
@@ -251,6 +253,27 @@ static void pointer(const unsigned char *rec) {
                    r[4] | (uint32_t)r[5] << 8 | (uint32_t)r[6] << 16 | (uint32_t)r[7] << 24);
 }
 
+// A byte from a serial terminal: text already (no layout, no repeat), to
+// a grabbing program or else the text console
+static void text_byte(uint8_t b) {
+    if (grabber) {
+        rx_input_event_t e;
+        memset(&e, 0, sizeof e);
+        e.type = RX_INPUT_KEY;
+        e.flags = RX_INPUT_PRESSED;
+        e.text[0] = (char)b;
+        e.time = rx_clock_get_monotonic();
+        to_grabber(&e);
+        return;
+    }
+    rx_input_console_t c;
+    memset(&c, 0, sizeof c);
+    c.flags = RX_INPUT_PRESSED;
+    c.len = 1;
+    c.text[0] = (char)b;
+    rx_channel_write(console, 0, &c, sizeof c, 0, 0);
+}
+
 // Records from a source: keys 4 bytes, pointer events (fourth byte 0x81) 8
 static void read_source(rx_handle_t from) {
     unsigned char buf[256];
@@ -260,6 +283,9 @@ static void read_source(rx_handle_t from) {
             if (buf[i + 3] == 0x81) {
                 if (i + 8 <= n) pointer(buf + i);
                 i += 8;
+            } else if (buf[i + 3] == 0x82) {
+                text_byte(buf[i]);
+                i += 4;
             } else {
                 key(buf[i], buf[i + 1], buf[i + 2] & 3);
                 i += 4;

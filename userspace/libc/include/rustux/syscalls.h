@@ -435,6 +435,11 @@ typedef struct {
 // ITS translates by it; 0 when unknown); RX_INFO_INTERRUPT_MSI tells what
 // to program into the device
 #define RX_INTERRUPT_MSI 0x100u
+// A PCI device's wired interrupt: rx_interrupt_create(resource, rid | pin
+// << 16, RX_INTERRUPT_PCI_INTX, &h), pin 1-4 (INTA-INTD), where there is
+// no MSI (riscv64 with the PLIC alone; RX_ERR_NOT_SUPPORTED elsewhere).
+// Level-triggered: held back from its firing until rx_interrupt_ack
+#define RX_INTERRUPT_PCI_INTX 0x200u
 typedef struct {
     uint64_t address;
     uint32_t data;

@@ -1039,7 +1039,14 @@ takes a free **MSI vector** (64 of them, 0x40-0x7F; `ERR_NO_RESOURCES`
 when all are taken): `object_get_info(INTERRUPT_MSI)` tells the address
 and data to write into the device's MSI capability or MSI-X table (a
 fixed, edge-triggered message to the boot CPU). Closing the last handle
-frees the vector.
+frees the vector. With `options` `0x200` (`RX_INTERRUPT_PCI_INTX`) it
+binds a PCI device's **wired interrupt**, `irq` its requester ID (bus <<
+8 | device << 3 | function) | pin << 16 (pin 1-4, INTA-INTD:
+configuration register 0x3D), where the kernel has no MSI (riscv64 with
+the PLIC alone: the pin's PLIC source from the device tree's
+`interrupt-map`, devices on the root bus; `ERR_NOT_SUPPORTED` elsewhere
+and with ACPI). Level-triggered and possibly shared: after it fires the
+line is held back until every object on it has been acked.
 `ERR_ALREADY_EXISTS` if another interrupt object holds the IRQ. While
 bound, the kernel's interrupt handler only records the IRQ and wakes the
 waiting thread; the driver reads the device itself. Closing the last handle
@@ -1061,7 +1068,9 @@ a deadline). Disk drivers use it so a lost interrupt cannot hang them.
 
 `interrupt_ack(rx_handle_t h)` and `interrupt_destroy(rx_handle_t h)` —
 need `WRITE`. ISA IRQs and MSIs are edge-triggered and never masked, so
-`ack` has nothing to re-enable yet. `destroy` makes the current and later waits
+for them `ack` has nothing to re-enable; a wired PCI interrupt's line
+(`RX_INTERRUPT_PCI_INTX`) is let through again, so the driver acks once
+it has quieted its device. `destroy` makes the current and later waits
 return `ERR_CANCELED`.
 
 #### IOPORTS_REQUEST (0x84) / IOPORTS_RELEASE (0x85)

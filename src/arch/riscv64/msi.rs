@@ -5,9 +5,10 @@
 // https://opensource.org/licenses/MIT
 
 //! Message-signalled interrupts on riscv64: the AIA's IMSIC (each slot
-//! one of a hart's interrupt identities) comes with R6; until then a
-//! driver that asks for MSI is told it is not supported, and polls or
-//! uses a wired interrupt as on machines without it.
+//! one of a hart's interrupt identities) is still to come (QEMU's
+//! `aia=aplic-imsic`; the JH7110 has none). Until then a driver that
+//! asks for MSI is told it is not supported, and takes the device's
+//! wired interrupt through the PLIC (arch::intx: riscv64/pci.rs) or polls.
 
 use crate::arch::types::RxStatus;
 

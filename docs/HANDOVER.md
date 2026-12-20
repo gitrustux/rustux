@@ -192,7 +192,7 @@ address answers 200, the root `rustica-live-amd64.img` now points at
 stable 0.2.11; the unrelated dead link `rustica-live-amd64-rustux.img`
 left as it was).
 
-Since `_stepBP3`, in no handoff yet: the riscv64 port, R0-R5
+Since `_stepBP3`, in no handoff yet: the riscv64 port, R0-R6 (part)
 (PORTING.md "riscv64": the toolchain, `scripts/elf2efi.py`, rboot and
 the kernel built for riscv64; R1 boots in QEMU with EDK2, with ACPI and
 with a device tree; R2 the kernel's Sv39 page tables, the memory layout
@@ -201,7 +201,12 @@ x86-64 and aarch64); R3 traps, the tick (Sstc or SBI TIME), the PLIC; R4 the oth
 (SBI HSM, IPI, RFENCE); R5 U-mode (system calls, faults, the context
 switch; `src/arch/eltest.c`, now shared with aarch64; `/bin/init` to
 the shell's prompt; `ARCH=riscv64 userspace/build.sh`; the C library's
-end of user space per architecture, `RX_ARCH_USER_TOP`):
+end of user space per architecture, `RX_ARCH_USER_TOP`); R6 PCI from
+the device tree with wired interrupts (INTx) through the PLIC
+(`RX_INTERRUPT_PCI_INTX`, devmgr's `RX_DEV_IRQ_OR_INTX`, virtio-blk and
+virtio-net), the serial console's input by the UART's interrupt (text
+records to inputd). The x86-64 binaries in `userspace/bin` rebuilt for
+it (devmgr, inputd, the drivers: x86-64 behaves as before, MSI there):
 `run-riscv64-test.sh`, `qemu-efi-riscv64`
 installed 2026-12-20). It goes in a handoff of its own, with its own
 tests.

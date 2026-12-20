@@ -73,8 +73,9 @@ struct desc { uint64_t addr; uint32_t len; uint16_t flags, next; };
 
 static const char *where = "?";
 static rx_handle_t dev, irq;
-static volatile uint8_t *common, *notify_at, *devcfg;
+static volatile uint8_t *common, *notify_at, *devcfg, *isr;
 static int polling;
+static int intx;  // the wired interrupt: the ISR register read (it lowers the line) before the ack
 static uint16_t qsize, last_used;
 static rx_dma_buf_t ring, data;
 static volatile struct desc *descs;
@@ -140,7 +141,11 @@ static int request(uint32_t type, uint64_t sector, uint32_t bytes, int to_device
             waited++;
             if (waited > 100 + 10000) return -ETIMEDOUT; // ~10 s
         } else {
-            int r = rx_drv_wait_irq(irq, 10000);
+            int r = intx ? rx_drv_wait_irq_unacked(irq, 10000) : rx_drv_wait_irq(irq, 10000);
+            if (r > 0 && intx) {
+                (void)r8(isr, 0);
+                rx_interrupt_ack(irq);
+            }
             if (r <= 0 && used_hdr[1] == last_used) {
                 fprintf(stderr, "virtio-blk %s: no interrupt for 10 s; polling from now on\n", where);
                 polling = 1;
@@ -193,6 +198,7 @@ int main(int argc, char **argv) {
             notify_mult = rx_drv_cfg_read(dev, cap + 16, 4);
             notify_cap = cap;
         } else if (type == CAP_DEVICE && !devcfg) devcfg = cap_target(cap);
+        else if (type == CAP_ISR && !isr) isr = cap_target(cap);
     }
     if (!common || !notify_base || !devcfg) return fail("no virtio 1.0 configuration structures (a legacy-only device?)");
     (void)notify_cap;
@@ -222,9 +228,12 @@ int main(int argc, char **argv) {
     if (rx_dma_alloc(bti, 3 * 4096, 0, &ring) < 0 || rx_dma_alloc(bti, DATA_SIZE, 0, &data) < 0) return fail("no DMA memory");
     rx_drv_bus_master(dev, 1);
 
-    // Interrupt: MSI-X vector 0 for the queue; without MSI-X, poll
+    // Interrupt: MSI-X vector 0 for the queue; without MSI (riscv64 with
+    // the PLIC alone) the wired one, which the ISR register's read lowers;
+    // without either, poll
     uint32_t used_mode = 0;
-    if (rx_drv_interrupt(dev, RX_DEV_IRQ_MSIX, 0, &irq, &used_mode) < 0) polling = 1;
+    if (rx_drv_interrupt(dev, RX_DEV_IRQ_MSIX | (isr ? RX_DEV_IRQ_OR_INTX : 0), 0, &irq, &used_mode) < 0) polling = 1;
+    else intx = used_mode == RX_DEV_IRQ_INTX;
     w16(common, C_MSIX_CFG, NO_VECTOR);
 
     w16(common, C_QSELECT, 0);
@@ -242,7 +251,7 @@ int main(int argc, char **argv) {
     w64(common, C_QDESC, ring.pa);
     w64(common, C_QDRIVER, ring.pa + 1024);
     w64(common, C_QDEVICE, ring.pa + 4096);
-    if (!polling) {
+    if (!polling && !intx) {
         w16(common, C_QMSIX, 0);
         if (r16(common, C_QMSIX) != 0) {
             fprintf(stderr, "virtio-blk %s: the device did not take MSI-X vector 0; polling\n", where);
@@ -272,6 +281,8 @@ int main(int argc, char **argv) {
     memset((void *)data.va, 0, 32);
     if (request(T_GET_ID, 0, 20, 0) == 0 && data.va[0]) snprintf(info.model, sizeof info.model, "VirtIO %.20s", (const char *)data.va);
     else strcpy(info.model, "VirtIO disk");
+    printf("virtio-blk %s: %llu sectors, interrupts: %s\n", where, (unsigned long long)sectors,
+           polling ? "none (polled)" : intx ? "INTx" : "MSI-X");
     rx_blockdev_ops_t ops = { rd, (want & F_RO) ? 0 : wr, fl };
     int r = rx_blockdev_publish(&ops, 0, &info, DATA_SIZE / 512, 0);
     if (r < 0) {

@@ -158,13 +158,19 @@ pub fn sys_resource_create(args: SyscallArgs) -> SyscallRet {
 
 /// interrupt_create option: an MSI vector instead of an ISA IRQ
 pub const INTERRUPT_MSI: usize = 0x100;
+/// interrupt_create option: a PCI device's wired interrupt (INTx)
+pub const INTERRUPT_PCI_INTX: usize = 0x200;
 
 /// interrupt_create(resource, irq, options, *out) — bind a legacy ISA IRQ
 /// (1, the PS/2 keyboard; 12, the mouse), or with INTERRUPT_MSI a free MSI
 /// slot, `irq` then the device's PCI requester ID (bus << 8 | device << 3 |
 /// function; aarch64's ITS translates by it; 0 when unknown);
 /// object_get_info(INTERRUPT_MSI) then tells the address and data to
-/// program into the device
+/// program into the device. With INTERRUPT_PCI_INTX the device's wired
+/// interrupt, `irq` then its requester ID | pin << 16 (pin 1-4, INTA-INTD:
+/// configuration register 0x3D), where there is no MSI (riscv64 with the
+/// PLIC alone; NOT_SUPPORTED elsewhere): level-triggered, held back from
+/// its firing until interrupt_ack, so the driver quiets its device first
 pub fn sys_interrupt_create(args: SyscallArgs) -> SyscallRet {
     let (res, irq, options, out) = (args.arg_u32(0), args.arg_u32(1), args.arg(2), args.arg(3));
     ret((|| {
@@ -172,6 +178,7 @@ pub fn sys_interrupt_create(args: SyscallArgs) -> SyscallRet {
         let i = match options {
             0 => Interrupt::bind(irq)?,
             INTERRUPT_MSI if irq <= 0xffff => Interrupt::bind_msi(irq)?,
+            INTERRUPT_PCI_INTX if (1..=4).contains(&(irq >> 16)) => Interrupt::bind_intx(irq & 0xffff, irq >> 16)?,
             _ => return Err(RxStatus::ERR_INVALID_ARGS),
         };
         user::check(out, 4, true)?;

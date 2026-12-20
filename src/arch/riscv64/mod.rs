@@ -8,8 +8,9 @@
 //! the CPU and the clock, each CPU's state, the device tree and ACPI. The
 //! rest of the kernel reaches them through the same `arch::*` facades as
 //! x86-64 and aarch64; page tables (R2: Sv39), traps, the timer and the
-//! PLIC (R3); the other CPUs (R4), user programs (R5) and MSI (R6) are
-//! still to come.
+//! PLIC (R3); the other CPUs (R4), user programs (R5); PCI from the
+//! device tree with wired interrupts through the PLIC (R6); MSI (the
+//! IMSIC) still to come.
 
 #[cfg(target_arch = "riscv64")]
 pub mod sbi;
@@ -35,6 +36,10 @@ pub mod smp;
 pub mod trap;
 #[cfg(target_arch = "riscv64")]
 pub mod plic;
+#[cfg(target_arch = "riscv64")]
+pub mod pci;
+#[cfg(target_arch = "riscv64")]
+pub mod uart;
 /// Message-signalled interrupts: the IMSIC (R6)
 #[cfg(target_arch = "riscv64")]
 pub mod msi;

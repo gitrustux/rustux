@@ -12,8 +12,10 @@
 # the kernel high, user address spaces), R3 (traps, the tick, the PLIC),
 # R4 (the other harts, IPIs, remote TLB flushes), R5 (six test programs
 # in U-mode, then /bin/init from the boot image to the shell's prompt;
-# the programs from ARCH=riscv64 userspace/build.sh). No typing yet: the
-# keyboard comes with PCI (R6).
+# the programs from ARCH=riscv64 userspace/build.sh), R6 so far (PCI:
+# a virtio disk and network card on their wired interrupts through the
+# PLIC; commands typed on the serial terminal, by the UART's interrupt:
+# lsblk, mkfs.ext2 and fsck.ext2 on the disk).
 # Also that rboot builds for riscv64 and converts (R0); booting it comes
 # with the image (R8).
 #
@@ -21,7 +23,7 @@
 # (scripts/check-ports.sh --quick), so x86-only code cannot creep back.
 #
 # Needs qemu-system-riscv64 (Debian/Ubuntu: qemu-system-misc) and EDK2's
-# RISC-V firmware (qemu-efi-riscv64), python3.
+# RISC-V firmware (qemu-efi-riscv64), python3, socat.
 #
 # Usage: scripts/run-riscv64-test.sh [KERNEL.efi]
 set -u
@@ -33,6 +35,7 @@ FW=${RISCV64_FIRMWARE:-/usr/share/qemu-efi-riscv64}
 CODE=$FW/RISCV_VIRT_CODE.fd
 VARS=$FW/RISCV_VIRT_VARS.fd
 command -v qemu-system-riscv64 >/dev/null || { echo "run-riscv64-test: no qemu-system-riscv64"; exit 2; }
+command -v socat >/dev/null || { echo "run-riscv64-test: no socat"; exit 2; }
 bash scripts/check-ports.sh --quick || { echo "run-riscv64-test: portable code no longer builds for every port"; exit 1; }
 BUILD=(--release --target "$T" -Zbuild-std=core,alloc,compiler_builtins -Zbuild-std-features=compiler-builtins-mem)
 fails=0
@@ -85,18 +88,33 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   # Sv39 harts without Svadu, as the likely first board's (the
   # VisionFive 2's U74: no Sv48, A and D not set by the hardware)
   # (in the background: the kernel runs until stopped. Up to 180 s for
-  # the shell's prompt, or a failure, then this QEMU is stopped)
-  local log="$W/serial-$name.log" pid t
+  # the shell's prompt, or a failure; with a device tree, commands typed
+  # on the serial terminal (a socket); then this QEMU is stopped.) A
+  # virtio disk and network card on PCI (R6)
+  local log="$W/serial-$name.log" sock="$W/serial-$name.sock" pid t
+  rm -f "$W/disk.img"
+  truncate -s 64M "$W/disk.img"
   qemu-system-riscv64 -M "$machine" -cpu rv64,sv48=off,svadu=off$cpuopt -m 1G -smp 4 -nographic -no-reboot \
     -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
     -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
-    -kernel "$EFI" -serial file:"$log" -monitor none </dev/null >/dev/null 2>&1 &
+    -drive file="$W/disk.img",if=none,id=d0,format=raw -device virtio-blk-pci,drive=d0 \
+    -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+    -chardev socket,id=c0,path="$sock",server=on,wait=off,logfile="$log" -serial chardev:c0 \
+    -kernel "$EFI" -monitor none </dev/null >/dev/null 2>&1 &
   pid=$!
   for t in $(seq 180); do
     grep -aqE 'rustux.*:.*/root.* > |PANIC|FATAL|KERNEL EXCEPTION|\[TRAP\] early' "$log" 2>/dev/null && break
     kill -0 "$pid" 2>/dev/null || break
     sleep 1
   done
+  sleep 2
+  if [ "$where" != acpi ] && grep -aqE 'rustux.*:.*/root.* > ' "$log"; then
+    # (typed slowly: one command at a time, each given time to finish)
+    { printf 'echo typed-on-the-serial-terminal\r'; sleep 3
+      printf 'lsblk\r'; sleep 3
+      printf 'mkfs.ext2 /dev/vda && echo mkfs-done\r'; sleep 10
+      printf 'fsck.ext2 /dev/vda && echo fsck-done\r'; sleep 10; } | socat - UNIX-CONNECT:"$sock" >/dev/null 2>&1
+  fi
   sleep 1
   kill "$pid" 2>/dev/null
   wait "$pid" 2>/dev/null
@@ -168,6 +186,35 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   check '^Init process \(PID 1\) starting' "R5: init runs"
   check 'Welcome to Rustica OS' "R5: the shell started (fsd, the programs from /bin through it)"
   check 'rustux.*:.*/root.* > ' "R5: the shell's prompt"
+  if [ "$where" = acpi ]; then
+    # (QEMU 8.2's ACPI tables for riscv64 have no MCFG and no SPCR: 9.0
+    # added them. With an MCFG the drivers would poll: no wired
+    # interrupts without the device tree's interrupt-map, no MSI without
+    # the IMSIC)
+    if printf '%s\n' "$LOG" | grep -q '^\[PCI\] no PCI host'; then
+      echo "  --   no MCFG in QEMU's ACPI tables (QEMU before 9.0): PCI not tested with ACPI"
+    else
+      check '\[PCI\] ECAM at 0x0*30000000, buses 0-255 \(ACPI MCFG' "R6: PCI from ACPI's MCFG"
+      check 'virtio-blk 00:0[0-9a-f]\.0: 131072 sectors, interrupts: none \(polled\)' "R6: the virtio disk (polled: no INTx routing from ACPI)"
+      check 'virtio-net 00:0[0-9a-f]\.0: .*, link up \(polling\)' "R6: the virtio network card (polled)"
+    fi
+  else
+    check '\[PCI\] ECAM at 0x0*30000000, buses 0-255 \(device tree' "R6: PCI from the device tree (an MCFG made for it)"
+    check 'virtio-blk 00:0[0-9a-f]\.0: 131072 sectors, interrupts: INTx' "R6: the virtio disk on its wired interrupt (PLIC, by the interrupt-map)"
+    check 'virtio-net 00:0[0-9a-f]\.0: .*, link up \(INTx\)' "R6: the virtio network card on its wired interrupt"
+    check '\[INPUT\] serial console: UART at 0x0*10000000, PLIC source 10' "R6: the serial console's input by the UART's interrupt"
+    check '^typed-on-the-serial-terminal$' "R6: a command typed on the serial terminal ran"
+    check '^vda +0 +64M +0 disk' "R6: lsblk lists the virtio disk"
+    check '^mkfs-done$' "R6: mkfs.ext2 on the virtio disk (writes by interrupt)"
+    check '^fsck-done$' "R6: fsck.ext2 finds it clean (reads by interrupt)"
+    # (a driver whose interrupt never came falls back to polling, and says so)
+    if printf '%s\n' "$LOG" | grep -qE 'no interrupt for 10 s|polling from now on'; then
+      echo "  FAIL R6: every interrupt came (a driver fell back to polling)"
+      fails=$((fails + 1))
+    else
+      echo "  ok   R6: every interrupt came (no driver fell back to polling)"
+    fi
+  fi
   if printf '%s\n' "$LOG" | grep -qE '^init: .*(cannot|failed)'; then
     echo "  FAIL init started all its services:"; printf '%s\n' "$LOG" | grep -E '^init: .*(cannot|failed)' | head -5 | sed 's/^/        /'
     fails=$((fails + 1))

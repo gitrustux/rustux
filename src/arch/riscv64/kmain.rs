@@ -33,7 +33,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use uefi::prelude::*;
 use uefi::table::cfg::ConfigTableEntry;
 
-use rustux::arch::riscv64::{acpi, cpu, fdt, mmu, percpu, platform, plic, sbi, smp, timer, trap};
+use rustux::arch::riscv64::{acpi, cpu, fdt, mmu, percpu, platform, plic, sbi, smp, timer, trap, uart};
 use rustux::mm::pmm;
 
 /// The device tree's GUID in UEFI's configuration table
@@ -454,6 +454,7 @@ extern "C" fn kernel_main_high() -> ! {
     mmu_self_test(pc);
     traps_and_interrupts();
     other_harts();
+    pci_host();
 
     // R5: user programs. The trap hooks, then six copies of the first
     // test program; every CPU then runs the scheduler.
@@ -537,10 +538,37 @@ fn on_svc(f: &mut trap::Frame) {
 struct PageAligned<B: ?Sized>(B);
 static BOOT_PAGES: &PageAligned<[u8]> = &PageAligned(*include_bytes!(concat!(env!("OUT_DIR"), "/bootfs-embed.img")));
 
+/// R6: the PCI host's configuration space (ECAM): ACPI's MCFG, or the
+/// device tree's host, for which an MCFG is made (rustux::arch::riscv64::pci)
+fn pci_host() {
+    use rustux::arch::riscv64::pci;
+    let (base, first, last, from) = if let Some((b, f, l)) = pci::init(page) {
+        (b, f, l, "device tree")
+    } else if let Some(t) = unsafe { acpi::table(b"MCFG") } {
+        let rd = |off: u64, n: usize| -> u64 {
+            let p = mmu::phys_to_virt(t + off) as *const u8;
+            (0..n).rev().fold(0u64, |v, i| (v << 8) | unsafe { core::ptr::read(p.add(i)) } as u64)
+        };
+        (rd(44, 8), rd(54, 1) as u8, rd(55, 1) as u8, "ACPI MCFG")
+    } else {
+        say("[PCI] no PCI host (no ECAM in the device tree or ACPI)\n");
+        return;
+    };
+    say("[PCI] ECAM at ");
+    say_hex(base + ((first as u64) << 20));
+    say(", buses ");
+    say_dec(first as u64);
+    say("-");
+    say_dec(last as u64);
+    say(" (");
+    say(from);
+    say(if from == "device tree" { "; wired interrupts through the PLIC by its interrupt-map)\n" } else { "; no wired interrupts: ACPI's _PRT is not read)\n" });
+}
+
 /// R5: /bin/init from the boot image, with the handles x86-64 and arm64
 /// give it (the root resource, the kernel input channel, the boot image's
-/// VMO) and the command line's words as its arguments. No input devices
-/// yet (R6): the input channel stays quiet
+/// VMO) and the command line's words as its arguments. The input channel
+/// carries what is typed on the serial terminal (R6; no USB keyboard yet)
 fn start_init() {
     use rustux::kobj::{KObject, Rights};
     use rustux::process::launch::{self, pa};
@@ -563,6 +591,21 @@ fn start_init() {
             return;
         }
     };
+    // R6: what is typed on the serial terminal, by the UART's interrupt
+    match uart::start_input(page) {
+        Ok((base, irq)) => {
+            say("[INPUT] serial console: UART at ");
+            say_hex(base);
+            say(", PLIC source ");
+            say_dec(irq as u64);
+            say(" (its receive interrupt)\n");
+        }
+        Err(e) => {
+            say("[INPUT] no serial console input: ");
+            say(e);
+            say("\n");
+        }
+    }
     let read_only = Rights::BASIC | Rights::READ | Rights::MAP | Rights::GET_PROPERTY;
     let extra = alloc::vec![
         (pa::ROOT_RESOURCE, KObject::Resource(rustux::kobj::interrupt::Resource::root()), Rights(Rights::RESOURCE)),
@@ -770,42 +813,22 @@ fn other_harts() {
     say("a TLB flush on every hart (SBI RFENCE)\n");
 }
 
-static UART_REGS: AtomicU64 = AtomicU64::new(0);
-static UART_SHIFT: AtomicU64 = AtomicU64::new(0);
 static UART_IRQS: AtomicU64 = AtomicU64::new(0);
 
 fn on_uart(_irq: u32) {
-    let (va, sh) = (UART_REGS.load(Ordering::Acquire), UART_SHIFT.load(Ordering::Relaxed));
-    unsafe {
-        // IIR read (the interrupt's reason), then IER 0: no more
-        let _ = core::ptr::read_volatile((va + (2 << sh)) as *const u8);
-        core::ptr::write_volatile((va + (1 << sh)) as *mut u8, 0);
-    }
+    // IIR read (the interrupt's reason), then IER 0: no more
+    let _ = uart::read(2);
+    uart::write(1, 0);
     UART_IRQS.fetch_add(1, Ordering::AcqRel);
 }
 
 /// The 16550 UART's "transmitter empty" interrupt, which comes as soon
 /// as it is enabled: (its PLIC source, whether it came within 100 ms)
 fn uart_interrupt_test() -> Option<(u32, bool)> {
-    let (base, irq, shift) = if let Some(n) = fdt::find_compatible(&["ns16550a", "ns16550"]) {
-        let irq = n.prop("interrupts").and_then(fdt::number)? as u32;
-        let shift = n.prop("reg-shift").and_then(fdt::number).unwrap_or(0);
-        (n.reg()?.0, irq, shift)
-    } else {
-        // ACPI SPCR: the base address (a GAS, its address at 44), the GSI at 54
-        let t = unsafe { acpi::table(b"SPCR") }?;
-        let rd = |off: u64, n: usize| -> u64 {
-            let p = mmu::phys_to_virt(t + off) as *const u8;
-            (0..n).rev().fold(0u64, |v, i| (v << 8) | unsafe { core::ptr::read(p.add(i)) } as u64)
-        };
-        let irq = plic::source_of_gsi(rd(54, 4) as u32)?;
-        (rd(44, 8), irq, 0)
-    };
-    let va = unsafe { mmu::map_mmio(base, 0x1000, page) }.ok()?;
-    UART_REGS.store(va, Ordering::Release);
-    UART_SHIFT.store(shift, Ordering::Relaxed);
+    let (base, irq, shift, width) = uart::find()?;
+    uart::map(base, shift, width, page)?;
     plic::enable(irq, on_uart).ok()?;
-    unsafe { core::ptr::write_volatile((va + (1 << shift)) as *mut u8, 0x02) };
+    uart::write(1, 0x02);
     let end = timer::counter() + timer::frequency() / 10;
     while UART_IRQS.load(Ordering::Acquire) == 0 && timer::counter() < end {
         cpu::wait_for_interrupt();

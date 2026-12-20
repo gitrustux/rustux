@@ -102,7 +102,12 @@ typedef struct {
 #define RX_DEV_OP_GET_BAR      4
 // Request: u32 mode (RX_DEV_IRQ_*), u32 index. Reply: u32 mode used and
 // one handle: an interrupt object. devmgr programs the device (MSI:
-// index 0 only; MSI-X: index < msix_count) and turns off INTx.
+// index 0 only; MSI-X: index < msix_count) and turns off INTx. INTx
+// (index 0; the device's pin) where the kernel has no MSI (riscv64 with
+// the PLIC alone): level-triggered, so the kernel holds the line back
+// from its firing until rx_interrupt_ack, and the driver quiets its
+// device (reads or clears its interrupt status) before it acks
+// (rx_drv_wait_irq_unacked, then rx_interrupt_ack).
 #define RX_DEV_OP_GET_INTERRUPT 5
 // Reply: one handle: a BTI for this device (DMA)
 #define RX_DEV_OP_GET_BTI      6
@@ -112,6 +117,10 @@ typedef struct {
 #define RX_DEV_IRQ_ANY  0u   // MSI-X if the device has it, else MSI
 #define RX_DEV_IRQ_MSI  1u
 #define RX_DEV_IRQ_MSIX 2u
+#define RX_DEV_IRQ_INTX 3u
+// With ANY, MSI or MSIX: INTx when that is not to be had (only for a
+// driver that quiets its device before it acks)
+#define RX_DEV_IRQ_OR_INTX 0x100u
 
 // ---- /svc/devmgr ----
 

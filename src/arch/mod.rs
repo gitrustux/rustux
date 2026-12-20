@@ -5,7 +5,7 @@
 // https://opensource.org/licenses/MIT
 
 //! What differs between architectures. The rest of the kernel uses the
-//! facades here (cpu, mmu, percpu, smp, platform, context, msi, types);
+//! facades here (cpu, mmu, percpu, smp, platform, context, msi, intx, types);
 //! each picks the implementation from amd64/, arm64/ or riscv64/
 //! (docs/PORTING.md).
 
@@ -19,6 +19,8 @@ pub mod smp;
 pub mod platform;
 /// Message-signalled interrupts (arch::msi)
 pub mod msi;
+/// PCI wired interrupts (arch::intx)
+pub mod intx;
 pub mod context;
 pub mod arm64;
 pub mod riscv64;

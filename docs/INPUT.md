@@ -16,7 +16,11 @@ applies the keyboard layout and decides who gets each event.
 Both sources send the same records over a channel: a key is 4 bytes
 (usage, modifiers, flags, 0); a pointer event 8 (buttons, wheel, flags with
 bit 0 absolute, 0x81, then X and Y as little-endian 16-bit numbers:
-relative motion with Y down, or 0..32767 across the screen).
+relative motion with Y down, or 0..32767 across the screen). The kernel
+also sends what is typed on a serial terminal (riscv64's console UART,
+by its receive interrupt) as 4-byte text records (the byte, 0, 0, 0x82),
+which inputd gives the console (or a grabbing program) as they are: no
+layout, no repeat (the terminal sends text and escape sequences).
 
 ## inputd
 

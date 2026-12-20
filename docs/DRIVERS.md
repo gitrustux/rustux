@@ -138,10 +138,19 @@ the table size) or `RX_DEV_IRQ_ANY` (MSI-X if the device has it). devmgr
 takes a free MSI vector from the kernel (`interrupt_create` with
 `RX_INTERRUPT_MSI`), writes its address and data into the device's MSI
 capability or MSI-X table entry, enables it, turns on bus mastering and
-turns off INTx. Legacy INTx is not offered yet: which IOAPIC input a PCI
-pin is wired to is in the ACPI namespace (`_PRT`), which needs an AML
-interpreter; the devices that matter (NVMe, xHCI, virtio, network) all
-have MSI or MSI-X.
+turns off INTx. Legacy INTx (`RX_DEV_IRQ_INTX`, index 0) only where the
+kernel has no MSI, which so far is riscv64 with the PLIC alone (QEMU's
+`virt` without the AIA): the kernel finds the device's pin in the device
+tree's `interrupt-map` (`interrupt_create` with `RX_INTERRUPT_PCI_INTX`)
+and devmgr turns MSI and MSI-X off and INTx on. Elsewhere which IOAPIC
+input a pin is wired to is in the ACPI namespace (`_PRT`), which needs
+an AML interpreter, and the devices that matter (NVMe, xHCI, virtio,
+network) all have MSI or MSI-X. INTx is level-triggered: the kernel
+holds the line back from its firing until `interrupt_ack`, so a driver
+quiets its device (virtio: reads the ISR register) before it acks
+(`rx_drv_wait_irq_unacked`, then `rx_interrupt_ack`). A driver says it
+does by adding `RX_DEV_IRQ_OR_INTX` to the mode: INTx when the MSI or
+MSI-X it asks for is not to be had (virtio-blk and virtio-net do).
 
 When a driver ends, devmgr turns off the device's MSI, MSI-X and bus
 mastering, closes the channel and starts the driver again. After five
@@ -257,7 +266,7 @@ DMA buffers (`rx_dma_alloc`).
 
 | Driver | Devices | Notes |
 |--------|---------|-------|
-| `virtio-blk` | `1af4:1001`, `1af4:1042`: QEMU, KVM, cloud servers | virtio 1.0 (the capabilities' configuration structures), one split virtqueue, MSI-X vector 0 (polling if the device has none or no interrupt comes within 10 s); `vda`, `vdb`, ...; read-only if the device says so; flush when offered |
+| `virtio-blk` | `1af4:1001`, `1af4:1042`: QEMU, KVM, cloud servers | virtio 1.0 (the capabilities' configuration structures), one split virtqueue, MSI-X vector 0 (INTx without MSI: riscv64; polling if the device has neither or no interrupt comes within 10 s); `vda`, `vdb`, ...; read-only if the device says so; flush when offered |
 | `usb-storage` | USB class 8, bulk-only (`usb=08:06:50`) | see "USB storage"; `sda`, `sdb`, ...; removable flag from INQUIRY, read-only when the write-protect switch is on |
 | `nvme` | class `01:08:02` | **write-locked** (step 20): every write refused unless `nvme=rw` is on the kernel command line (the entry of a Rustica installed on it) or root sends `RX_BLOCK_OP_ALLOW_WRITE` (the installer, after the user confirmed: INSTALL.md); then write and flush commands, never write-zeroes, format or sanitize; one admin and one I/O queue pair on MSI-X (MSI, or polling), PRP lists for transfers over 8 KiB, the controller's transfer limit (MDTS), 512-byte and 4 KiB blocks, the first active namespace: `nvme0n1` |
 

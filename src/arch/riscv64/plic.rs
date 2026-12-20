@@ -36,6 +36,8 @@ static REGS: AtomicU64 = AtomicU64::new(0);
 static SOURCES: AtomicU32 = AtomicU32::new(0);
 /// ACPI's global system interrupt number of source 0 (0 from a device tree)
 static GSI_BASE: AtomicU32 = AtomicU32::new(0);
+/// The device tree node's phandle (0: none, or from ACPI)
+static PHANDLE: AtomicU32 = AtomicU32::new(0);
 /// Each hart's S-mode context (by hart ID, `u32::MAX` none), and each
 /// CPU's context registers, mapped
 static HART_CONTEXT: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(u32::MAX) }; MAX_CPUS];
@@ -43,6 +45,9 @@ static CPU_CONTEXT: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CP
 static CPU_CONTEXT_ID: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(u32::MAX) }; MAX_CPUS];
 static HANDLERS: [AtomicU64; MAX_SOURCES] = [const { AtomicU64::new(0) }; MAX_SOURCES];
 static SPURIOUS: AtomicU64 = AtomicU64::new(0);
+/// The enable words' read, change and write (sources are turned on and
+/// off from system calls on any hart: drivers binding their interrupts)
+static ENABLE_LOCK: crate::sync::IrqMutex<()> = crate::sync::IrqMutex::new(());
 static UNHANDLED: AtomicU64 = AtomicU64::new(0);
 
 /// Where the PLIC was described
@@ -71,6 +76,9 @@ fn from_fdt() -> Option<(u64, u32)> {
     let node = super::fdt::find_compatible(&["riscv,plic0", "sifive,plic-1.0.0", "starfive,jh7110-plic"])?;
     let (base, _) = node.reg()?;
     let sources = node.prop("riscv,ndev").and_then(super::fdt::number).unwrap_or(0) as u32;
+    if let Some(ph) = node.prop("phandle").or_else(|| node.prop("linux,phandle")).and_then(|v| super::fdt::cell(v, 0)) {
+        PHANDLE.store(ph, Ordering::Relaxed);
+    }
     let ie = node.prop("interrupts-extended")?;
     // (phandle, cause) pairs, one per context; cause 9 is S-mode
     for (context, pair) in ie.chunks_exact(8).enumerate() {
@@ -157,6 +165,11 @@ pub fn source_of_gsi(gsi: u32) -> Option<u32> {
     gsi.checked_sub(GSI_BASE.load(Ordering::Relaxed)).filter(|&s| s >= 1 && s <= sources())
 }
 
+/// The PLIC's phandle in the device tree (what an `interrupt-map` names)
+pub fn phandle() -> Option<u32> {
+    Some(PHANDLE.load(Ordering::Relaxed)).filter(|&p| p != 0)
+}
+
 pub fn sources() -> u32 {
     SOURCES.load(Ordering::Relaxed)
 }
@@ -197,6 +210,7 @@ pub fn enable(irq: u32, handler: fn(u32)) -> Result<(), &'static str> {
         return Err("plic: no such source");
     }
     HANDLERS[irq as usize].store(handler as usize as u64, Ordering::Release);
+    let _held = ENABLE_LOCK.lock();
     unsafe {
         w32(regs + 4 * irq as u64, 1);
         let word = regs + ENABLE + 0x80 * context as u64 + 4 * (irq as u64 / 32);
@@ -212,11 +226,25 @@ pub fn disable(irq: u32) {
     if regs == 0 || context == u32::MAX || irq == 0 || irq > sources() {
         return;
     }
+    let _held = ENABLE_LOCK.lock();
     unsafe {
         let word = regs + ENABLE + 0x80 * context as u64 + 4 * (irq as u64 / 32);
         w32(word, r32(word) & !(1 << (irq % 32)));
         w32(regs + 4 * irq as u64, 0);
     }
+}
+
+/// Source `irq` held back (priority 0: never delivered) or let through
+/// again, its handler and enable bit kept: a level-triggered source's
+/// mask until its driver has quieted the device (PCI INTx). The priority
+/// is a register of its own per source, so no other source's bits are
+/// read and written back (as the enable words would be)
+pub fn set_masked(irq: u32, masked: bool) {
+    let regs = REGS.load(Ordering::Acquire);
+    if regs == 0 || irq == 0 || irq > sources() {
+        return;
+    }
+    unsafe { w32(regs + 4 * irq as u64, if masked { 0 } else { 1 }) };
 }
 
 /// An external interrupt (from the trap handler): every pending source

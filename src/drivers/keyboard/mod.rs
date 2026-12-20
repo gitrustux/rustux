@@ -11,7 +11,9 @@
 //! The USB keyboard driver is still in the kernel: it is polled on the
 //! timer tick, its characters collect in a buffer here, and they go out
 //! over the kernel input channel, whose other end belongs to `init`
-//! (keyboard layouts are applied in userspace, by `inputd`).
+//! (keyboard layouts are applied in userspace, by `inputd`). A serial
+//! terminal's bytes (riscv64's console UART) go over the same channel
+//! as text records (`send_text`).
 //!
 //! ## Hardware
 //! - Data port: 0x60
@@ -132,6 +134,24 @@ pub fn tick() {
 /// Add a character from a USB keyboard
 pub fn push_input(c: u8) {
     INPUT.lock().buffer.write(c);
+}
+
+/// Bytes typed on a serial terminal (riscv64's console UART), sent at
+/// once as records of their own: [byte, 0, 0, 0x82], which inputd gives
+/// the console as they are (no keyboard layout: a terminal sends text,
+/// escape sequences included). Called from the UART's interrupt handler
+pub fn send_text(bytes: &[u8]) {
+    if bytes.is_empty() {
+        return;
+    }
+    let mut data = alloc::vec::Vec::with_capacity(bytes.len() * 4);
+    for &b in bytes {
+        data.extend_from_slice(&[b, 0, 0, 0x82]);
+    }
+    let input = INPUT.lock();
+    if let Some(ch) = input.channel.as_ref() {
+        let _ = ch.write(crate::kobj::channel::Message { data, handles: alloc::vec::Vec::new(), sender: crate::kobj::channel::Sender::KERNEL });
+    }
 }
 
 /// Check if keyboard driver has been initialized

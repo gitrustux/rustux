@@ -29,6 +29,7 @@
 
 #define CAP_COMMON 1
 #define CAP_NOTIFY 2
+#define CAP_ISR    3
 #define CAP_DEVICE 4
 
 #define C_DFSELECT  0x00
@@ -78,6 +79,8 @@ static rx_handle_t dev, irq, bti;
 static volatile uint8_t *common, *notify_base, *devcfg;
 static uint32_t notify_mult;
 static int polling;
+static int intx;  // the wired interrupt: the ISR register read (it lowers the line) before the ack
+static volatile uint8_t *isr;
 static struct vq rxq, txq;
 static uint8_t mac[6];
 static uint16_t link_up = 1;
@@ -130,7 +133,7 @@ static int vq_setup(uint16_t index, struct vq *q) {
     w64(common, C_QDESC, q->ring.pa);
     w64(common, C_QDRIVER, q->ring.pa + 2048);
     w64(common, C_QDEVICE, q->ring.pa + 4096);
-    if (!polling) {
+    if (!polling && !intx) {
         w16(common, C_QMSIX, 0);
         if (r16(common, C_QMSIX) != 0) polling = 1;
     }
@@ -239,7 +242,13 @@ static void *irq_thread(void *arg) {
     (void)arg;
     for (;;) {
         if (polling) sleep_us(1000);
-        else rx_drv_wait_irq(irq, 1000);
+        else if (intx) {
+            // (the line lowered first: a frame after it raises it again)
+            if (rx_drv_wait_irq_unacked(irq, 1000) > 0) {
+                (void)r8(isr, 0);
+                rx_interrupt_ack(irq);
+            }
+        } else rx_drv_wait_irq(irq, 1000);
         pthread_mutex_lock(&lock);
         rx_drain();
         pthread_mutex_unlock(&lock);
@@ -269,6 +278,7 @@ int main(int argc, char **argv) {
             notify_base = cap_target(cap);
             notify_mult = rx_drv_cfg_read(dev, cap + 16, 4);
         } else if (type == CAP_DEVICE && !devcfg) devcfg = cap_target(cap);
+        else if (type == CAP_ISR && !isr) isr = cap_target(cap);
     }
     if (!common || !notify_base || !devcfg) return fail("no virtio 1.0 configuration structures");
 
@@ -293,7 +303,9 @@ int main(int argc, char **argv) {
     if (rx_drv_bti(dev, &bti) < 0) return fail("no BTI");
     rx_drv_bus_master(dev, 1);
     uint32_t used_mode = 0;
-    if (rx_drv_interrupt(dev, RX_DEV_IRQ_MSIX, 0, &irq, &used_mode) < 0) polling = 1;
+    // (without MSI, riscv64 with the PLIC alone: the wired interrupt)
+    if (rx_drv_interrupt(dev, RX_DEV_IRQ_MSIX | (isr ? RX_DEV_IRQ_OR_INTX : 0), 0, &irq, &used_mode) < 0) polling = 1;
+    else intx = used_mode == RX_DEV_IRQ_INTX;
     w16(common, C_MSIX_CFG, NO_VECTOR);
     if (vq_setup(0, &rxq) < 0 || vq_setup(1, &txq) < 0) return fail("cannot set up the queues");
     w8(common, C_STATUS, S_ACK | S_DRIVER | S_FEAT_OK | S_DRIVER_OK);
@@ -311,7 +323,7 @@ int main(int argc, char **argv) {
     kick(&rxq);
     for (uint16_t i = 0; i < txq.size; i++) tx_free[ntx_free++] = i;
     printf("virtio-net %s: %02x:%02x:%02x:%02x:%02x:%02x, link %s%s\n", where, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
-           link_up ? "up" : "down", polling ? " (polling)" : "");
+           link_up ? "up" : "down", polling ? " (polling)" : intx ? " (INTx)" : "");
     printf("virtio-net %s: status: ready %s\n", where, link_up ? "link" : "no-link");
 
     pthread_t t;

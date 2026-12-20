@@ -77,13 +77,18 @@ int rx_drv_bus_master(rx_handle_t dev, int on) {
     return rx_dev_call(dev, RX_DEV_OP_BUS_MASTER, &v, 4, 0, 0, 0, 0, 0);
 }
 
-int rx_drv_wait_irq(rx_handle_t irq, uint32_t ms) {
+int rx_drv_wait_irq_unacked(rx_handle_t irq, uint32_t ms) {
     uint64_t deadline = rx_clock_get_monotonic() + (uint64_t)ms * 1000000u;
     rx_status_t s = rx_interrupt_wait_until(irq, 0, deadline);
     if (s == RX_ERR_TIMED_OUT) return 0;
     if (s != RX_OK) return -EIO;
-    rx_interrupt_ack(irq);
     return 1;
+}
+
+int rx_drv_wait_irq(rx_handle_t irq, uint32_t ms) {
+    int r = rx_drv_wait_irq_unacked(irq, ms);
+    if (r > 0) rx_interrupt_ack(irq);
+    return r;
 }
 
 int rx_dma_alloc(rx_handle_t bti, size_t size, int low, rx_dma_buf_t *out) {

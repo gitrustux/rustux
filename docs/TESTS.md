@@ -957,7 +957,7 @@ and tablet; the same 28 checks, its pauses and time limits three times
 x86-64's: `TIME_SCALE`).
 docs/PORTING.md.
 
-## riscv64 test (port steps R0-R5)
+## riscv64 test (port steps R0-R6)
 
 `scripts/run-riscv64-test.sh` (QEMU `virt` with EDK2's RISC-V firmware
 on OpenSBI, four harts with Sv39 and no Svadu (`-cpu
@@ -992,8 +992,14 @@ in on demand, FP kept across preemption, the programs together on more
 than one CPU, every one exited), then `/bin/init` from the boot image
 to the shell's prompt (init starting every service it starts; the C
 programs from `ARCH=riscv64 userspace/build.sh`, the boot image built
-into the kernel), where QEMU is stopped (up to 180 s a boot). An early
-trap, a kernel exception or a program's fault fails it. Before booting, it
+into the kernel), and R6 so far: a virtio disk and network card on PCI
+(the device tree's ECAM) on their wired interrupts through the PLIC (no
+driver falling back to polling), and, typed on the serial terminal (a
+socket; by the UART's receive interrupt), `echo`, `lsblk`, `mkfs.ext2`
+and `fsck.ext2` on the disk; then QEMU is stopped (up to 180 s a boot
+for the prompt). On the ACPI boot QEMU 8.2 has no MCFG (as no PLIC), so
+PCI is not tested there; the test says so. An early trap, a kernel
+exception or a program's fault fails it. Needs socat. Before booting, it
 checks that the kernel never uses gp (`llvm-objdump`: only the trap
 frame's save and restore, and a new program's zero). The device-tree
 boots are the ones that count (the first board has one); the ACPI boot
