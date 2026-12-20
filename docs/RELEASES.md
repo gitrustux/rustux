@@ -107,13 +107,15 @@ test build while there is none). release.sh keeps them on every run.
 
 Moving production's images to this layout is the first run's work
 (`scripts/release.sh --index` is enough; a build or `--promote` does it
-too): it only moves files (renames, in the same filesystem) and makes
-links; nothing is deleted (the one link it replaces is
-`rustica/rustica-live-amd64.img`, which pointed at 0.2.10, long gone).
+too): it only moves files and makes links; nothing is deleted (the one
+link it replaces is `rustica/rustica-live-amd64.img`, which pointed at
+0.2.10, long gone). Each image gets its new name first (a hard link:
+nothing copied, no space needed), then its old name becomes a symbolic
+link to it in one rename, so every old address works at every moment.
 Run again with nothing new, it changes nothing: no file or link is
-rewritten. Stopped halfway, every old address still works (a moved
-image's link is made right after its move; `testing/rustica-live-amd64.img`
-reaches it through that link) and running it again finishes the move.
+rewritten. Stopped anywhere, the next run finishes the move (a stray
+`.NAME.link` beside an image is from a run stopped between those two
+steps; the next run uses it).
 Later runs delete only what they always did: images past the number
 kept, and the links of images gone.
 

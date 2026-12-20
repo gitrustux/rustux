@@ -161,6 +161,21 @@ ARCHES="amd64 arm64 riscv64"
 # in html/rustica itself are stable builds (everything went to everyone);
 # 2026-12-20: the images of testing/, stable/ and archive/ themselves go
 # to their amd64/, a link left at each old name (old_links)
+# moved FILE REL: FILE into the folder REL (beside it: amd64, or
+# stable/amd64), a link left at its old name. The old name works at every
+# moment: the image gets its new name first (a hard link, nothing
+# copied), then the old name becomes the link in one rename; a run
+# stopped anywhere is finished by the next.
+moved() {
+    local f=$1 rel=$2 d=${1%/*} n=${1##*/}
+    mkdir -p "$d/$rel"; chmod 755 "$d/$rel"
+    if [ -e "$d/$rel/$n" ] && [ ! "$d/$rel/$n" -ef "$f" ]; then
+        die "$d/$rel/$n and $f are different files: not moved (look at both)"
+    fi
+    [ -e "$d/$rel/$n" ] || ln "$f" "$d/$rel/$n" || die "could not link $f into $d/$rel"
+    ln -sfn "$rel/$n" "$d/.$n.link"
+    mv -fT "$d/.$n.link" "$f"
+}
 layout() {
     local f d a
     for d in "$TESTING" "$STABLE"; do
@@ -168,15 +183,12 @@ layout() {
     done
     for f in "$OUTPUT_DIR"/rustica-live-amd64-[0-9]*.img "$OUTPUT_DIR"/rustica-live-amd64-[0-9]*.img.sha256; do
         [ -f "$f" ] && [ ! -L "$f" ] || continue
-        mv -f "$f" "$STABLE/amd64/"
-        ln -sfn "stable/amd64/${f##*/}" "$f"
+        moved "$f" stable/amd64
     done
     for d in "$TESTING" "$STABLE" "$ARCHIVE"; do
         for f in "$d"/rustica-live-amd64-[0-9]*.img "$d"/rustica-live-amd64-[0-9]*.img.sha256; do
             [ -f "$f" ] && [ ! -L "$f" ] || continue
-            mkdir -p "$d/amd64"; chmod 755 "$d/amd64"
-            mv -f "$f" "$d/amd64/"
-            ln -sfn "amd64/${f##*/}" "$f"
+            moved "$f" amd64
         done
     done
     if [ -f "$OUTPUT_DIR/BUILDS.txt" ]; then
