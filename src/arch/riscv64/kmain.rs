@@ -11,12 +11,15 @@
 //! - R2 (2026-12-20): the kernel's own page tables, Sv39 (`mmu`: the
 //!   direct map, the device window, the image moved to `KERNEL_VBASE` on
 //!   its own stack, the firmware's identity map dropped), user address
-//!   spaces sharing the kernel's half; an early trap handler that reports
-//!   a fault and powers off (R3 brings the real one).
+//!   spaces sharing the kernel's half; an early trap handler (until the
+//!   kernel runs high) that reports a fault and powers off.
+//! - R3 (2026-12-20): the trap entry (`trap`: every register saved, the
+//!   kernel stack from `sscratch` for traps from U-mode), the tick (Sstc
+//!   or SBI TIME), the PLIC (`plic`), checked with a breakpoint, 100
+//!   ticks and the UART's interrupt.
 //!
-//! Next: R3 traps, the timer and the interrupt controller (PLIC, or the
-//! AIA's APLIC and IMSIC), R4 the other harts (SBI HSM), R5 U-mode
-//! programs.
+//! Next: R4 the other harts (SBI HSM), R5 U-mode programs, R6 devices
+//! (and the AIA's APLIC and IMSIC).
 
 extern crate alloc;
 use core::arch::{asm, global_asm};
@@ -24,7 +27,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use uefi::prelude::*;
 use uefi::table::cfg::ConfigTableEntry;
 
-use rustux::arch::riscv64::{acpi, cpu, fdt, mmu, percpu, platform, sbi, smp, timer};
+use rustux::arch::riscv64::{acpi, cpu, fdt, mmu, percpu, platform, plic, sbi, smp, timer, trap};
 use rustux::mm::pmm;
 
 /// The device tree's GUID in UEFI's configuration table
@@ -411,7 +414,8 @@ fn kernel_main() -> ! {
 
 /// The rest of the boot, on the kernel's stack, from KERNEL_VBASE
 extern "C" fn kernel_main_high() -> ! {
-    set_early_trap();
+    // R3: the trap entry (at its high address)
+    unsafe { trap::install() };
     let pc: u64;
     unsafe { asm!("auipc {}, 0", out(reg) pc, options(nomem, nostack, preserves_flags)) };
     say("[MM] running at ");
@@ -442,10 +446,137 @@ extern "C" fn kernel_main_high() -> ! {
 
     self_test();
     mmu_self_test(pc);
+    traps_and_interrupts();
 
-    say("[R2] done: powering off (SBI system reset)\n");
+    say("[R3] done: powering off (SBI system reset)\n");
     platform::power_off();
     fatal("the firmware did not power off (no SBI SRST)")
+}
+
+/// R3: the trap entry (a breakpoint stepped over, the registers kept),
+/// the PLIC and this hart's context, the tick (100 in a second by the
+/// counter), a device's interrupt through the PLIC (the UART's)
+fn traps_and_interrupts() {
+    say("[TRAP] trap entry installed (stvec)\n");
+    let bp_ok = trap::self_test_breakpoint();
+
+    // The PLIC: without one (QEMU 8.2's ACPI tables describe none) no
+    // device interrupts; drivers poll
+    let have_plic = match unsafe { plic::init(page) } {
+        Ok(info) => {
+            let hart = percpu::get(0).map_or(0, |c| c.apic_id() as u64);
+            let context = match unsafe { plic::init_cpu(0, hart, page) } {
+                Ok(c) => c,
+                Err(e) => fatal(e),
+            };
+            say("[IRQ] PLIC at ");
+            say_hex(info.base);
+            say(" (");
+            say(info.from);
+            say("), ");
+            say_dec(info.sources as u64);
+            say(" sources; hart ");
+            say_dec(hart);
+            say(": context ");
+            say_dec(context as u64);
+            say("\n");
+            true
+        }
+        Err(e) => {
+            say("[IRQ] ");
+            say(e);
+            say(": no device interrupts (drivers poll)\n");
+            false
+        }
+    };
+
+    timer::set_sstc(fdt::isa_has("sstc") || unsafe { acpi::rhct_isa_has("sstc") });
+    timer::init_cpu();
+    say("[TIMER] ");
+    say_dec(timer::HZ);
+    say(" ticks a second, armed by ");
+    say(if timer::sstc() { "stimecmp (Sstc)" } else { "SBI TIME" });
+    say("\n");
+    cpu::irq_enable();
+    let t0 = timer::now_ns();
+    let k0 = timer::ticks();
+    while timer::ticks() < k0 + timer::HZ {
+        cpu::wait_for_interrupt();
+    }
+    let ms = (timer::now_ns() - t0) / 1_000_000;
+
+    let uart = if have_plic { uart_interrupt_test() } else { None };
+    let (spurious, unhandled) = plic::counts();
+
+    let tick_ok = (900..=1300).contains(&ms);
+    say(if bp_ok { "  ok   " } else { "  FAIL " });
+    say("a breakpoint: trapped, stepped over, the registers kept\n");
+    say(if tick_ok { "  ok   " } else { "  FAIL " });
+    say("timer: 100 ticks in ");
+    say_dec(ms);
+    say(" ms by the counter\n");
+    match uart {
+        Some((irq, true)) => {
+            say("  ok   the UART's interrupt (source ");
+            say_dec(irq as u64);
+            say(") through the PLIC: claimed and completed\n");
+        }
+        Some((irq, false)) => {
+            say("  FAIL the UART's interrupt (source ");
+            say_dec(irq as u64);
+            say(") did not come\n");
+        }
+        None if !have_plic => say("  --   no PLIC: no device interrupt to test\n"),
+        None => say("  FAIL no UART found (ns16550a, or ACPI SPCR) for the interrupt test\n"),
+    }
+    say(if unhandled == 0 { "  ok   " } else { "  FAIL " });
+    say("interrupts: none without a handler (");
+    say_dec(spurious);
+    say(" spurious)\n");
+}
+
+static UART_REGS: AtomicU64 = AtomicU64::new(0);
+static UART_SHIFT: AtomicU64 = AtomicU64::new(0);
+static UART_IRQS: AtomicU64 = AtomicU64::new(0);
+
+fn on_uart(_irq: u32) {
+    let (va, sh) = (UART_REGS.load(Ordering::Acquire), UART_SHIFT.load(Ordering::Relaxed));
+    unsafe {
+        // IIR read (the interrupt's reason), then IER 0: no more
+        let _ = core::ptr::read_volatile((va + (2 << sh)) as *const u8);
+        core::ptr::write_volatile((va + (1 << sh)) as *mut u8, 0);
+    }
+    UART_IRQS.fetch_add(1, Ordering::AcqRel);
+}
+
+/// The 16550 UART's "transmitter empty" interrupt, which comes as soon
+/// as it is enabled: (its PLIC source, whether it came within 100 ms)
+fn uart_interrupt_test() -> Option<(u32, bool)> {
+    let (base, irq, shift) = if let Some(n) = fdt::find_compatible(&["ns16550a", "ns16550"]) {
+        let irq = n.prop("interrupts").and_then(fdt::number)? as u32;
+        let shift = n.prop("reg-shift").and_then(fdt::number).unwrap_or(0);
+        (n.reg()?.0, irq, shift)
+    } else {
+        // ACPI SPCR: the base address (a GAS, its address at 44), the GSI at 54
+        let t = unsafe { acpi::table(b"SPCR") }?;
+        let rd = |off: u64, n: usize| -> u64 {
+            let p = mmu::phys_to_virt(t + off) as *const u8;
+            (0..n).rev().fold(0u64, |v, i| (v << 8) | unsafe { core::ptr::read(p.add(i)) } as u64)
+        };
+        let irq = plic::source_of_gsi(rd(54, 4) as u32)?;
+        (rd(44, 8), irq, 0)
+    };
+    let va = unsafe { mmu::map_mmio(base, 0x1000, page) }.ok()?;
+    UART_REGS.store(va, Ordering::Release);
+    UART_SHIFT.store(shift, Ordering::Relaxed);
+    plic::enable(irq, on_uart).ok()?;
+    unsafe { core::ptr::write_volatile((va + (1 << shift)) as *mut u8, 0x02) };
+    let end = timer::counter() + timer::frequency() / 10;
+    while UART_IRQS.load(Ordering::Acquire) == 0 && timer::counter() < end {
+        cpu::wait_for_interrupt();
+    }
+    plic::disable(irq);
+    Some((irq, UART_IRQS.load(Ordering::Acquire) > 0))
 }
 
 /// R2's pieces checked: where the kernel runs, the direct map and the

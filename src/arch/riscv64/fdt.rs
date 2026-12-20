@@ -242,3 +242,100 @@ pub fn isa_has(ext: &str) -> bool {
     s.finish();
     s.cpus > 0 && s.with == s.cpus
 }
+
+/// A node's path (names from below the root, unit addresses included)
+pub struct Node {
+    names: [[u8; 48]; 6],
+    lens: [usize; 6],
+    depth: usize,
+}
+
+impl Node {
+    fn matches(&self, p: &[&str]) -> bool {
+        p.len() == self.depth && p.iter().enumerate().all(|(i, n)| n.as_bytes() == &self.names[i][..self.lens[i]])
+    }
+
+    fn is_parent_of(&self, p: &[&str]) -> bool {
+        p.len() + 1 == self.depth && p.iter().enumerate().all(|(i, n)| n.as_bytes() == &self.names[i][..self.lens[i]])
+    }
+
+    /// A property of this node
+    pub fn prop(&self, prop: &str) -> Option<&'static [u8]> {
+        let mut found = None;
+        walk(|p, name, value| {
+            if name == prop && self.matches(p) {
+                found = Some(unsafe { core::slice::from_raw_parts(value.as_ptr(), value.len()) });
+                return true;
+            }
+            false
+        });
+        found
+    }
+
+    /// A property of the node's parent (the root's own: "")
+    fn parent_prop(&self, prop: &str) -> Option<&'static [u8]> {
+        let mut found = None;
+        walk(|p, name, value| {
+            if name == prop && self.is_parent_of(p) {
+                found = Some(unsafe { core::slice::from_raw_parts(value.as_ptr(), value.len()) });
+                return true;
+            }
+            false
+        });
+        found
+    }
+
+    /// The first (address, size) of `reg`, by the parent's
+    /// #address-cells and #size-cells (2 and 1 if it gives none)
+    pub fn reg(&self) -> Option<(u64, u64)> {
+        let ac = self.parent_prop("#address-cells").and_then(number).unwrap_or(2) as usize;
+        let sc = self.parent_prop("#size-cells").and_then(number).unwrap_or(1) as usize;
+        let r = self.prop("reg")?;
+        let cells = |at: usize, n: usize| -> Option<u64> {
+            let mut v = 0u64;
+            for i in 0..n {
+                v = (v << 32) | be32(r, (at + i) * 4)? as u64;
+            }
+            Some(v)
+        };
+        Some((cells(0, ac)?, cells(ac, sc)?))
+    }
+}
+
+/// The first node (that is not disabled) whose `compatible` names one
+/// of `compat`
+pub fn find_compatible(compat: &[&str]) -> Option<Node> {
+    let mut found: Option<Node> = None;
+    walk(|p, name, value| {
+        if name == "compatible" && p.len() <= 6 && value.split(|&b| b == 0).any(|w| compat.iter().any(|c| c.as_bytes() == w)) {
+            let mut n = Node { names: [[0; 48]; 6], lens: [0; 6], depth: p.len() };
+            for (i, s) in p.iter().enumerate() {
+                let l = s.len().min(48);
+                n.names[i][..l].copy_from_slice(&s.as_bytes()[..l]);
+                n.lens[i] = l;
+            }
+            let disabled = n.prop("status").is_some_and(|s| s.starts_with(b"disabled"));
+            if !disabled {
+                found = Some(n);
+                return true;
+            }
+        }
+        false
+    });
+    found
+}
+
+/// The hart whose interrupt controller (`/cpus/cpu@N/interrupt-controller`)
+/// has this phandle
+pub fn hart_of_intc(phandle: u32) -> Option<u64> {
+    let mut cpu: Option<&str> = None;
+    walk(|p, name, value| {
+        if p.len() == 3 && name_is(p[0], "cpus") && name_is(p[1], "cpu") && name_is(p[2], "interrupt-controller") && name == "phandle" && be32(value, 0) == Some(phandle) {
+            cpu = Some(unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(p[1].as_ptr(), p[1].len())) });
+            return true;
+        }
+        false
+    });
+    let cpu = cpu?;
+    prop(&["cpus", cpu], "reg").and_then(number)
+}

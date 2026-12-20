@@ -957,12 +957,14 @@ and tablet; the same 28 checks, its pauses and time limits three times
 x86-64's: `TIME_SCALE`).
 docs/PORTING.md.
 
-## riscv64 test (port steps R0-R2)
+## riscv64 test (port steps R0-R3)
 
 `scripts/run-riscv64-test.sh` (QEMU `virt` with EDK2's RISC-V firmware
 on OpenSBI, two harts with Sv39 and no Svadu (`-cpu
-rv64,sv48=off,svadu=off`, as the VisionFive 2's U74), booted twice: with
-ACPI, QEMU's default, and with `acpi=off`, a device tree; needs `qemu-system-riscv64` and `qemu-efi-riscv64`,
+rv64,sv48=off,svadu=off`, as the VisionFive 2's U74), booted three
+times: with ACPI, QEMU's default, with `acpi=off`, a device tree, and
+with a device tree and no Sstc (`sstc=off`, as the U74: the tick through
+SBI TIME); needs `qemu-system-riscv64` and `qemu-efi-riscv64`,
 `python3`). It runs `check-ports.sh --quick`, builds the kernel for
 `targets/riscv64gc-unknown-uefi-elf.json` and makes it a UEFI
 application with `scripts/elf2efi.py`, checks that rboot builds and
@@ -977,7 +979,13 @@ dropped, the heap in the direct map, the self-tests (the image mapped
 high and not at its load address any more, one page through the direct
 map and the device window, a user address space with the kernel half
 shared: a page mapped, made read-only, unmapped, its tables freed);
-power off through SBI. A trap (`[TRAP]`) fails it. Without the firmware it stops after the builds with exit code 2
+and R3: the trap entry (a breakpoint trapped and stepped over, the
+registers kept), the PLIC and the boot hart's context (from the device
+tree; QEMU 8.2's ACPI tables describe no PLIC, so the ACPI boot has no
+device interrupts and says so), the tick by `stimecmp` or SBI TIME (100
+ticks in about a second by the counter), the UART's interrupt through
+the PLIC (claimed and completed), no interrupt without a handler; power
+off through SBI. An early trap or a kernel exception fails it. Without the firmware it stops after the builds with exit code 2
 (`RISCV64_FIRMWARE=DIR` names another folder holding
 `RISCV_VIRT_CODE.fd` and `RISCV_VIRT_VARS.fd`). docs/PORTING.md.
 

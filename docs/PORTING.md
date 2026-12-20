@@ -357,10 +357,26 @@ other harts, power off) is asked of the firmware through SBI.
   with `-cpu rv64,sv48=off,svadu=off` (Sv39 only, no Svadu, as the U74),
   so the tests match real boards; with `svpbmt=on` by hand. Sv48 on
   boards that have it: later (a second layout, chosen at boot).
-- **R3** traps and the timer: `stvec` with a full register frame, the
-  timer through SBI TIME (or `stimecmp` with Sstc), the interrupt
-  controller: the PLIC, or the AIA's APLIC and IMSIC (QEMU `virt` has
-  both: `aia=aplic-imsic`).
+- **R3** traps and the timer (done 2026-12-20): `src/arch/riscv64/trap.rs`,
+  one `stvec` entry for exceptions and interrupts that saves every
+  register (x1-x31, sepc, sstatus, the FP registers: 528 bytes, the
+  kernel's own code uses FP) on the kernel stack and calls the handler,
+  which may change the frame; the return `sret`s. The hart does not
+  switch stacks: while a program runs `sscratch` holds its CPU's `Cpu`
+  (`percpu.rs`, `repr(C)`), in the kernel 0, so a trap from U-mode
+  swaps it with `tp`, takes `Cpu::kernel_sp` and keeps the program's `sp`
+  and `tp` in the frame; the return to U-mode puts them back (this half
+  is used from R5). The tick, every 10 ms: Sstc's `stimecmp` where the
+  ISA string has `sstc`, else SBI TIME (the U74 has no Sstc);
+  `scounteren.TM` lets programs read `time`. The PLIC
+  (`src/arch/riscv64/plic.rs`) from the device tree (`riscv,plic0`, each
+  hart's S-mode context from `interrupts-extended`: on the JH7110 hart 0
+  has none) or ACPI's MADT (the PLIC structure and the RINTCs' external
+  interrupt controller IDs); every source to the boot hart for now. QEMU
+  8.2's MADT has RINTCs only (9.0 added the PLIC, APLIC and IMSIC
+  structures), so under ACPI there the kernel runs without device
+  interrupts (drivers poll) and the MADT path is untested. The AIA's
+  APLIC and IMSIC: with MSI (R6).
 - **R4** the other harts: SBI HSM `hart_start`, IPIs (SBI IPI, or the
   IMSIC), remote TLB flushes (SBI RFENCE).
 - **R5** U-mode: `ecall` (number in a7, arguments a0-a5, result a0, as

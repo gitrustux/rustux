@@ -8,15 +8,24 @@
 //! `src/arch/amd64/percpu.rs` (the portable scheduler uses them), and
 //! what the trap entry needs (the user thread pointer, the kernel stack).
 //! In the kernel a CPU's number is in `tp` (`smp::set_cpu_number`); a
-//! program's own `tp` is saved and loaded on entry and exit (R5).
+//! program's own `tp` is saved and loaded on entry and exit. While a
+//! program runs, `sscratch` holds its CPU's `Cpu` (the trap entry finds
+//! the kernel stack there; `trap.rs`), so the layout is fixed (`repr(C)`:
+//! the entry uses `index`, `kernel_sp` and `scratch_sp` by offset).
 
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 pub const MAX_CPUS: usize = 16;
 
+#[repr(C)]
 pub struct Cpu {
     pub index: usize,
+    /// The kernel stack a trap from U-mode switches to (the top of the
+    /// running thread's; set on each return to U-mode)
+    pub kernel_sp: AtomicU64,
+    /// The program's stack pointer, kept here by the trap entry for a moment
+    pub scratch_sp: AtomicU64,
     hartid: AtomicU64,
     online: AtomicBool,
     boot_rsp: UnsafeCell<u64>,
@@ -31,8 +40,6 @@ pub struct Cpu {
     pub idle_ns: AtomicU64,
     /// The thread pointer the next return to U-mode loads
     pub user_tp: AtomicU64,
-    /// The kernel stack a trap from U-mode switches to
-    pub kernel_sp: AtomicU64,
 }
 
 unsafe impl Sync for Cpu {}
@@ -41,6 +48,8 @@ impl Cpu {
     const fn new(index: usize) -> Self {
         Self {
             index,
+            kernel_sp: AtomicU64::new(0),
+            scratch_sp: AtomicU64::new(0),
             hartid: AtomicU64::new(u64::MAX),
             online: AtomicBool::new(false),
             boot_rsp: UnsafeCell::new(0),
@@ -52,7 +61,6 @@ impl Cpu {
             run_start: AtomicU64::new(0),
             idle_ns: AtomicU64::new(0),
             user_tp: AtomicU64::new(0),
-            kernel_sp: AtomicU64::new(0),
         }
     }
 
@@ -83,7 +91,7 @@ impl Cpu {
     }
 }
 
-static CPUS: [Cpu; MAX_CPUS] = {
+pub(crate) static CPUS: [Cpu; MAX_CPUS] = {
     let mut i = 0;
     let mut a: [core::mem::MaybeUninit<Cpu>; MAX_CPUS] = unsafe { core::mem::MaybeUninit::uninit().assume_init() };
     while i < MAX_CPUS {

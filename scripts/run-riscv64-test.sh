@@ -59,13 +59,13 @@ LOGS=""
 # (OpenSBI starts on whichever hart wins its lottery: the boot hart is
 # 0 or 1.) Two boots, two harts: with ACPI (QEMU's default: EDK2 then gives ACPI
 # and no device tree) and with acpi=off (a device tree, as most boards)
-boot() { # NAME MACHINE WHERE: the firmware tables the kernel must find
-  local name=$1 machine=$2 where=$3
+boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must find
+  local name=$1 machine=$2 where=$3 cpuopt=${4:-}
   echo "--- boot: $name"
   cp "$VARS" "$W/vars.fd"
   # Sv39 harts without Svadu, as the likely first board's (the
   # VisionFive 2's U74: no Sv48, A and D not set by the hardware)
-  timeout 120 qemu-system-riscv64 -M "$machine" -cpu rv64,sv48=off,svadu=off -m 1G -smp 2 -nographic -no-reboot \
+  timeout 120 qemu-system-riscv64 -M "$machine" -cpu rv64,sv48=off,svadu=off$cpuopt -m 1G -smp 2 -nographic -no-reboot \
     -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
     -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
     -kernel "$EFI" -serial file:"$W/serial-$name.log" -monitor none >/dev/null 2>&1
@@ -96,14 +96,37 @@ boot() { # NAME MACHINE WHERE: the firmware tables the kernel must find
   check '  ok   a page through the direct map and the device window' "self-test: the device window"
   check '  ok   a user address space: map, protect, unmap' "self-test: a user address space"
   check '  ok   a user address space.s tables freed' "self-test: its tables freed"
-  check '\[R2\] done: powering off' "R2 done, power off asked"
-  if printf '%s\n' "$LOG" | grep -qE 'FAIL|PANIC|FATAL|TRAP'; then
+  check '\[TRAP\] trap entry installed' "R3: the trap entry"
+  if [ "$where" = acpi ]; then
+    # (QEMU 8.2's MADT describes no PLIC: 9.0 added it)
+    if printf '%s\n' "$LOG" | grep -q 'no PLIC in the device tree or the MADT: no device interrupts'; then
+      echo "  --   no PLIC in QEMU's ACPI tables (QEMU before 9.0): device interrupts not tested with ACPI"
+    else
+      check '\[IRQ\] PLIC at 0x0*c000000 \(ACPI MADT\), [1-9][0-9]* sources; hart [01]: context [0-9]+' "R3: the PLIC and the boot hart's context from ACPI"
+      check '  ok   the UART.s interrupt \(source [0-9]+\) through the PLIC' "self-test: a device's interrupt through the PLIC"
+    fi
+  else
+    check '\[IRQ\] PLIC at 0x0*c000000 \(device tree\), [1-9][0-9]* sources; hart [01]: context [0-9]+' "R3: the PLIC and the boot hart's context from the device tree"
+  fi
+  if [ -n "$cpuopt" ]; then
+    check '\[TIMER\] 100 ticks a second, armed by SBI TIME' "R3: the tick through SBI TIME (no Sstc)"
+  else
+    check '\[TIMER\] 100 ticks a second, armed by stimecmp \(Sstc\)' "R3: the tick through stimecmp (Sstc)"
+  fi
+  check '  ok   a breakpoint: trapped, stepped over' "self-test: a breakpoint through the trap entry"
+  check '  ok   timer: 100 ticks in [0-9]+ ms' "self-test: 100 ticks in a second"
+  [ "$where" = acpi ] || check '  ok   the UART.s interrupt \(source [0-9]+\) through the PLIC' "self-test: a device's interrupt through the PLIC"
+  check '  ok   interrupts: none without a handler' "self-test: no interrupt without a handler"
+  check '\[R3\] done: powering off' "R3 done, power off asked"
+  if printf '%s\n' "$LOG" | grep -qE 'FAIL|PANIC|FATAL|\[TRAP\] early|KERNEL EXCEPTION'; then
     echo "  FAIL no failures, panics or fatal errors in the log"
     fails=$((fails + 1))
   fi
 }
 boot acpi virt acpi
 boot devicetree virt,acpi=off fdt
+# no Sstc, as the U74: the tick through SBI TIME
+boot devicetree-nosstc virt,acpi=off fdt ,sstc=off
 LOG=$LOGS
 if [ "$fails" -ne 0 ]; then
   echo "--- serial log (last 40 lines)"

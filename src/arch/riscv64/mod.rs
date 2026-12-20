@@ -7,8 +7,9 @@
 //! riscv64 (docs/PORTING.md, the R steps): SBI (the firmware's calls),
 //! the CPU and the clock, each CPU's state, the device tree and ACPI. The
 //! rest of the kernel reaches them through the same `arch::*` facades as
-//! x86-64 and aarch64; page tables (R2), traps and the timer (R3), the
-//! other CPUs (R4), user programs (R5) and MSI (R6) are still to come.
+//! x86-64 and aarch64; page tables (R2: Sv39), traps, the timer and the
+//! PLIC (R3); the other CPUs (R4), user programs (R5) and MSI (R6) are
+//! still to come.
 
 #[cfg(target_arch = "riscv64")]
 pub mod sbi;
@@ -30,6 +31,10 @@ pub mod mmu;
 pub mod context;
 #[cfg(target_arch = "riscv64")]
 pub mod smp;
+#[cfg(target_arch = "riscv64")]
+pub mod trap;
+#[cfg(target_arch = "riscv64")]
+pub mod plic;
 /// Message-signalled interrupts: the IMSIC (R6)
 #[cfg(target_arch = "riscv64")]
 pub mod msi;
