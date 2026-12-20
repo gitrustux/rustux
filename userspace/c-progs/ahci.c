@@ -114,10 +114,15 @@ static void sleep_ms(long ms) {
     nanosleep(&ts, 0);
 }
 
+// Time limits are by the clock, not by counting sleeps: a sleep of 1 ms
+// lasts a tick where the tick is longer (riscv64: 10 ms)
+static uint64_t now_ms(void) { return rx_clock_get_monotonic() / 1000000; }
+
 // Wait until (reg & mask) == want, at most ms; 0 or -ETIMEDOUT
 static int wait_port(struct port *p, uint32_t reg, uint32_t mask, uint32_t want, long ms) {
-    for (long t = 0; (prd(p, reg) & mask) != want; t++) {
-        if (t >= ms) return -ETIMEDOUT;
+    uint64_t start = now_ms();
+    while ((prd(p, reg) & mask) != want) {
+        if (now_ms() - start >= (uint64_t)ms) return -ETIMEDOUT;
         sleep_ms(1);
     }
     return 0;
@@ -188,16 +193,15 @@ static int issue(struct port *p, uint8_t cmd, uint64_t lba, uint32_t count, uint
     pwr(p, P_IS, 0xFFFFFFFFu);
     rx_dma_barrier();
     pwr(p, P_CI, 1);
-    uint32_t waited = 0, seen = 0;
+    uint32_t seen = 0;
+    uint64_t start = now_ms();
     while (prd(p, P_CI) & 1) {
         if ((prd(p, P_IS) | seen) & IS_TFES) break;
         if (polling) {
             sleep_ms(1);
-            waited++;
         } else if (intx) {
             int r = rx_drv_wait_irq_unacked(irq, 100);
             if (r < 0) polling = 1;
-            if (r <= 0) waited += 100;
             uint32_t pis = prd(p, P_IS);
             seen |= pis;
             if (pis) pwr(p, P_IS, pis);
@@ -210,10 +214,9 @@ static int issue(struct port *p, uint8_t cmd, uint64_t lba, uint32_t count, uint
         } else {
             int r = rx_drv_wait_irq(irq, 100);
             if (r < 0) polling = 1;
-            if (r <= 0) waited += 100;
             wr(IS, rd(IS));
         }
-        if (waited >= timeout_ms) {
+        if (now_ms() - start >= timeout_ms) {
             fprintf(stderr, "ahci %s: port %d: command %#x timed out (TFD %#x, IS %#x)\n", where, p->n, cmd, prd(p, P_TFD), prd(p, P_IS));
             port_reset(p);
             port_start(p);
@@ -372,9 +375,11 @@ int main(int argc, char **argv) {
     // the firmware's hold given up (10.6), AHCI mode on
     if ((rd(CAP2) & 1) && (rd(BOHC) & 1)) {
         wr(BOHC, rd(BOHC) | (1u << 1));
-        for (int t = 0; (rd(BOHC) & 1) && t < 25; t++) sleep_ms(1);
+        uint64_t t = now_ms();
+        while ((rd(BOHC) & 1) && now_ms() - t < 25) sleep_ms(1);
         sleep_ms(10);
-        for (int t = 0; (rd(BOHC) & (1u << 4)) && t < 2000; t++) sleep_ms(1);
+        t = now_ms();
+        while ((rd(BOHC) & (1u << 4)) && now_ms() - t < 2000) sleep_ms(1);
     }
     wr(GHC, rd(GHC) | GHC_AE);
     uint32_t cap = rd(CAP), pi = rd(PI), vs = rd(VS);

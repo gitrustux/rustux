@@ -954,10 +954,13 @@ entry's kernel and options, the shell.
 The desktop test runs on aarch64 too: `ARCH=aarch64
 scripts/run-desktop-test.sh` (QEMU virt, virtio-gpu-pci, USB keyboard
 and tablet; the same 28 checks, its pauses and time limits three times
-x86-64's: `TIME_SCALE`).
+x86-64's: `TIME_SCALE`), and on riscv64: `ARCH=riscv64
+scripts/run-desktop-test.sh` (QEMU virt with a device tree, EDK2's
+RISC-V firmware, the same devices and checks; the kernel
+`run-riscv64-test.sh` built).
 docs/PORTING.md.
 
-## riscv64 test (port steps R0-R6)
+## riscv64 test (port steps R0-R6; R7: the desktop test above)
 
 `scripts/run-riscv64-test.sh` (QEMU `virt` with EDK2's RISC-V firmware
 on OpenSBI, four harts with Sv39 and no Svadu (`-cpu
@@ -993,9 +996,12 @@ than one CPU, every one exited), then `/bin/init` from the boot image
 to the shell's prompt (init starting every service it starts; the C
 programs from `ARCH=riscv64 userspace/build.sh`, the boot image built
 into the kernel), and R6 so far: a virtio disk and network card, an NVMe disk (the test
-disk again) and an empty SATA disk on QEMU's ich9-ahci, on PCI (the
+disk again; behind a PCIe root port, as on a board) and an empty SATA
+disk on QEMU's ich9-ahci (behind a PCI bridge at device 2, so its pin
+is swizzled), on PCI (the
 device tree's ECAM) on their wired interrupts through the PLIC (no
-driver falling back to polling), and, typed on the serial terminal (a
+driver falling back to polling), a USB keyboard on QEMU's xHCI (the
+kernel's driver) typed on through QEMU's monitor (`sendkey`), and, typed on the serial terminal (a
 socket; by the UART's receive interrupt), `echo`, `lsblk`, `ip addr`
 and `ping 10.0.2.2` (netd on virtio-net: the Rust programs from
 `ARCH=riscv64 build-rust.sh`), no service failed, the command tests

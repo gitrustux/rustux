@@ -17,15 +17,20 @@
 #
 #   scripts/run-desktop-test.sh [KERNEL.efi]
 #   ARCH=aarch64 scripts/run-desktop-test.sh [KERNEL.efi]
+#   ARCH=riscv64 scripts/run-desktop-test.sh [KERNEL.efi]
 #
 # Needs qemu-system-x86_64, OVMF, mtools, python3. ARCH=aarch64 (PORTING.md
 # A7): QEMU's virt machine with AAVMF instead, the kernel passed with
 # -kernel and the command line with -append, virtio-gpu-pci for the screen
 # (1280x800 as x86-64's), a USB keyboard (no PS/2), the serial console as
-# the log; the checks are the same.
+# the log; the checks are the same. ARCH=riscv64 (PORTING.md R7) the
+# same on riscv64's virt with a device tree (acpi=off, as boards; Sv39
+# harts without Svadu, as run-riscv64-test.sh) and EDK2's RISC-V firmware
+# (qemu-efi-riscv64; RISCV64_FIRMWARE=DIR names another folder).
 set -u
 cd "$(dirname "$0")/.."
 ARCH=${ARCH:-x86_64}
+case $ARCH in x86_64|aarch64|riscv64) ;; *) echo "ARCH is x86_64, aarch64 or riscv64"; exit 2;; esac
 if [ "$ARCH" = aarch64 ]; then
     EFI=${1:-target/aarch64-unknown-uefi/release/rustux.efi}
     [ -f "$EFI" ] || { echo "no $EFI (build it first)"; exit 2; }
@@ -50,7 +55,32 @@ if [ "$ARCH" = aarch64 ]; then
         checks "$W" "$1"
     }
 fi
-if [ "$ARCH" != aarch64 ]; then
+if [ "$ARCH" = riscv64 ]; then
+    EFI=${1:-target/riscv64gc-unknown-uefi-elf/release/rustux.efi}
+    [ -f "$EFI" ] || { echo "no $EFI (build it first: scripts/run-riscv64-test.sh)"; exit 2; }
+    for t in qemu-system-riscv64 python3 socat; do
+        command -v $t >/dev/null || { echo "$t is needed"; exit 2; }
+    done
+    FW=${RISCV64_FIRMWARE:-/usr/share/qemu-efi-riscv64}
+    [ -f "$FW/RISCV_VIRT_CODE.fd" ] || { echo "no $FW/RISCV_VIRT_CODE.fd (qemu-efi-riscv64)"; exit 2; }
+    export TIME_SCALE=${TIME_SCALE:-3}
+    W=$(mktemp -d)
+    trap 'kill $Q 2>/dev/null; rm -rf "$W"' EXIT
+    boot() { # name, extra QEMU arguments
+        rm -f "$W/mon" "$W/qmp" "$W/console.log"
+        cp "$FW/RISCV_VIRT_VARS.fd" "$W/vars.fd"
+        qemu-system-riscv64 -machine virt,acpi=off -cpu rv64,sv48=off,svadu=off -m "${MEM:-1G}" -smp 2 \
+            -drive if=pflash,format=raw,unit=0,readonly=on,file="$FW/RISCV_VIRT_CODE.fd" \
+            -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
+            -kernel "$EFI" -append "desktop nowelcome" -device virtio-gpu-pci \
+            -device qemu-xhci,id=kx -device usb-kbd,bus=kx.0 \
+            -display none -serial file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
+            -qmp unix:"$W/qmp",server,nowait "${@:2}" >/dev/null 2>&1 &
+        Q=$!
+        checks "$W" "$1"
+    }
+fi
+if [ "$ARCH" = x86_64 ]; then
 EFI=${1:-target/x86_64-unknown-uefi/release/rustux.efi}
 [ -f "$EFI" ] || { echo "no $EFI (build it first)"; exit 2; }
 OVMF=""

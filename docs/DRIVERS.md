@@ -145,9 +145,14 @@ tree's `interrupt-map` (`interrupt_create` with `RX_INTERRUPT_PCI_INTX`)
 and devmgr turns MSI and MSI-X off and INTx on. Elsewhere which IOAPIC
 input a pin is wired to is in the ACPI namespace (`_PRT`), which needs
 an AML interpreter, and the devices that matter (NVMe, xHCI, virtio,
-network) all have MSI or MSI-X. INTx is level-triggered: the kernel
-holds the line back from its firing until `interrupt_ack`, so a driver
-quiets its device (virtio: reads the ISR register; AHCI: clears the
+network) all have MSI or MSI-X. INTx is level-triggered and often
+shared (every device behind a board's PCIe root port is on one line):
+when the line fires, the kernel turns off the pin of each device
+asserting it (PCI 2.3's Interrupt Status and Interrupt Disable bits)
+and triggers only their objects; `interrupt_ack` turns the pin on
+again. So a driver that is idle holds up no other on its line. (A
+device without Interrupt Status: the line is masked until every object
+on it has been acked.) A driver quiets its device (virtio: reads the ISR register; AHCI: clears the
 ports' `PxIS`, then `IS`; NVMe: rings the completion queue's head
 doorbell) before it acks (`rx_drv_wait_irq_unacked`, then
 `rx_interrupt_ack`). A driver says it does by adding
@@ -335,7 +340,9 @@ One command at a time in slot 0 for every port: READ/WRITE DMA EXT
 buffer (one PRD entry), DMA below 4 GiB when the controller lacks 64-bit
 addressing. The controller's interrupt (MSI if it has it; INTx without MSI:
 riscv64, the ports' `PxIS` and then `IS` cleared before the ack) ends
-the wait, polling otherwise. A task-file error stops and starts the port again
+the wait, polling otherwise. Its time limits are by the clock (a 1 ms
+sleep lasts a whole tick on riscv64: counting sleeps made probing an
+empty port take ten times as long). A task-file error stops and starts the port again
 (and the request fails with EIO); a time-out (30 s, 60 s for a flush)
 resets the port. Disks on AHCI are writable (only NVMe disks are
 write-locked, step 20). `<rustux/blockdev.h>` serves several disks from

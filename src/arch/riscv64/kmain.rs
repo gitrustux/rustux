@@ -606,6 +606,10 @@ fn start_init() {
             say("\n");
         }
     }
+    // USB keyboards (xHCI on PCI), polled on CPU 0's tick as on x86-64
+    // and aarch64
+    rustux::drivers::usb::init();
+    timer::TICK_HOOK.store(on_tick_work as *const () as usize as u64, Ordering::Release);
     let read_only = Rights::BASIC | Rights::READ | Rights::MAP | Rights::GET_PROPERTY;
     let extra = alloc::vec![
         (pa::ROOT_RESOURCE, KObject::Resource(rustux::kobj::interrupt::Resource::root()), Rights(Rights::RESOURCE)),
@@ -621,8 +625,19 @@ fn start_init() {
         args.argc += 1;
     }
     match launch::spawn_init("/bin/init", elf, &rustux::kobj::task::Job::root(), extra, args) {
-        Ok(_) => say("[INIT] init started\n"),
+        Ok(_) => {
+            say("[INIT] init started\n");
+            rustux::drivers::keyboard::start_polling();
+        }
         Err(_) => say("[INIT] could not start /bin/init\n"),
+    }
+}
+
+/// Work on CPU 0's timer tick (in the interrupt, which comes only in U-mode
+/// or while a hart idles: no kernel lock is held): the USB keyboards
+fn on_tick_work() {
+    if smp::cpu_number() == 0 {
+        rustux::drivers::keyboard::tick();
     }
 }
 

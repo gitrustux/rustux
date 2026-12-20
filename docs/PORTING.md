@@ -425,11 +425,17 @@ other harts, power off) is asked of the firmware through SBI.
   as on the other ports; or ACPI's MCFG (QEMU 8.2's riscv64 ACPI tables
   have none: 9.0 added it, as the PLIC; untested). No MSI without the
   AIA, so PCI devices interrupt by their pin (INTx): the kernel finds the
-  PLIC source in the host's `interrupt-map` (root bus only; no `_PRT`
-  with ACPI) and gives a level-triggered interrupt object
-  (`RX_INTERRUPT_PCI_INTX`, `arch::intx`): the source is masked (its
-  priority 0) when it fires and let through once every object on it has
-  been acked. devmgr gives INTx to a driver that asks for it
+  PLIC source in the host's `interrupt-map` (behind bridges, as a
+  board's PCIe root port, the pin swizzled at each; no `_PRT` with
+  ACPI) and gives a level-triggered interrupt object
+  (`RX_INTERRUPT_PCI_INTX`, `arch::intx`). Sources are shared (QEMU's
+  four, a root port's one): when one fires, each device asserting it has
+  its pin turned off (PCI 2.3's Interrupt Status, Interrupt Disable)
+  until its driver's ack, and only its object fires, so an idle driver
+  holds up no other (the first design masked the source until every
+  object on it had been acked: an idle NVMe driver starved virtio-blk on
+  the same source). A device without Interrupt Status: the source masked
+  (its priority 0) until all have acked. devmgr gives INTx to a driver that asks for it
   (`RX_DEV_IRQ_OR_INTX`: virtio-blk and virtio-net, which read the ISR
   register before the ack, nvme and ahci; DRIVERS.md). The serial console takes input:
   the UART's receive interrupt (`src/arch/riscv64/uart.rs`: a 16550, or
@@ -445,13 +451,23 @@ other harts, power off) is asked of the firmware through SBI.
   libc++ is not built for riscv64) pass, with the network (DHCP, ping)
   on virtio-net. NVMe and AHCI disks work on INTx (the
   test reads the NVMe disk and writes, reads back, formats and checks a
-  SATA disk). Still to do: xHCI (USB keyboards, by interrupt; the
-  kernel's driver polls it on the tick) on INTx, MSI through the IMSIC (QEMU's
+  SATA disk). USB keyboards and mice: the kernel's xHCI driver, polled
+  on CPU 0's tick as on x86-64 and aarch64 (the test types on QEMU's
+  usb-kbd). Still to do: xHCI by interrupt (on every port: the driver is
+  polled by design, USB's state touched from the tick alone), MSI through the IMSIC (QEMU's
   `aia=aplic-imsic`; the JH7110 has none: its PCIe bridge has an MSI
-  controller of its own, not driven yet), devices behind a bridge (the
-  pin swizzled), and DMA on the JH7110, whose peripherals are not cache
+  controller of its own, not driven yet), and DMA on the JH7110, whose peripherals are not cache
   coherent (QEMU's are).
-- **R7** the desktop (virtio-gpu), **R8** the image (rboot as
+- **R7** the desktop (done 2026-12-20): nothing to change but the test.
+  `ARCH=riscv64 scripts/run-desktop-test.sh` passes its 28 checks on
+  virtio-gpu-pci with a USB keyboard and tablet (the kernel's xHCI
+  driver, R6), on `virt,acpi=off`: the session, the launcher, windows,
+  notifications, logging out and in, the lock screen, the console
+  (Ctrl+Alt+F1). Untested: a board's display. The JH7110's is not
+  virtio-gpu, and the riscv64 kernel (as aarch64's) does not take the
+  firmware's GOP framebuffer yet, as x86-64's does: that is the first
+  step there.
+- **R8** the image (rboot as
   `\EFI\BOOT\BOOTRISCV64.EFI`), installing, packages for riscv64
   (`rpg` knows it already), and `release.sh --riscv64` into
   `testing/riscv64/` (the folder exists; release.sh makes it).

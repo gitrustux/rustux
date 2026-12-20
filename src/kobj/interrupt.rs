@@ -166,8 +166,8 @@ impl Interrupt {
     /// A new interrupt object on the PCI device `rid`'s wired interrupt
     /// (pin 1-4: INTA-INTD), for machines without MSI (arch::intx:
     /// riscv64 with the PLIC alone). Level-triggered: after it fires the
-    /// line is held back until `ack`, which the driver calls once it has
-    /// quieted the device. NOT_SUPPORTED where there is no such path.
+    /// device's pin is held off (arch::intx) until `ack`, which the driver
+    /// calls once it has quieted the device. NOT_SUPPORTED where there is no such path.
     pub fn bind_intx(rid: u32, pin: u32) -> Result<Arc<Self>, RxStatus> {
         let mut bound = BOUND.lock();
         let v = (MSI_FIRST..MSI_FIRST + MSI_COUNT).find(|&v| bound[v as usize] == 0).ok_or(RxStatus::ERR_NO_RESOURCES)?;

@@ -936,8 +936,9 @@ static int setup_msix(struct pci *p, uint32_t index, const rx_info_msi_t *m) {
 }
 
 // The device's wired interrupt (INTx, its pin): where the kernel has no
-// MSI (riscv64 with the PLIC alone). Level-triggered: the kernel holds
-// the line back from its firing until the driver acks
+// MSI (riscv64 with the PLIC alone). Level-triggered: the kernel turns
+// the device's pin off (Interrupt Disable) when it asserts it, until the
+// driver acks
 static rx_handle_t get_intx(struct pci *p, uint32_t index, uint32_t *used, int *err) {
     rx_pci_info_t *i = &p->info;
     if (index != 0 || i->irq_pin < 1 || i->irq_pin > 4) { *err = -ENOTSUP; return 0; }

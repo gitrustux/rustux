@@ -158,7 +158,7 @@ Everything runs in QEMU (`docs/TESTS.md` describes each). Useful ones:
 |---|---|---|
 | `run-command-tests.sh` | 24 command checks | 1.5 min |
 | `run-services-test.sh`, `run-users-test.sh` | services, users | 1 min each |
-| `run-desktop-test.sh` (`ARCH=aarch64` too) | 28 desktop checks | 3 min |
+| `run-desktop-test.sh` (`ARCH=aarch64`, `ARCH=riscv64` too) | 28 desktop checks | 3 min (riscv64 7) |
 | `run-packages-test.sh` | rpg, upgrades | 6 min |
 | `run-rboot-test.sh` | the boot manager, old layout | 1.5 min |
 | `run-install-test.sh` (`ARCH=aarch64`, `PARTS="A1 A2"`, `KEEP_WORK=1`) | installer: erase, upgrades, boot counting, replace, alongside Windows, power cut; F G H: migrating the old layout (B5) | 60-90 min |
@@ -202,11 +202,15 @@ x86-64 and aarch64); R3 traps, the tick (Sstc or SBI TIME), the PLIC; R4 the oth
 switch; `src/arch/eltest.c`, now shared with aarch64; `/bin/init` to
 the shell's prompt; `ARCH=riscv64 userspace/build.sh`; the C library's
 end of user space per architecture, `RX_ARCH_USER_TOP`); R6 PCI from
-the device tree with wired interrupts (INTx) through the PLIC
+the device tree with wired interrupts (INTx) through the PLIC (behind
+bridges too: the pin swizzled)
 (`RX_INTERRUPT_PCI_INTX`, devmgr's `RX_DEV_IRQ_OR_INTX`, virtio-blk,
-virtio-net, nvme and ahci), the serial console's input by the UART's interrupt (text
+virtio-net, nvme and ahci), USB keyboards (the kernel's xHCI driver,
+polled on the tick as elsewhere), the serial console's input by the UART's interrupt (text
 records to inputd); the Rust programs (`ARCH=riscv64 build-rust.sh`),
-faults as signals, the command tests passing on riscv64. The x86-64 binaries in `userspace/bin` rebuilt for
+faults as signals, the command tests passing on riscv64; R7 the
+desktop (`ARCH=riscv64 run-desktop-test.sh`: the 28 checks pass, no
+kernel change needed). The x86-64 binaries in `userspace/bin` rebuilt for
 it (devmgr, inputd, the drivers: x86-64 behaves as before, MSI there):
 `run-riscv64-test.sh`, `qemu-efi-riscv64`
 installed 2026-12-20). It goes in a handoff of its own, with its own

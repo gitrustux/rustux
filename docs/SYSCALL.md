@@ -1054,9 +1054,13 @@ binds a PCI device's **wired interrupt**, `irq` its requester ID (bus <<
 8 | device << 3 | function) | pin << 16 (pin 1-4, INTA-INTD:
 configuration register 0x3D), where the kernel has no MSI (riscv64 with
 the PLIC alone: the pin's PLIC source from the device tree's
-`interrupt-map`, devices on the root bus; `ERR_NOT_SUPPORTED` elsewhere
-and with ACPI). Level-triggered and possibly shared: after it fires the
-line is held back until every object on it has been acked.
+`interrupt-map`, the pin swizzled at each bridge above the device;
+`ERR_NOT_SUPPORTED` elsewhere and with ACPI). Level-triggered and
+possibly shared: when the line fires, the device asserting it has its
+pin turned off (Interrupt Disable) and its object triggered, until the
+ack; the other devices on the line go on (one without PCI 2.3's
+Interrupt Status: the line masked until every object on it has been
+acked).
 `ERR_ALREADY_EXISTS` if another interrupt object holds the IRQ. While
 bound, the kernel's interrupt handler only records the IRQ and wakes the
 waiting thread; the driver reads the device itself. Closing the last handle

@@ -13,8 +13,11 @@
 # R4 (the other harts, IPIs, remote TLB flushes), R5 (six test programs
 # in U-mode, then /bin/init from the boot image to the shell's prompt;
 # the programs from ARCH=riscv64 userspace/build.sh), R6 so far (PCI:
-# a virtio disk and network card, an NVMe disk and an AHCI (SATA) disk,
-# all on their wired interrupts through the PLIC; commands typed on the serial terminal, by the UART's interrupt:
+# a virtio disk and network card, an NVMe disk (behind a PCIe root port,
+# as on a board) and an AHCI (SATA) disk (behind a PCI bridge, at device
+# 2: its pin swizzled), all on their wired interrupts through the PLIC; a USB keyboard on
+# xHCI, polled on the tick as on the other ports, typed on through
+# QEMU's monitor; commands typed on the serial terminal, by the UART's interrupt:
 # lsblk, ip addr and ping (netd, a Rust program, on virtio-net), every
 # service running, the command tests (runtests, with the Rust programs
 # from ARCH=riscv64 build-rust.sh; faults as signals), mkfs.ext2 and
@@ -99,7 +102,7 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   # the shell's prompt, or a failure; with a device tree, commands typed
   # on the serial terminal (a socket); then this QEMU is stopped.) A
   # virtio disk and network card on PCI (R6)
-  local log="$W/serial-$name.log" sock="$W/serial-$name.sock" pid t
+  local log="$W/serial-$name.log" sock="$W/serial-$name.sock" mon="$W/monitor-$name.sock" pid t
   # (the command tests' disk: disks.sh checks it, as vda and nvme0n1;
   # snapshot=on keeps it as made, so mkfs.ext2 below writes to the
   # snapshot. An empty SATA disk on QEMU's ich9-ahci)
@@ -110,10 +113,13 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
     -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
     -drive file="$W/disk.img",if=none,id=d0,format=raw,snapshot=on -device virtio-blk-pci,drive=d0 \
     -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-    -drive file="$W/disk.img",if=none,id=nv,format=raw,snapshot=on,file.locking=off -device nvme,drive=nv,serial=rustux \
-    -drive file="$W/sata.img",if=none,id=sa,format=raw -device ich9-ahci,id=ahci -device ide-hd,drive=sa,bus=ahci.0 \
+    -device pcie-root-port,id=rp1,chassis=1,addr=5 \
+    -drive file="$W/disk.img",if=none,id=nv,format=raw,snapshot=on,file.locking=off -device nvme,drive=nv,serial=rustux,bus=rp1 \
+    -device pci-bridge,id=br1,chassis_nr=2,addr=6 \
+    -drive file="$W/sata.img",if=none,id=sa,format=raw -device ich9-ahci,id=ahci,bus=br1,addr=2 -device ide-hd,drive=sa,bus=ahci.0 \
+    -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
     -chardev socket,id=c0,path="$sock",server=on,wait=off,logfile="$log" -serial chardev:c0 \
-    -kernel "$EFI" -monitor none </dev/null >/dev/null 2>&1 &
+    -kernel "$EFI" -monitor unix:"$mon",server,nowait </dev/null >/dev/null 2>&1 &
   pid=$!
   for t in $(seq 180); do
     grep -aqE 'rustux.*:.*/root.* > |PANIC|FATAL|KERNEL EXCEPTION|\[TRAP\] early' "$log" 2>/dev/null && break
@@ -122,26 +128,44 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   done
   sleep 2
   if [ "$where" != acpi ] && grep -aqE 'rustux.*:.*/root.* > ' "$log"; then
-    # (typed slowly: one command at a time, each given time to finish)
-    { printf 'echo typed-on-the-serial-terminal\r'; sleep 3
-      printf 'lsblk\r'; sleep 3
-      printf 'ip addr\r'; sleep 3
-      printf 'ping -c 3 10.0.2.2\r'; sleep 6
-      printf 'echo failed-services: $(svc list | grep -c failed)\r'; sleep 3
-      printf 'echo nvme-md5: $(blk read nvme0n1 -n 4194304 | md5sum)\r'; sleep 5
-      printf 'seq 1 30000 > /tmp/a; blk write sata0 < /tmp/a; echo sata-written\r'; sleep 4
-      printf 'test "$(blk read sata0 -n $(wc -c < /tmp/a) | md5sum)" = "$(md5sum < /tmp/a)" && echo sata-read-back\r'; sleep 4
-      printf 'mkfs.ext2 /dev/sata0 > /dev/null && echo sata-mkfs-done\r'; sleep 10
-      printf 'fsck.ext2 /dev/sata0 && echo sata-fsck-done\r'; sleep 6; } | socat - UNIX-CONNECT:"$sock" >/dev/null 2>&1
-    # the command tests (as the aarch64 test: all but cxx), up to 25 min
+    # Commands typed on the serial terminal one at a time, each once the
+    # shell's prompt is back (or SECONDS pass): typed earlier, the
+    # characters would go to the program still running (runtests' tests
+    # read the terminal)
     local mark
-    mark=$(wc -c <"$log")
-    { printf 'runtests -v %s\r' "$RUNTESTS"; sleep 1; } | socat - UNIX-CONNECT:"$sock" >/dev/null 2>&1
-    for t in $(seq 1500); do tail -c +"$mark" "$log" | grep -aqE '^runtests: [0-9]+ passed' && break; sleep 1; done
+    typed() { # SECONDS COMMAND [WHAT ENDS IT: a pattern; the prompt]
+      mark=$(wc -c <"$log")
+      printf '%s\r' "$2" | socat - UNIX-CONNECT:"$sock" >/dev/null 2>&1
+      for t in $(seq $(($1 * 5))); do tail -c +"$mark" "$log" | grep -aqE "${3:-rustux.*:.*/root.* > }" && break; sleep 0.2; done
+    }
+    # a command typed on the USB keyboard (QEMU's sendkey, key by key)
+    local k
+    for k in e c h o spc u s b minus k e y b o a r d minus o k ret; do
+      printf 'sendkey %s\n' "$k" | socat - UNIX-CONNECT:"$mon" >/dev/null 2>&1; sleep 0.1
+    done
+    sleep 2
+    # (the disk drivers ready first: the prompt may come before them)
+    for t in $(seq 60); do
+      grep -aqE '^ahci .*status: ready' "$log" && grep -aqE '^nvme .*status: ready' "$log" && break
+      sleep 1
+    done
+    typed 10 'echo typed-on-the-serial-terminal'
+    typed 20 'lsblk'
+    typed 20 'ip addr'
+    typed 30 'ping -c 3 10.0.2.2'
+    typed 20 'echo failed-services: $(svc list | grep -c failed)'
+    typed 60 'echo nvme-md5: $(blk read nvme0n1 -n 4194304 | md5sum)'
+    typed 60 'seq 1 30000 > /tmp/a; blk write sata0 < /tmp/a; echo sata-written'
+    typed 60 'test "$(blk read sata0 -n $(wc -c < /tmp/a) | md5sum)" = "$(md5sum < /tmp/a)" && echo sata-read-back'
+    typed 120 'mkfs.ext2 /dev/sata0 > /dev/null && echo sata-mkfs-done'
+    typed 120 'fsck.ext2 /dev/sata0 && echo sata-fsck-done'
+    # the command tests (as the aarch64 test: all but cxx), up to 25 min
+    typed 1500 "runtests -v $RUNTESTS" '^runtests: [0-9]+ passed'
+    sleep 2
     # then a filesystem made on the whole disk (-I: it has partitions;
     # the snapshot) and checked
-    { printf 'mkfs.ext2 -I /dev/vda && echo mkfs-done\r'; sleep 10
-      printf 'fsck.ext2 /dev/vda && echo fsck-done\r'; sleep 10; } | socat - UNIX-CONNECT:"$sock" >/dev/null 2>&1
+    typed 120 'mkfs.ext2 -I /dev/vda && echo mkfs-done'
+    typed 120 'fsck.ext2 /dev/vda && echo fsck-done'
   fi
   sleep 1
   kill "$pid" 2>/dev/null
@@ -232,14 +256,16 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
     check 'virtio-net 00:0[0-9a-f]\.0: .*, link up \(INTx\)' "R6: the virtio network card on its wired interrupt"
     check '\[INPUT\] serial console: UART at 0x0*10000000, PLIC source 10' "R6: the serial console's input by the UART's interrupt"
     check '^typed-on-the-serial-terminal$' "R6: a command typed on the serial terminal ran"
+    check '\[USB\] 1 keyboard and 0 pointing devices ready on 1 controller' "R6: the USB keyboard on QEMU's xHCI (the kernel's driver)"
+    check '^usb-keyboard-ok$' "R6: a command typed on the USB keyboard ran"
     check '^vda +0 +[0-9]+M +0 disk' "R6: lsblk lists the virtio disk"
     check 'inet 10\.0\.2\.15/24 .*eth0' "R6: netd: eth0 has its address (DHCP over virtio-net, Rust programs)"
     check '^3 packets transmitted, 3 received' "R6: ping the gateway: 3 replies"
     check '^failed-services: 0$' "R6: no service failed (svc list)"
-    check 'nvme 00:0[0-9a-f]\.0: interrupts: INTx' "R6: the NVMe disk on its wired interrupt"
+    check 'nvme 01:00\.0: interrupts: INTx' "R6: the NVMe disk behind a PCIe root port on its wired interrupt"
     check "^nvme-md5: $(head -c 4194304 "$W/disk.img" | md5sum | cut -d' ' -f1) " "R6: the NVMe disk's first 4 MiB read are the host's"
-    check 'ahci 00:0[0-9a-f]\.0: AHCI [0-9.]+, [0-9]+ ports .*, INTx$' "R6: the AHCI controller on its wired interrupt"
-    check 'ahci 00:0[0-9a-f]\.0: port 0: QEMU HARDDISK, 64 MiB .* as sata0' "R6: the SATA disk found"
+    check 'ahci 02:02\.0: AHCI [0-9.]+, [0-9]+ ports .*, INTx$' "R6: the AHCI controller behind a PCI bridge on its wired interrupt (the pin swizzled)"
+    check 'ahci 02:02\.0: port 0: QEMU HARDDISK, 64 MiB .* as sata0' "R6: the SATA disk found"
     check '^sata-read-back$' "R6: the SATA disk written and read back (md5)"
     check '^sata-mkfs-done$' "R6: mkfs.ext2 on the SATA disk"
     check '^sata-fsck-done$' "R6: fsck.ext2 finds it clean"
