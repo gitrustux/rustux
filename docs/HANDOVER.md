@@ -149,7 +149,7 @@ Everything runs in QEMU (`docs/TESTS.md` describes each). Useful ones:
 | `run-arm64-test.sh` | aarch64: GICv3, GICv2, rboot image | 7 min |
 | `run-fat-test.sh` | FAT driver against the host's tools | 1.5 min |
 | `run-browser-b1-test.sh`, `run-browser-b2-test.sh`, `run-lb4-review-test.sh`, `run-appupdates-test.sh` | browser, FoxLabs review, app updates | 4-11 min |
-| `run-browser-yt1-test.sh` (`YT_REPLAY=DIR`: a recording made with `YT_RECORD=DIR`, kept out of git) | IntersectionObserver; a recorded YouTube page offline | 6 min |
+| `run-browser-yt1-test.sh` (`YT_REPLAY=DIR`: a recording made with `YT_RECORD=DIR`, kept out of git) | IntersectionObserver; a recorded YouTube page offline | 6 min; 25 with `YT_REPLAY` |
 
 QEMU 8.2 or newer is needed (Debian 12's 7.2 aborts on the `edu` test
 device). Tests make sparse disk images; a full install test needs about
@@ -265,6 +265,23 @@ leave the system unbootable; x86-64 and aarch64 alike):
   error), B1, B2, extras, servotest, command tests, live Google and
   Wikipedia. Still open: YouTube's search results stay empty (not
   IntersectionObserver); the home page signed in was not checked.
+  The test itself (2026-12-20): its replay check failed in 8 of 12 runs
+  on 2026-12-19/20, with the same browser, kernel and recording as the
+  passes. Not the browser: the wait for the thumbnails ended on one
+  passing look about 30 s in (before the browser's window covered the
+  column), and the page, still loading (about 48 requests of its 200),
+  was then measured white. It now needs two looks in a row and waits up
+  to 10 minutes (the thumbnails come at about 170 s). Found by keeping
+  the replay's log (`SHOTS=`) and comparing it with the recording's
+  order, and a 35 s failure with a 600 s limit. Ruled out on the way:
+  the guest's clock and the server's Date (the recording's time pinned:
+  still failed), the kernel's build stamp, the test's own changes. Also
+  fixed, not this failure's cause: web-replay did TLS handshakes in
+  `accept()`, so one silent connection held up all (shown on the host;
+  0 in the test's runs). The IntersectionObserver page's steps wait for
+  their callbacks (up to 20 s each) instead of a fixed 1.5 s, which was
+  too short at times (the 2026-12-19 regression run: red).
+  Then 5 runs in a row passed all checks (thumbnails at 161-181 s).
 
 **FAT driver (central to the boot partition):** fixed 2026-12-18: writes
 were quadratic (399 s for 168 MB, now 33 s, like ext4); cached sectors are

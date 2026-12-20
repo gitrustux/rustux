@@ -84,10 +84,28 @@ class H(http.server.BaseHTTPRequestHandler):
         self.answer(status, headers, data)
     do_GET = do_POST = do_HEAD = do_OPTIONS = do_PUT = handle_any
 
-srv = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), H)
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain(CERT, KEY)
-srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-srv.daemon_threads = True
+
+class S(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    def finish_request(self, request, client_address):
+        # TLS in each connection's own thread, its handshake within 30 s
+        # (2026-12-20: with the listening socket wrapped, the handshake ran
+        # in accept(), so one connection that sent nothing stopped every
+        # other: YouTube's page in the YT1 test stayed loading, at times)
+        request.settimeout(30)
+        try:
+            tls = ctx.wrap_socket(request, server_side=True)
+        except (OSError, ssl.SSLError) as x:
+            sys.stderr.write('web-replay: no TLS from %s: %s\n' % (client_address[0], x))
+            return
+        tls.settimeout(None)
+        try:
+            self.RequestHandlerClass(tls, client_address, self)
+        finally:
+            tls.close()
+
+srv = S(('127.0.0.1', PORT), H)
 print('web-replay: %s %s on 127.0.0.1:%d (%d answers)' % (MODE, DIR, PORT, len(index)), flush=True)
 srv.serve_forever()

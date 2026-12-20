@@ -433,7 +433,11 @@ desktop` its next start is not "after a crash". About eight minutes.
 Servo's IntersectionObserver in the browser in QEMU. A. The first
 callbacks (in view, out of view), rootMargin, a scroll into view,
 thresholds, unobserve, disconnect, an observed element removed, 300
-observers (green; red with `io: FAIL` in the log). B. A YouTube-like
+observers (green, red if not; the page sends its result, `io: ...` and
+the milliseconds each step waited for its callbacks, to the test's
+server, which prints it: each step waits up to 20 s for what it checks,
+as the callbacks come with the next rendering, slow at times under
+QEMU's emulation). B. A YouTube-like
 page: a custom element that throws without IntersectionObserver as
 YouTube's does and shows 12 green thumbnails on intersection; with
 `intersection_observer=0` in browser.conf no green, the TypeError in
@@ -446,7 +450,20 @@ answered 204): its related column has thumbnails with it on, is blank
 with it off, and no `late,app` page error. The guest has no other
 network (`restrict=on`). Recordings are kept out of git (YouTube's
 content, about 20 MB); requests the recording lacks are counted at the
-end. About six minutes.
+end, and connections that sent no TLS (web-replay does each handshake in
+the connection's own thread and drops one after 30 s; with the handshake
+in `accept()`, as before 2026-12-20, one such connection would hold up
+every other: not seen in this test, 0 in its runs). The page keeps
+both processors busy under QEMU's emulation; the test waits up to 10
+minutes for the thumbnails, until two looks 10 s apart see them
+(2026-12-20: with one look, a passing frame about 30 s in, before the
+browser's window covered the column, ended the wait while the page was
+still loading, and the check failed: 8 of 12 runs on 2026-12-19 and 20). It prints
+how long they took. When the page has no thumbnails, the test prints
+the whole screen's colours, whether the browser is running, its log's
+end and how many requests the replay answered; with `SHOTS=DIR` it keeps
+screenshots (the first passing look, `youtube-on-first`) and the
+replay's log there. About six minutes; 25 with a recording.
 
 `scripts/run-browser-extras-test.sh` (2026-12-09, `BROWSER.md`): Servo
 in the browser against servers on the host: a WOFF2 web font drawn, a

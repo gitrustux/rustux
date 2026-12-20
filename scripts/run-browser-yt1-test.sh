@@ -103,9 +103,15 @@ else {
     const d = document.createElement('div'); d.style.height = '2px'; many.appendChild(d);
     new IntersectionObserver(() => { manyCount++; }).observe(d);
   }
-  const step = (ms, f) => new Promise(r => setTimeout(() => { f(); r(); }, ms));
+  // each step waits until what it checks has come, or 20 s (2026-12-19:
+  // a fixed 1.5 s was too short at times under QEMU's emulation, where
+  // the callbacks come with the next rendering)
+  const step = (ready, f) => new Promise(r => { const t0 = Date.now();
+    const poll = () => { if (ready() || Date.now() - t0 > 20000) { waited.push(Date.now() - t0); setTimeout(() => { f(); r(); }, 300); } else setTimeout(poll, 100); }; poll(); });
+  const waited = [];
+  const last = k => { const a = seen[k] || []; return a.length ? a[a.length - 1] : null; };
   (async () => {
-    await step(1500, () => {
+    await step(() => seen.top && seen.far && seen.margin && manyCount >= 300, () => {
       const t = seen.top || [], f = seen.far || [], m = seen.margin || [];
       if (!(t.length >= 1 && t[0][0] === true && t[0][1] === 100)) fails.push('first callback, in view: ' + JSON.stringify(t));
       if (!(f.length >= 1 && f[0][0] === false)) fails.push('first callback, out of view: ' + JSON.stringify(f));
@@ -116,24 +122,26 @@ else {
       gone.remove();
       window.scrollTo(0, 1500 + 100 - H + 50);   // far comes into view
     });
-    await step(1500, () => {
+    await step(() => (seen.far || []).length >= 2, () => {
       const f = seen.far || [];
       if (!(f.length >= 2 && f[f.length - 1][0] === true)) fails.push('scrolled into view: ' + JSON.stringify(f));
       if ((seen.unob || []).length !== 1) fails.push('unobserve: ' + JSON.stringify(seen.unob));
       if ((seen.disc || []).length !== 1) fails.push('disconnect: ' + JSON.stringify(seen.disc));
       window.scrollTo(0, 50);   // top: 50 of its 100 px out
     });
-    await step(1500, () => {
+    await step(() => last('thr') && last('thr')[1] === 50, () => {
       const r = (seen.thr || []).map(x => x[1]);
       if (!(r.length >= 2 && r[0] === 100 && r[r.length - 1] === 50)) fails.push('thresholds 0, 0.5, 1 (top half out): ' + JSON.stringify(r));
       window.scrollTo(0, 0);
-      console.log('io: ' + (fails.length ? 'FAIL ' + fails.join('; ') : 'all ' + 7 + ' cases hold') + ' (gone: ' + JSON.stringify(seen.gone) + ')');
+      const msg = 'io: ' + (fails.length ? 'FAIL ' + fails.join('; ') : 'all ' + 7 + ' cases hold') + ' (gone: ' + JSON.stringify(seen.gone) + '; ms waited per step: ' + waited.join(', ') + ')';
+      // (to the test's server: a page's console does not reach the browser's log)
+      new Image().src = '/report?' + encodeURIComponent(msg);
       document.documentElement.style.background = document.body.style.background = fails.length ? '#c02020' : '#20c060';
       document.querySelectorAll('.b').forEach(b => b.style.background = fails.length ? '#c02020' : '#20c060');
     });
   })();
 }
-if (fails.length) { console.log('io: FAIL ' + fails.join('; ')); document.body.style.background = '#c02020'; }
+if (fails.length) { new Image().src = '/report?' + encodeURIComponent('io: FAIL ' + fails.join('; ')); document.body.style.background = '#c02020'; }
 </script></body></html>
 HTML
 # B. YouTube's pattern: as YouTube's ytmainappweb ("aR6"), a part's
@@ -179,6 +187,15 @@ W = sys.argv[1]
 class H(http.server.SimpleHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def log_message(self, *a): pass
+    def do_GET(self):
+        # /report?TEXT: a page's result, into reports.txt (io.html's)
+        if self.path.startswith('/report?'):
+            import urllib.parse
+            with open(W + '/reports.txt', 'a') as f:
+                f.write(urllib.parse.unquote(self.path[8:]) + '\n')
+            self.send_response(204); self.send_header('Content-Length', '0'); self.end_headers()
+            return
+        super().do_GET()
 web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(H, directory=W + '/www'))
 print(web.server_address[1], flush=True)
 web.serve_forever()
@@ -398,13 +415,15 @@ def page_errors(pat):
 
 # A. IntersectionObserver itself
 start('http://10.0.2.100/io.html', 'yt1a')
-g = wait_colour(0x20C060, 150000, 90)
+g = wait_colour(0x20C060, 150000, 120)
 r = count(0xC02020)
+try:
+    print('  (the page says: %s)' % open(W_DIR + '/reports.txt').read().strip())
+except OSError:
+    print('  (the page reported nothing)')
 snap('io')
 check(browser_log('yt1a', 'IntersectionObserver on') == 1, 'the browser starts with IntersectionObserver on (its log)')
 check(g >= 150000, 'IntersectionObserver: the first callbacks (in view, out of view), rootMargin, a scroll into view, thresholds, unobserve, disconnect, an observed element removed, 300 observers (%d green; %d red)' % (g, r))
-if g < 150000:
-    n = console('grep "io:" /tmp/yt1a.log; echo IOLOG-$((40+2))', 2); wait(r'IOLOG-42', 30, n); print(log()[n:n + 3000]); desktop()
 
 # B. YouTube's pattern, on and off
 start('http://10.0.2.100/ytlike.html', 'yt1b')
@@ -439,11 +458,22 @@ if YT_MODE:
     RIGHT = (int(SW * 0.60), 260, SW - 20, SH - 40)   # the related videos' column
     for io in (True, False):
         start(URL, 'yt1yt%d' % io, io=io)
-        end = time.time() + (360 if YT_MODE == 'record' else 240)
+        # Up to 10 minutes (under QEMU's emulation the page keeps both
+        # processors busy: its thumbnails came after 170 s), until they
+        # show in two looks in a row, 10 s apart (2026-12-20: one look
+        # stopped the wait early on a passing frame, at times about 30 s in,
+        # before the browser's window covered the column, and the page,
+        # still loading, then failed: 0 there; the first such frame is kept
+        # as youtube-on-first with SHOTS=)
+        t0 = time.time(); end = t0 + (600 if io else 240)
         c = nw = 0
+        hits = 0
         while time.time() < end:
             c, nw = colourful(RIGHT)
-            if io and c > 15000 and nw > 50000:
+            hits = hits + 1 if io and c > 15000 and nw > 50000 else 0
+            if hits == 1:
+                snap('youtube-on-first')
+            if hits >= 2:
                 break
             time.sleep(10)
         time.sleep(5)
@@ -451,7 +481,18 @@ if YT_MODE:
         snap('youtube-' + ('on' if io else 'off'))
         e = page_errors('late,app')
         if io:
-            check(c > 15000 and nw > 50000, "YouTube's watch page (%s): the related videos' thumbnails at the right (%d coloured pixels there, %d not white)" % (YT_MODE, c, nw))
+            check(c > 15000 and nw > 50000, "YouTube's watch page (%s): the related videos' thumbnails at the right (%d coloured pixels there, %d not white; %d s)" % (YT_MODE, c, nw, time.time() - t0))
+            if not (c > 15000 and nw > 50000):
+                # (why: the whole screen, the browser alive, its log's end, the replay's answers)
+                ac, anw = colourful((0, 0, SW, SH))
+                print('  (the whole screen: %d coloured, %d not white)' % (ac, anw))
+                n = console('ps | grep -c netsurf; tail -15 /tmp/yt1yt1.log; echo DIAG-$((40+2))', 3)
+                wait(r'DIAG-42', 30, n); print(log()[n:n + 4000])
+                try:
+                    rl = open(W_DIR + '/replay.log').read()
+                    print('  (the replay: %d lines, %d not recorded)' % (rl.count('\n'), rl.count('not recorded')))
+                except OSError:
+                    pass
             check(e == 0, "... and no page error (%d)" % e)
         else:
             check(nw < 10000, "... with intersection_observer=0, as before the fix: none there (%d pixels not white, %d coloured)" % (nw, c))
@@ -466,6 +507,8 @@ if fails:
 PY
 r=$?
 kill $Q 2>/dev/null; wait $Q 2>/dev/null
-[ -n "$YT_MODE" ] && { echo "web-replay: $(grep -c 'not recorded' "$W/replay.log") requests not in the recording"; [ "$YT_MODE" = record ] && echo "recorded: $YT_DIR ($(ls "$YT_DIR/b" | wc -l) answers, $(du -sh "$YT_DIR" | cut -f1))"; }
+# (SHOTS=DIR: the replay's log kept there too, which requests came)
+[ -n "$YT_MODE" ] && [ -n "${SHOTS:-}" ] && cp "$W/replay.log" "$SHOTS/replay.log"
+[ -n "$YT_MODE" ] && { echo "web-replay: $(grep -c 'not recorded' "$W/replay.log") requests not in the recording, $(grep -c 'no TLS' "$W/replay.log") connections without TLS (closed after 30 s)"; [ "$YT_MODE" = record ] && echo "recorded: $YT_DIR ($(ls "$YT_DIR/b" | wc -l) answers, $(du -sh "$YT_DIR" | cut -f1))"; }
 [ $r -eq 0 ] && echo "run-browser-yt1-test: all checks passed" || echo "run-browser-yt1-test: some checks failed"
 exit $r
