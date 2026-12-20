@@ -331,12 +331,23 @@ other harts, power off) is asked of the firmware through SBI.
   kernel with `-kernel` on two harts, with ACPI and with a device tree;
   needs `qemu-efi-riscv64`, exits 2 without it). rboot itself is not
   booted on riscv64 yet (R8, with an image).
-- **R2** page tables: Sv48 with the x86-64 layout (the direct map at
-  `HHDM_BASE`, the device window, the image moved to `KERNEL_VBASE` by
-  its PE relocations, the firmware's identity map dropped), user page
-  tables taking the x86 flag bits as aarch64 does (R/W/X/U/G/A/D;
-  Svpbmt where there is one for uncached pages). Boards with Sv39 only
-  (SiFive U74, JH7110) need a 39-bit layout: decided at R2.
+- **R2** page tables (the owner's decision, 2026-12-20): **Sv39** is
+  the baseline, as the likely first board, the StarFive VisionFive 2
+  (JH7110, SiFive U74 cores), has Sv39 only; no board is chosen yet.
+  The virtual memory layout becomes a per-architecture setting (each
+  `arch/*/mmu.rs` gives its own `HHDM_BASE`, device window,
+  `KERNEL_VBASE`, user top), not x86-64's 48-bit layout reused: Sv39's
+  addresses are 39 bits (a 256 GiB kernel half from
+  `0xffff_ffc0_0000_0000`, user space below `0x40_0000_0000`), so the
+  direct map, the device window and the image share that half, and the
+  portable code must take the user top and the kernel's ranges from the
+  architecture, not from x86-64 constants. Then the image moved to
+  `KERNEL_VBASE` by its PE relocations, the firmware's identity map
+  dropped, user page tables taking the x86 flag bits as aarch64 does
+  (R/W/X/U/G/A/D; Svpbmt where there is one for uncached pages). Tested
+  on QEMU's `virt` in Sv39 (the kernel sets satp's mode to Sv39 whatever
+  the hart offers), so the tests match real boards. Sv48 on boards that
+  have it: later.
 - **R3** traps and the timer: `stvec` with a full register frame, the
   timer through SBI TIME (or `stimecmp` with Sstc), the interrupt
   controller: the PLIC, or the AIA's APLIC and IMSIC (QEMU `virt` has
