@@ -311,6 +311,14 @@ leave the system unbootable; x86-64 and aarch64 alike):
   their callbacks (up to 20 s each) instead of a fixed 1.5 s, which was
   too short at times (the 2026-12-19 regression run: red).
   Then 5 runs in a row passed all checks (thumbnails at 161-181 s).
+- 0.2.55 on the PC (2026-12-20): the update worked, x86-64; YouTube
+  plays. **Rumble's video pages** show a black box, no player: not
+  Cloudflare's check, the page loads; it throws `ReferenceError:
+  indexedDB is not defined` (Servo's IndexedDB is off by default) and no
+  media element is ever made (`BROWSER.md` "Rumble's videos"). Not
+  fixed: the owner is checking other sites first. The likely fix is
+  IndexedDB on, with a browser.conf switch; unproved until a build tries
+  it. The aarch64 image: not yet tried by the owner.
 
 **FAT driver (central to the boot partition):** fixed 2026-12-18: writes
 were quadratic (399 s for 168 MB, now 33 s, like ext4); cached sectors are

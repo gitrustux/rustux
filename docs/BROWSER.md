@@ -843,6 +843,44 @@ adoptedStyleSheets and FontFace too (an experiment) did not bring them. And the 
 signed out (YouTube's home is then nearly empty): the PC, signed in, is
 the check.
 
+## Rumble's videos: no player, the page needs IndexedDB (2026-12-20, investigated, not fixed)
+
+The PC on 0.2.55 (Web Browser 4.1.0-15; FoxLabs report
+`20261220-7c01368098a3e8a3`): YouTube plays, a Rumble video page shows a
+black box where the player should be and never finishes. Found:
+
+- **Not Cloudflare's check** (as on 2026-12-10, "Performing security
+  verification"): the video page loads with its title (`browser: loaded
+  https://rumble.com/v7k4x8q-... "Everyone Is Missing The Point ..."` in
+  the report), Rumble's header and the cookie banner; no challenge page.
+  The front page works too (thumbnails, titles), on the PC and in QEMU.
+- **The player never starts**: after the video page loads, the report's
+  log has no `media #` line at all (none created, none played); the
+  browser's threads are all waiting, nothing busy. Reproduced live in
+  QEMU (the same browser, two video pages): the poster picture shows
+  under the title, no player over it, 0 media lines.
+- **The page's error, live in QEMU, both video pages**: `rumble.com:
+  Unhandled promise rejection: (new ReferenceError("indexedDB is not
+  defined", "https://rumble.com/v7...html", 5268))`. Line 5268 of the
+  page is its inline bundle (a Svelte app): its database helpers call
+  `indexedDB.open(...)` and `indexedDB.deleteDatabase(...)`. Servo 0.8
+  has IndexedDB behind `dom_indexeddb_enabled`, off by default
+  (`servo-config` `prefs.rs`), so `window.indexedDB` does not exist; the
+  browser does not turn it on (`rust/browser/src/sv.rs`).
+- The report's `page-errors.txt` has no rumble.com line (its newest are
+  2026-12-19's YouTube and Gmail), though the same build logs one in
+  QEMU every time. Not explained yet; the PC's browser may have been a
+  private window, or the error not kept. Its next report, or a fresh
+  profile there, says.
+
+Likely, not yet proved: the player waits on that rejected promise.
+Proving it needs IndexedDB on (a build: `prefs.dom_indexeddb_enabled`,
+with a browser.conf switch as for IntersectionObserver); without a
+build, a browser with `window.indexedDB` removed would show it, but this
+server has none (no Chromium or Playwright here). Servo's IndexedDB is
+experimental: it was on once already, in the YouTube search experiment
+above, without trouble seen; its storage is the SQLite above.
+
 ## Not yet
 
 - **Modern JavaScript** in NetSurf: Duktape is ES5.1 (above); Servo
