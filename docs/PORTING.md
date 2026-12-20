@@ -377,8 +377,15 @@ other harts, power off) is asked of the firmware through SBI.
   structures), so under ACPI there the kernel runs without device
   interrupts (drivers poll) and the MADT path is untested. The AIA's
   APLIC and IMSIC: with MSI (R6).
-- **R4** the other harts: SBI HSM `hart_start`, IPIs (SBI IPI, or the
-  IMSIC), remote TLB flushes (SBI RFENCE).
+- **R4** the other harts (done 2026-12-20): `src/arch/riscv64/smp.rs`
+  starts each hart the device tree or the MADT lists with SBI HSM's
+  `hart_start`: it comes up in S-mode with paging off at the physical
+  address of `rx_secondary_entry`, loads a root with the kernel's half
+  and RAM at its physical addresses (`mmu::identity_root`), turns FP and
+  SUM on, jumps high on its own stack, loads the kernel's root, and sets
+  up its trap entry, PLIC context and tick. Wake-ups are SBI IPIs;
+  `tlb_shootdown` flushes the other online harts with SBI RFENCE (every
+  entry: no ASIDs yet), which returns once they are done.
 - **R5** U-mode: `ecall` (number in a7, arguments a0-a5, result a0, as
   `rustux/arch/riscv64.h` already makes them) to `syscall_dispatch`, page
   faults to `fault_in`, the context switch and fork; `ARCH=riscv64

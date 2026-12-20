@@ -3,13 +3,16 @@
 # targets/riscv64gc-unknown-uefi-elf.json, made a UEFI application by
 # scripts/elf2efi.py, booted on the `virt` machine with EDK2 and OpenSBI
 # (QEMU's -kernel: the firmware runs it as a UEFI application), its
-# serial console read, twice (two harts): with ACPI (QEMU's default) and
-# with acpi=off (a device tree). Checks what the port does so far: R1 (the
-# firmware's tables, SBI and its debug console, the boot hart, the harts
-# and the timebase,
-# ExitBootServices, the page allocator, the heap, the clock and the FP
-# registers' self-tests, power off through SBI). Also that rboot builds
-# for riscv64 and converts (R0); booting it comes with the image (R8).
+# serial console read, three times (four Sv39 harts without Svadu, as
+# the VisionFive 2's): with ACPI (QEMU's default), with acpi=off (a device
+# tree), and with a device tree and no Sstc. Checks what the port does so
+# far: R1 (the firmware's tables, SBI and its debug console, the boot hart,
+# the harts and the timebase, ExitBootServices, the page allocator, the
+# heap, the clock and the FP registers' self-tests), R2 (Sv39 page tables,
+# the kernel high, user address spaces), R3 (traps, the tick, the PLIC),
+# R4 (the other harts, IPIs, remote TLB flushes), power off through SBI.
+# Also that rboot builds for riscv64 and converts (R0); booting it comes
+# with the image (R8).
 #
 # Before it the portable code is compiled for every port
 # (scripts/check-ports.sh --quick), so x86-only code cannot creep back.
@@ -57,15 +60,15 @@ check() {
 }
 LOGS=""
 # (OpenSBI starts on whichever hart wins its lottery: the boot hart is
-# 0 or 1.) Two boots, two harts: with ACPI (QEMU's default: EDK2 then gives ACPI
-# and no device tree) and with acpi=off (a device tree, as most boards)
+# any of the four.) With ACPI (QEMU's default: EDK2 then gives ACPI and
+# no device tree) and with acpi=off (a device tree, as most boards)
 boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must find
   local name=$1 machine=$2 where=$3 cpuopt=${4:-}
   echo "--- boot: $name"
   cp "$VARS" "$W/vars.fd"
   # Sv39 harts without Svadu, as the likely first board's (the
   # VisionFive 2's U74: no Sv48, A and D not set by the hardware)
-  timeout 120 qemu-system-riscv64 -M "$machine" -cpu rv64,sv48=off,svadu=off$cpuopt -m 1G -smp 2 -nographic -no-reboot \
+  timeout 120 qemu-system-riscv64 -M "$machine" -cpu rv64,sv48=off,svadu=off$cpuopt -m 1G -smp 4 -nographic -no-reboot \
     -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
     -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
     -kernel "$EFI" -serial file:"$W/serial-$name.log" -monitor none >/dev/null 2>&1
@@ -75,10 +78,10 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   check 'rustux: riscv64, SBI [0-9]+\.[0-9]+ .*debug console: (DBCN|legacy)' "SBI: its version and the debug console"
   if [ "$where" = acpi ]; then
     check 'ACPI RSDP 0x0*[1-9a-f][0-9a-f]*' "ACPI from UEFI's configuration table"
-    check 'boot hart [01] \(EFI boot protocol\), 2 harts \(ACPI MADT\), timebase 10000000 Hz \(ACPI RHCT\)' "the boot hart, the harts and the timebase from ACPI"
+    check 'boot hart [0-3] \(EFI boot protocol\), 4 harts \(ACPI MADT\), timebase 10000000 Hz \(ACPI RHCT\)' "the boot hart, the harts and the timebase from ACPI"
   else
     check 'device tree 0x[0-9a-f]+ \([0-9]+ bytes, kept\)' "the device tree from UEFI's configuration table"
-    check 'boot hart [01] \(EFI boot protocol\), 2 harts \(device tree\), timebase 10000000 Hz \(device tree\)' "the boot hart, the harts and the timebase from the device tree"
+    check 'boot hart [0-3] \(EFI boot protocol\), 4 harts \(device tree\), timebase 10000000 Hz \(device tree\)' "the boot hart, the harts and the timebase from the device tree"
   fi
   check 'left the firmware \(ExitBootServices\)' "ExitBootServices"
   check '\[MM\] page allocator: [1-9][0-9]* MiB free' "the page allocator from the memory map"
@@ -102,11 +105,11 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
     if printf '%s\n' "$LOG" | grep -q 'no PLIC in the device tree or the MADT: no device interrupts'; then
       echo "  --   no PLIC in QEMU's ACPI tables (QEMU before 9.0): device interrupts not tested with ACPI"
     else
-      check '\[IRQ\] PLIC at 0x0*c000000 \(ACPI MADT\), [1-9][0-9]* sources; hart [01]: context [0-9]+' "R3: the PLIC and the boot hart's context from ACPI"
+      check '\[IRQ\] PLIC at 0x0*c000000 \(ACPI MADT\), [1-9][0-9]* sources; hart [0-3]: context [0-9]+' "R3: the PLIC and the boot hart's context from ACPI"
       check '  ok   the UART.s interrupt \(source [0-9]+\) through the PLIC' "self-test: a device's interrupt through the PLIC"
     fi
   else
-    check '\[IRQ\] PLIC at 0x0*c000000 \(device tree\), [1-9][0-9]* sources; hart [01]: context [0-9]+' "R3: the PLIC and the boot hart's context from the device tree"
+    check '\[IRQ\] PLIC at 0x0*c000000 \(device tree\), [1-9][0-9]* sources; hart [0-3]: context [0-9]+' "R3: the PLIC and the boot hart's context from the device tree"
   fi
   if [ -n "$cpuopt" ]; then
     check '\[TIMER\] 100 ticks a second, armed by SBI TIME' "R3: the tick through SBI TIME (no Sstc)"
@@ -117,7 +120,12 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   check '  ok   timer: 100 ticks in [0-9]+ ms' "self-test: 100 ticks in a second"
   [ "$where" = acpi ] || check '  ok   the UART.s interrupt \(source [0-9]+\) through the PLIC' "self-test: a device's interrupt through the PLIC"
   check '  ok   interrupts: none without a handler' "self-test: no interrupt without a handler"
-  check '\[R3\] done: powering off' "R3 done, power off asked"
+  check '\[SMP\] CPUs online: 4 of 4 \(SBI HSM\)' "R4: the other harts started (SBI HSM)"
+  check '  ok   every hart the firmware lists is online' "self-test: every hart online"
+  check '  ok   every CPU.s own timer ticks' "self-test: every CPU's own tick"
+  check '  ok   an IPI to every other CPU' "self-test: IPIs"
+  check '  ok   a TLB flush on every hart' "self-test: a remote TLB flush"
+  check '\[R4\] done: powering off' "R4 done, power off asked"
   if printf '%s\n' "$LOG" | grep -qE 'FAIL|PANIC|FATAL|\[TRAP\] early|KERNEL EXCEPTION'; then
     echo "  FAIL no failures, panics or fatal errors in the log"
     fails=$((fails + 1))

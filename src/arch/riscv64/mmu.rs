@@ -302,6 +302,20 @@ pub unsafe fn init(ram: &[(u64, u64)], alloc: AllocFn) -> Result<(), &'static st
     Ok(())
 }
 
+/// A root for a hart that starts with paging off (R4): the kernel's half,
+/// and RAM at its physical addresses for the instant `satp` changes
+pub unsafe fn identity_root(ram: &[(u64, u64)], alloc: AllocFn) -> Result<u64, &'static str> {
+    let root = new_user_pml4(alloc)?;
+    for &(base, len) in ram {
+        let start = base & !(PAGE - 1);
+        let end = ((base + len + PAGE - 1) & !(PAGE - 1)).min(USER_TOP);
+        if start < end {
+            map_range(root, start, start, end - start, attrs(Kind::KernelCode) & !G, alloc)?;
+        }
+    }
+    Ok(root)
+}
+
 /// The firmware's runtime services memory, mapped into the device window
 /// as RAM: executable for code, writable (SetVirtualAddressMap relocates
 /// the code in place). Their kernel address.

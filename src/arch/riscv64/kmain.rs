@@ -17,9 +17,10 @@
 //!   kernel stack from `sscratch` for traps from U-mode), the tick (Sstc
 //!   or SBI TIME), the PLIC (`plic`), checked with a breakpoint, 100
 //!   ticks and the UART's interrupt.
+//! - R4 (2026-12-20): the other harts (`smp`: SBI HSM), each with its own
+//!   tick and PLIC context; IPIs and remote TLB flushes through SBI.
 //!
-//! Next: R4 the other harts (SBI HSM), R5 U-mode programs, R6 devices
-//! (and the AIA's APLIC and IMSIC).
+//! Next: R5 U-mode programs, R6 devices (and the AIA's APLIC and IMSIC).
 
 extern crate alloc;
 use core::arch::{asm, global_asm};
@@ -447,8 +448,9 @@ extern "C" fn kernel_main_high() -> ! {
     self_test();
     mmu_self_test(pc);
     traps_and_interrupts();
+    other_harts();
 
-    say("[R3] done: powering off (SBI system reset)\n");
+    say("[R4] done: powering off (SBI system reset)\n");
     platform::power_off();
     fatal("the firmware did not power off (no SBI SRST)")
 }
@@ -533,6 +535,71 @@ fn traps_and_interrupts() {
     say("interrupts: none without a handler (");
     say_dec(spurious);
     say(" spurious)\n");
+}
+
+/// R4: every hart the firmware lists started; each one's own tick, a
+/// software interrupt to each, a remote TLB flush
+fn other_harts() {
+    let (n, ids) = match fdt::harts() {
+        (0, _) => unsafe { acpi::harts() },
+        x => x,
+    };
+    let want = n.min(percpu::MAX_CPUS);
+    let ram = RAM.get();
+    let online = match unsafe { smp::start_others(&ids[..want], &ram.ranges[..ram.n], page) } {
+        Ok(k) => k,
+        Err(e) => {
+            say("[SMP] ");
+            say(e);
+            say("\n");
+            1
+        }
+    };
+    say("[SMP] CPUs online: ");
+    say_dec(online as u64);
+    say(" of ");
+    say_dec(want as u64);
+    say(" (SBI HSM)\n");
+
+    // every CPU's own timer ticks
+    let before: alloc::vec::Vec<u64> = (0..online).map(|i| timer::CPU_TICKS[i].load(Ordering::Relaxed)).collect();
+    let k0 = timer::ticks();
+    while timer::ticks() < k0 + timer::HZ * online as u64 / 2 {
+        cpu::wait_for_interrupt();
+    }
+    let all_tick = (0..online).all(|i| timer::CPU_TICKS[i].load(Ordering::Relaxed) > before[i] + 10);
+
+    // a software interrupt to every other CPU
+    let ipi0: alloc::vec::Vec<u64> = (0..online).map(|i| smp::CPU_IPIS[i].load(Ordering::Relaxed)).collect();
+    let mut others = 0u32;
+    for i in 1..online.min(32) {
+        others |= 1 << i;
+    }
+    smp::wake_cpus(others);
+    let end = timer::counter() + timer::frequency() / 10;
+    while (1..online).any(|i| smp::CPU_IPIS[i].load(Ordering::Relaxed) == ipi0[i]) && timer::counter() < end {
+        core::hint::spin_loop();
+    }
+    let ipi_ok = (1..online).all(|i| smp::CPU_IPIS[i].load(Ordering::Relaxed) > ipi0[i]);
+
+    // a remote TLB flush, answered
+    let fence_ok = sbi::remote_sfence_vma(u64::MAX, u64::MAX) == 0;
+
+    say(if online == want { "  ok   " } else { "  FAIL " });
+    say("every hart the firmware lists is online\n");
+    say(if all_tick { "  ok   " } else { "  FAIL " });
+    say("every CPU's own timer ticks (");
+    for i in 0..online {
+        if i > 0 {
+            say(" ");
+        }
+        say_dec(timer::CPU_TICKS[i].load(Ordering::Relaxed) - before[i]);
+    }
+    say(")\n");
+    say(if ipi_ok { "  ok   " } else { "  FAIL " });
+    say("an IPI to every other CPU (SBI IPI)\n");
+    say(if fence_ok { "  ok   " } else { "  FAIL " });
+    say("a TLB flush on every hart (SBI RFENCE)\n");
 }
 
 static UART_REGS: AtomicU64 = AtomicU64::new(0);

@@ -41,6 +41,45 @@ pub unsafe fn call(ext: u64, func: u64, a0: u64, a1: u64, a2: u64) -> (i64, u64)
     (err, val)
 }
 
+/// An SBI call with four arguments: (error, value)
+///
+/// # Safety
+/// As `call`.
+#[inline(always)]
+pub unsafe fn call4(ext: u64, func: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> (i64, u64) {
+    let (err, val): (i64, u64);
+    asm!("ecall",
+        inlateout("a0") a0 => err, inlateout("a1") a1 => val,
+        in("a2") a2, in("a3") a3, in("a6") func, in("a7") ext,
+        options(nostack));
+    (err, val)
+}
+
+/// HSM: start hart `hart` in S-mode at physical address `start` (satp
+/// 0, a0 its hart ID, a1 `opaque`); SBI's error code
+pub fn hart_start(hart: u64, start: u64, opaque: u64) -> i64 {
+    unsafe { call(EXT_HSM, 0, hart, start, opaque).0 }
+}
+
+/// HSM: a hart's state (0 started, 1 stopped, 2 start pending, ...)
+pub fn hart_status(hart: u64) -> i64 {
+    let (e, v) = unsafe { call(EXT_HSM, 2, hart, 0, 0) };
+    if e != 0 { e } else { v as i64 }
+}
+
+/// IPI: a software interrupt to the harts in `mask` (bit i: hart
+/// `base` + i)
+pub fn send_ipi(mask: u64, base: u64) -> i64 {
+    unsafe { call(EXT_IPI, 0, mask, base, 0).0 }
+}
+
+/// RFENCE: every TLB entry flushed on the harts in `mask` (bit i: hart
+/// `base` + i); returns once they are done
+pub fn remote_sfence_vma(mask: u64, base: u64) -> i64 {
+    // start 0, size -1: the whole address space
+    unsafe { call4(EXT_RFENCE, 1, mask, base, 0, u64::MAX).0 }
+}
+
 /// The SBI specification's version (major, minor); (0, 1) for firmware
 /// with only the legacy calls
 pub fn spec_version() -> (u32, u32) {
