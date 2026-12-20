@@ -796,7 +796,7 @@ pub fn sys_handle_replace(args: SyscallArgs) -> SyscallRet {
 pub fn sys_exception_entry(args: SyscallArgs) -> SyscallRet {
     let entry = args.arg(0) as u64;
     ret((|| {
-        if entry >= 0x0000_8000_0000_0000 {
+        if entry >= crate::arch::mmu::USER_TOP {
             return Err(RxStatus::ERR_INVALID_ARGS);
         }
         current_process()?.exc_entry.store(entry, core::sync::atomic::Ordering::Relaxed);

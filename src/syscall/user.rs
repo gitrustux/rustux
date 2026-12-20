@@ -25,7 +25,7 @@ pub fn check(addr: usize, len: usize, write: bool) -> Result<(), RxStatus> {
         return Ok(());
     }
     let end = addr.checked_add(len).ok_or(RxStatus::ERR_INVALID_ARGS)?;
-    if addr == 0 || end > 0x0000_8000_0000_0000 {
+    if addr == 0 || end as u64 > kernel_map::USER_TOP {
         return Err(RxStatus::ERR_INVALID_ARGS);
     }
     let pml4 = current_pml4();

@@ -63,11 +63,13 @@ boot() { # NAME MACHINE WHERE: the firmware tables the kernel must find
   local name=$1 machine=$2 where=$3
   echo "--- boot: $name"
   cp "$VARS" "$W/vars.fd"
-  timeout 120 qemu-system-riscv64 -M "$machine" -m 1G -smp 2 -nographic -no-reboot \
+  # Sv39 harts without Svadu, as the likely first board's (the
+  # VisionFive 2's U74: no Sv48, A and D not set by the hardware)
+  timeout 120 qemu-system-riscv64 -M "$machine" -cpu rv64,sv48=off,svadu=off -m 1G -smp 2 -nographic -no-reboot \
     -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
     -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
     -kernel "$EFI" -serial file:"$W/serial-$name.log" -monitor none >/dev/null 2>&1
-  LOG=$(tr -d '\r' <"$W/serial-$name.log")
+  LOG=$(tr -d '\r\0' <"$W/serial-$name.log")
   LOGS+="--- $name"$'\n'"$LOG"$'\n'
   check 'Rustux \(riscv64\): starting' "the firmware runs the kernel (a UEFI application made by elf2efi)"
   check 'rustux: riscv64, SBI [0-9]+\.[0-9]+ .*debug console: (DBCN|legacy)' "SBI: its version and the debug console"
@@ -80,13 +82,22 @@ boot() { # NAME MACHINE WHERE: the firmware tables the kernel must find
   fi
   check 'left the firmware \(ExitBootServices\)' "ExitBootServices"
   check '\[MM\] page allocator: [1-9][0-9]* MiB free' "the page allocator from the memory map"
-  check '\[MM\] heap: 32 MiB' "the kernel heap"
+  check '\[MM\] kernel page tables on \(satp: Sv39\): RAM mapped at 0xffffffc000000000 \([1-9][0-9]* ranges\), devices at 0xffffffe000000000' "R2: the kernel's page tables, Sv39 (the direct map, the device window)"
+  check '\[MM\] kernel image relocated to 0xffffffff80000000' "R2: the image relocated to KERNEL_VBASE"
+  check '\[MM\] running at 0xffffffff8[0-9a-f]{7} on the kernel stack' "R2: running high, on the kernel stack"
+  check '\[MM\] firmware identity map dropped' "R2: the identity map dropped"
+  check '\[MM\] heap: 32 MiB at 0xffffffc0' "the kernel heap (in the direct map)"
   check '  ok   heap: a 10 000-entry Vec' "self-test: the heap"
   check '  ok   pages: allocated and freed' "self-test: pages"
   check '  ok   clock: 50 ms by the time CSR' "self-test: the clock"
   check '  ok   FP registers: saved and restored' "self-test: the FP registers"
-  check '\[R1\] done: powering off' "R1 done, power off asked"
-  if printf '%s\n' "$LOG" | grep -qE 'FAIL|PANIC|FATAL'; then
+  check '  ok   the kernel runs at KERNEL_VBASE' "self-test: the kernel runs high"
+  check '  ok   the image is mapped high, its load address no more' "self-test: the image's mappings"
+  check '  ok   a page through the direct map and the device window' "self-test: the device window"
+  check '  ok   a user address space: map, protect, unmap' "self-test: a user address space"
+  check '  ok   a user address space.s tables freed' "self-test: its tables freed"
+  check '\[R2\] done: powering off' "R2 done, power off asked"
+  if printf '%s\n' "$LOG" | grep -qE 'FAIL|PANIC|FATAL|TRAP'; then
     echo "  FAIL no failures, panics or fatal errors in the log"
     fails=$((fails + 1))
   fi

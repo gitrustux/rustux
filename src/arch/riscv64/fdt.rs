@@ -188,3 +188,57 @@ pub fn harts() -> (usize, [u64; super::percpu::MAX_CPUS]) {
     c.finish();
     (c.n, c.ids)
 }
+
+/// Whether an ISA string ("rv64imafdc_zicsr_svpbmt") names a
+/// multi-letter extension (the words after the first `_`)
+pub fn isa_string_has(isa: &[u8], ext: &str) -> bool {
+    isa.split(|&b| b == b'_').skip(1).any(|w| {
+        let w = w.split(|&b| b == 0).next().unwrap_or(w);
+        w.eq_ignore_ascii_case(ext.as_bytes())
+    })
+}
+
+/// Whether every hart the tree lists has the extension `ext` (in its
+/// `riscv,isa-extensions` list or its `riscv,isa` string); false
+/// without a tree
+pub fn isa_has(ext: &str) -> bool {
+    struct S {
+        node: [u8; 32],
+        len: usize,
+        any: bool,
+        has: bool,
+        cpus: usize,
+        with: usize,
+    }
+    impl S {
+        fn finish(&mut self) {
+            if self.any {
+                self.cpus += 1;
+                self.with += self.has as usize;
+            }
+            self.any = false;
+            self.has = false;
+        }
+    }
+    let mut s = S { node: [0; 32], len: 0, any: false, has: false, cpus: 0, with: 0 };
+    walk(|p, name, value| {
+        if p.len() == 2 && name_is(p[0], "cpus") && name_is(p[1], "cpu") {
+            let node = &p[1].as_bytes()[..p[1].len().min(32)];
+            if s.node[..s.len] != *node {
+                s.finish();
+                s.node[..node.len()].copy_from_slice(node);
+                s.len = node.len();
+            }
+            if name == "riscv,isa" {
+                s.any = true;
+                s.has |= isa_string_has(value, ext);
+            } else if name == "riscv,isa-extensions" {
+                s.any = true;
+                s.has |= value.split(|&b| b == 0).any(|w| w.eq_ignore_ascii_case(ext.as_bytes()));
+            }
+        }
+        false
+    });
+    s.finish();
+    s.cpus > 0 && s.with == s.cpus
+}

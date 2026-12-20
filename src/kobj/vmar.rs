@@ -33,7 +33,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 pub const ROOT_BASE: u64 = 0x0000_0000_0001_0000;
-pub const ROOT_END: u64 = 0x0000_7fff_ffff_f000;
+/// The end of user space less a page (the architecture's: Sv39's is lower)
+pub const ROOT_END: u64 = kernel_map::USER_TOP - 0x1000;
 /// Where mappings without a fixed address start (4 GiB)
 pub const ALLOC_HINT: u64 = 0x0000_0001_0000_0000;
 

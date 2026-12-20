@@ -192,11 +192,14 @@ address answers 200, the root `rustica-live-amd64.img` now points at
 stable 0.2.11; the unrelated dead link `rustica-live-amd64-rustux.img`
 left as it was).
 
-Since `_stepBP3`, in no handoff yet: the riscv64 port's start, R0-R1
+Since `_stepBP3`, in no handoff yet: the riscv64 port, R0-R2
 (PORTING.md "riscv64": the toolchain, `scripts/elf2efi.py`, rboot and
 the kernel built for riscv64; R1 boots in QEMU with EDK2, with ACPI and
-with a device tree: `run-riscv64-test.sh`, `qemu-efi-riscv64` installed
-2026-12-20).
+with a device tree; R2 the kernel's Sv39 page tables, the memory layout
+per architecture (`USER_TOP` from `arch::mmu`: the same values on
+x86-64 and aarch64): `run-riscv64-test.sh`, `qemu-efi-riscv64`
+installed 2026-12-20). It goes in a handoff of its own, with its own
+tests.
 
 The final build for 0.2.55 (2026-12-19/20, at 4ee291c9; later commits
 change only tests and docs): all built from that commit (kernels full

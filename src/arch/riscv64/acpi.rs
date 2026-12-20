@@ -91,3 +91,34 @@ pub unsafe fn harts() -> (usize, [u64; super::percpu::MAX_CPUS]) {
     }
     (n, ids)
 }
+
+/// Whether RHCT's ISA string nodes (type 0: its length at 6, the string
+/// at 8) name the extension `ext`, all of them; false without RHCT
+pub unsafe fn rhct_isa_has(ext: &str) -> bool {
+    let Some(t) = table(b"RHCT") else { return false };
+    let len = rd32(t + 4) as u64;
+    let count = rd32(t + 48) as u64;
+    let mut at = t + rd32(t + 52) as u64;
+    let (mut seen, mut with) = (0, 0);
+    for _ in 0..count {
+        if at + 8 > t + len {
+            break;
+        }
+        let p = phys_to_virt(at) as *const u8;
+        let ty = core::ptr::read_unaligned(p as *const u16);
+        let nlen = core::ptr::read_unaligned(p.add(2) as *const u16) as u64;
+        if nlen < 6 {
+            break;
+        }
+        if ty == 0 {
+            let slen = core::ptr::read_unaligned(p.add(6) as *const u16) as usize;
+            let s = core::slice::from_raw_parts(p.add(8), slen.min(nlen as usize - 8));
+            seen += 1;
+            if super::fdt::isa_string_has(s, ext) {
+                with += 1;
+            }
+        }
+        at += nlen;
+    }
+    seen > 0 && with == seen
+}

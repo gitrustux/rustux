@@ -331,23 +331,32 @@ other harts, power off) is asked of the firmware through SBI.
   kernel with `-kernel` on two harts, with ACPI and with a device tree;
   needs `qemu-efi-riscv64`, exits 2 without it). rboot itself is not
   booted on riscv64 yet (R8, with an image).
-- **R2** page tables (the owner's decision, 2026-12-20): **Sv39** is
-  the baseline, as the likely first board, the StarFive VisionFive 2
-  (JH7110, SiFive U74 cores), has Sv39 only; no board is chosen yet.
-  The virtual memory layout becomes a per-architecture setting (each
-  `arch/*/mmu.rs` gives its own `HHDM_BASE`, device window,
-  `KERNEL_VBASE`, user top), not x86-64's 48-bit layout reused: Sv39's
-  addresses are 39 bits (a 256 GiB kernel half from
-  `0xffff_ffc0_0000_0000`, user space below `0x40_0000_0000`), so the
-  direct map, the device window and the image share that half, and the
-  portable code must take the user top and the kernel's ranges from the
-  architecture, not from x86-64 constants. Then the image moved to
-  `KERNEL_VBASE` by its PE relocations, the firmware's identity map
-  dropped, user page tables taking the x86 flag bits as aarch64 does
-  (R/W/X/U/G/A/D; Svpbmt where there is one for uncached pages). Tested
-  on QEMU's `virt` in Sv39 (the kernel sets satp's mode to Sv39 whatever
-  the hart offers), so the tests match real boards. Sv48 on boards that
-  have it: later.
+- **R2** page tables (done 2026-12-20; the owner's decision: **Sv39**
+  is the baseline, as the likely first board, the StarFive VisionFive 2
+  (JH7110, SiFive U74 cores), has Sv39 only; no board is chosen yet).
+  The virtual memory layout is a per-architecture setting: each
+  `arch/*/mmu.rs` gives its own `HHDM_BASE`, `MMIO_BASE`, `KERNEL_VBASE`
+  and `USER_TOP`, and the portable code takes the user top from there
+  (`vmar::ROOT_END`, the syscall checks), not from x86-64's 48 bits.
+  riscv64's (`src/arch/riscv64/mmu.rs`): user space below
+  `0x40_0000_0000`, the kernel half from `0xffff_ffc0_0000_0000` with
+  the direct map there (128 GiB), the device window at
+  `0xffff_ffe0_0000_0000` (64 GiB), the image at `0xffff_ffff_8000_0000`
+  (moved there by its PE relocations, on a stack of its own, as on
+  aarch64). riscv64 has one `satp` for both halves, so the kernel's root
+  entries are all made at boot (a table under each one of the window and
+  the image) and never change; each process's root copies them. Until
+  the kernel runs high its root maps RAM at its physical addresses too
+  (the firmware's identity map is gone once `satp` changes); that half
+  is cleared afterwards. Leaves always have A and D set (the U74 has no
+  Svadu: a clear bit faults); Svpbmt's memory types only where the ISA
+  string (the device tree's, or ACPI RHCT's) has it. `sstatus.SUM` is
+  on: the kernel reads user memory directly, as on x86-64 without SMAP.
+  User page tables take the x86 flag bits as on aarch64. Until R3 a trap
+  reports scause, stval and sepc and powers off. Tested on QEMU's `virt`
+  with `-cpu rv64,sv48=off,svadu=off` (Sv39 only, no Svadu, as the U74),
+  so the tests match real boards; with `svpbmt=on` by hand. Sv48 on
+  boards that have it: later (a second layout, chosen at boot).
 - **R3** traps and the timer: `stvec` with a full register frame, the
   timer through SBI TIME (or `stimecmp` with Sstc), the interrupt
   controller: the PLIC, or the AIA's APLIC and IMSIC (QEMU `virt` has

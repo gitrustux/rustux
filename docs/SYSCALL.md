@@ -255,7 +255,8 @@ message was only a u32 tag per handle, and the resource and input tags were
 0x20 and 0x21.) The C library reads the message before `main` runs
 (`userspace/libc/src/start.c`) and builds it when it starts a program
 (`spawn.c`). The kernel's launcher for init gives a 64 KiB stack (the C
-library 256 KiB), ending at `0x7fff_ffff_f000`; RSP starts 8 below a
+library 256 KiB), ending at the root VMAR's end (`0x7fff_ffff_f000`;
+riscv64 `0x3f_ffff_f000`); RSP starts 8 below a
 16-byte boundary,
 as if `_start` had been called; pass a stack pointer aligned the same way
 to `process_start` and `thread_start`.
@@ -400,7 +401,7 @@ Zircon: `value` points to a `uint64_t`, the thread's FS base (`len` 8). The
 C library points it at the thread's control block, below which the
 thread's copy of the program's thread-local storage lies (x86-64 TLS
 variant II, `%fs:0` holding the block's own address). It must be a user
-address (below `0x7fff_ffff_f000`), else `ERR_INVALID_ARGS`. The kernel
+address (below the root VMAR's end), else `ERR_INVALID_ARGS`. The kernel
 keeps it with the thread and loads it (`IA32_FS_BASE`) whenever the thread
 is scheduled; for the calling thread, at once. Threads start with 0.
 
@@ -511,8 +512,10 @@ as zero. Rights: BASIC + READ + WRITE + MAP + GET_PROPERTY + SET_PROPERTY
 can be mapped executable).
 
 A **VMAR** is a range of a process's address space. A process's root VMAR
-is `[0x1_0000, 0x7fff_ffff_f000)`: all of user space except the first
-64 KiB, so null-pointer accesses fault. Programs started by the kernel get
+is `[0x1_0000, 0x7fff_ffff_f000)` on x86-64 and aarch64 (48-bit
+addresses) and `[0x1_0000, 0x3f_ffff_f000)` on riscv64 (Sv39's 39 bits):
+all of user space except the first 64 KiB, so null-pointer accesses fault,
+and its last page. Programs started by the kernel get
 a handle to it in their bootstrap message; `process_create` returns one for
 the new process. The program image and stack are ordinary mappings in it.
 Mappings without a fixed address go at or above 4 GiB when there is room.

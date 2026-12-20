@@ -467,7 +467,8 @@ pub unsafe fn new_user_pml4(alloc: AllocFn) -> Result<u64, &'static str> {
     Ok(root)
 }
 
-const USER_TOP: u64 = 0x0000_8000_0000_0000;
+/// The end of user space (TTBR0's 48 bits)
+pub const USER_TOP: u64 = 0x0000_8000_0000_0000;
 
 /// Map one 4 KiB user page (flags as on x86-64)
 pub unsafe fn map_4k(root: u64, vaddr: u64, paddr: u64, flags: u64, alloc: AllocFn) -> Result<(), &'static str> {

@@ -8,12 +8,18 @@
 //!   (the portable `mm::pmm`) from the UEFI memory map and the kernel heap,
 //!   both still through the firmware's identity map, with self-tests; then
 //!   power off through SBI's system reset.
+//! - R2 (2026-12-20): the kernel's own page tables, Sv39 (`mmu`: the
+//!   direct map, the device window, the image moved to `KERNEL_VBASE` on
+//!   its own stack, the firmware's identity map dropped), user address
+//!   spaces sharing the kernel's half; an early trap handler that reports
+//!   a fault and powers off (R3 brings the real one).
 //!
-//! Next: R2 the kernel's own page tables (Sv48, the x86-64 layout), R3
-//! traps, the timer and the interrupt controller (PLIC, or the AIA's
-//! APLIC and IMSIC), R4 the other harts (SBI HSM), R5 U-mode programs.
+//! Next: R3 traps, the timer and the interrupt controller (PLIC, or the
+//! AIA's APLIC and IMSIC), R4 the other harts (SBI HSM), R5 U-mode
+//! programs.
 
 extern crate alloc;
+use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicU64, Ordering};
 use uefi::prelude::*;
 use uefi::table::cfg::ConfigTableEntry;
@@ -25,6 +31,59 @@ use rustux::mm::pmm;
 const DTB_GUID: uefi::Guid = uefi::guid!("b1b621d5-f19c-41a5-830b-d9152c69aae0");
 /// The kernel heap
 const HEAP_BYTES: usize = 32 << 20;
+/// The boot hart's kernel stack (128 KiB, in the direct map)
+const STACK_PAGES: usize = 32;
+
+/// RAM as the firmware's memory map gives it (the direct map's ranges;
+/// adjacent ones merged)
+const MAX_RAM: usize = 128;
+struct Ram {
+    ranges: [(u64, u64); MAX_RAM],
+    n: usize,
+}
+static RAM: rustux::sync::BootCell<Ram> = rustux::sync::BootCell::new(Ram { ranges: [(0, 0); MAX_RAM], n: 0 });
+
+fn page() -> Option<u64> {
+    pmm::pmm_alloc_kernel_page().ok()
+}
+
+// Until R3's trap entry: a trap reports scause, stval and sepc and powers
+// off (on whatever stack there is: a report, not a recovery)
+global_asm!(
+    ".section .text.rx_early_trap, \"ax\"",
+    ".balign 4",
+    "rx_early_trap:",
+    "csrr a0, scause",
+    "csrr a1, stval",
+    "csrr a2, sepc",
+    "call {report}",
+    "1: j 1b",
+    report = sym early_trap_report,
+);
+
+extern "C" fn early_trap_report(cause: u64, tval: u64, epc: u64) -> ! {
+    say("\n[TRAP] early trap: scause ");
+    say_hex(cause);
+    say(", stval ");
+    say_hex(tval);
+    say(", sepc ");
+    say_hex(epc);
+    say("\nrustux: FATAL: a trap before the trap handler (R3)\n");
+    platform::power_off();
+    cpu::halt_forever()
+}
+
+/// stvec to the early handler, at the address the code runs at now
+fn set_early_trap() {
+    unsafe {
+        asm!(
+            "lla {t}, rx_early_trap",
+            "csrw stvec, {t}",
+            t = out(reg) _,
+            options(nostack, preserves_flags),
+        );
+    }
+}
 
 fn say(s: &str) {
     rustux::klog::write(s.as_bytes());
@@ -183,6 +242,8 @@ fn main() -> Status {
     let kept = dtb.is_some_and(|p| unsafe { fdt::keep(p) });
     let rsdp = config_table(ConfigTableEntry::ACPI2_GUID);
     acpi::set_rsdp(rsdp.unwrap_or(0));
+    // Svpbmt (page memory types): from the ISA string
+    mmu::set_svpbmt(fdt::isa_has("svpbmt") || unsafe { acpi::rhct_isa_has("svpbmt") });
     say("rustux: device tree ");
     match dtb {
         Some(p) if kept => {
@@ -264,12 +325,21 @@ fn main() -> Status {
     {
         use uefi::boot::MemoryType;
         use uefi::mem::memory_map::MemoryMap;
+        let ram = unsafe { RAM.boot_mut() };
         for d in map.entries() {
             if d.ty == MemoryType::CONVENTIONAL {
                 pmm::note_usable_memory(d.phys_start, d.page_count);
             }
+            // everything but device memory is RAM (the direct map's)
             if d.ty != MemoryType::MMIO && d.ty != MemoryType::MMIO_PORT_SPACE && d.ty != MemoryType::RESERVED {
                 pmm::note_ram(d.phys_start, d.page_count);
+                let (s, l) = (d.phys_start, d.page_count * 4096);
+                if ram.n > 0 && ram.ranges[ram.n - 1].0 + ram.ranges[ram.n - 1].1 == s {
+                    ram.ranges[ram.n - 1].1 += l;
+                } else if ram.n < MAX_RAM {
+                    ram.ranges[ram.n] = (s, l);
+                    ram.n += 1;
+                }
             }
         }
     }
@@ -290,8 +360,69 @@ fn kernel_main() -> ! {
     say_dec(pmm::pmm_arena_count() as u64);
     say(" arenas\n");
 
-    // The kernel heap (the portable mm::allocator), through the
-    // firmware's identity map until R2
+    set_early_trap();
+
+    // The kernel's page tables: Sv39, the direct map of RAM
+    let ram = RAM.get();
+    if let Err(e) = unsafe { mmu::init(&ram.ranges[..ram.n], page) } {
+        fatal(e);
+    }
+    say("[MM] kernel page tables on (satp: Sv39): RAM mapped at ");
+    say_hex(mmu::HHDM_BASE);
+    say(" (");
+    say_dec(ram.n as u64);
+    say(" ranges), devices at ");
+    say_hex(mmu::MMIO_BASE);
+    say(", Svpbmt ");
+    say(if mmu::svpbmt() { "yes" } else { "no" });
+    say("\n");
+
+    // The kernel image moves to KERNEL_VBASE
+    let delta = match unsafe { mmu::relocate_kernel(page) } {
+        Ok(d) => d,
+        Err(e) => fatal(e),
+    };
+    say("[MM] kernel image relocated to ");
+    say_hex(mmu::KERNEL_VBASE);
+    say("\n");
+
+    // Its own stack, in the direct map, and the jump to the high copy (the
+    // address taken PC-relative: the low one, moved by delta)
+    let stack = match pmm::pmm_alloc_contiguous(STACK_PAGES, pmm::PMM_ALLOC_FLAG_KERNEL, 0) {
+        Ok(p) => p,
+        Err(_) => fatal("no pages for the kernel stack"),
+    };
+    let top = mmu::phys_to_virt(stack) + (STACK_PAGES as u64) * 4096;
+    let low: u64;
+    unsafe { asm!("lla {}, {f}", out(reg) low, f = sym kernel_main_high, options(nomem, nostack, preserves_flags)) };
+    let next = low.wrapping_add(delta);
+    unsafe {
+        asm!(
+            "mv sp, {top}",
+            "li ra, 0",
+            "li s0, 0",
+            "jr {next}",
+            top = in(reg) top,
+            next = in(reg) next,
+            options(noreturn),
+        );
+    }
+}
+
+/// The rest of the boot, on the kernel's stack, from KERNEL_VBASE
+extern "C" fn kernel_main_high() -> ! {
+    set_early_trap();
+    let pc: u64;
+    unsafe { asm!("auipc {}, 0", out(reg) pc, options(nomem, nostack, preserves_flags)) };
+    say("[MM] running at ");
+    say_hex(pc);
+    say(" on the kernel stack\n");
+
+    // Nothing low is used any more
+    unsafe { mmu::drop_identity_map() };
+    say("[MM] firmware identity map dropped (the user half of satp's root is empty)\n");
+
+    // The kernel heap (the portable mm::allocator), in the direct map
     let pages = HEAP_BYTES / 4096;
     let heap = match pmm::pmm_alloc_contiguous(pages, pmm::PMM_ALLOC_FLAG_KERNEL, 0) {
         Ok(p) => p,
@@ -300,7 +431,9 @@ fn kernel_main() -> ! {
     unsafe { rustux::mm::heap_init_aligned(mmu::phys_to_virt(heap) as usize, HEAP_BYTES) };
     say("[MM] heap: ");
     say_dec((HEAP_BYTES >> 20) as u64);
-    say(" MiB\n");
+    say(" MiB at ");
+    say_hex(mmu::phys_to_virt(heap));
+    say("\n");
 
     let utc = BOOT_UTC_S.load(Ordering::Relaxed);
     if utc > 0 {
@@ -308,10 +441,72 @@ fn kernel_main() -> ! {
     }
 
     self_test();
+    mmu_self_test(pc);
 
-    say("[R1] done: powering off (SBI system reset)\n");
+    say("[R2] done: powering off (SBI system reset)\n");
     platform::power_off();
     fatal("the firmware did not power off (no SBI SRST)")
+}
+
+/// R2's pieces checked: where the kernel runs, the direct map and the
+/// device window (two names for one page), a user address space (its
+/// kernel half shared, a page mapped, protected, unmapped, its tables
+/// freed), the identity map gone
+fn mmu_self_test(pc: u64) {
+    let high_ok = pc >= mmu::KERNEL_VBASE;
+    let (base, _) = mmu::kernel_image();
+    let gone_ok = unsafe { mmu::translate_kernel(base) }.is_none()
+        && unsafe { mmu::translate_kernel(mmu::KERNEL_VBASE) } == Some(base);
+
+    // one page, written through the direct map, read through the window
+    let mut alias_ok = false;
+    if let Some(p) = page() {
+        unsafe {
+            (mmu::phys_to_virt(p) as *mut u64).write_volatile(0x5232_5f53_7633_39);
+            if let Ok(va) = mmu::map_mmio(p, 4096, page) {
+                alias_ok = va >= mmu::MMIO_BASE && (va as *const u64).read_volatile() == 0x5232_5f53_7633_39;
+            }
+        }
+    }
+
+    // a user address space
+    let free0 = pmm::pmm_count_free_pages();
+    let mut user_ok = false;
+    unsafe {
+        if let (Ok(root), Some(p)) = (mmu::new_user_pml4(page), page()) {
+            let va = 0x40_0000u64;
+            let rw = mmu::PTE_PRESENT | mmu::PTE_USER | mmu::PTE_WRITABLE | mmu::PTE_NO_EXECUTE;
+            let ro = mmu::PTE_PRESENT | mmu::PTE_USER;
+            user_ok = mmu::shares_kernel_half(root)
+                && mmu::map_4k(root, va, p, rw, page).is_ok()
+                && mmu::translate(root, va + 0x123) == Some(p + 0x123)
+                && mmu::user_access_ok(root, va, true)
+                && mmu::protect_4k(root, va, ro)
+                && mmu::user_access_ok(root, va, false)
+                && !mmu::user_access_ok(root, va, true)
+                && !mmu::user_access_ok(root, va + 4096, false)
+                && mmu::map_4k(root, mmu::USER_TOP, p, rw, page).is_err()
+                && mmu::unmap_4k(root, va) == Some(p)
+                && mmu::translate(root, va).is_none();
+            let _ = pmm::pmm_free_page(p);
+            mmu::free_user_tables(root, |t| {
+                let _ = pmm::pmm_free_page(t);
+            });
+        }
+    }
+    let freed_ok = pmm::pmm_count_free_pages() == free0;
+
+    for (ok, what) in [
+        (high_ok, "the kernel runs at KERNEL_VBASE"),
+        (gone_ok, "the image is mapped high, its load address no more"),
+        (alias_ok, "a page through the direct map and the device window"),
+        (user_ok, "a user address space: map, protect, unmap (the kernel half shared)"),
+        (freed_ok, "a user address space's tables freed"),
+    ] {
+        say(if ok { "  ok   " } else { "  FAIL " });
+        say(what);
+        say("\n");
+    }
 }
 
 /// The pieces of R1 checked: the heap (a Vec and a Box), page allocation

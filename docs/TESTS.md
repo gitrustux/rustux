@@ -957,11 +957,12 @@ and tablet; the same 28 checks, its pauses and time limits three times
 x86-64's: `TIME_SCALE`).
 docs/PORTING.md.
 
-## riscv64 test (port steps R0-R1)
+## riscv64 test (port steps R0-R2)
 
 `scripts/run-riscv64-test.sh` (QEMU `virt` with EDK2's RISC-V firmware
-on OpenSBI, two harts, booted twice: with ACPI, QEMU's default, and with
-`acpi=off`, a device tree; needs `qemu-system-riscv64` and `qemu-efi-riscv64`,
+on OpenSBI, two harts with Sv39 and no Svadu (`-cpu
+rv64,sv48=off,svadu=off`, as the VisionFive 2's U74), booted twice: with
+ACPI, QEMU's default, and with `acpi=off`, a device tree; needs `qemu-system-riscv64` and `qemu-efi-riscv64`,
 `python3`). It runs `check-ports.sh --quick`, builds the kernel for
 `targets/riscv64gc-unknown-uefi-elf.json` and makes it a UEFI
 application with `scripts/elf2efi.py`, checks that rboot builds and
@@ -969,8 +970,14 @@ converts too (R0), then boots the kernel with `-kernel` and checks R1:
 SBI and its debug console, the firmware's tables (ACPI's RHCT and MADT,
 or the device tree), the boot hart (0 or 1: OpenSBI's pick) and the
 timebase, ExitBootServices, the page allocator, the heap, the
-self-tests (heap, pages, the clock, the FP registers), power off through
-SBI. Without the firmware it stops after the builds with exit code 2
+self-tests (heap, pages, the clock, the FP registers); and R2: Sv39 on,
+the direct map and the device window at their addresses, the image moved
+to `KERNEL_VBASE` and running there on its own stack, the identity map
+dropped, the heap in the direct map, the self-tests (the image mapped
+high and not at its load address any more, one page through the direct
+map and the device window, a user address space with the kernel half
+shared: a page mapped, made read-only, unmapped, its tables freed);
+power off through SBI. A trap (`[TRAP]`) fails it. Without the firmware it stops after the builds with exit code 2
 (`RISCV64_FIRMWARE=DIR` names another folder holding
 `RISCV_VIRT_CODE.fd` and `RISCV_VIRT_VARS.fd`). docs/PORTING.md.
 

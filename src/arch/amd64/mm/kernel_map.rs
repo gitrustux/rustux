@@ -27,6 +27,8 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Base of the higher-half direct map of physical memory.
 pub const HHDM_BASE: u64 = 0xffff_8000_0000_0000;
+/// The end of user space (the lower half of 48-bit addresses)
+pub const USER_TOP: u64 = 0x0000_8000_0000_0000;
 
 const PAGE_SIZE: u64 = 4096;
 const ENTRIES: usize = 512;
