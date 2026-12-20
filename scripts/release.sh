@@ -165,13 +165,13 @@ layout() {
         # (riscv64/ only with an image: an empty one, made before, goes)
         rmdir "$d/riscv64" 2>/dev/null || true
     done
-    for f in "$OUTPUT_DIR"/rustica-live-amd64-*.img "$OUTPUT_DIR"/rustica-live-amd64-*.img.sha256; do
+    for f in "$OUTPUT_DIR"/rustica-live-amd64-[0-9]*.img "$OUTPUT_DIR"/rustica-live-amd64-[0-9]*.img.sha256; do
         [ -f "$f" ] && [ ! -L "$f" ] || continue
         mv -f "$f" "$STABLE/amd64/"
         ln -sfn "stable/amd64/${f##*/}" "$f"
     done
     for d in "$TESTING" "$STABLE" "$ARCHIVE"; do
-        for f in "$d"/rustica-live-amd64-*.img "$d"/rustica-live-amd64-*.img.sha256; do
+        for f in "$d"/rustica-live-amd64-[0-9]*.img "$d"/rustica-live-amd64-[0-9]*.img.sha256; do
             [ -f "$f" ] && [ ! -L "$f" ] || continue
             mkdir -p "$d/amd64"; chmod 755 "$d/amd64"
             mv -f "$f" "$d/amd64/"
@@ -196,7 +196,7 @@ newest() {   # DIR ARCH: the newest image's file name in DIR (none: empty)
 old_links() {
     local f d t n
     for d in "$OUTPUT_DIR" "$TESTING" "$STABLE" "$ARCHIVE"; do
-        for f in "$d"/rustica-live-amd64-*.img "$d"/rustica-live-amd64-*.img.sha256; do
+        for f in "$d"/rustica-live-amd64-[0-9]*.img "$d"/rustica-live-amd64-[0-9]*.img.sha256; do
             [ -L "$f" ] || continue
             [ -e "$f" ] && continue
             # (gone from where it pointed: to the archive, or deleted)
