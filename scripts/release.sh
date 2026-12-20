@@ -251,7 +251,8 @@ prune() {   # DIR KEEP TO [ARCH: amd64]
 # (the date from the channel's BUILDS.txt; an image it does not list: the
 # file's date). The site's download page reads releases.json.
 index() {
-    local d a
+    local d a WORK
+    WORK=$(mktemp -d)   # (where the new files are made and compared)
     for d in "$TESTING" "$STABLE" "$ARCHIVE"; do
         for a in $ARCHES; do
             [ -d "$d/$a" ] || continue
@@ -261,17 +262,17 @@ index() {
                 [ -f "$f.sha256" ] || (cd "$d/$a" && sha256sum "${f##*/}" > "${f##*/}.sha256")
             done
             find "$d/$a" -maxdepth 1 -type f -name "rustica-live-$a-*.img.sha256" -printf '%f\n' | sort -V \
-                | (cd "$d/$a" && xargs -r cat) > "$d/$a/SHA256SUMS.new"
-            # (rewritten only when it changes: a second run touches nothing)
-            if cmp -s "$d/$a/SHA256SUMS.new" "$d/$a/SHA256SUMS"; then
-                rm -f "$d/$a/SHA256SUMS.new"
-            else
+                | (cd "$d/$a" && xargs -r cat) > "$WORK/sums"
+            # (written only when it changes: a second run touches nothing,
+            # not even the folder)
+            if ! cmp -s "$WORK/sums" "$d/$a/SHA256SUMS"; then
+                cp "$WORK/sums" "$d/$a/SHA256SUMS.new"
                 chmod 644 "$d/$a/SHA256SUMS.new"
                 mv -f "$d/$a/SHA256SUMS.new" "$d/$a/SHA256SUMS"
             fi
         done
     done
-    python3 -I - "$OUTPUT_DIR" $ARCHES > "$OUTPUT_DIR/releases.json.new" <<'PY' || die "releases.json was not written"
+    python3 -I - "$OUTPUT_DIR" $ARCHES > "$WORK/releases.json" <<'PY' || die "releases.json was not written"
 import datetime, json, os, re, sys
 root, arches = sys.argv[1], sys.argv[2:]
 def builds(channel):
@@ -322,12 +323,14 @@ PY
     # (rewritten only when what it lists changes, "generated" aside)
     if python3 -I -c 'import json, sys
 a, b = (json.load(open(f)) for f in sys.argv[1:])
-sys.exit(0 if a.get("channels") == b.get("channels") else 1)' "$OUTPUT_DIR/releases.json.new" "$OUTPUT_DIR/releases.json" 2>/dev/null; then
-        rm -f "$OUTPUT_DIR/releases.json.new"
+sys.exit(0 if a.get("channels") == b.get("channels") else 1)' "$WORK/releases.json" "$OUTPUT_DIR/releases.json" 2>/dev/null; then
+        :
     else
+        cp "$WORK/releases.json" "$OUTPUT_DIR/releases.json.new"
         chmod 644 "$OUTPUT_DIR/releases.json.new"
         mv -f "$OUTPUT_DIR/releases.json.new" "$OUTPUT_DIR/releases.json"
     fi
+    rm -rf "$WORK"
     old_links
 }
 
