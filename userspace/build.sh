@@ -22,7 +22,8 @@ x86_64)
     CC=${CC:-gcc}
     AR=${AR:-ar}
     LD=$CC
-    LDFLAGS=""
+    # (-no-pie: gcc links; clang, which links the others, has no use for it)
+    LDFLAGS="-no-pie"
     OUT=build
     BIN=bin
     LIBGCC=$($CC -print-libgcc-file-name)
@@ -107,7 +108,7 @@ for src in c-progs/*.c; do
     [ "$ARCH" != x86_64 ] && [[ $x86_only == *" $name "* ]] && continue
     $CC $CFLAGS -Ic-progs -c "$src" -o "$OUT/$name.o"
     # shellcheck disable=SC2086
-    $LD $LDFLAGS -static -nostdlib -no-pie -Wl,--build-id=none -Wl,-z,noseparate-code -T libc/rustux.ld \
+    $LD $LDFLAGS -static -nostdlib -Wl,--build-id=none -Wl,-z,noseparate-code -T libc/rustux.ld \
         "$OUT/libc/crt0.o" "$OUT/$name.o" "$OUT/libc.a" "$LIBGCC" -o "$BIN/$name"
 done
 echo "built ($ARCH): $(ls "$BIN" | tr '\n' ' ')"

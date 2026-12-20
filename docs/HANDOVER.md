@@ -203,8 +203,8 @@ switch; `src/arch/eltest.c`, now shared with aarch64; `/bin/init` to
 the shell's prompt; `ARCH=riscv64 userspace/build.sh`; the C library's
 end of user space per architecture, `RX_ARCH_USER_TOP`); R6 PCI from
 the device tree with wired interrupts (INTx) through the PLIC
-(`RX_INTERRUPT_PCI_INTX`, devmgr's `RX_DEV_IRQ_OR_INTX`, virtio-blk and
-virtio-net), the serial console's input by the UART's interrupt (text
+(`RX_INTERRUPT_PCI_INTX`, devmgr's `RX_DEV_IRQ_OR_INTX`, virtio-blk,
+virtio-net, nvme and ahci), the serial console's input by the UART's interrupt (text
 records to inputd); the Rust programs (`ARCH=riscv64 build-rust.sh`),
 faults as signals, the command tests passing on riscv64. The x86-64 binaries in `userspace/bin` rebuilt for
 it (devmgr, inputd, the drivers: x86-64 behaves as before, MSI there):

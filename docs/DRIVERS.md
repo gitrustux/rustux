@@ -147,10 +147,12 @@ input a pin is wired to is in the ACPI namespace (`_PRT`), which needs
 an AML interpreter, and the devices that matter (NVMe, xHCI, virtio,
 network) all have MSI or MSI-X. INTx is level-triggered: the kernel
 holds the line back from its firing until `interrupt_ack`, so a driver
-quiets its device (virtio: reads the ISR register) before it acks
-(`rx_drv_wait_irq_unacked`, then `rx_interrupt_ack`). A driver says it
-does by adding `RX_DEV_IRQ_OR_INTX` to the mode: INTx when the MSI or
-MSI-X it asks for is not to be had (virtio-blk and virtio-net do).
+quiets its device (virtio: reads the ISR register; AHCI: clears the
+ports' `PxIS`, then `IS`; NVMe: rings the completion queue's head
+doorbell) before it acks (`rx_drv_wait_irq_unacked`, then
+`rx_interrupt_ack`). A driver says it does by adding
+`RX_DEV_IRQ_OR_INTX` to the mode: INTx when the MSI or MSI-X it asks for
+is not to be had (virtio-blk, virtio-net, nvme and ahci do).
 
 When a driver ends, devmgr turns off the device's MSI, MSI-X and bus
 mastering, closes the channel and starts the driver again. After five
@@ -268,7 +270,7 @@ DMA buffers (`rx_dma_alloc`).
 |--------|---------|-------|
 | `virtio-blk` | `1af4:1001`, `1af4:1042`: QEMU, KVM, cloud servers | virtio 1.0 (the capabilities' configuration structures), one split virtqueue, MSI-X vector 0 (INTx without MSI: riscv64; polling if the device has neither or no interrupt comes within 10 s); `vda`, `vdb`, ...; read-only if the device says so; flush when offered |
 | `usb-storage` | USB class 8, bulk-only (`usb=08:06:50`) | see "USB storage"; `sda`, `sdb`, ...; removable flag from INQUIRY, read-only when the write-protect switch is on |
-| `nvme` | class `01:08:02` | **write-locked** (step 20): every write refused unless `nvme=rw` is on the kernel command line (the entry of a Rustica installed on it) or root sends `RX_BLOCK_OP_ALLOW_WRITE` (the installer, after the user confirmed: INSTALL.md); then write and flush commands, never write-zeroes, format or sanitize; one admin and one I/O queue pair on MSI-X (MSI, or polling), PRP lists for transfers over 8 KiB, the controller's transfer limit (MDTS), 512-byte and 4 KiB blocks, the first active namespace: `nvme0n1` |
+| `nvme` | class `01:08:02` | **write-locked** (step 20): every write refused unless `nvme=rw` is on the kernel command line (the entry of a Rustica installed on it) or root sends `RX_BLOCK_OP_ALLOW_WRITE` (the installer, after the user confirmed: INSTALL.md); then write and flush commands, never write-zeroes, format or sanitize; one admin and one I/O queue pair on MSI-X (MSI; INTx without MSI: riscv64; or polling), PRP lists for transfers over 8 KiB, the controller's transfer limit (MDTS), 512-byte and 4 KiB blocks, the first active namespace: `nvme0n1` |
 
 ### USB storage
 
@@ -331,8 +333,9 @@ DVD drives) and port multipliers are named and left alone.
 One command at a time in slot 0 for every port: READ/WRITE DMA EXT
 (READ/WRITE DMA without LBA48), FLUSH CACHE EXT, through one 128 KiB
 buffer (one PRD entry), DMA below 4 GiB when the controller lacks 64-bit
-addressing. The controller's interrupt (MSI if it has it) ends the wait,
-polling otherwise. A task-file error stops and starts the port again
+addressing. The controller's interrupt (MSI if it has it; INTx without MSI:
+riscv64, the ports' `PxIS` and then `IS` cleared before the ack) ends
+the wait, polling otherwise. A task-file error stops and starts the port again
 (and the request fails with EIO); a time-out (30 s, 60 s for a flush)
 resets the port. Disks on AHCI are writable (only NVMe disks are
 write-locked, step 20). `<rustux/blockdev.h>` serves several disks from
@@ -340,7 +343,8 @@ one process for it.
 
 Its status line: `status: ready N disks`, or `ready no-disks`. Tested in
 QEMU (`scripts/run-ahci-test.sh`); QEMU's AHCI disks have 512-byte
-logical sectors only, so 4 KiB ones are untested.
+logical sectors only, so 4 KiB ones are untested. On riscv64 on INTx
+by `scripts/run-riscv64-test.sh`.
 
 ### Partitions
 

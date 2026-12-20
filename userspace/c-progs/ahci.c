@@ -97,6 +97,10 @@ static const char *where = "?";
 static rx_handle_t dev, irq;
 static volatile uint8_t *abar;
 static int polling, low_dma;
+// The wired interrupt (INTx): the controller holds the line up while a
+// port's PxIS is set, so the driver clears the ports' PxIS (keeping what
+// it saw on its own) and then IS before the ack
+static int intx;
 static struct port ports[MAX_PORTS];
 static rx_dma_buf_t data;       // one buffer: one command at a time
 
@@ -184,12 +188,25 @@ static int issue(struct port *p, uint8_t cmd, uint64_t lba, uint32_t count, uint
     pwr(p, P_IS, 0xFFFFFFFFu);
     rx_dma_barrier();
     pwr(p, P_CI, 1);
-    uint32_t waited = 0;
+    uint32_t waited = 0, seen = 0;
     while (prd(p, P_CI) & 1) {
-        if (prd(p, P_IS) & IS_TFES) break;
+        if ((prd(p, P_IS) | seen) & IS_TFES) break;
         if (polling) {
             sleep_ms(1);
             waited++;
+        } else if (intx) {
+            int r = rx_drv_wait_irq_unacked(irq, 100);
+            if (r < 0) polling = 1;
+            if (r <= 0) waited += 100;
+            uint32_t pis = prd(p, P_IS);
+            seen |= pis;
+            if (pis) pwr(p, P_IS, pis);
+            // The other ports are idle (one command at a time) and nothing
+            // reads their events, but a raised one would hold the line up
+            for (int n = 0; n < MAX_PORTS; n++)
+                if (ports[n].r && &ports[n] != p && prd(&ports[n], P_IS)) pwr(&ports[n], P_IS, prd(&ports[n], P_IS));
+            wr(IS, rd(IS));
+            if (r > 0) rx_interrupt_ack(irq);
         } else {
             int r = rx_drv_wait_irq(irq, 100);
             if (r < 0) polling = 1;
@@ -204,7 +221,7 @@ static int issue(struct port *p, uint8_t cmd, uint64_t lba, uint32_t count, uint
         }
     }
     rx_dma_barrier();
-    uint32_t is = prd(p, P_IS), tfd = prd(p, P_TFD);
+    uint32_t is = prd(p, P_IS) | seen, tfd = prd(p, P_TFD);
     pwr(p, P_IS, is);
     if ((is & IS_TFES) || (tfd & TFD_ERR)) {
         fprintf(stderr, "ahci %s: port %d: command %#x at %llu failed (TFD %#x, error %#x, SERR %#x)\n", where, p->n, cmd, (unsigned long long)lba, tfd, (tfd >> 8) & 0xFF, prd(p, P_SERR));
@@ -365,11 +382,12 @@ int main(int argc, char **argv) {
     if (rx_dma_alloc(bti, DATA_SIZE, low_dma, &data) < 0) return fail("no DMA memory");
     rx_drv_bus_master(dev, 1);
     uint32_t mode = 0;
-    if (rx_drv_interrupt(dev, RX_DEV_IRQ_ANY, 0, &irq, &mode) < 0) polling = 1;
+    if (rx_drv_interrupt(dev, RX_DEV_IRQ_ANY | RX_DEV_IRQ_OR_INTX, 0, &irq, &mode) < 0) polling = 1;
+    else intx = mode == RX_DEV_IRQ_INTX;
     wr(IS, 0xFFFFFFFFu);
     if (!polling) wr(GHC, rd(GHC) | GHC_IE);
     printf("ahci %s: AHCI %x.%x, %u ports (implemented %#x), %u command slots%s%s\n", where, vs >> 16, (vs >> 8) & 0xFF, (cap & 0x1F) + 1, pi,
-           ((cap >> 8) & 0x1F) + 1, low_dma ? ", 32-bit DMA" : "", polling ? ", polling" : "");
+           ((cap >> 8) & 0x1F) + 1, low_dma ? ", 32-bit DMA" : "", polling ? ", polling" : intx ? ", INTx" : "");
 
     int served = 0, found = 0;
     for (int n = 0; n < MAX_PORTS; n++) {

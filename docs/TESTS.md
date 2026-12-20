@@ -992,15 +992,17 @@ in on demand, FP kept across preemption, the programs together on more
 than one CPU, every one exited), then `/bin/init` from the boot image
 to the shell's prompt (init starting every service it starts; the C
 programs from `ARCH=riscv64 userspace/build.sh`, the boot image built
-into the kernel), and R6 so far: a virtio disk and network card on PCI
-(the device tree's ECAM) on their wired interrupts through the PLIC (no
+into the kernel), and R6 so far: a virtio disk and network card, an NVMe disk (the test
+disk again) and an empty SATA disk on QEMU's ich9-ahci, on PCI (the
+device tree's ECAM) on their wired interrupts through the PLIC (no
 driver falling back to polling), and, typed on the serial terminal (a
 socket; by the UART's receive interrupt), `echo`, `lsblk`, `ip addr`
 and `ping 10.0.2.2` (netd on virtio-net: the Rust programs from
 `ARCH=riscv64 build-rust.sh`), no service failed, the command tests
 (`runtests`, all but cxx, on the test disk from `make-test-disk.py`,
 `snapshot=on`; up to 25 min), then `mkfs.ext2 -I` and `fsck.ext2` on the
-disk; then QEMU is stopped (up to 180 s a boot
+disk; the NVMe disk's first 4 MiB read (the host's md5), the SATA disk
+written and read back (md5), `mkfs.ext2` and `fsck.ext2` on it; then QEMU is stopped (up to 180 s a boot
 for the prompt). On the ACPI boot QEMU 8.2 has no MCFG (as no PLIC), so
 PCI is not tested there; the test says so. An early trap, a kernel
 exception or a program's fault fails it. Needs socat. Before booting, it

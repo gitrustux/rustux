@@ -15,7 +15,7 @@
 // change nothing on the medium.
 //
 // One admin queue and one I/O queue pair on MSI-X vector 0 (MSI, or
-// polling, without MSI-X); one command at a time; namespace 1 (or the
+// INTx without MSI: riscv64; or polling); one command at a time; namespace 1 (or the
 // first active one) as nvme#n1, served through <rustux/blockdev.h>.
 // Spec: "NVM Express Base Specification 2.0", sections 3.1, 3.5, 5.
 
@@ -66,6 +66,9 @@ static rx_handle_t dev, irq;
 static volatile uint8_t *regs;
 static uint32_t stride;
 static int polling;
+// The wired interrupt (INTx): the controller holds the line up until the
+// completion queue's head doorbell is written, so the ack comes after it
+static int intx;
 static struct queue admin, io;
 static rx_dma_buf_t data, prp;      // data buffer; a PRP list for transfers over 8 KiB
 static uint32_t nsid = 1, lba_size;
@@ -102,16 +105,25 @@ static int submit(struct queue *q, uint32_t *cmd, uint32_t *dw0, uint32_t timeou
     *q->sq_db = q->tail;
     volatile struct cqe *c = (volatile struct cqe *)(q->cq.va + (size_t)q->head * 16);
     uint32_t waited = 0;
+    int ack_owed = 0;
     while ((c->status & 1) != q->phase) {
         if (polling) {
             sleep_ms(1);
             waited++;
+        } else if (intx) {
+            // (a wake with no completion yet, an earlier one's: acked now)
+            if (ack_owed) rx_interrupt_ack(irq);
+            int r = rx_drv_wait_irq_unacked(irq, 100);
+            ack_owed = r > 0;
+            waited += 100;
+            if (r < 0) polling = 1;
         } else {
             int r = rx_drv_wait_irq(irq, 100);
             waited += 100;
             if (r < 0) polling = 1;
         }
         if (waited >= timeout_ms) {
+            if (ack_owed) rx_interrupt_ack(irq);
             fprintf(stderr, "nvme %s: command %#x timed out\n", where, cmd[0] & 0xFF);
             return -ETIMEDOUT;
         }
@@ -122,6 +134,7 @@ static int submit(struct queue *q, uint32_t *cmd, uint32_t *dw0, uint32_t timeou
     q->head = (uint16_t)((q->head + 1) % QD);
     if (q->head == 0) q->phase ^= 1;
     *q->cq_db = q->head;
+    if (ack_owed) rx_interrupt_ack(irq);
     if (c->cid != cid) fprintf(stderr, "nvme %s: completion for command %u, expected %u\n", where, c->cid, cid);
     return st;
 }
@@ -257,7 +270,8 @@ int main(int argc, char **argv) {
         return fail("no DMA memory");
     rx_drv_bus_master(dev, 1);
     uint32_t mode = 0;
-    if (rx_drv_interrupt(dev, RX_DEV_IRQ_ANY, 0, &irq, &mode) < 0) polling = 1;
+    if (rx_drv_interrupt(dev, RX_DEV_IRQ_ANY | RX_DEV_IRQ_OR_INTX, 0, &irq, &mode) < 0) polling = 1;
+    else intx = mode == RX_DEV_IRQ_INTX;
     wr32(R_AQA, (QD - 1) << 16 | (QD - 1));
     wr64(R_ASQ, admin.sq.pa);
     wr64(R_ACQ, admin.cq.pa);
@@ -321,6 +335,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     // the status line devmgr keeps (FoxLabs AI0)
+    printf("nvme %s: interrupts: %s\n", where,
+           polling ? "none (polled)" : intx ? "INTx" : mode == RX_DEV_IRQ_MSIX ? "MSI-X" : "MSI");
     printf("nvme %s: status: ready namespace=%u %llu MiB %s\n", where, nsid, (unsigned long long)(ns_blocks * lba_size >> 20), rw ? "rw" : "read-only");
     return rx_blockdev_run();
 }

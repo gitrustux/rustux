@@ -13,12 +13,13 @@
 # R4 (the other harts, IPIs, remote TLB flushes), R5 (six test programs
 # in U-mode, then /bin/init from the boot image to the shell's prompt;
 # the programs from ARCH=riscv64 userspace/build.sh), R6 so far (PCI:
-# a virtio disk and network card on their wired interrupts through the
-# PLIC; commands typed on the serial terminal, by the UART's interrupt:
+# a virtio disk and network card, an NVMe disk and an AHCI (SATA) disk,
+# all on their wired interrupts through the PLIC; commands typed on the serial terminal, by the UART's interrupt:
 # lsblk, ip addr and ping (netd, a Rust program, on virtio-net), every
 # service running, the command tests (runtests, with the Rust programs
 # from ARCH=riscv64 build-rust.sh; faults as signals), mkfs.ext2 and
-# fsck.ext2 on the disk).
+# fsck.ext2 on the disk; the NVMe disk read, the SATA disk written, read
+# back, made ext2 and checked).
 # Also that rboot builds for riscv64 and converts (R0); booting it comes
 # with the image (R8).
 #
@@ -99,14 +100,18 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   # on the serial terminal (a socket); then this QEMU is stopped.) A
   # virtio disk and network card on PCI (R6)
   local log="$W/serial-$name.log" sock="$W/serial-$name.sock" pid t
-  # (the command tests' disk: disks.sh checks it; snapshot=on keeps it as
-  # made, so mkfs.ext2 below writes to the snapshot)
+  # (the command tests' disk: disks.sh checks it, as vda and nvme0n1;
+  # snapshot=on keeps it as made, so mkfs.ext2 below writes to the
+  # snapshot. An empty SATA disk on QEMU's ich9-ahci)
   [ -f "$W/disk.img" ] || python3 scripts/make-test-disk.py make "$W/disk.img" >/dev/null
+  rm -f "$W/sata.img"; truncate -s 64M "$W/sata.img"
   qemu-system-riscv64 -M "$machine" -cpu rv64,sv48=off,svadu=off$cpuopt -m 1G -smp 4 -nographic -no-reboot \
     -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" \
     -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
     -drive file="$W/disk.img",if=none,id=d0,format=raw,snapshot=on -device virtio-blk-pci,drive=d0 \
     -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+    -drive file="$W/disk.img",if=none,id=nv,format=raw,snapshot=on,file.locking=off -device nvme,drive=nv,serial=rustux \
+    -drive file="$W/sata.img",if=none,id=sa,format=raw -device ich9-ahci,id=ahci -device ide-hd,drive=sa,bus=ahci.0 \
     -chardev socket,id=c0,path="$sock",server=on,wait=off,logfile="$log" -serial chardev:c0 \
     -kernel "$EFI" -monitor none </dev/null >/dev/null 2>&1 &
   pid=$!
@@ -122,7 +127,12 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
       printf 'lsblk\r'; sleep 3
       printf 'ip addr\r'; sleep 3
       printf 'ping -c 3 10.0.2.2\r'; sleep 6
-      printf 'echo failed-services: $(svc list | grep -c failed)\r'; sleep 3; } | socat - UNIX-CONNECT:"$sock" >/dev/null 2>&1
+      printf 'echo failed-services: $(svc list | grep -c failed)\r'; sleep 3
+      printf 'echo nvme-md5: $(blk read nvme0n1 -n 4194304 | md5sum)\r'; sleep 5
+      printf 'seq 1 30000 > /tmp/a; blk write sata0 < /tmp/a; echo sata-written\r'; sleep 4
+      printf 'test "$(blk read sata0 -n $(wc -c < /tmp/a) | md5sum)" = "$(md5sum < /tmp/a)" && echo sata-read-back\r'; sleep 4
+      printf 'mkfs.ext2 /dev/sata0 > /dev/null && echo sata-mkfs-done\r'; sleep 10
+      printf 'fsck.ext2 /dev/sata0 && echo sata-fsck-done\r'; sleep 6; } | socat - UNIX-CONNECT:"$sock" >/dev/null 2>&1
     # the command tests (as the aarch64 test: all but cxx), up to 25 min
     local mark
     mark=$(wc -c <"$log")
@@ -226,6 +236,13 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
     check 'inet 10\.0\.2\.15/24 .*eth0' "R6: netd: eth0 has its address (DHCP over virtio-net, Rust programs)"
     check '^3 packets transmitted, 3 received' "R6: ping the gateway: 3 replies"
     check '^failed-services: 0$' "R6: no service failed (svc list)"
+    check 'nvme 00:0[0-9a-f]\.0: interrupts: INTx' "R6: the NVMe disk on its wired interrupt"
+    check "^nvme-md5: $(head -c 4194304 "$W/disk.img" | md5sum | cut -d' ' -f1) " "R6: the NVMe disk's first 4 MiB read are the host's"
+    check 'ahci 00:0[0-9a-f]\.0: AHCI [0-9.]+, [0-9]+ ports .*, INTx$' "R6: the AHCI controller on its wired interrupt"
+    check 'ahci 00:0[0-9a-f]\.0: port 0: QEMU HARDDISK, 64 MiB .* as sata0' "R6: the SATA disk found"
+    check '^sata-read-back$' "R6: the SATA disk written and read back (md5)"
+    check '^sata-mkfs-done$' "R6: mkfs.ext2 on the SATA disk"
+    check '^sata-fsck-done$' "R6: fsck.ext2 finds it clean"
     check '^runtests: [0-9]+ passed, 0 failed' "R6: the command tests (runtests, all but $RUNTESTS_SKIP: the Rust programs, faults as signals)"
     check '^mkfs-done$' "R6: mkfs.ext2 on the virtio disk (writes by interrupt)"
     check '^fsck-done$' "R6: fsck.ext2 finds it clean (reads by interrupt)"

@@ -351,7 +351,7 @@ static int do_groupdel(int argc, char **argv) {
 
 static int do_chpasswd(void) {
     char line[1024];
-    int bad = 0, n = 0;
+    int bad = 0;
     while (fgets(line, sizeof line, stdin)) {
         line[strcspn(line, "\r\n")] = 0;
         char *colon = strchr(line, ':');
@@ -361,7 +361,6 @@ static int do_chpasswd(void) {
         int r = udb_set_password(line, colon + 1);
         memset(colon + 1, 0, strlen(colon + 1));
         if (r < 0) { fprintf(stderr, "chpasswd: cannot write %s (are you root?)\n", UDB_SHADOW); return 1; }
-        n++;
     }
     return bad ? 1 : 0;
 }
