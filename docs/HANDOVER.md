@@ -181,17 +181,16 @@ architecture, UEFI runtime services on aarch64), B1–B6 (the boot
 partition), the FAT write fix, the toolchain pin, the release tooling,
 YT1.
 
-Handed off in `_stepBP3` (2026-12-20; on top of `_stepBP2`, rustux
-`b1c81188`, rustica `5cac3a8`): the Rumble findings (BROWSER.md, not
-fixed), the images in a folder per architecture
-(`html/rustica/{testing,stable,archive}/{amd64,arm64}/`, riscv64/ with
-its first image; old addresses kept as links; `releases.json` and
-`SHA256SUMS` instead of `index.html`, which is the site's now:
-RELEASES.md "releases.json"). No system code changes: no new release is
-needed, `release.sh --index` once moves production's images. The
-riscv64 port (R0-R1) follows in a later handoff with its own tests.
-Until the owner has applied it, the next handoff builds on `_stepBP3`'s
-commits, not on production's.
+Applied: `_stepBP3` (2026-12-20; rustux `934ec784`, rustica `91d7853`):
+the Rumble findings (BROWSER.md, not fixed), the images in a folder per
+architecture (`html/rustica/{testing,stable,archive}/{amd64,arm64}/`,
+riscv64/ with its first image; old addresses kept as links;
+`releases.json` and `SHA256SUMS` instead of `index.html`, which is the
+site's now: RELEASES.md "releases.json"). `release.sh --index` moved
+production's images (checked 2026-12-20: nothing deleted, every old
+address answers 200, the root `rustica-live-amd64.img` now points at
+stable 0.2.11; the unrelated dead link `rustica-live-amd64-rustux.img`
+left as it was).
 
 Since `_stepBP3`, in no handoff yet: the riscv64 port's start, R0-R1
 (PORTING.md "riscv64": the toolchain, `scripts/elf2efi.py`, rboot and
