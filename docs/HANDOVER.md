@@ -237,7 +237,8 @@ rebuilt identical).
 yet): the five S items and two menu items. Per-thread names in `ps -T`;
 stdio `FILE` locking (USERSPACE.md); `ls -l`'s "total" (the C library's
 `st_blocks` in 4 KiB pieces off ext2); no bare desktop before the login
-(the compositor's veil); the firmware's boot services memory given to the
+(the compositor's veil, `--veil` as `desktop` starts it: a compositor
+started by hand, as the window tests do, draws at once); the firmware's boot services memory given to the
 page allocator before init (`src/bootmem.rs`, BOOT.md "Boot services
 memory": the inventory of what must survive came first, as asked;
 `bootmem=keep` turns it off); Files' "Choose another app…" (a list dialog

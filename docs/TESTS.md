@@ -723,7 +723,8 @@ console) in; Lock shows the lock screen, refuses a wrong password, takes
 hers; the console works throughout; the system log records it all, and no
 program of either session is left after logging out (`ps`). `SOAK=MINUTES`
 (2026-12-21) adds a long session: vmtest and threadtest over and over from
-the console for that long, the screen looked at every fifth round, then
+the console for that long (a round that fails shows threadtest's FAIL
+lines), the screen looked at every fifth round, then
 no kernel panic in `dmesg` and the boot services memory given to the
 page allocator (`BOOT.md` "Boot services memory"); on every architecture.
 

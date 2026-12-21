@@ -16,8 +16,11 @@ clients talk to it over `/svc/window`.
 
 ## Starting it
 
-`compositor [-v]` as root (from the console: `compositor &`), then window
-programs (`wintest NAME &`, `rustica-window &`). Ctrl+Alt+F1 goes back to
+`compositor [-v] [--veil]` as root (from the console: `compositor &`), then window
+programs (`wintest NAME &`, `rustica-window &`). `--veil`, as `desktop`
+starts it, keeps the screen black until the login or a session's panel
+has drawn (at most 5 s), so the bare wallpaper never shows before them;
+by hand it draws at once. Ctrl+Alt+F1 goes back to
 the console (the compositor keeps running, unseen), Ctrl+Alt+F7 to the
 windows. The desktop session (step F6) will start it at login.
 

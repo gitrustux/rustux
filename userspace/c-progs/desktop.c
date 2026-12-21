@@ -92,7 +92,7 @@ static int start_compositor(void) {
     rx_handle_t theirs;
     rx_channel_create(0, &comp_ctl, &theirs);
     rx_spawn_handle_t hs[] = { { RX_PA_USER0, theirs } };
-    char *argv[] = { "compositor", "-v", 0 };
+    char *argv[] = { "compositor", "-v", "--veil", 0 };
     if (rx_spawn("/bin/compositor", argv, 0, RX_SPAWN_CLONE_ALL, hs, 1, &comp_proc) != RX_OK) {
         printf("desktop: cannot start /bin/compositor\n");
         return -1;

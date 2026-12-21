@@ -459,7 +459,8 @@ if SOAK > 0:
     while time.time() < end:
         n = len(log())
         # (the marker upper-cased by tr: the typed line itself has it in lower case)
-        type_('vmtest | tail -n 1; threadtest | tail -n 1; echo soak round | tr a-z A-Z\n')
+        # (threadtest's failures too, and what its stdio check saw)
+        type_('vmtest | tail -n 1; threadtest | grep -E "FAIL|passed|stdio|line"; echo soak round | tr a-z A-Z\n')
         if not wait(r'SOAK ROUND', 900, n):
             bad += 1
             print('  (round %d: no answer)' % (rounds + 1))
@@ -468,7 +469,7 @@ if SOAK > 0:
         rounds += 1
         if not ('vmtest: 16 passed, 0 failed' in out and 'threadtest: 18 passed, 0 failed' in out):
             bad += 1
-            print('  (round %d: %s)' % (rounds, ' | '.join(l.strip() for l in out.splitlines() if 'passed' in l)))
+            print('  (round %d: %s)' % (rounds, ' | '.join(l.strip() for l in out.splitlines() if 'passed' in l or 'FAIL' in l or '(' in l)))
         if rounds % 5 == 0:
             key('ctrl-alt-f7')
             pause(3)

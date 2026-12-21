@@ -1043,9 +1043,10 @@ static void shot_start(void) {
 // The veil (2026-12-21): black, until the login (a full-screen window)
 // or the session's panel has drawn, so the bare wallpaper and the login's
 // first, small frame never show at start or after a log out; lifted after
-// VEIL_NS anyway, should neither come
+// VEIL_NS anyway, should neither come. Only with --veil, as desktop
+// starts it: a compositor started by hand has no login coming
 #define VEIL_NS 5000000000ull
-static int veiled = 1;
+static int veiled;
 static uint64_t veil_until;
 
 static void veil(void) {
@@ -2853,10 +2854,13 @@ static void connect_input(void) {
 int main(int argc, char **argv) {
     use_theme(&theme_builtin);
     last_input = rx_clock_get_monotonic();
-    if (argc == 2 && !strcmp(argv[1], "-v")) verbose = 1;
-    else if (argc != 1) {
-        fprintf(stderr, "usage: compositor [-v]\n");
-        return 2;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-v")) verbose = 1;
+        else if (!strcmp(argv[i], "--veil")) veiled = 1;
+        else {
+            fprintf(stderr, "usage: compositor [-v] [--veil]\n");
+            return 2;
+        }
     }
     int r = rx_display_open(&d);
     if (r < 0) {
