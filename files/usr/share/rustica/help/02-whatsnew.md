@@ -1,5 +1,16 @@
 # What's new
 
+## 0.2.57
+
+- RISC-V: Rustica runs on 64-bit RISC-V computers with UEFI (tested in QEMU), with its own images and packages.
+- On ARM and RISC-V the screen the firmware set up is used when there is no other graphics device.
+- Files: Open with > Choose another app… opens a file in any app; the sort order is now Ascending or Descending.
+- The desktop no longer shows for a moment before the login or lock screen.
+- Memory the firmware used only while starting is now free for programs.
+- Programs that print from several threads no longer mix their lines.
+- `ps -T` lists each thread with its name; `ls -l` shows the total.
+- Settings > Updates > Sources: an Edit button (and `rpg source edit`). The stable channel's name changes from redfox to blackfox; the update moves your sources on its own.
+
 ## 0.2.55
 
 - New installations get a boot partition for the kernels and system images; the EFI partition keeps only the boot manager. Existing installations keep their layout and its updates.
