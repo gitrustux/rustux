@@ -12,32 +12,62 @@ images and packages it makes, and 0.2.57's test build did).
 
 ### The lockup (the most serious)
 
-Boot 77 (2026-12-21 10:26-10:53): at 10:49:07 `packagesd` and `authd`
-ended together with code 1, and init could not start them again:
-`cannot start /bin/packagesd: Input/output error`. `/bin` is not on the
-disk: `fsd` serves it from the boot image in memory (FS.md). The C library
-answers `EIO` to a file call whose connection to its server has closed
-(`fs.c`: `RX_ERR_PEER_CLOSED` -> `EIO`). So the likely story is that
-**`fsd` ended**: every program touching a file then failed (the apps
-closed, the desktop's file list emptied, FoxDen and Menu could not start,
-no report could be made). logd still wrote at 10:49:08 (its open log file
-goes to the disk's own server, not through `fsd`), which fits.
+Boot 77's full log (`logs -b 77`, from the owner, 2026-12-21) gives the
+sequence:
 
-Not known yet: **why** `fsd` ended. init logs "the filesystem service
-ended" at info level, and a kernel fault (`[FAULT] ... program=fsd`) goes
-to the kernel log; a report carries only the previous boot's *warnings*,
-so neither is in it. Asked of the owner: `sudo logs -b 77 -o short-iso >
-~/boot77.txt`. Candidates, none proven:
-- `fsd` faulted (a bug in it, or its memory overwritten);
-- 0.2.57's boot services memory change: 157 MB given to the page
-  allocator on the PC (33 MB in QEMU); a device still writing into that
-  memory after the firmware handed over could corrupt whatever got those
-  pages (`fsd` starts first, so it gets early pages). `bootmem=keep` is
-  the check: if the lockup does not come back with it, this is the cause;
-- memory pressure (the browser on Gmail and Drive for 20 minutes; the
-  kernel heap is 256 MiB at most).
+- 10:38:01 FoxLabs makes a report (all); its `sudo lsblk` at 10:38:19;
+  the report is made (32 files). Nothing goes wrong.
+- 10:46-10:47 Google Drive open in the browser (tiled, then maximized);
+  10:47:51 a desktop folder (`browser-suite-...`) dropped on its window.
+- 10:48:55 FoxLabs makes a second report (all); its `sudo lsblk` at
+  10:49:07. **In the same second `packagesd` and `authd` exit with code
+  1**, and init cannot start them again: `cannot start /bin/packagesd:
+  Input/output error`. The report ends early (24 files, not 32).
+- 10:50:27 the browser cannot create a file in its folder in the home
+  (`Input/output error`, os error 5; its databases become read-only) and
+  ends.
+- From 10:51 on: FoxLabs and the launcher are asked for again and again
+  from the panel and never open (`/bin` cannot be read). The log goes on
+  being written to the disk until 10:53:14, when the PC is switched off.
+- No kernel fault (`[FAULT]`), no panic, nothing about a disk in the
+  whole boot.
 
-Whatever the cause, the reporting must not miss it again (item L2 below).
+What it means:
+
+- The disk and its server (`ext2fs`, the root) kept working: logd wrote
+  to `/var/log` on it to the end. Opened files talk to their server
+  directly; logd's file was open.
+- What failed is **`fsd`**: `/bin` is served by `fsd` from memory, and
+  every new open (a program's start, a file in the browser's sandbox,
+  which goes through `fsd`'s view) answered `EIO`. The C library gives
+  `EIO` when the connection's other end is closed. And it **never came
+  back**: the browser's end at 10:50 freed its connections, yet nothing
+  could start after it. So not a full connection table (`fsd` has 1000;
+  it would have recovered), and not a slow disk (`fsd` gives up on a
+  forwarded request after 30 s): `fsd` either **ended** or **stopped
+  serving for good**.
+- If it ended, init printed "the filesystem service ended" **on the
+  console only** (init's own `printf`, not the system log): that is why
+  the log does not say. No CPU exception was logged, so if it ended it was
+  not a crash the kernel saw.
+- If it stopped serving: one way is in its main loop, which does
+  `if (rx_object_wait_many(...) != RX_OK) continue;`: a handle in its
+  table that is no longer valid would make every wait fail, and `fsd`
+  would spin on one CPU forever, serving no one. Not shown, a candidate.
+- The trigger is likely in what happened just before: the second report
+  (its `sudo`, which starts programs as root through `authd`) while the
+  browser, sandboxed, had a dropped folder in its view. The first report,
+  without the drop, was fine.
+- The boot services memory change is now an unlikely cause (the failure
+  came the same second as the report's command, and nothing else broke);
+  not ruled out.
+
+To find it (no code yet; the plan): reproduce in QEMU the same sequence
+(the browser on a heavy site, a folder dropped on it, two reports with
+`sudo`), with `fsd` instrumented: a line when a wait fails, its
+connection count, a watchdog (init asks `fsd` for a `STAT` every few
+seconds and logs, with `fsd`'s CPU time, when it does not answer). Then
+the fix, and a test that does the sequence (L3).
 
 ### The browser
 
@@ -86,21 +116,42 @@ On the PC too: `mariadb: Fatal error in defaults handling. Program
 aborted` at every start (the known open item; it is the server test's
 failure).
 
-## The look (the owner's 2026-12-21 direction, with ChatGPT's review)
+## The look (the owner's 2026-12-21 direction)
 
-Keep Rustica's identity (near-black, purple, white; Rustux stays red,
-white and black for the kernel); polish and consistency, not a redesign.
-The owner's screenshots of COSMIC (tiled windows, the tiling menu) and KDE
-Plasma (the window overview) are taken as **features to have**, not looks
-to copy: no copy of their docks, icons or layout. A centred dock-style
-panel can be a choice in Settings > Panel, not the default.
+The owner wants the desktop to look like the photos given (COSMIC's
+tiled desktop and its tiling menu, KDE Plasma's window overview): cleaner,
+with **off-black windows** (a neutral near-black, less purple in the
+backgrounds), and the purple accent kept (the owner's photo of the tiling
+menu has it purple). The dock-style panel (centred, at the bottom) is a
+**choice in Settings > Panel**; the owner decided (2026-12-21).
 
-A **design system first** (`docs/DESIGN.md`, used by rustica-ui and the
-compositor): the palette (background #0B0A0F, windows #121118, cards
-#1A1822, accent #B58AFF, second accent #8B5FC7, text #FFFFFF, secondary
-text #B8B4C4, borders #302A3C), type sizes, spacing, control heights,
-cards, focus/hover/selected states, dialogs, notifications, icon sizes.
-Then each app follows it.
+What that means, element by element (from the photos):
+- A **top bar**: workspaces and applications on the left, the date and
+  time in the middle, the status icons (keyboard layout, sound, network,
+  power) on the right; the window list moves out of it into the dock or
+  the overview.
+- **Windows**: off-black backgrounds (about #1B1B1F for windows, #242428
+  for raised parts), rounded corners (about 8 px), a soft shadow; the
+  title bar the same colour as the window and merged with the app's own
+  header (an app's menus and tabs can sit in it), its buttons flat icons
+  that light up on hover; the focused window marked by a thin accent
+  outline (the "active hint", which the photos' menu turns on and off).
+- **The dock** (optional): pinned and running apps as large icons, a dot
+  under running ones, centred at the bottom.
+- **Tiling**: the panel menu of the photo (tile this workspace, new
+  workspaces tiled or floating, the keys, the active hint), automatic
+  tiling with gaps between windows.
+- **The overview**: workspaces down the left, every window of the chosen
+  one as a thumbnail, a search box at the top.
+- **Controls**: flat, rounded (6 px), one height; menus and popups with
+  rounded corners and a little space around their items; toggles as
+  switches.
+
+Kept ours: Rustica's name, logo, icons and the purple accent; the photos'
+icons and artwork are not copied (they are COSMIC's and KDE's), only the
+style: colours, shapes, spacing, layout. A **design system** first
+(`docs/DESIGN.md`) with these values, used by rustica-ui and the
+compositor; then every app follows it.
 
 ## The groups, in order
 
@@ -110,8 +161,8 @@ Sizes: S (a day or less), M (a few days), L (a week or more).
 
 | | Item | Size |
 |---|---|---|
-| L1 | The cause of the lockup, from boot 77's log; then the fix | ? (M once known) |
-| L2 | Never silent again: init logs "the filesystem service ended" as an error and shows it on screen; a report carries the previous boot's last 10 minutes, not only its warnings; a kernel fault in a system service is a warning | S |
+| L1 | The lockup: reproduce (the browser sandboxed with a dropped folder, two reports with sudo), find why `fsd` stops, fix it | M |
+| L2 | Never silent again: init logs "the filesystem service ended" in the system log as an error and the desktop shows it; `fsd` logs a failed wait and never spins; a watchdog logs when `fsd` stops answering; a report carries the previous boot's last 10 minutes and `fsd`'s connection counts | S-M |
 | L3 | A test that kills `fsd` in QEMU and checks that it is reported (and, if it can be done safely, that `fsd` is restarted with the programs reconnecting: to be designed, not promised) | M |
 | D1 | `text_area` wraps long lines (rustica-ui; every app) | S |
 | D2 | Menus and popups stay on the screen; the launcher's rows wrap | S |
@@ -142,11 +193,12 @@ migrate test from 0.2.57.
 
 | | Item | Size |
 |---|---|---|
-| V1 | `docs/DESIGN.md`; the palette in the themes; rustica-ui's controls one height, its focus/hover/selected states | M |
-| V2 | Title bars taller, the buttons larger, window shadows | S-M |
+| V1 | `docs/DESIGN.md` (the values above); the off-black palette in the themes; rustica-ui's controls one height, rounded, their focus/hover/selected states | M |
+| V2 | Windows: off-black, rounded corners, shadows, title bars merged with the app's header, flat buttons, the active hint | M |
 | V3 | Tiling made visible: a tiling menu in the panel (tile this workspace, new workspaces tiled or floating, the keys), automatic tiling as a choice (snapping to halves and quarters exists: F13) | L |
 | V4 | The window overview (every window at once, pick one; with workspaces if they come) | M-L |
-| V5 | Taskbar buttons: icon only or icon and label (Settings > Panel); spacing | S |
+| V5 | The top bar (workspaces, applications, the clock in the middle, status icons) and the optional dock (Settings > Panel: top bar and dock, or the panel as now); taskbar buttons icon-only or with labels | M |
+| V6 | Workspaces (the overview and the tiling menu use them) | M |
 
 ### Group 4 (0.2.61): the apps
 
@@ -168,11 +220,13 @@ with these. The reader view and the ad blocker moved up into group 2.
 
 ## Questions for the owner
 
-1. Boot 77's log (`sudo logs -b 77 -o short-iso > ~/boot77.txt`, into
-   `~/incoming`).
+1. ~~Boot 77's log~~: received 2026-12-21 (above).
 2. The wallpapers' originals (`blackFox.png`, `cosmic.png`).
 3. A Google account for testing Gmail and Drive from QEMU (a throwaway
    one), or should those be tested only on the PC?
 4. The order above: the lockup and quick fixes first, the browser's sites
    second, then the look. Or the look before the browser?
+6. When the lockup happened: was one CPU at 100% in System Monitor, and
+   did Ctrl+Alt+F1 (the text console) show a line from init? Only if
+   remembered; the reproduction should tell.
 5. "Open within..." as written, or "Open the containing folder"?
