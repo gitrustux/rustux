@@ -14,7 +14,9 @@
 #   4. Settings > Updates (root) lists them and installs them: hello-up
 #      1.1 and hello-dep 1.0 are installed, updates says everything is up
 #      to date, the panel's button goes;
-#   5. the console works throughout.
+#   5. Settings > Updates > Sources: a source's Edit, its suite changed,
+#      Save (rpg source edit), and the source list shows it;
+#   6. the console works throughout.
 # Exit status 0 if all is well.
 #
 #   scripts/run-updates-test.sh [KERNEL.efi]
@@ -60,8 +62,14 @@ openssl pkey -in "$W/test.key" -pubout -out "$W/disk/test.pub.pem"
 openssl pkeyutl -sign -inkey "$W/test.key" -rawin -in "$W/disk/repo/dists/redfox/Release" -out "$W/disk/repo/dists/redfox/Release.sig"
 cat > "$W/disk/setup.sh" <<'EOF'
 # The apps that come with the system go in first (the browser's 100 MB
-# take a while): restarting packagesd meanwhile would start that again
-for i in $(seq 240); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done
+# take a while): restarting packagesd meanwhile would start that again.
+# All of them (/usr/share/rpg/apps): the last is not always the same one
+for i in $(seq 400); do
+    left=0
+    for a in $(ls /usr/share/rpg/apps); do grep -q "^$a\$" /var/lib/rpg/preinstalled 2>/dev/null || left=1; done
+    [ $left = 0 ] && break
+    sleep 1
+done
 rpg install /mnt/hello-up_1.0_all.rpg
 rpg key add /mnt/test.pub.pem rpg-test
 rpg source remove 1
@@ -206,7 +214,7 @@ time.sleep(3)
 
 # 1. The setup, and the installer service's own check
 n0 = len(log())
-out = console('mount LABEL=RPGREPO /mnt && sh /mnt/setup.sh', 330, r'SETUP-DONE')
+out = console('mount LABEL=RPGREPO /mnt && sh /mnt/setup.sh', 500, r'SETUP-DONE')
 check('hello-up 1.0: installed' in out, 'hello-up 1.0 installed')
 check(re.search(r'hello-up +1\.0 -> 1\.1', out) is not None and re.search(r'hello-dep +new 1\.0 .*for hello-up', out) is not None,
       'the installer service\'s daily check found hello-up 1.0 -> 1.1 and the new hello-dep')
@@ -243,7 +251,27 @@ time.sleep(35)
 out = console('logs | grep "panel: updates"', 4)
 check('panel: updates 0' in out, 'the panel\'s button goes')
 
-# 5. The console
+# 5. Settings > Updates > Sources: Edit (2026-12-20). The source's line,
+# then its Edit and Remove; Edit fills the form (address, suite,
+# sections, key, then Save): the suite changed and saved, rpg source edit
+n = len(log())
+console('settings updates &', 7)
+check(wait(r'settings: section Updates|settings: started', 10, n) is not None, 'Settings opens at Updates again')
+for k in ['tab'] * 5 + ['ret']:   # Check now, the three switches, Edit
+    key(k); time.sleep(0.6)
+time.sleep(1)
+for k in ['tab'] * 3 + ['ctrl-a']:   # Remove, Address, Suite
+    key(k); time.sleep(0.6)
+type_('blackfox')
+for k in ['tab'] * 3 + ['ret']:   # Sections, its key, Save
+    key(k); time.sleep(0.6)
+check(wait(r'settings: changing the source to file:///mnt/repo', 15, n) is not None, 'Settings > Updates > Sources: Edit, then Save, changed the source')
+time.sleep(1)
+key('alt-f4'); time.sleep(2)
+out = console('rpg source list', 3)
+check(re.search(r'1  file:///mnt/repo  blackfox  main', out) is not None, 'rpg source list: file:///mnt/repo blackfox main, its line edited')
+
+# 6. The console
 out = console('echo console works', 2)
 check('\nconsole works' in out, 'the console works')
 

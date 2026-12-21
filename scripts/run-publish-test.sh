@@ -12,6 +12,10 @@
 #     packages (make-server-packages.sh) published with each and kept;
 #   - channels: 0.1.5 to testing only, promoted to stable (nothing built),
 #     files of versions no suite lists removed;
+#   - the stable suite under both names (2026-12-20): blackfox and redfox
+#     signed alike, a client on either; an empty dists/blackfox (as made
+#     on the server before the first publish into it) gets redfox's
+#     versions with the next promotion;
 #   - a package changed on the server is refused by the client;
 #   - the apps repository (FoxDen step FD3, scripts/publish-apps.sh): its
 #     own key (the archive key refused), a client installs and upgrades an
@@ -36,42 +40,55 @@ echo "rpg-ed25519 $(openssl pkey -in "$W/test.key" -pubout -outform DER | tail -
 R=$W/www/html/download/rustica
 mkdir -p "$W/www/html/keys"; cp "$W/test.key" "$W/www/html/keys/"
 cp "$W/archive-key" "$W/test.pub"
+# The counts: the system's 5 packages a version, the server's (as many as
+# make-server-packages.sh makes, all kept), the apps in userspace/apps
+scripts/make-server-packages.sh "$W/srv" > /dev/null || { echo "make-server-packages.sh failed"; exit 2; }
+SRV=$(ls "$W"/srv/*.rpg | wc -l)
+P1=$((5 + SRV)) P3=$((15 + SRV))
+NA=$(ls -d userspace/apps/org.*/ | wc -l)
 # (the public key's file name need not end in .pub)
 pub() { scripts/publish-repo.sh --key "$1" --pub "$W/archive-key" --version "$2" "$R" > "$W/out" 2>&1; }
 
 pub "$W/www/html/keys/test.key" 0.1.1; check 'grep -q "inside the web root" "$W/out" && [ ! -d "$R/dists" ]' "a key inside the web root is refused"
 pub "$W/other.key" 0.1.1; check 'grep -q "is not the archive key" "$W/out" && [ ! -d "$R/dists" ]' "a key that is not the trusted one is refused"
-pub "$W/test.key" 0.1.1; check 'grep -q "0.1.1 published in .*: 11 packages, versions 0.1.1$" "$W/out"' "0.1.1 published (with the server packages)"; cat "$W/out" | grep -v '^publish-repo: 0.1.1 published' | head -5
+pub "$W/test.key" 0.1.1; check 'grep -q "0.1.1 published in .*: $P1 packages, versions 0.1.1$" "$W/out"' "0.1.1 published (with the server packages)"; cat "$W/out" | grep -v '^publish-repo: 0.1.1 published' | head -5
 # A client with only the public key, the server edition from the repository
 C=$W/client
 mkdir -p "$C/etc/rpg/keys" "$C/etc/rustica" "$C/boot/efi"
 cp "$W/test.pub" "$C/etc/rpg/keys/"
 echo "file://$R  redfox  main" > "$C/etc/rpg/sources.list"
 echo "options root=UUID=test quiet" > "$C/etc/rustica/boot.conf"
-rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: 11 packages" "$W/out"' "the client reads the signed index (the system's 5 and the server's 6)"
+rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: $P1 packages" "$W/out"' "the client reads the signed index (the system's 5 and the server's)"
+CB=$W/client-blackfox
+mkdir -p "$CB/etc/rpg/keys"; cp "$W/test.pub" "$CB/etc/rpg/keys/"
+echo "file://$R  blackfox  main" > "$CB/etc/rpg/sources.list"
+rpg --root "$CB" update > "$W/out" 2>&1; check 'grep -q "blackfox: $P1 packages" "$W/out" && diff <(grep -v "^Suite:" "$R/dists/redfox/Release" | grep -v "^Date:") <(grep -v "^Suite:" "$R/dists/blackfox/Release" | grep -v "^Date:") > /dev/null' "the stable suite as blackfox too: the same indexes, signed for its name"
 rpg --root "$C" install -y rustica-server > "$W/out" 2>&1; check 'rpg --root "$C" list --installed 2>/dev/null | grep -q "rustica-system-0.1.1 "' "the client installs the system from it"
-pub "$W/test.key" 0.1.1; check 'grep -q "published in redfox already" "$W/out"' "publishing 0.1.1 again does nothing"
+pub "$W/test.key" 0.1.1; check 'grep -q "published in blackfox,redfox already" "$W/out"' "publishing 0.1.1 again does nothing"
 stray="$R/pool/main/r/rboot/rboot_0.1.2_x86_64.rpg"; echo "left by a run that failed" > "$stray"
 pub "$W/test.key" 0.1.2; check 'grep -q "0.1.2 published" "$W/out" && ! grep -q "left by a run" "$stray"' "a file a failed run left in the pool does not block publishing"; grep -v "0.1.2 published" "$W/out" | head -3
 for v in 0.1.3 0.1.4; do pub "$W/test.key" $v || cat "$W/out"; done
-check 'grep -q "0.1.4 published in .*: 21 packages, versions 0.1.2,0.1.3,0.1.4; 5 package files of older versions removed" "$W/out"' "three versions kept, 0.1.1's files gone (the server packages kept)"; tail -1 "$W/out"
+check 'grep -q "0.1.4 published in .*: $P3 packages, versions 0.1.2,0.1.3,0.1.4; 5 package files of older versions removed" "$W/out"' "three versions kept, 0.1.1's files gone (the server packages kept)"; tail -1 "$W/out"
 check '[ -z "$(find "$R/pool" -name "*_0.1.1_*")" ] && [ ! -e "$R/.staging" ] && [ ! -e "$R/dists.old" ]' "nothing left behind (0.1.1's files, the staging folder)"
-rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: 21 packages" "$W/out"' "the client sees the three versions and the server packages"
+rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: $P3 packages" "$W/out"' "the client sees the three versions and the server packages"
 rpg --root "$C" upgrade -y > "$W/out" 2>&1; check 'grep -q "rustica-system: 0.1.1 -> 0.1.4" "$W/out" && rpg --root "$C" list --installed 2>/dev/null | grep -q "rustica-system-0.1.4 "' "rpg upgrade brings 0.1.4"
 check 'grep -q "two system images are kept" "$W/out" || [ "$(rpg --root "$C" list --installed | grep -c "^rustica-system-")" -le 2 ]' "the client keeps two images"
 # Channels (2026-12-05): a testing build stays out of the stable suite
 # until promoted; a promotion builds nothing; files go when no suite lists them
 pubs() { scripts/publish-repo.sh --key "$W/test.key" --pub "$W/archive-key" "$@" "$R" > "$W/out" 2>&1; }
-pubs --suite testing --keep 5 --version 0.1.5; check 'grep -q "0.1.5 published in .* (testing): 11 packages, versions 0.1.5$" "$W/out"' "channels: 0.1.5 published to testing only"; tail -1 "$W/out"
-rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: 21 packages" "$W/out" && [ -n "$(find "$R/pool" -name "*_0.1.2_*")" ]' "channels: the stable suite unchanged (0.1.2-0.1.4 still listed)"
+pubs --suite testing --keep 5 --version 0.1.5; check 'grep -q "0.1.5 published in .* (testing): $P1 packages, versions 0.1.5$" "$W/out"' "channels: 0.1.5 published to testing only"; tail -1 "$W/out"
+rpg --root "$C" update > "$W/out" 2>&1; check 'grep -q "redfox: $P3 packages" "$W/out" && [ -n "$(find "$R/pool" -name "*_0.1.2_*")" ]' "channels: the stable suite unchanged (0.1.2-0.1.4 still listed)"
 CT=$W/client-testing
 mkdir -p "$CT/etc/rpg/keys"; cp "$W/test.pub" "$CT/etc/rpg/keys/"
 echo "file://$R  testing  main" > "$CT/etc/rpg/sources.list"
-rpg --root "$CT" update > "$W/out" 2>&1; check 'grep -q "testing: 11 packages" "$W/out" && rpg --root "$CT" search rustica-system 2>/dev/null | grep -q "0.1.5"' "channels: a testing client sees 0.1.5"
-pubs --suite redfox --promote --version 0.1.9; check 'grep -q "not in the pool" "$W/out"' "channels: promoting a version never published to testing is refused"
-pubs --suite redfox --promote --version 0.1.5; check 'grep -q "0.1.5 published in .* (redfox): 21 packages, versions 0.1.3,0.1.4,0.1.5; 5 package files" "$W/out" && [ -z "$(find "$R/pool" -name "*_0.1.2_*")" ]' "channels: 0.1.5 promoted to stable, 0.1.2's files gone (no suite lists it)"; tail -1 "$W/out"
+rpg --root "$CT" update > "$W/out" 2>&1; check 'grep -q "testing: $P1 packages" "$W/out" && rpg --root "$CT" search rustica-system 2>/dev/null | grep -q "0.1.5"' "channels: a testing client sees 0.1.5"
+pubs --suite stable --promote --version 0.1.9; check 'grep -q "not in the pool" "$W/out"' "channels: promoting a version never published to testing is refused"
+# (blackfox as on the server before its first publish: an empty folder)
+rm -rf "$R/dists/blackfox"; mkdir "$R/dists/blackfox"
+pubs --suite stable --promote --version 0.1.5; check 'grep -q "0.1.5 published in .* (blackfox,redfox): $P3 packages, versions 0.1.3,0.1.4,0.1.5; 5 package files" "$W/out" && [ -z "$(find "$R/pool" -name "*_0.1.2_*")" ]' "channels: 0.1.5 promoted to stable (both its suites), 0.1.2's files gone (no suite lists it)"; tail -1 "$W/out"
+rpg --root "$CB" update > "$W/out" 2>&1; check 'grep -q "blackfox: $P3 packages" "$W/out"' "the empty blackfox got redfox's versions with the promotion (0.1.3-0.1.5)"
 rpg --root "$C" update > /dev/null 2>&1; rpg --root "$C" upgrade -y > "$W/out" 2>&1; check 'grep -q "rustica-system: 0.1.4 -> 0.1.5" "$W/out"' "channels: the stable client's rpg upgrade brings the promoted 0.1.5"
-rpg --root "$CT" update > "$W/out" 2>&1; check 'grep -q "testing: 11 packages" "$W/out"' "channels: the testing suite unchanged by the promotion"
+rpg --root "$CT" update > "$W/out" 2>&1; check 'grep -q "testing: $P1 packages" "$W/out"' "channels: the testing suite unchanged by the promotion"
 # A package changed on the server after signing
 f=$(find "$R/pool" -name 'rboot_0.1.5_*.rpg'); printf 'x' >> "$f"
 rm -rf "$C/var/cache/rpg"
@@ -88,19 +105,19 @@ apub() { scripts/publish-apps.sh --key "$1" --pub "$W/apps-key" "$A" > "$W/out" 
 cp "$W/apps.key" "$W/www/html/keys/apps.key"
 apub "$W/www/html/keys/apps.key"; check 'grep -q "inside the web root" "$W/out" && [ ! -d "$A/platform" ]' "apps: a key inside the web root is refused"
 apub "$W/test.key"; check 'grep -q "is not the apps key" "$W/out" && [ ! -d "$A/platform" ]' "apps: the archive key is refused for apps"
-apub "$W/apps.key"; check 'grep -q "published in .*: 5 packages (5 new)" "$W/out" && [ -f "$A/media/org.rustica.calculator/icon.png" ]' "apps: published (5 apps, their icons)"; tail -1 "$W/out"
+apub "$W/apps.key"; check 'grep -q "published in .*: $NA packages ($NA new)" "$W/out" && [ -f "$A/media/org.rustica.calculator/icon.png" ]' "apps: published ($NA apps, their icons)"; tail -1 "$W/out"
 CA=$W/apps-client
 mkdir -p "$CA/etc/rpg/keys/apps"
 cp "$W/apps-key" "$CA/etc/rpg/keys/apps/apps.pub"
 echo "apps file://$A  platform 1" > "$CA/etc/rpg/sources.list"
-rpg --root "$CA" update > "$W/out" 2>&1; check 'grep -q "platform 1: 5 apps" "$W/out"' "apps: a client reads the signed apps index"
+rpg --root "$CA" update > "$W/out" 2>&1; check 'grep -q "platform 1: $NA apps" "$W/out"' "apps: a client reads the signed apps index"
 rpg --root "$CA" install -y org.rustica.calculator > "$W/out" 2>&1; check 'grep -q "asks for: nothing" "$W/out" && [ -x "$CA/apps/org.rustica.calculator/bin/calculator" ]' "apps: the client installs the Calculator from it"
 apub "$W/apps.key"; check 'grep -q "published already" "$W/out"' "apps: publishing again does nothing"
 V0=$(sed -n 's/^Version: *//p' userspace/apps/org.rustica.calculator/RPG/control)
 sed -i 's/^Version: .*/Version: 9.0.1/' "$W/apps-src/org.rustica.calculator/RPG/control"
-apub "$W/apps.key"; check 'grep -q "6 packages (1 new)" "$W/out"' "apps: a new version of one app is added"
+apub "$W/apps.key"; check 'grep -q "$((NA + 1)) packages (1 new)" "$W/out"' "apps: a new version of one app is added"
 sed -i 's/^Version: .*/Version: 9.0.2/' "$W/apps-src/org.rustica.calculator/RPG/control"
-apub "$W/apps.key"; check 'grep -q "6 packages (1 new).*1 files of older versions removed" "$W/out" && [ -z "$(find "$A/pool" -name "*calculator_${V0}_*")" ]' "apps: two versions of each app kept, the oldest gone"; tail -1 "$W/out"
+apub "$W/apps.key"; check 'grep -q "$((NA + 1)) packages (1 new).*1 files of older versions removed" "$W/out" && [ -z "$(find "$A/pool" -name "*calculator_${V0}_*")" ]' "apps: two versions of each app kept, the oldest gone"; tail -1 "$W/out"
 rpg --root "$CA" update > /dev/null 2>&1; rpg --root "$CA" upgrade -y > "$W/out" 2>&1; check 'grep -q "org.rustica.calculator $V0 -> 9.0.2" "$W/out"' "apps: the client's rpg upgrade brings the new version"
 sed -i 's/^Summary: .*/Summary: changed after publishing/' "$W/apps-src/org.rustica.calculator/manifest"
 apub "$W/apps.key"; check 'grep -q "never published twice" "$W/out"' "apps: a published version with other contents is refused"

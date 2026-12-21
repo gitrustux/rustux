@@ -672,6 +672,10 @@ struct Settings {
     /// Settings > Updates > Sources (2026-12-17): a source being added
     /// (address, suite, sections, its key's file) and what the key is
     src_add: bool,
+    /// Editing source N (its number in rpg source list) instead of adding
+    src_edit: Option<String>,
+    /// The source in the form is an app source (apps URL platform LEVEL)
+    src_apps: bool,
     src_url: String,
     src_suite: String,
     src_sections: String,
@@ -770,6 +774,8 @@ impl Settings {
             job_lines: Vec::new(),
             new_image: None,
             src_add: false,
+            src_edit: None,
+            src_apps: false,
             src_url: String::new(),
             src_suite: String::new(),
             src_sections: "main".into(),
@@ -2328,6 +2334,7 @@ impl Settings {
         let official = official_keys();
         let list = sys::run("/bin/rpg", &["source", "list"]).unwrap_or_default();
         let mut remove: Option<(String, String)> = None;
+        let mut edit: Option<(String, Vec<String>)> = None;
         for l in list.lines() {
             // "  N  URL SUITE SECTION...    (FILE)"
             let t = l.trim();
@@ -2345,8 +2352,13 @@ impl Settings {
                 None => "not checked yet".to_string(),
             };
             ui.push_id(&format!("src{n}"));
+            // The line, then its buttons under it: a source's line is
+            // often wider than the window, and would push them out of it
+            ui.dim_label(&format!("{text}  —  {whose}"));
             ui.row(|ui| {
-                ui.dim_label(&format!("{text}  —  {whose}"));
+                if ui.button("Edit") {
+                    edit = Some((n.to_string(), w.iter().map(|x| x.to_string()).collect()));
+                }
                 if ui.button("Remove") {
                     remove = Some((n.to_string(), text.clone()));
                 }
@@ -2356,9 +2368,27 @@ impl Settings {
         if let Some((n, text)) = remove {
             self.admin(&format!("removing the source {text}"), vec![(vec!["/bin/rpg".into(), "source".into(), "remove".into(), n], String::new())]);
         }
+        // Edit: the form filled in with the source (rpg source edit N on
+        // Save: its line replaced in its own file)
+        if let Some((n, w)) = edit {
+            self.src_apps = w.first().map(String::as_str) == Some("apps");
+            let w = if self.src_apps { &w[1..] } else { &w[..] };
+            self.src_url = w.first().cloned().unwrap_or_default();
+            self.src_suite = w.get(1).cloned().unwrap_or_default();
+            self.src_sections = w.get(2..).map(|x| x.join(" ")).unwrap_or_default();
+            self.src_key.clear();
+            self.src_key_info = None;
+            self.src_edit = Some(n);
+            self.src_add = true;
+        }
         if !self.src_add {
             if ui.button("Add a source…") {
                 self.src_add = true;
+                self.src_edit = None;
+                self.src_apps = false;
+                self.src_url.clear();
+                self.src_sections = "main".into();
+                self.src_suite.clear();
                 self.src_key_info = None;
                 if self.src_suite.is_empty() {
                     self.src_suite = if updates_conf("channel").as_deref() == Some("testing") { "testing".into() } else { "redfox".into() };
@@ -2403,8 +2433,12 @@ impl Settings {
             let url = self.src_url.trim().to_string();
             let ok_url = url.starts_with("https://") || url.starts_with("http://") || url.starts_with("file:/");
             let key_ok = key.is_empty() || self.src_key_info.as_deref().is_some_and(|i| i.starts_with("Key "));
+            let editing = self.src_edit.clone();
+            if self.src_apps {
+                ui.dim_label("An app source: its suite is platform, its section the platform level (1).");
+            }
             ui.row(|ui| {
-                if ui.primary_button("Add") {
+                if ui.primary_button(if editing.is_some() { "Save" } else { "Add" }) {
                     if !ok_url {
                         self.status = "The address starts with https://, http:// or file:/".into();
                     } else if !key_ok {
@@ -2414,11 +2448,22 @@ impl Settings {
                         if !key.is_empty() && !self.src_key_info.as_deref().unwrap_or("").contains("trusted already") && !self.src_key_info.as_deref().unwrap_or("").contains("Rustux's own") {
                             cmds.push((vec!["/bin/rpg".into(), "key".into(), "add".into(), key.clone()], String::new()));
                         }
-                        let mut argv: Vec<String> = vec!["/bin/rpg".into(), "source".into(), "add".into(), url.clone(), self.src_suite.trim().to_string()];
+                        let mut argv: Vec<String> = vec!["/bin/rpg".into(), "source".into()];
+                        match &editing {
+                            Some(n) => argv.extend(["edit".to_string(), n.clone()]),
+                            None => argv.push("add".into()),
+                        }
+                        if self.src_apps {
+                            argv.push("apps".into());
+                        }
+                        argv.extend([url.clone(), self.src_suite.trim().to_string()]);
                         argv.extend(self.src_sections.split_whitespace().map(str::to_string));
                         cmds.push((argv, String::new()));
-                        self.admin(&format!("adding the source {url}"), cmds);
+                        let what = if editing.is_some() { format!("changing the source to {url}") } else { format!("adding the source {url}") };
+                        self.admin(&what, cmds);
                         self.src_add = false;
+                        self.src_edit = None;
+                        self.src_apps = false;
                         self.src_url.clear();
                         self.src_key.clear();
                         self.src_key_info = None;
@@ -2429,6 +2474,8 @@ impl Settings {
                 ui.pop_id();
                 if c {
                     self.src_add = false;
+                    self.src_edit = None;
+                    self.src_apps = false;
                 }
             });
         }

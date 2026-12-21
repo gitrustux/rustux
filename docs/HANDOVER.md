@@ -220,6 +220,19 @@ it (devmgr, inputd, the drivers: x86-64 behaves as before, MSI there):
 installed 2026-12-20). It goes in a handoff of its own, with its own
 tests.
 
+Also since `_stepBP3`: **the stable suite's rename, redfox to blackfox**
+(the owner's call, 2026-12-20; RELEASES.md "The stable suite's rename").
+The owner made the empty `dists/blackfox` on production. `release.sh
+--promote` now publishes stable into both suites (`publish-repo.sh
+--suite stable`). rpg moves an official redfox line to blackfox on `rpg
+update`, once blackfox's index is there and signed. `rpg source edit N
+...` and Settings > Updates > Sources' Edit button are new. **The update
+after the next one:** packagesd's stable and the default `sources.list`
+say blackfox, publishing stops for redfox, and `dists/redfox` can go.
+The x86-64 Rust programs in `userspace/bin` and `userspace/apps/bin` are
+relinked (the C library changed with the riscv64 work; the C programs
+rebuilt identical).
+
 The final build for 0.2.55 (2026-12-19/20, at 4ee291c9; later commits
 change only tests and docs): all built from that commit (kernels full
 and split on both architectures, userspace, rboot, the ports but php

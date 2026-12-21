@@ -7,8 +7,10 @@ this is the publishing side.
 ## Names and versions
 
 - **Rustica** is the system, on the **Rustux** kernel. A release has a
-  codename: the first is **redfox**, which is also the repository's suite
-  (`dists/redfox`).
+  codename, which is also the repository's stable suite: the first is
+  **BlackFox** (`dists/blackfox`; 2026-12-02, it was redfox before, and
+  `dists/redfox` is still published for the systems installed then: see
+  "The stable suite's rename" below).
 - **A version per build:** `0.1.N`, N the number of commits in the rustux
   repository (`git rev-list --count HEAD`). Every system package of one
   build has it: `rustica-system-0.1.N`, `rustica-system`, `rboot`,
@@ -87,7 +89,7 @@ index per suite:
 
 | Channel | Suite (`dists/`) | Download folder | Kept | Who gets it |
 |---|---|---|---|---|
-| stable | `redfox` | `html/rustica/stable/ARCH/` | newest 3 (older images to `html/rustica/archive/ARCH/`) | every installed Rustica (the default `sources.list`) |
+| stable | `blackfox` and `redfox` (the same build in both, until redfox is dropped) | `html/rustica/stable/ARCH/` | newest 3 (older images to `html/rustica/archive/ARCH/`) | every installed Rustica (the default `sources.list`) |
 | testing | `testing` | `html/rustica/testing/ARCH/` | newest 5 | systems with Settings > Updates > *Get test builds* on (`sudo updates set channel testing`) |
 
 ARCH is `amd64` or `arm64` (2026-12-20: one folder per architecture,
@@ -119,13 +121,12 @@ steps; the next run uses it).
 Later runs delete only what they always did: images past the number
 kept, and the links of images gone.
 
-The stable suite keeps the name `redfox` so systems installed before the
-channels keep updating with nothing changed on them. Both channels share
+Both channels share
 one number sequence, `0.2.N` until the first public release (0.3.0):
 `scripts/release.sh` gives each build the next number and publishes it to
 testing (`publish-repo.sh --suite testing`); `scripts/release.sh --promote
 [V]` (the newest testing build by default) adds that same build to stable
-(`publish-repo.sh --suite redfox --promote`: nothing rebuilt, the same
+(`publish-repo.sh --suite stable --promote`, into each stable suite: nothing rebuilt, the same
 package files and image), so a stable system is never offered a build that
 was not tried. A version's files leave the pool when no suite lists it.
 
@@ -189,13 +190,38 @@ page decides what to offer.
 
 Switching on a Rustica: the installer service (`config channel
 stable|testing`, an administrator's) sets the suite of the Rustica lines
-in `/etc/rpg/sources.list` (`redfox` or `testing`; the apps' lines are not
-touched), notes `channel` in `/etc/rpg/updates.conf`, and checks at once.
+in `/etc/rpg/sources.list` (`redfox` or `testing` for now, `blackfox`
+read as stable too; the apps' lines are not touched), notes `channel` in `/etc/rpg/updates.conf`, and checks at once.
 A system that goes back to stable keeps what it has and is offered the
 next stable build higher than it (no downgrade). Images, whichever folder
 they come from, install systems that follow stable.
 
 The apps repository has one channel for now.
+
+### The stable suite's rename: redfox to blackfox (2026-12-20)
+
+The codename changed to BlackFox on 2026-12-02, but the stable suite stayed
+`redfox`; the one installed system (the owner's) follows it. The move,
+with nothing to do on an installed system:
+
+1. **Now:** stable builds are published into both suites
+   (`publish-repo.sh --suite stable`, which `release.sh --promote` uses:
+   `blackfox` and `redfox`, each indexed, signed and checked on its own,
+   from one pool; `--suite blackfox` or `--suite redfox` publishes to one).
+   An empty `dists/blackfox` gets every version redfox has on the first
+   promote. rpg (from this build on), on `rpg update`, tries `blackfox`
+   for an official `redfox` line and, if blackfox's index is there and
+   signed, rewrites the line in its own file (`URL blackfox: N packages
+   (the stable suite's new name: FILE says blackfox now, not redfox)`);
+   otherwise it reads redfox as before. The installer service
+   (packagesd) and the image's default `sources.list` still write
+   `redfox`, so a system whose rpg is older keeps working.
+2. **The update after the next one:** packagesd's stable, the default
+   `sources.list` and the suite Settings > Updates > Sources suggests
+   (`settings.rs`, "Add a source…") say `blackfox`; release.sh stops publishing redfox
+   (`publish-repo.sh --suite blackfox`), and `dists/redfox` can be
+   deleted. A system that never ran `rpg update` in between would be left
+   behind: there is one, and it will have.
 
 ## The archive key
 

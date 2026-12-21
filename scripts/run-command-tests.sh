@@ -70,7 +70,9 @@ for _ in $(seq 600); do
     grep -aq "runtests: [0-9]* passed" "$W/console.log" && break
     sleep 1
 done
-sed -n '/runtests -v/,/runtests: [0-9]* passed/p' "$W/console.log" | tr -d '\r'
+# Each test's line and the summary (not a range from the typed command:
+# the kernel's messages can land in the middle of its echo)
+grep -a -E '^  (ok|FAIL) |runtests: [0-9]* passed' "$W/console.log" | tr -d '\r'
 line=$(grep -a "runtests: [0-9]* passed" "$W/console.log" | tail -1)
 [ -n "$line" ] || { echo "no result (timed out)"; exit 1; }
 case $line in *", 0 failed"*) exit 0 ;; *) exit 1 ;; esac

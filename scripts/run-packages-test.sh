@@ -294,6 +294,16 @@ expect "https://rustux.com/download/rustica  redfox  main"
 expect "apps https://rustux.com/download/apps  platform  1"
 expect "65527118d2c1e504  rustux-archive-2026"
 expect "rustux-apps-2026  /etc/rpg/keys/apps/rustux-apps-2026.pub  (apps)"
+# (2026-12-20) the channel switched both ways, the line on blackfox
+# counted as the stable channel's (and kept on blackfox for stable; from
+# testing, stable is redfox while both are published); rpg source edit, a
+# bad address refused
+expect "  1  https://rustux.com/download/rustica  testing  main"
+expect "changed: https://rustux.com/download/rustica  testing  main -> https://rustux.com/download/rustica  blackfox  main"
+expect "ftp://example.org: a source's address starts with https://, http:// or file://"
+expect "  1  https://rustux.com/download/rustica  blackfox  main"
+expect "  1  https://rustux.com/download/rustica  redfox  main"
+expect "channel stable"
 expect "removed: apps https://rustux.com/download/apps  platform  1"
 expect "removed: https://rustux.com/download/rustica  redfox  main"
 expect " rpg-test (/etc/rpg/keys/rpg-test.pub)"

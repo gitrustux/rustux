@@ -1133,7 +1133,13 @@ panel shows "Updates (2)" and a notification says so (the log), a user
 who is not an administrator and an administrator with a wrong password
 are refused (`updates install -S`), and Settings > Updates, as root,
 installs them: 1.1 and hello-dep are installed, `updates` says everything
-is up to date and the panel's button goes. Not covered: a new system
+is up to date and the panel's button goes. Then (2026-12-20) Settings >
+Updates > Sources: the source's Edit fills the form, its suite changed
+to blackfox and saved (`rpg source edit`, the keyboard only), and `rpg
+source list` shows the line changed. The test waits for every app that
+comes with the system (`/usr/share/rpg/apps`) before it restarts the
+installer service (2026-12-20: it waited for sysmon, no longer the last,
+and the restart then came in the middle). Not covered: a new system
 image there (the live system has none installed: the install test covers
 images), Settings as a user with a password (the apps test covers that
 bar).
@@ -1148,7 +1154,13 @@ a client (`rpg --root`, with only the public key) reads the index and
 installs the system from it; publishing 0.1.1 again does nothing; after
 0.1.2-0.1.4 three versions are kept and 0.1.1's files are gone; the
 client's `rpg upgrade` brings 0.1.4; a package changed on the server is
-refused by the client (`RELEASES.md`).
+refused by the client (`RELEASES.md`). Since 2026-12-20 (the stable
+suite's rename): `--suite stable` publishes into blackfox and redfox, each
+signed and read by a client under its own name; an empty `dists/blackfox`
+gets redfox's versions on a promote; a second promote says "published in
+blackfox,redfox already". The package counts the checks expect come from
+the tree (the server packages listed in `make-server-packages.sh`, the
+apps), so a new package does not break them.
 
 ## Packages test (steps E1 and E2)
 
@@ -1184,7 +1196,11 @@ back while `tool` upgrades, then `upgrade` brings hello 2.0 and the new
 question installs nothing; an index changed after signing and a Release
 signed by another key are refused (exit 1, the lists from before kept),
 a package changed in the pool is refused at download; without the CA the
-certificate is refused; `nobody` can search but not update. The host's
+certificate is refused; `nobody` can search but not update. Then
+(2026-12-20) the installer service switches the Rustica line to testing
+and back, `rpg source edit 1` changes it to blackfox (and refuses an
+ftp:// address), stable keeps a blackfox line on blackfox, testing then
+stable gives redfox again, and `updates.conf`'s channel is checked. The host's
 `e2fsck -f` finds the disk clean.
 
 ## Run in QEMU

@@ -702,7 +702,22 @@ pub fn source(ctx: &Ctx, args: &[String]) -> Result<(), String> {
             println!("removed: {}", s.text());
             Ok(())
         }
-        Some(x) => Err(format!("source {x}: list, add or remove")),
+        Some("edit") => {
+            // edit N URL SUITE SECTION...: source N's line replaced, in its
+            // own file (Settings > Updates > Sources' Edit)
+            let n: usize = args.get(1).and_then(|n| n.parse().ok()).ok_or("edit which? (rpg source edit N URL SUITE SECTION...; rpg source list numbers them)")?;
+            let all = repo::sources(&ctx.db)?;
+            let s = all.get(n.wrapping_sub(1)).ok_or(format!("there is no source {n}"))?;
+            let line = args[2..].join(" ");
+            let new = repo::parse_source(&line, &s.file)?.ok_or("edit it to what? (rpg source edit N URL SUITE SECTION...)")?;
+            if all.iter().enumerate().any(|(i, o)| i + 1 != n && o.base() == new.base() && o.suite == new.suite) {
+                return Err(format!("{} {}: already a source", new.base(), new.suite));
+            }
+            repo::replace_source(s, &new)?;
+            println!("changed: {} -> {}; rpg update reads it", s.text(), new.text());
+            Ok(())
+        }
+        Some(x) => Err(format!("source {x}: list, add, edit or remove")),
     }
 }
 

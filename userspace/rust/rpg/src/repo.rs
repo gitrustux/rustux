@@ -22,7 +22,7 @@
 //! each index each package's. Sources are lines of
 //! /etc/rpg/sources.list and /etc/rpg/sources.list.d/*.list:
 //!
-//!   https://rustux.com/download/rustica  redfox  main
+//!   https://rustux.com/download/rustica  blackfox  main
 //!   apps https://rustux.com/download/apps platform 1     (FoxDen's, FD3)
 //!
 //! An app source (FoxDen step FD3, docs/FOXDEN.md) is laid out by
@@ -57,6 +57,16 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub const ARCH: &str = std::env::consts::ARCH;
+
+/// Rustux's repository, and its stable suite's names (2026-12-20): the
+/// suite was redfox, the codename's until 2026-12-02, and is blackfox now.
+/// The project publishes stable builds into both for a while; `rpg
+/// update` moves a source of this repository on redfox to blackfox once
+/// blackfox's index is there and signed (its line in its file rewritten),
+/// and keeps it on redfox until then.
+pub const RUSTUX_REPO: &str = "https://rustux.com/download/rustica";
+pub const STABLE_OLD: &str = "redfox";
+pub const STABLE: &str = "blackfox";
 
 #[derive(Clone, Debug)]
 pub struct Source {
@@ -246,6 +256,22 @@ pub fn update(db: &Db, f: &mut Fetcher) -> Result<usize, String> {
     let mut failed = 0;
     let mut keep: Vec<String> = Vec::new();
     for s in &srcs {
+        // The stable suite's new name, once it is there (see STABLE)
+        if s.kind == Kind::System && s.base() == RUSTUX_REPO && s.suite == STABLE_OLD {
+            let mut n = s.clone();
+            n.suite = STABLE.to_string();
+            if let Ok(count) = update_one(db, f, &n) {
+                match set_suite(s, STABLE) {
+                    Ok(()) => {
+                        keep.push(n.prefix());
+                        println!("{} {}: {count} packages", n.base(), n.suite);
+                        println!("  (the stable suite's new name: {} says {} now, not {})", s.file.display(), STABLE, STABLE_OLD);
+                        continue;
+                    }
+                    Err(e) => println!("{} {}: not moved to {} ({e})", s.base(), s.suite, STABLE),
+                }
+            }
+        }
         let label = format!("{} {}", s.base(), s.suite);
         keep.push(s.prefix());
         let label = if s.kind == Kind::App { format!("{} platform {}", s.base(), s.sections[0]) } else { label };
@@ -277,6 +303,37 @@ pub fn update(db: &Db, f: &mut Fetcher) -> Result<usize, String> {
         }
     }
     Ok(failed)
+}
+
+/// Source s's line in its file given another suite (the first line that
+/// is s; comments and other lines as they were)
+fn set_suite(s: &Source, suite: &str) -> Result<(), String> {
+    let mut n = s.clone();
+    n.suite = suite.to_string();
+    replace_source(s, &n)
+}
+
+/// Source s's line in its file replaced by source n's (`rpg source edit`,
+/// the stable suite's move): the first line that is s, in one write
+pub fn replace_source(s: &Source, n: &Source) -> Result<(), String> {
+    let t = std::fs::read_to_string(&s.file).map_err(|e| format!("{}: {e}", s.file.display()))?;
+    let mut done = false;
+    let mut out: Vec<String> = Vec::new();
+    for l in t.lines() {
+        let same = !done && parse_source(l, &s.file).ok().flatten().is_some_and(|o| o.base() == s.base() && o.suite == s.suite && o.kind == s.kind);
+        if same {
+            out.push(n.text());
+            done = true;
+        } else {
+            out.push(l.to_string());
+        }
+    }
+    if !done {
+        return Err(format!("{}: the line is not there any more", s.file.display()));
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    db::write_atomic(&s.file, text.as_bytes(), 0o644)
 }
 
 fn update_one(db: &Db, f: &mut Fetcher, s: &Source) -> Result<usize, String> {
@@ -776,6 +833,22 @@ mod tests {
         }
         std::fs::write(root.join("etc/rpg/sources.list"), format!("{line}\n")).unwrap();
         Db::new(&root)
+    }
+
+    #[test]
+    fn stable_suite_renamed_in_place() {
+        let t = tmp("suite");
+        let f = t.dir.join("sources.list");
+        let text = "# comment\nhttps://rustux.com/download/rustica  redfox  main\nfile:///mnt/repo redfox main\napps https://rustux.com/download/apps platform 1\n";
+        std::fs::write(&f, text).unwrap();
+        let s = parse_source("https://rustux.com/download/rustica  redfox  main", &f).unwrap().unwrap();
+        set_suite(&s, STABLE).unwrap();
+        let out = std::fs::read_to_string(&f).unwrap();
+        // only that line: the comment, a mirror's redfox and the apps' stay
+        assert_eq!(out, "# comment\nhttps://rustux.com/download/rustica  blackfox  main\nfile:///mnt/repo redfox main\napps https://rustux.com/download/apps platform 1\n");
+        // a line no longer there: refused, the file unchanged
+        assert!(set_suite(&s, STABLE).is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), out);
     }
 
     #[test]

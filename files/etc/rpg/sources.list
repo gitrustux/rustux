@@ -1,6 +1,8 @@
 # Where rpg finds packages (man rpg, docs/PACKAGES.md): a line per
 # repository, URL SUITE SECTION...; more in sources.list.d/*.list.
 # Each repository's Release must be signed by a key in /etc/rpg/keys.
+# Rustux's stable suite is blackfox (redfox before 2026-12-20): rpg update
+# moves this line to blackfox once that suite is published and signed.
 https://rustux.com/download/rustica  redfox  main
 # Apps (FoxDen, docs/FOXDEN.md): apps URL platform LEVEL, signed by a
 # key in /etc/rpg/keys/apps; only apps come from here

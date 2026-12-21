@@ -10,6 +10,17 @@ rpg version
 echo "== the image's source and key"
 rpg source list
 rpg key list
+echo "== the channel; a source edited (2026-12-20: the stable suite blackfox)"
+updates set channel testing
+rpg source list | grep rustux.com/download/rustica
+rpg source edit 1 https://rustux.com/download/rustica blackfox main
+rpg source edit 1 ftp://example.org redfox main
+updates set channel stable
+rpg source list | grep rustux.com/download/rustica
+updates set channel testing
+updates set channel stable
+rpg source list | grep rustux.com/download/rustica
+grep '^channel' /etc/rpg/updates.conf
 echo "== the test repository"
 rpg source remove 1
 rpg source remove 1

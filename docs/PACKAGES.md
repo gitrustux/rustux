@@ -185,7 +185,9 @@ dists/SUITE/SECTION/ARCH/Packages.gz  a stanza per package: its control fields,
 pool/SECTION/L/NAME/NAME_VERSION_ARCH.rpg   (L: the first letter; lib + one more for lib...)
 ```
 
-Rustica's own is `https://rustux.com/download/rustica`, suite `redfox`,
+Rustica's own is `https://rustux.com/download/rustica`, suite `blackfox`
+(`redfox` until 2026-12-20, published alongside for now: `RELEASES.md`
+"The stable suite's rename"),
 section `main` (published from step E5; since 2026-12-03 with the server
 packages, nginx, php and sqlite3, `SERVER.md`), signed with the archive key
 `rustux-archive-2026` (key ID `65527118d2c1e504`), whose public key the
@@ -194,8 +196,13 @@ image has in `/etc/rpg/keys/rustux-archive-2026.pub`.
 **Sources**: `/etc/rpg/sources.list` and `/etc/rpg/sources.list.d/*.list`,
 a line per repository, `URL SUITE SECTION...` (https://, http:// or
 file://; `apps URL platform LEVEL` lines are app sources: FoxDen's, step
-FD3, `FOXDEN.md` "The apps repository"). `rpg source
-list`, `rpg source add URL SUITE SECTION...`, `rpg source remove N`.
+FD3, `FOXDEN.md` "The apps repository"). They are plain text, as
+apt's are: an administrator may edit them with any editor, add a file of
+their own under `sources.list.d/`, or use `rpg source list`, `rpg source
+add URL SUITE SECTION...`, `rpg source edit N URL SUITE SECTION...` (line
+N replaced in the file it is in; 2026-12-20) and `rpg source remove N`.
+Settings > Updates > Sources does the same (Add a source…, and Edit and
+Remove on each line), asking for an administrator's password.
 
 **Keys**: `/etc/rpg/keys/*.pub` for system sources, `/etc/rpg/keys/apps/`
 for app sources (a key is trusted only for its kind): a line

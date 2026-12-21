@@ -15,7 +15,7 @@
 //!   rpg install [-y] NAME|./FILE.rpg...   with what they need
 //!   rpg search WORD... | policy NAME | depends NAME | rdepends NAME
 //!   rpg hold NAME | unhold NAME | autoremove [-y] | download NAME | clean
-//!   rpg source list|add|remove | key list|add|remove
+//!   rpg source list|add|edit|remove | key list|add|remove
 //!   rpg index REPO                 the publishing side: Packages.gz and Release
 //!   rpg build DIR [-o FILE]        a package from DIR/RPG/control and DIR's files
 //!   rpg dev digest|verify|check-package   outside developers' apps (dev.rs,
@@ -74,7 +74,7 @@ const USAGE: &str = "usage: rpg [--root DIR] COMMAND ...
   hold NAME... | unhold NAME...  keep a package at its version
   download NAME...             a package file into the current folder
   clean                        empty the download cache
-  source list|add URL SUITE SECTION...|remove N
+  source list|add URL SUITE SECTION...|edit N URL SUITE SECTION...|remove N
   key list|add FILE [NAME]|remove ID   [--apps: FoxDen's]
   files NAME                   the files a package installed
   owner PATH...                the package a file belongs to

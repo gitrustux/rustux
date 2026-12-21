@@ -26,7 +26,9 @@
 #            `testing`, the images in html/rustica/testing/ARCH/
 #   stable   a build the owner has tried, promoted from testing with
 #            --promote (the newest testing build, or V): the same build and
-#            number, nothing rebuilt; the suite `redfox` that installed
+#            number, nothing rebuilt; the suite blackfox (and, until
+#            installed systems have moved, redfox: publish-repo.sh's
+#            --suite stable) that installed
 #            systems follow, the images in html/rustica/stable/ARCH/
 # Installed systems get stable builds only, unless Settings > Updates >
 # "Get test builds" (updates set channel testing) is on.
@@ -373,7 +375,7 @@ if [ "$MODE" = promote ]; then
     [ $DRY -eq 1 ] && { echo "(--dry-run: nothing changed)"; exit 0; }
     [ -r "$KEY" ] || die "no archive key at $KEY (--key PATH)"
     say "Publishing $V in the stable channel"
-    scripts/publish-repo.sh --key "$KEY" "${PUB_ARGS[@]}" --suite redfox --keep "$KEEP_STABLE" --promote --version "$V" "$REPO_DIR" || die "publishing failed; the stable index is as it was"
+    scripts/publish-repo.sh --key "$KEY" "${PUB_ARGS[@]}" --suite stable --keep "$KEEP_STABLE" --promote --version "$V" "$REPO_DIR" || die "publishing failed; the stable index is as it was"
     # each architecture's image of V that was built (amd64 always)
     for a in $ARCHES; do
         i="rustica-live-$a-$V.img"
