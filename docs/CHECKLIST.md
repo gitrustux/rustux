@@ -691,3 +691,14 @@ The first boots of the RedFox live image (system 0.1.72-0.1.74) on real machines
   - The player never starts: no media element is made at all (no `media #` line after the page loads); the browser is idle.
   - The page throws `ReferenceError: indexedDB is not defined` (its inline app opens an IndexedDB database). Servo 0.8 has IndexedDB but keeps it off (`dom_indexeddb_enabled`); the browser does not turn it on. Seen live in QEMU on two video pages, the same build. The PC's report has no rumble.com page error (not explained yet).
   - Likely fix, unproved until a build tries it: IndexedDB on, with a `browser.conf` switch to turn it off (as for IntersectionObserver in YT1). Details: rustux `docs/BROWSER.md`, "Rumble's videos".
+
+### 0.2.57 on the PC (2026-12-21)
+
+The owner's tests and four reports; the plan for all of it, with the M items, is `docs/design/plan-0.2.58.md` (waiting for the owner's approval: no code yet).
+
+- [ ] **The lockup**: the apps closed, the desktop's files vanished, nothing started, a forced restart (boot 77, 10:49). Likely `fsd` ended (`cannot start /bin/packagesd: Input/output error`); why is not known yet (boot 77's full log asked for). Plan items L1-L3.
+- [ ] Browser: Rumble's video still black (an 8 s silent clip was read: likely the pre-roll ad); Google Drive does not start; Gmail's reply shows only the background; no right-click menu on pages; two crashes with no detail.
+- [ ] Desktop: text boxes do not wrap (they type off the edge); menus cut off at the edge (the launcher's bottom row); "Open within..." for "Open the folder it is in"; Compress (tar.gz) on files and folders; Ctrl-drag copies, Ctrl+Shift-drag links.
+- [ ] The look: the design system, title bars, shadows, tiling made visible, a window overview, taskbar labels optional; FoxDen cards, Settings cards, System Monitor rebuilt, FoxLabs' coloured outcomes (plan groups 3 and 4).
+- [ ] Wallpapers: blackFox the default, cosmic beside it (the originals asked for).
+- [ ] MariaDB on the PC: "Fatal error in defaults handling" at every start (the known item).

@@ -178,6 +178,12 @@ device). Tests make sparse disk images; a full install test needs about
 
 ## Where the work stands (2026-12-20)
 
+**Next (2026-12-21): `docs/design/plan-0.2.58.md`**, the owner's tests of
+0.2.57 on the PC (a lockup, likely `fsd` ending; browser sites; desktop
+fixes; the look) and the M items in one order. Waiting for the owner's
+approval: no code until then. Every architecture carries the same version
+number (0.2.58 on amd64, arm64 and riscv64).
+
 Applied: `_stepBP2` (2026-12-20; rustux `b1c81188`, rustica `5cac3a8`;
 0.2.55 built, the PC on it): A8a, A8 (installing on aarch64, packages per
 architecture, UEFI runtime services on aarch64), B1–B6 (the boot
