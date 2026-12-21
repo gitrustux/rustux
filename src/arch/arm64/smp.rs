@@ -154,6 +154,11 @@ pub unsafe fn psci_call(func: u64) -> i64 {
     }
 }
 
+/// The RSDP's address (0: none)
+pub fn acpi_rsdp() -> u64 {
+    acpi::rsdp()
+}
+
 /// ACPI tables (physical addresses), as x86-64's smp module gives them
 pub unsafe fn find_table(sig: &[u8; 4]) -> Option<u64> {
     acpi::table(sig)

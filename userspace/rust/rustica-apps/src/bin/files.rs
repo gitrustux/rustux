@@ -79,6 +79,7 @@ enum Prompt {
 enum Ctx {
     Open,
     OpenWith(String, String),
+    ChooseApp,
     OpenTerminal,
     Cut,
     Copy,
@@ -102,7 +103,8 @@ enum Ctx {
     NewFolder,
     NewFile,
     Sort(u8),
-    Reverse,
+    /// Ascending (false) or descending (true)
+    Order(bool),
     Hidden,
     // The places' menu (2026-12-09)
     Go(PathBuf),
@@ -182,6 +184,8 @@ enum Dialog {
     EmptyTrash,
     Info(String, String),
     Properties(PathBuf),
+    /// "Choose another app…": the file, every app that opens files, the row chosen
+    ChooseApp(PathBuf, Vec<sys::App>, usize),
 }
 
 struct Files {
@@ -1288,6 +1292,7 @@ impl Files {
                             items.push((format!("Open with {}", a.name), Some(Ctx::OpenWith(a.exec.clone(), a.name.clone()))));
                         }
                     }
+                    items.push(("Choose another app\u{2026}".into(), Some(Ctx::ChooseApp)));
                 } else {
                     items.push(("Open in Terminal".into(), Some(Ctx::OpenTerminal)));
                 }
@@ -1335,7 +1340,8 @@ impl Files {
                 for (k, l) in ["Name", "Size", "Modified"].iter().enumerate() {
                     items.push((format!("{} Sort by {}", if self.sort == k as u8 { "\u{2713}" } else { "   " }, l.to_lowercase()), Some(Ctx::Sort(k as u8))));
                 }
-                items.push((format!("{} Reverse order", if self.reverse { "\u{2713}" } else { "   " }), Some(Ctx::Reverse)));
+                items.push((format!("{} Ascending", if !self.reverse { "\u{2713}" } else { "   " }), Some(Ctx::Order(false))));
+                items.push((format!("{} Descending", if self.reverse { "\u{2713}" } else { "   " }), Some(Ctx::Order(true))));
                 items.push((format!("{} Show hidden files\tCtrl+H", if self.hidden { "\u{2713}" } else { "   " }), Some(Ctx::Hidden)));
                 items.push(("-".into(), None));
                 items.push(("Open in Terminal".into(), Some(Ctx::OpenTerminal)));
@@ -1400,14 +1406,21 @@ impl Files {
             }
             Ctx::OpenWith(exec, name) => {
                 if let Some(e) = sel {
-                    let p = e.path.display().to_string();
-                    match sys::launch(&exec, &[&p], Some(&self.cwd)) {
-                        Ok(()) => {
-                            self.status = format!("Opened {} with {name}", e.name);
-                            say(&format!("open {} with {exec}", e.path.display()));
+                    self.open_with(&e.path, &exec, &name);
+                }
+            }
+            Ctx::ChooseApp => {
+                if let Some(e) = sel {
+                    // Every app that opens files: those for this type first
+                    // (the default at the top), then the others by name
+                    let mut apps = sys::apps_for(&e.path);
+                    for a in sys::applications() {
+                        if !a.types.is_empty() && !apps.iter().any(|b| b.exec == a.exec) {
+                            apps.push(a);
                         }
-                        Err(err) => self.status = format!("{exec}: {err}"),
                     }
+                    say(&format!("choose an app for {} ({} apps)", e.path.display(), apps.len()));
+                    self.dialog = Some(Dialog::ChooseApp(e.path.clone(), apps, 0));
                 }
             }
             Ctx::OpenTerminal => self.open_terminal(),
@@ -1585,9 +1598,10 @@ impl Files {
                 self.load();
                 say(&format!("sort {}", ["name", "size", "modified"][k as usize % 3]));
             }
-            Ctx::Reverse => {
-                self.reverse = !self.reverse;
+            Ctx::Order(down) => {
+                self.reverse = down;
                 self.load();
+                say(if down { "order descending" } else { "order ascending" });
             }
             Ctx::Hidden => {
                 self.hidden = !self.hidden;
@@ -1757,9 +1771,21 @@ impl Files {
         }
     }
 
+    fn open_with(&mut self, path: &Path, exec: &str, name: &str) {
+        let p = path.display().to_string();
+        let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match sys::launch(exec, &[&p], Some(&self.cwd)) {
+            Ok(()) => {
+                self.status = format!("Opened {file} with {name}");
+                say(&format!("open {p} with {exec}"));
+            }
+            Err(err) => self.status = format!("{exec}: {err}"),
+        }
+    }
+
     fn dialogs(&mut self, ui: &mut Ui) {
-        let Some(d) = self.dialog.take() else { return };
-        let keep = match &d {
+        let Some(mut d) = self.dialog.take() else { return };
+        let keep = match &mut d {
             Dialog::Delete(paths) => {
                 let name = paths.first().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 match ui.dialog("Delete for good?", &format!("{name} will be deleted and cannot be restored."), &["Delete", "Cancel"]) {
@@ -1783,6 +1809,21 @@ impl Files {
             Dialog::Properties(p) => {
                 let msg = self.properties(p).iter().map(|(k, v)| format!("{k}:  {v}")).collect::<Vec<_>>().join("\n");
                 ui.dialog("Properties", &msg, &["Close"]).is_none()
+            }
+            Dialog::ChooseApp(path, apps, sel) => {
+                let names: Vec<String> = apps.iter().map(|a| a.name.clone()).collect();
+                let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let msg = if apps.is_empty() { "No app opens files.".to_string() } else { format!("Open {file} with:") };
+                match ui.choose_dialog("Choose an app", &msg, &names, sel, "Open") {
+                    Some(Some(i)) => {
+                        let a = apps[i].clone();
+                        let path = path.clone();
+                        self.open_with(&path, &a.exec, &a.name);
+                        false
+                    }
+                    Some(None) => false,
+                    None => true,
+                }
             }
         };
         if keep {

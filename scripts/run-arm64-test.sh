@@ -152,6 +152,8 @@ check "^\\[IRQ\\] MSI: $msi" "A6: devices' MSIs through the $msi"
 check '^edu: [0-9]+ passed, 0 failed' "A6: edu's MSI and DMA (edutest typed at the shell)"
 check '^\[USB\]   00:[0-9a-f]+\.[0-9a-f] 1B36:000D xHCI' 'A5c: PCI through ECAM: the xHCI controller'
 check '^\[USB\] 1 keyboard' 'A5c: a USB keyboard'
+check '\[PMM\] .*\(and [0-9]+ MiB of boot services memory held\)' 'boot services memory held from the start'
+check '\[MM\] boot services memory: [1-9][0-9]* KiB given to the page allocator \([1-9][0-9]* ranges\), [0-9]+ KiB kept' 'boot services memory released before init (bootmem.rs)'
 check '^Init process \(PID 1\) starting' 'A5c: /bin/init runs'
 check 'rustux.*:.*/root.* > ' 'A5c: init started the services and the shell'
 for t in $TESTS; do

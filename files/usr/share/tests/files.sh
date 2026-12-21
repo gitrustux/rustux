@@ -23,6 +23,10 @@ ls
 basename /a/b/c.txt .txt
 dirname /a/b/c.txt
 realpath ./a.txt
+# ls -l's "total" and ls -s (2026-12-21): a small file takes 4 KiB
+mkdir tot; echo hi > tot/a; echo there > tot/b
+ls -l tot | head -n 1
+ls -s tot/a
 cd /
 rm -rf $d
 test -e $d || echo gone

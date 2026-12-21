@@ -268,7 +268,10 @@ static void fill_stat(const rx_fs_attr_t *a, struct stat *st) {
         st->st_atim.tv_nsec = a->atime_ns % 1000000000;
         st->st_blocks = (blkcnt_t)a->blocks;
     } else {
-        st->st_blocks = (blkcnt_t)((a->size + 511) / 512);
+        // The others give space in 4 KiB pieces (st_blksize), as Linux's
+        // tmpfs does: ls -l's "total" and du count a small file as 4 KiB,
+        // not as one 512-byte block (which ls rounds down to 0 KiB)
+        st->st_blocks = (blkcnt_t)((a->size + 4095) / 4096 * 8);
     }
 }
 

@@ -106,12 +106,15 @@ and the path (type one and Enter), the side bar and the folder as a table
   copy and a delete), F2 renames, Ctrl+Shift+N makes a folder, Delete
   moves to the trash, Shift+Delete deletes for good (after asking).
 - **The right-click menu** (2026-12-04): on a file or folder, Open, Open
-  with (every app for its type), Open in Terminal (a folder), Cut, Copy,
+  with (every app for its type), Choose another app… (2026-12-21: a list
+  of every app that opens files, those for its type first; Enter or a
+  double click opens it), Open in Terminal (a folder), Cut, Copy,
   Paste into the folder, Copy the path, Rename, Duplicate, Make a link,
   Compress to NAME.tar.gz or Extract here (`tar`), Move to the trash,
   Delete for good, Send to the desktop (a link in `~/Desktop`), Set as
   wallpaper (pictures), Properties; on the folder's empty part, New
-  folder, New file, Paste, Sort by name, size or modified, Reverse order,
+  folder, New file, Paste, Sort by name, size or modified, Ascending or
+  Descending (2026-12-21; was Reverse order),
   Show hidden files, Open in Terminal, Properties; in the trash, Restore,
   Delete for good, Empty the trash.
 - **Renaming**: F2, Rename in the menus, or a click on the name of the

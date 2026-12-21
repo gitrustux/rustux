@@ -496,7 +496,9 @@ command pasted and run); a title bar's menu: Always on top, then Close
 (Terminal ends); the panel's own menu; Files' address bar's menu (Select
 all, Copy, Paste, then Ctrl+Z after typing over the selection), two rows
 chosen with Ctrl+click (Copy the paths, Delete trashes both), Add to
-Places on a folder (kept in `~/.config/rustica/places`). 17 checks.
+Places on a folder (kept in `~/.config/rustica/places`); 2026-12-21:
+Descending in the folder's menu, and "Choose another app…" on a file (its
+list opens, Enter opens the file with the first app). 20 checks.
 
 `scripts/run-ap1-test.sh` (2026-12-10, `APPS.md`): the apps of AP1, in
 one QEMU boot with `desktop`: the Clock, Notes and Screenshot put in at the
@@ -719,7 +721,11 @@ the console shows top right; Log out ends the session and brings the
 graphical login, which refuses a wrong password and lets alice (made at the
 console) in; Lock shows the lock screen, refuses a wrong password, takes
 hers; the console works throughout; the system log records it all, and no
-program of either session is left after logging out (`ps`).
+program of either session is left after logging out (`ps`). `SOAK=MINUTES`
+(2026-12-21) adds a long session: vmtest and threadtest over and over from
+the console for that long, the screen looked at every fifth round, then
+no kernel panic in `dmesg` and the boot services memory given to the
+page allocator (`BOOT.md` "Boot services memory"); on every architecture.
 
 ## Applications test (step F7)
 

@@ -1040,7 +1040,36 @@ static void shot_start(void) {
     }
 }
 
+// The veil (2026-12-21): black, until the login (a full-screen window)
+// or the session's panel has drawn, so the bare wallpaper and the login's
+// first, small frame never show at start or after a log out; lifted after
+// VEIL_NS anyway, should neither come
+#define VEIL_NS 5000000000ull
+static int veiled = 1;
+static uint64_t veil_until;
+
+static void veil(void) {
+    veiled = 1;
+    veil_until = rx_clock_get_monotonic() + VEIL_NS;
+    add_damage(0, 0, (int)W, (int)H);
+}
+
+static void lift_veil(void) {
+    if (!veiled) return;
+    int ready = locked || rx_clock_get_monotonic() >= veil_until;
+    for (int k = 0; k < MAX_WINDOWS && !ready; k++) {
+        const window_t *w = &wins[k];
+        if (!w->used || !w->pix || w->minimized) continue;
+        if (w->panel || (w->fullscreen && w->w >= PW && w->h >= PH)) ready = 1;
+    }
+    if (!ready) return;
+    veiled = 0;
+    vlog("the veil lifted\n");
+    add_damage(0, 0, (int)W, (int)H);
+}
+
 static void compose(void) {
+    lift_veil();
     if (!ndamage) return;
     for (int i = 0; i < ndamage; i++) {
         const rx_display_rect_t *r = &damage[i];
@@ -1056,6 +1085,10 @@ static void compose(void) {
             } else {
                 fill((int)r->x, (int)r->y, (int)r->w, (int)r->h, 0x000000, r);
             }
+            continue;
+        }
+        if (veiled) {
+            fill((int)r->x, (int)r->y, (int)r->w, (int)r->h, 0x000000, r);
             continue;
         }
         draw_wallpaper(r);
@@ -2834,6 +2867,7 @@ int main(int argc, char **argv) {
     H = d.height;
     rx_display_primary(&d, &PW, &PH);
     fbp = d.pixels;
+    veil_until = rx_clock_get_monotonic() + VEIL_NS;
     cx = (int)PW / 2;
     // The startup sound, once a start (not when the compositor is started
     // again): /run/startup-sound marks it (the panel looks at its time, so
@@ -2909,6 +2943,8 @@ int main(int argc, char **argv) {
                         locked = 0;
                         add_damage(0, 0, (int)W, (int)H);
                     }
+                    // The session ended: black until the login is back
+                    if (!session_user[0]) veil();
                 }
             }
             if (cs == RX_ERR_PEER_CLOSED) return 0;

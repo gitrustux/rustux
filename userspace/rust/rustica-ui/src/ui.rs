@@ -3082,6 +3082,129 @@ impl Ui {
         chosen
     }
 
+    /// A modal dialog with a list to choose from (Files' "Choose another
+    /// app…", 2026-12-21): `sel` is the row chosen (arrows, Home, End, a
+    /// click, the wheel); Some(Some(row)) when it is taken (Enter, a double
+    /// click, the `ok` button), Some(None) when cancelled (Esc, Cancel).
+    /// Call it every frame while it is up, after the rest of the window.
+    pub fn choose_dialog(&mut self, title: &str, message: &str, items: &[String], sel: &mut usize, ok: &str) -> Option<Option<usize>> {
+        self.modal_now = true;
+        let (w, h) = (self.canvas.width(), self.canvas.height());
+        let th = self.theme;
+        let s = self.scale;
+        let data = self.canvas.pixmap.data_mut();
+        for p in data.chunks_exact_mut(4) {
+            p[0] = (p[0] as u32 * 45 / 100) as u8;
+            p[1] = (p[1] as u32 * 45 / 100) as u8;
+            p[2] = (p[2] as u32 * 45 / 100) as u8;
+        }
+        let px = self.font_px();
+        let mut widest = self.face.width(message, px);
+        for l in items {
+            widest = widest.max(self.face.width(l, px));
+        }
+        let dw = (widest + 64.0 * s).max(360.0 * s).min(w - 40.0 * s);
+        let rh = self.line_h() + 8.0 * s;
+        let room = ((h - 40.0 * s - 170.0 * s) / rh).floor().max(3.0) as usize;
+        let shown = items.len().clamp(1, room.min(8));
+        let dh = 150.0 * s + shown as f32 * rh;
+        let d = Rect::new(((w - dw) / 2.0).round(), ((h - dh) / 2.0).round(), dw.round(), dh);
+        self.canvas.fill_rounded(Rect::new(d.x + 4.0 * s, d.y + 6.0 * s, d.w, d.h), 10.0 * s, 0x101118);
+        self.canvas.fill_rounded(d, 10.0 * s, th.surface);
+        self.canvas.stroke_rounded(d, 10.0 * s, 1.0, th.accent);
+        self.draw_text(true, d.x + 24.0 * s, d.y + 20.0 * s, title, px * 1.15, th.text);
+        self.draw_text(false, d.x + 24.0 * s, d.y + 52.0 * s, message, px, th.dim);
+        let n = items.len();
+        if n > 0 {
+            *sel = (*sel).min(n - 1);
+        }
+        let state_id = hash(0xc4005e, title);
+        let mut top = self.texts.get(&state_id).map(|t| t.anchor).unwrap_or(0);
+        let mut chosen = None;
+        for i in 0..self.input.keys.len() {
+            if self.consumed.contains(&i) {
+                continue;
+            }
+            self.consumed.insert(i);
+            let k = &self.input.keys[i];
+            match k.usage {
+                keys::UP => *sel = sel.saturating_sub(1),
+                keys::DOWN if n > 0 => *sel = (*sel + 1).min(n - 1),
+                keys::PAGE_UP => *sel = sel.saturating_sub(shown),
+                keys::PAGE_DOWN if n > 0 => *sel = (*sel + shown).min(n - 1),
+                keys::HOME => *sel = 0,
+                keys::END => *sel = n.saturating_sub(1),
+                keys::ENTER | keys::KP_ENTER if n > 0 => chosen = Some(Some(*sel)),
+                keys::ESC => chosen = Some(None),
+                _ => {}
+            }
+        }
+        self.focus_move = 0;
+        let list = Rect::new(d.x + 16.0 * s, d.y + 80.0 * s, d.w - 32.0 * s, shown as f32 * rh);
+        let (mx, my) = self.input.mouse;
+        if list.contains(mx, my) && self.input.wheel != 0.0 {
+            let step = if self.input.wheel > 0.0 { -1 } else { 1 };
+            top = (top as i64 + step).clamp(0, n.saturating_sub(shown) as i64) as usize;
+        }
+        if *sel < top {
+            top = *sel;
+        } else if *sel >= top + shown {
+            top = *sel + 1 - shown;
+        }
+        self.canvas.fill_rounded(list, 6.0 * s, th.background);
+        self.canvas.stroke_rounded(list, 6.0 * s, 1.0, th.border);
+        for (row, i) in (top..n.min(top + shown)).enumerate() {
+            let r = Rect::new(list.x + 2.0 * s, list.y + row as f32 * rh, list.w - 4.0 * s, rh);
+            if r.contains(mx, my) && self.input.pressed {
+                let id = hash(state_id, "row");
+                let now = std::time::Instant::now();
+                let again = matches!(self.last_click, Some((l, j, t)) if l == id && j == i && now.duration_since(t).as_millis() < 500);
+                *sel = i;
+                if again {
+                    chosen = Some(Some(i));
+                    self.last_click = None;
+                } else {
+                    self.last_click = Some((id, i, now));
+                }
+            }
+            if i == *sel {
+                self.canvas.fill_rounded(r, 4.0 * s, th.selection);
+            }
+            self.draw_text(false, r.x + 10.0 * s, r.y + 4.0 * s, &items[i], px, th.text);
+        }
+        // The buttons, right-aligned: ok (when there is a row), Cancel
+        let buttons = [ok, "Cancel"];
+        let bh = self.row_h();
+        let mut x = d.right() - 24.0 * s;
+        let mut rects = Vec::new();
+        for b in buttons.iter().rev() {
+            let bw = self.face.width(b, px) + 32.0 * s;
+            x -= bw;
+            rects.push(Rect::new(x, d.bottom() - bh - 20.0 * s, bw, bh));
+            x -= 10.0 * s;
+        }
+        rects.reverse();
+        for (i, r) in rects.iter().enumerate() {
+            let hot = r.contains(mx, my);
+            if hot && self.input.released && (i == 1 || n > 0) {
+                chosen = Some(if i == 0 { Some(*sel) } else { None });
+            }
+            let primary = i == 0 && n > 0;
+            self.canvas.fill_rounded(*r, 6.0 * s, if primary { th.accent } else if hot { th.surface_hi } else { th.background });
+            self.canvas.stroke_rounded(*r, 6.0 * s, 1.0, th.border);
+            let tw = self.face.width(buttons[i], px);
+            let c = if primary { th.accent_text } else { th.text };
+            self.draw_text(false, r.x + (r.w - tw) / 2.0, r.y + 6.0 * s, buttons[i], px, c);
+        }
+        if chosen.is_some() {
+            self.texts.remove(&state_id);
+            self.redraw = true;
+        } else {
+            self.texts.insert(state_id, TextState { anchor: top, ..Default::default() });
+        }
+        chosen
+    }
+
     /// Give the focus to a widget by name (e.g. the first field)
     pub fn set_focus(&mut self, name: &str) {
         self.focus = Some(self.id(name));

@@ -110,6 +110,11 @@ pub unsafe fn init() -> &'static str {
     }
 }
 
+/// The UEFI system table's physical address (0 if none was noted)
+pub fn system_table_phys() -> u64 {
+    BOOT.get().system_table
+}
+
 pub fn ready() -> bool {
     READY.load(Ordering::Acquire)
 }

@@ -99,6 +99,29 @@ static void *once_worker(void *arg) {
     return 0;
 }
 
+// stdio's locks (2026-12-21): threads printing long lines at once into
+// one stream; every line must come out whole
+enum { PRINTERS = 4, LINES = 300 };
+static void *print_worker(void *arg) {
+    FILE *f = arg;
+    char pad[121];
+    memset(pad, 'a' + (int)(pthread_self() % 26), 120);
+    pad[120] = 0;
+    for (int i = 0; i < LINES; i++) {
+        // one call, whole: vfprintf holds the lock across the format
+        // (its pieces would otherwise be another thread's to split)
+        fprintf(f, "<%s%c\n", pad, '>');
+        // several calls, whole only inside flockfile (POSIX makes each
+        // call atomic, not a run of them)
+        flockfile(f);
+        putc_unlocked('[', f);
+        fputs_unlocked(pad, f);
+        fputs_unlocked("]\n", f);
+        funlockfile(f);
+    }
+    return 0;
+}
+
 static volatile int detached_ran;
 static void *detached_worker(void *arg) {
     (void)arg;
@@ -172,6 +195,40 @@ int main(void) {
                              pthread_mutex_trylock(&rm) == 0 && pthread_mutex_unlock(&rm) == 0);
     check("trylock of a held mutex -> EBUSY", pthread_mutex_lock(&m) == 0 && pthread_mutex_trylock(&m) == EBUSY &&
                                                pthread_mutex_unlock(&m) == 0);
+
+    {
+        char path[] = "/tmp/threadtest-XXXXXX";
+        int fd = mkstemp(path);
+        FILE *f = fd >= 0 ? fdopen(fd, "w+") : 0;
+        ok = f != 0;
+        for (int i = 0; ok && i < PRINTERS; i++) ok = pthread_create(&t[i], 0, print_worker, f) == 0;
+        for (int i = 0; ok && i < PRINTERS; i++) pthread_join(t[i], 0);
+        int lines = 0, whole = 0;
+        if (ok) {
+            fflush(f);
+            rewind(f);
+            char line[256];
+            while (fgets(line, sizeof line, f)) {
+                lines++;
+                size_t n = strlen(line);
+                char o = line[0], c = o == '<' ? '>' : ']';
+                int same = n == 123 && (o == '<' || o == '[') && line[121] == c && line[122] == '\n';
+                for (size_t k = 2; same && k < 121; k++) same = line[k] == line[1];
+                if (!same && lines - whole < 3)
+                    printf("  (line %d, %zu bytes: %.20s...%s", lines, n, line, n > 20 ? line + n - 6 : "\n");
+                whole += same;
+            }
+            fclose(f);
+            unlink(path);
+        }
+        int good = ok && lines == 2 * PRINTERS * LINES && whole == lines;
+        if (!good) printf("  (stdio: %d lines of %d, %d whole)\n", lines, 2 * PRINTERS * LINES, whole);
+        check("stdio: lines from 4 threads at once come out whole", good);
+        flockfile(stdout);
+        check("ftrylockfile: the holder may take it again", ftrylockfile(stdout) == 0);
+        funlockfile(stdout);
+        funlockfile(stdout);
+    }
 
     pthread_attr_t attr;
     pthread_attr_init(&attr);

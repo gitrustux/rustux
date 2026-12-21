@@ -51,6 +51,11 @@ pub fn set_rsdp(paddr: u64) {
     RSDP.store(paddr, Ordering::Release);
 }
 
+/// The RSDP's address (0: none)
+pub fn acpi_rsdp() -> u64 {
+    RSDP.load(Ordering::Acquire)
+}
+
 /// Reserve the trampoline pages (after the memory map was recorded,
 /// before the PMM is built)
 pub fn reserve_low_memory() {

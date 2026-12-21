@@ -12,7 +12,9 @@
 #      graphical login comes; a wrong password is refused; alice (made at
 #      the console) logs in; her panel runs as alice;
 #   5. Lock: the lock screen; a wrong password is refused, hers unlocks;
-#   6. the console works throughout (Ctrl+Alt+F1).
+#   6. the console works throughout (Ctrl+Alt+F1);
+#   7. with SOAK=MINUTES, a long session: vmtest and threadtest over and
+#      over from the console, the screen still drawn, no kernel panic.
 # Exit status 0 if all is well.
 #
 #   scripts/run-desktop-test.sh [KERNEL.efi]
@@ -444,6 +446,47 @@ check(re.search(r'desktop: alice logged out', out) is not None, 'alice logged ou
 ps_out = out.split('console works', 1)[-1].split(' rustica ', 1)[0]
 check(' wintest' not in ps_out and re.search(r'alice +\d+ +\d+ +\d+ +\d+ +[\d:.]+ panel', ps_out) is None,
       'no program of either session is left (ps)')
+
+# 7. SOAK=MINUTES (2026-12-21, the boot services memory's long session):
+# rounds of vmtest (demand paging) and threadtest (600 threads, stdio's
+# locks) from the console for that long, the login screen looked at every
+# fifth round, then the kernel's log (no panic or fault; the memory given
+# to the page allocator at boot)
+SOAK = float(os.environ.get('SOAK', '0'))
+if SOAK > 0:
+    end = time.time() + SOAK * 60
+    rounds = bad = 0
+    while time.time() < end:
+        n = len(log())
+        # (the marker upper-cased by tr: the typed line itself has it in lower case)
+        type_('vmtest | tail -n 1; threadtest | tail -n 1; echo soak round | tr a-z A-Z\n')
+        if not wait(r'SOAK ROUND', 900, n):
+            bad += 1
+            print('  (round %d: no answer)' % (rounds + 1))
+            break
+        out = log()[n:]
+        rounds += 1
+        if not ('vmtest: 16 passed, 0 failed' in out and 'threadtest: 18 passed, 0 failed' in out):
+            bad += 1
+            print('  (round %d: %s)' % (rounds, ' | '.join(l.strip() for l in out.splitlines() if 'passed' in l)))
+        if rounds % 5 == 0:
+            key('ctrl-alt-f7')
+            pause(3)
+            px = screen()
+            lit = sum(1 for x in range(0, SW, 64) for y in range(0, SH, 64) if px(x, y) != 0)
+            if lit == 0:
+                bad += 1
+                print('  (round %d: the screen is black)' % rounds)
+            key('ctrl-alt-f1')
+            pause(1)
+    check(rounds > 0 and bad == 0, 'soak: %d rounds of vmtest and threadtest in %g minutes, the screen drawn' % (rounds, SOAK))
+    n = len(log())
+    # (a kernel panic would also have stopped the rounds; a program's
+    # own fault is not the kernel's)
+    type_('dmesg | grep -c PANIC | tr 0-9 A-J; dmesg | grep "given to the page allocator"\n')
+    m = wait(r'\n\s*([A-J]+)\s', 30, n)
+    check(m is not None and m.group(1) == 'A', 'soak: no kernel panic in the log')
+    check(wait(r'boot services memory: \d+ KiB given to the page allocator', 30, n) is not None, 'soak: boot services memory was given to the page allocator')
 
 if fails:
     print('run-desktop-test: %d checks failed' % fails)

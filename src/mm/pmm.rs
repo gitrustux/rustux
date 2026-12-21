@@ -339,6 +339,14 @@ struct PmmState {
     regions: [Region; MAX_REGIONS],
     region_count: usize,
     regions_dropped: usize,
+    /// The firmware's boot services memory (docs/BOOT.md "Boot services
+    /// memory"): in the arenas, its pages Reserved until
+    /// [`pmm_release_held`] gives them out
+    held: [Region; MAX_HELD],
+    held_count: usize,
+    held_dropped: usize,
+    /// Held pages not released yet
+    held_pages: u64,
     /// Set once the arenas were built from the firmware memory map
     from_memory_map: bool,
 }
@@ -353,6 +361,10 @@ static PMM: crate::sync::IrqMutex<PmmState> = crate::sync::IrqMutex::new(PmmStat
     regions: [Region { base: 0, end: 0 }; MAX_REGIONS],
     region_count: 0,
     regions_dropped: 0,
+    held: [Region { base: 0, end: 0 }; MAX_HELD],
+    held_count: 0,
+    held_dropped: 0,
+    held_pages: 0,
     from_memory_map: false,
 });
 
@@ -382,8 +394,9 @@ impl PmmState {
         self.arenas[..self.num_arenas].iter().map(|a| a.free_count).sum()
     }
 
+    /// Usable pages: the boot services pages still held do not count
     fn total_pages(&self) -> u64 {
-        self.arenas[..self.num_arenas].iter().map(|a| a.total_count).sum()
+        self.arenas[..self.num_arenas].iter().map(|a| a.total_count).sum::<u64>() - self.held_pages
     }
 }
 
@@ -400,6 +413,9 @@ struct Region {
 
 /// Maximum regions recorded from the memory map
 const MAX_REGIONS: usize = 256;
+
+/// Maximum boot services ranges held
+const MAX_HELD: usize = 256;
 
 
 /// Take `count` contiguous pages below 1 MiB (not page 0) out of the
@@ -442,6 +458,73 @@ pub fn note_usable_memory(base: PAddr, page_count: u64) {
     }
 }
 
+/// Record a range of the firmware's boot services memory (call for every
+/// `EfiBootServicesCode`/`Data` descriptor without the runtime attribute,
+/// after ExitBootServices, before [`pmm_init_from_memory_map`]): its pages
+/// get page records but stay Reserved, so nothing is handed out from it,
+/// until [`pmm_release_held`] (`bootmem::reclaim`, late in the boot, once
+/// the firmware's page tables, stack and tables are no longer used)
+pub fn note_held_memory(base: PAddr, page_count: u64) {
+    let mut g = PMM.lock();
+    let st = &mut *g;
+    if st.held_count >= MAX_HELD {
+        st.held_dropped += 1;
+        return;
+    }
+    st.held[st.held_count] = Region { base, end: base + page_count * PAGE_SIZE as PAddr };
+    st.held_count += 1;
+}
+
+/// Give out the held pages in [base, end) (page aligned): Reserved pages of
+/// a held range become free. Returns how many.
+pub fn pmm_release_held(base: PAddr, end: PAddr) -> u64 {
+    let mut g = PMM.lock();
+    let st = &mut *g;
+    let mut freed = 0u64;
+    let mut p = align_up(base);
+    while p < align_down(end) {
+        let held = st.held[..st.held_count].iter().any(|r| p >= r.base && p < r.end);
+        if held {
+            if let Some(a) = st.arenas[..st.num_arenas].iter_mut().find(|a| a.address_in_arena(p)) {
+                if let Some(i) = a.index_of(p) {
+                    let pg = &mut a.pages()[i];
+                    if pg.state == PageState::Reserved {
+                        pg.state = PageState::Free;
+                        pg.ref_count = 0;
+                        a.free_count += 1;
+                        if i < a.next_free {
+                            a.next_free = i;
+                        }
+                        freed += 1;
+                    }
+                }
+            }
+        }
+        p += PAGE_SIZE as PAddr;
+    }
+    st.held_pages -= freed.min(st.held_pages);
+    freed
+}
+
+/// The held ranges (page aligned, merged, above 1 MiB, in the arenas) for
+/// `bootmem::reclaim`: how many were written to `out`
+pub fn pmm_held_ranges(out: &mut [(PAddr, PAddr)]) -> usize {
+    let g = PMM.lock();
+    let mut n = 0;
+    for r in &g.held[..g.held_count] {
+        if n < out.len() && r.end > r.base {
+            out[n] = (r.base, r.end);
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Held pages not released yet
+pub fn pmm_held_pages() -> u64 {
+    PMM.lock().held_pages
+}
+
 /// Every memory-map range that is not device memory (free RAM, firmware
 /// and ACPI data, the kernel image, reserved areas), merged where they
 /// touch. Physical VMOs must not overlap them.
@@ -480,6 +563,14 @@ pub fn overlaps_ram(base: PAddr, end: PAddr) -> bool {
         return true;
     }
     regions[..*n].iter().any(|r| base < r.end && r.base < end)
+}
+
+/// Whether [base, end) lies wholly in one range of RAM or firmware memory
+/// (the direct map's on every architecture)
+pub fn within_ram(base: PAddr, end: PAddr) -> bool {
+    let g = RAM_MAP.lock();
+    let (regions, n) = &*g;
+    regions[..*n].iter().any(|r| base >= r.base && end <= r.end)
 }
 
 /// Lowest physical address handed out: the first 1 MiB holds real-mode
@@ -556,27 +647,67 @@ pub unsafe fn pmm_init_from_memory_map() -> bool {
             n += 1;
         }
     }
+    let n = sort_merge(&mut regions, n);
 
-    // Sort by base (insertion sort: n is small)
-    for i in 1..n {
-        let mut j = i;
-        while j > 0 && regions[j - 1].base > regions[j].base {
-            regions.swap(j - 1, j);
-            j -= 1;
+    // The boot services ranges the same way, less anything free (a map
+    // should not have both; if one does, the free part wins)
+    // (in place: the firmware's stack is small, x86-64 is still on it)
+    let mut h = 0;
+    for k in 0..st.held_count {
+        let r = st.held[k];
+        let base = core::cmp::max(align_up(r.base), MIN_USABLE);
+        let end = align_down(r.end);
+        if end > base && !regions[..n].iter().any(|f| base < f.end && f.base < end) {
+            st.held[h] = Region { base, end };
+            h += 1;
         }
     }
+    let h = sort_merge(&mut st.held, h);
+    st.held_count = h;
 
-    // Merge touching or overlapping regions
+    // Page records for every page of both (the arenas cover both)
+    let total_pages: u64 = regions[..n].iter().chain(st.held[..h].iter()).map(|r| (r.end - r.base) / PAGE_SIZE as PAddr).sum();
+    let meta_bytes = total_pages * core::mem::size_of::<Page>() as u64;
+    let meta_pages = (meta_bytes + PAGE_SIZE as u64 - 1) / PAGE_SIZE as u64;
+
+    // Carved from the end of the largest free region (above 4 GiB if
+    // possible): never from boot services memory, which may still hold
+    // the firmware's page tables and stack at this point
+    let (largest, _) = match regions[..n]
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, r)| (r.base >= FOUR_GIB, r.end - r.base))
+    {
+        Some(x) => x,
+        None => return false,
+    };
+    if (regions[largest].end - regions[largest].base) / (PAGE_SIZE as u64) < meta_pages + 1 {
+        dbg("[PMM] FATAL: no region large enough for page records\n");
+        return false;
+    }
+    let meta_base = regions[largest].end - meta_pages * PAGE_SIZE as u64;
+    regions[largest].end = meta_base;
+
+    // The arenas' spans: free and held memory together, merged where they
+    // touch (the page records' pages stay out), in the recorded regions'
+    // array (no longer needed)
     let mut m = 0;
-    for i in 0..n {
-        if m > 0 && regions[i].base <= regions[m - 1].end {
-            regions[m - 1].end = core::cmp::max(regions[m - 1].end, regions[i].end);
-        } else {
-            regions[m] = regions[i];
+    let mut spans_dropped = 0u64;
+    for r in regions[..n].iter().chain(st.held[..h].iter()) {
+        if r.end <= r.base {
+            continue;
+        }
+        if m < MAX_REGIONS {
+            st.regions[m] = *r;
             m += 1;
+        } else {
+            spans_dropped += r.end - r.base;
         }
     }
-    let mut n = m;
+    let mut n = sort_merge(&mut st.regions, m);
+    for k in 0..n {
+        regions[k] = st.regions[k];
+    }
 
     // Split at 4 GiB so every arena is entirely below or above it
     let mut i = 0;
@@ -594,7 +725,7 @@ pub unsafe fn pmm_init_from_memory_map() -> bool {
     }
 
     // Too many regions: drop the smallest
-    let mut dropped_bytes: u64 = 0;
+    let mut dropped_bytes: u64 = spans_dropped;
     while n > MAX_ARENAS {
         let (idx, _) = regions[..n]
             .iter()
@@ -607,27 +738,6 @@ pub unsafe fn pmm_init_from_memory_map() -> bool {
         }
         n -= 1;
     }
-
-    // Page records for every page of every region
-    let total_pages: u64 = regions[..n].iter().map(|r| (r.end - r.base) / PAGE_SIZE as PAddr).sum();
-    let meta_bytes = total_pages * core::mem::size_of::<Page>() as u64;
-    let meta_pages = (meta_bytes + PAGE_SIZE as u64 - 1) / PAGE_SIZE as u64;
-
-    // Carve them from the end of the largest region (above 4 GiB if possible)
-    let (largest, _) = match regions[..n]
-        .iter()
-        .enumerate()
-        .max_by_key(|(_, r)| (r.base >= FOUR_GIB, r.end - r.base))
-    {
-        Some(x) => x,
-        None => return false,
-    };
-    if (regions[largest].end - regions[largest].base) / (PAGE_SIZE as u64) < meta_pages + 1 {
-        dbg("[PMM] FATAL: no region large enough for page records\n");
-        return false;
-    }
-    let meta_base = regions[largest].end - meta_pages * PAGE_SIZE as u64;
-    regions[largest].end = meta_base;
 
     // Create the arenas, each with its slice of the page records
     let mut meta_next = meta_base;
@@ -663,6 +773,27 @@ pub unsafe fn pmm_init_from_memory_map() -> bool {
         meta_next += (page_count * core::mem::size_of::<Page>()) as u64;
     }
 
+    // The held pages: Reserved until released
+    let mut held_pages = 0u64;
+    for k in 0..h {
+        let r = st.held[k];
+        let mut p = r.base;
+        while p < r.end {
+            if let Some(a) = st.arenas[..st.num_arenas].iter_mut().find(|a| a.address_in_arena(p)) {
+                if let Some(i) = a.index_of(p) {
+                    let pg = &mut a.pages()[i];
+                    if pg.state == PageState::Free {
+                        pg.state = PageState::Reserved;
+                        a.free_count -= 1;
+                        held_pages += 1;
+                    }
+                }
+            }
+            p += PAGE_SIZE as PAddr;
+        }
+    }
+    st.held_pages = held_pages;
+
     st.from_memory_map = true;
 
     // Report
@@ -682,7 +813,9 @@ pub unsafe fn pmm_init_from_memory_map() -> bool {
     }
     dbg("[PMM] Usable: ");
     dbg_dec((st.total_pages() * PAGE_SIZE as u64) / (1024 * 1024));
-    dbg(" MiB, page records: ");
+    dbg(" MiB (and ");
+    dbg_dec(held_pages * PAGE_SIZE as u64 / (1024 * 1024));
+    dbg(" MiB of boot services memory held), page records: ");
     dbg_dec(meta_pages * PAGE_SIZE as u64 / 1024);
     dbg(" KiB at ");
     dbg_hex(meta_base);
@@ -695,6 +828,28 @@ pub unsafe fn pmm_init_from_memory_map() -> bool {
         dbg(" KiB in small regions (arena limit)\n");
     }
     true
+}
+
+/// Sort the first `n` regions by base and merge those that touch or
+/// overlap: how many are left
+fn sort_merge(regions: &mut [Region], n: usize) -> usize {
+    for i in 1..n {
+        let mut j = i;
+        while j > 0 && regions[j - 1].base > regions[j].base {
+            regions.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+    let mut m = 0;
+    for i in 0..n {
+        if m > 0 && regions[i].base <= regions[m - 1].end {
+            regions[m - 1].end = core::cmp::max(regions[m - 1].end, regions[i].end);
+        } else {
+            regions[m] = regions[i];
+            m += 1;
+        }
+    }
+    m
 }
 
 const fn align_up(v: PAddr) -> PAddr {

@@ -233,6 +233,25 @@ The x86-64 Rust programs in `userspace/bin` and `userspace/apps/bin` are
 relinked (the C library changed with the riscv64 work; the C programs
 rebuilt identical).
 
+**0.2.57** (2026-12-21, the owner's plan of that day; not handed off
+yet): the five S items and two menu items. Per-thread names in `ps -T`;
+stdio `FILE` locking (USERSPACE.md); `ls -l`'s "total" (the C library's
+`st_blocks` in 4 KiB pieces off ext2); no bare desktop before the login
+(the compositor's veil); the firmware's boot services memory given to the
+page allocator before init (`src/bootmem.rs`, BOOT.md "Boot services
+memory": the inventory of what must survive came first, as asked;
+`bootmem=keep` turns it off); Files' "Choose another app…" (a list dialog
+in rustica-ui, `choose_dialog`) and Ascending/Descending instead of
+Reverse order. The x86-64, aarch64 and riscv64 programs relinked; the ten
+apps that come with the system raised a patch version each (their
+programs changed with the C library; `publish-apps.sh` refuses a
+published version with other contents). **CHECKLIST.md is in the
+repository now** (`docs/CHECKLIST.md`, from the server's copy of
+2026-12-08 with the 2026-12-20 notes appended; the items done ticked):
+keep it current here. **The build service's design**
+(`docs/design/app-build-service.md`) waits for the owner's review: no
+code until then.
+
 The final build for 0.2.55 (2026-12-19/20, at 4ee291c9; later commits
 change only tests and docs): all built from that commit (kernels full
 and split on both architectures, userspace, rboot, the ports but php

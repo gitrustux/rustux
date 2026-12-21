@@ -1,3 +1,6 @@
 threadtest: threads, locks and thread-local storage
   (600 threads made, 600 alive at once, 600 joined)
-threadtest: 16 passed, 0 failed
+threadtest: 18 passed, 0 failed
+   PID    TID USER     STATE         TIME NAME
+1
+1

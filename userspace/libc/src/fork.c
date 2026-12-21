@@ -44,6 +44,7 @@ void __thread_fork(int phase);
 void __spawn_fork(int phase);
 void __spawn_remember(pid_t pid, rx_handle_t proc);
 void __sound_fork_child(void);
+void __stdio_fork_child(void);
 void __net_fork_child(void);
 extern pid_t __rx_ppid;
 
@@ -116,6 +117,7 @@ pid_t fork(void) {
             if (f->kind == RX_FD_SOCKET) __sock_fork_child(f);
         }
         if (ns_clone) rx_ns_set_root(ns_clone);
+        __stdio_fork_child();
         __sound_fork_child();
         __net_fork_child();
         for (int i = 0; i < natfork; i++)

@@ -254,7 +254,15 @@ queue of waiting threads per address, each waiting on an event of its
 own), and `syscall(SYS_futex, ...)` answers the `FUTEX_WAIT`, `WAIT_BITSET`
 and `WAKE` calls Rust's std makes (`syscall` also does `SYS_getrandom` and
 `SYS_gettid`; anything else is `ENOSYS`). `malloc` and the filesystem calls
-are thread-safe; stdio's `FILE`s are not locked yet.
+are thread-safe, and so is stdio (2026-12-21): every `FILE` has a
+recursive lock that each call takes once (a `printf`'s line comes out
+whole when threads print at once), `flockfile`, `ftrylockfile` and
+`funlockfile` hold it across calls, and the `_unlocked` forms
+(`getc_unlocked`, `putc_unlocked`, `fputs_unlocked`, `fwrite_unlocked`,
+`fread_unlocked`, `fgets_unlocked`, `fflush_unlocked`, ...) take none. In a
+fork's child every stream is unlocked again; at exit, and in
+`fflush(NULL)` for the streams from `fopen`, a stream another thread holds
+is not waited for (it is that thread's to flush).
 
 ## epoll and eventfd (2026-12-07, W4c)
 
@@ -414,8 +422,6 @@ Other system calls in the library: `uname` (kernel version, host name from
 
 - `printf` formats floating point with long double arithmetic: exact to
   about 18 significant digits. `strtod` likewise.
-- stdio `FILE`s are not locked: two threads writing to one `FILE` can mix
-  their output.
 - Every character on the screen is one column wide (no double-width
   characters); the line editor assumes the same.
 - Up to 1024 file descriptors (64 until 2026-11-27: a browser on a heavy

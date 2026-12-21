@@ -286,6 +286,11 @@ extern "C" fn kernel_main_on_new_stack() -> ! {
     boot_step("[boot] USB\n");
     rustux::drivers::usb::init();
 
+    // The firmware's boot services memory, now that nothing uses it
+    // (rustux::bootmem: the kernel's stack and tables, the identity map
+    // gone, the runtime services moved)
+    rustux::bootmem::reclaim(cmdline_has("bootmem=keep"));
+
     // Start init from the boot image
     debug_print("[boot] starting /bin/init\n");
 
@@ -1025,13 +1030,15 @@ fn record_kernel_image() {
 ///   the direct map covers all of it;
 /// - every free (`EfiConventionalMemory`) region, for the PMM.
 ///
-/// Boot services code/data is not reclaimed yet: the firmware stack the
-/// kernel is still running on lives there until the stack switch.
+/// - boot services code and data, held (rustux::bootmem): the firmware
+///   stack the kernel is still running on lives there until the stack
+///   switch, so its pages are released only just before init starts.
 fn record_phys_limit(map: &impl uefi::mem::memory_map::MemoryMap) {
     use rustux::arch::amd64::mm::kernel_map::note_phys_limit;
     use uefi::mem::memory_map::MemoryType;
     for desc in map.entries() {
         rustux::efi::note_descriptor(desc);
+        rustux::bootmem::note(desc);
         note_phys_limit(desc.phys_start + desc.page_count * 4096);
         if desc.ty == MemoryType::CONVENTIONAL {
             rustux::mm::pmm::note_usable_memory(desc.phys_start, desc.page_count);

@@ -44,6 +44,11 @@ pub fn set_cpu_number(n: usize) {
     unsafe { asm!("mv tp, {}", in(reg) n, options(nomem, nostack, preserves_flags)) };
 }
 
+/// The RSDP's address (0: none)
+pub fn acpi_rsdp() -> u64 {
+    super::acpi::rsdp()
+}
+
 /// ACPI tables (physical addresses), as x86-64's smp module gives them
 /// (with a device tree, the MCFG made from its PCI host: super::pci)
 pub unsafe fn find_table(sig: &[u8; 4]) -> Option<u64> {

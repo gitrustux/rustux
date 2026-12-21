@@ -58,6 +58,7 @@ are `init`'s arguments and are in `/run/cmdline`:
 | `autologin=USER` | log USER in without a password (step 17) |
 | `quiet` | the kernel's own boot lines stay off the screen (still in `dmesg`) (step 19) |
 | `noefi` | no UEFI runtime services: no firmware variables, for firmware that misbehaves (step 19, `BOOT.md`) |
+| `bootmem=keep` | the firmware's boot services memory is not given to the page allocator (2026-12-21, `BOOT.md` "Boot services memory"), for firmware that still uses it |
 | `bootfs=PATH` | the boot image from that file on the kernel's EFI partition instead of the one built in (step 19) |
 | `panic=N` | restart N seconds after a kernel panic (as Linux's; without it the CPU stops); rpg's boot entries have `panic=10` (package step E4, `PACKAGES.md`) |
 | `BOOT_IMAGE=PATH` | the kernel file rboot started (rboot adds it, as GRUB does; `rpg boot status` reads it) |

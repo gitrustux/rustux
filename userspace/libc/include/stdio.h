@@ -70,6 +70,27 @@ size_t fread(void *restrict p, size_t size, size_t n, FILE *restrict f);
 ssize_t getline(char **restrict line, size_t *restrict cap, FILE *restrict f);
 ssize_t getdelim(char **restrict line, size_t *restrict cap, int delim, FILE *restrict f);
 
+// A stream's lock (recursive): every call above takes it; the _unlocked
+// forms leave it to the caller, who holds it with flockfile.
+void flockfile(FILE *f);
+int ftrylockfile(FILE *f);
+void funlockfile(FILE *f);
+int fflush_unlocked(FILE *f);
+size_t fwrite_unlocked(const void *restrict p, size_t size, size_t n, FILE *restrict f);
+size_t fread_unlocked(void *restrict p, size_t size, size_t n, FILE *restrict f);
+int fputc_unlocked(int c, FILE *f);
+int putc_unlocked(int c, FILE *f);
+int putchar_unlocked(int c);
+int fputs_unlocked(const char *restrict s, FILE *restrict f);
+int fgetc_unlocked(FILE *f);
+int getc_unlocked(FILE *f);
+int getchar_unlocked(void);
+char *fgets_unlocked(char *restrict s, int n, FILE *restrict f);
+int feof_unlocked(FILE *f);
+int ferror_unlocked(FILE *f);
+void clearerr_unlocked(FILE *f);
+int fileno_unlocked(FILE *f);
+
 FILE *fopen(const char *restrict path, const char *restrict mode);
 FILE *fdopen(int fd, const char *mode);
 FILE *freopen(const char *restrict path, const char *restrict mode, FILE *restrict f);

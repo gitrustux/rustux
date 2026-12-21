@@ -51,7 +51,7 @@ uses).
 | `find` | `-user`, `-group` work (owners are kept on tmpfs and ext2/3/4; FAT files are root's) |
 | `xargs` | looks programs up in `$PATH` itself (patched, `rust/vendor/README.md`); `-P` works |
 | `kill` | ends the process: there are no signals, so `-9`, `-TERM` etc. all mean the same; another user's process only as root ("Operation not permitted") |
-| `ps`, `top` | PID is the process's koid; USER the user it acts as; JOB is the job it runs in |
+| `ps`, `top` | PID is the process's koid; USER the user it acts as; JOB is the job it runs in; `ps -T` (or `-L`, 2026-12-21) a line per thread: TID, its state and CPU time, its own name (`pthread_setname_np`, Rust's thread names), `--json` too |
 | `threads PID\|NAME [-a]` | Rustux's own (2026-12-10): what each thread of a process is doing, to see where a program is stuck: its name (`pthread_setname_np`; Rust's thread names), run/ready/wait, the system call it is in and for how long, what it waits on (`event`: a lock or condition variable; `channel`: a service's reply; `socket`), its timeout and CPU time. Threads alike are counted on one line; `-a` lists each |
 | `edit` / `nano` | kibi, not GNU nano: Ctrl+S save, Ctrl+Q quit, Ctrl+F find (`man edit`) |
 | `less` | keys come from the console even when the text comes through a pipe |

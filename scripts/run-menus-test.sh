@@ -7,7 +7,8 @@
 #   3. the panel's empty part: Panel settings, System Monitor;
 #   4. a text field's (the toolkit's, in every app; Files' address bar):
 #      Select all, Copy, Paste, and Ctrl+Z; Files with several rows chosen
-#      (Ctrl+click): Copy the paths, Delete; Add to Places.
+#      (Ctrl+click): Copy the paths, Delete; Add to Places;
+#   5. Files: Descending, and Choose another app... on a file (2026-12-21).
 # Exit status 0 if all is well.
 #
 #   scripts/run-menus-test.sh [KERNEL.efi]
@@ -320,6 +321,32 @@ key('ret')
 check(saw(r'files: add place /root/mt/docs', n), 'Files: Add to Places')
 out = console('cat /root/.config/rustica/places', 3)
 check('/root/mt/docs' in out, 'Files: the place is kept (~/.config/rustica/places)')
+
+# 5. (2026-12-21) The folder's empty part (the menu opens on its first
+# item): New folder, New file, (Paste dimmed), Sort by name, size,
+# modified, Ascending, Descending
+n = len(log())
+rclick(600, row(6))
+for _ in range(6):
+    key('down')
+    time.sleep(0.3)
+key('ret')
+check(saw(r'files: order descending', n), 'Files: Descending (the folder\'s menu)')
+# A file's menu: Open, Open with (the other apps for .txt), Choose another
+# app...; its list (the default first), Enter opens the file with it
+# (no caret typed: the key map has none)
+out = console("grep -h -i -E '(types=|Types:)' /usr/share/applications/*.app /apps/*/manifest", 3)
+ntxt = sum(1 for l in out.splitlines() if re.search(r'^(types=|Types:).*\btxt\b', l.strip(), re.I))
+n = len(log())
+rclick(420, row(1))
+for _ in range(ntxt):
+    key('down')
+    time.sleep(0.3)
+key('ret')
+check(saw(r'files: choose an app for /root/mt/b\.txt \(\d+ apps\)', n), 'Files: Choose another app... (%d apps for .txt)' % ntxt)
+n = len(log())
+key('ret')
+check(saw(r'files: open /root/mt/b\.txt with ', n), 'Files: the app chosen opens the file')
 
 if fails:
     print('run-menus-test: %d checks failed' % fails)

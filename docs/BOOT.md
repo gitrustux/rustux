@@ -299,6 +299,42 @@ rboot speaks systemd's boot loader interface (vendor GUID
   `efi_variable` (SYSCALL.md) gives userspace GetVariable,
   GetNextVariableName (anyone) and SetVariable (root).
 
+## Boot services memory
+
+(2026-12-21, `src/bootmem.rs`.) After ExitBootServices the firmware no
+longer owns the memory map's `EfiBootServicesCode` and
+`EfiBootServicesData` (on QEMU tens of MiB; on a PC often more). Before
+0.2.57 the kernel left it all unused. Now the page allocator gives those
+pages records but keeps them Reserved from the start, and
+`bootmem::reclaim` releases them just before init starts, less anything
+on the list below that turns out to lie there. Boot services ranges with
+the runtime attribute are never held. `bootmem=keep` on the command line
+keeps everything held, for firmware that misbehaves anyway.
+
+What must survive the boot, where it is, and how it is marked:
+
+| What | Where it lives | Marked | Why it is safe |
+|---|---|---|---|
+| The runtime services' code and data, and their MMIO | the firmware's | `EfiRuntimeServicesCode`/`Data`, `EfiMemoryMappedIO` with the runtime attribute | never held (only boot services types are), and a held range with the runtime attribute is skipped; `efi.rs` keeps their descriptors |
+| The UEFI system table | the firmware's | normally `EfiRuntimeServicesData` | checked: its page is kept if it lies in boot services memory |
+| ACPI: the RSDP, the XSDT or RSDT, every table they list, the FADT's FACS and DSDT | the firmware's | normally `EfiACPIReclaimMemory` / `EfiACPIMemoryNVS` (never handed out either) | checked: every page of every table is kept if it lies in boot services memory; a table that cannot be read keeps everything held (the kernel reads the tables until shutdown, devmgr through `acpi_table_read`) |
+| The boot framebuffer (GOP; ramfb on aarch64 and riscv64) | the firmware's | MMIO, or reserved RAM (ramfb) | checked: kept if it lies in boot services memory |
+| The kernel image (rustux.efi) | loaded by the firmware | `EfiLoaderCode`/`Data` | never held: not a boot services type |
+| The loaded system image (`bootfs=` or beside the kernel: system.img) | `bootfs.rs`, AllocatePages | `EfiLoaderData` | never held |
+| What the kernel allocated before ExitBootServices (the uefi crate's allocator; the memory map from ExitBootServices) | pool | `EfiLoaderData` (the loaded image's data type) | never held |
+| The command line, the framebuffer's mode, the RSDP's address, the device tree (riscv64) | copied into the kernel before or right after ExitBootServices | — | copies: the originals are not read again |
+| The firmware's stack | the firmware's | `EfiBootServicesData` | held until init starts; the kernel moved to its own stack (from free memory) long before |
+| The firmware's page tables (its identity map) | the firmware's | `EfiBootServicesData` | held until init starts; x86-64 loads its own tables right after building the page allocator, aarch64 and riscv64 drop the identity map after SetVirtualAddressMap |
+| The firmware's GDT and IDT (x86-64) | the firmware's | `EfiBootServicesData` | the kernel loads its own before it drops the identity map |
+| The page allocator's own records | carved from free memory | — | never from boot services memory (it may still hold the firmware's page tables then) |
+| The SMP start-up page (x86-64) | free memory below 1 MiB | — | memory below 1 MiB is never handed out |
+| Device DMA set up by the firmware (USB, disks, network) | boot services memory | — | the UEFI specification has every driver stop its DMA at ExitBootServices, and Linux frees this memory on that promise; the kernel's xHCI driver also resets its controller before the release; the disk and network drivers (userspace) reset theirs when they start, after it. A firmware that broke the promise would corrupt released pages: `bootmem=keep` is the way out |
+
+The boot log says what happened: `[PMM] ... (and N MiB of boot services
+memory held)` at the start, then `[MM] boot services memory: N KiB given
+to the page allocator (R ranges), K KiB kept`, with a `kept` line for
+each kept piece and what it holds.
+
 ## Commands
 
 - `efibootmgr` (as Linux's): lists `BootCurrent`, `BootNext`, `Timeout`,

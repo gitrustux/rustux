@@ -357,6 +357,7 @@ fn main() -> Status {
         let ram = unsafe { RAM.boot_mut() };
         for d in map.entries() {
             rustux::efi::note_descriptor(d);
+            rustux::bootmem::note(d);
             if d.ty == MemoryType::CONVENTIONAL {
                 pmm::note_usable_memory(d.phys_start, d.page_count);
             }
@@ -610,6 +611,10 @@ fn pci_host() {
 /// VMO) and the command line's words as its arguments. The input channel
 /// carries what is typed on the serial terminal (R6; no USB keyboard yet)
 fn start_init() {
+    // The firmware's boot services memory, now that nothing uses it
+    // (rustux::bootmem: the kernel's stack and tables, the identity map
+    // gone, the runtime services moved)
+    rustux::bootmem::reclaim(cmdline().split(' ').any(|w| w == "bootmem=keep"));
     use rustux::kobj::{KObject, Rights};
     use rustux::process::launch::{self, pa};
     // bootfs= or the image beside the kernel (loaded before

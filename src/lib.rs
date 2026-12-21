@@ -75,5 +75,9 @@ pub mod bootfs;
 #[cfg(feature = "uefi")]
 pub mod bootfb;
 
+/// The firmware's boot services memory: held at boot, released late
+#[cfg(feature = "uefi")]
+pub mod bootmem;
+
 // Note: Panic handler is provided by the binary (main.rs) when building as a kernel.
 // When using this library as a dependency, users must provide their own panic handler.

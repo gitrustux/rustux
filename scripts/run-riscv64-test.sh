@@ -240,6 +240,8 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   cpus=0; for i in 0 1 2 3; do [ $(((set_all >> i) & 1)) -eq 1 ] && cpus=$((cpus + 1)); done
   if [ "$cpus" -ge 2 ]; then echo "  ok   R5: the programs ran on $cpus CPUs"; else echo "  FAIL R5: the programs ran on $cpus CPU"; fails=$((fails + 1)); fi
   check '^\[USER\] all 6 test programs exited' "R5: every program exited"
+  check '\[PMM\] .*\(and [0-9]+ MiB of boot services memory held\)' "boot services memory held from the start"
+  check '\[MM\] boot services memory: [1-9][0-9]* KiB given to the page allocator \([1-9][0-9]* ranges\), [0-9]+ KiB kept' "boot services memory released before init (bootmem.rs)"
   check '^\[INIT\] init started' "R5: /bin/init from the boot image"
   check '^Init process \(PID 1\) starting' "R5: init runs"
   check 'Welcome to Rustica OS' "R5: the shell started (fsd, the programs from /bin through it)"
