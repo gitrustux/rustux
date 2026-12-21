@@ -62,11 +62,14 @@ Server paths that matter:
    (checks, fast-forward, build, push to GitHub, publish apps), then
    `cd /var/www/rustux.com/prod && scripts/release.sh` (`--arm64`, `--riscv64`: those images too; the next 0.2.N in
    the testing channel; `--promote` later makes it stable).
-4. Versions stay `0.2.N` until the public 0.3.0. The last handoff was
-   `_stepBP2` (2026-12-20, for release 0.2.55: the boot partition and
-   Web Browser 4.1.0-15; it replaced `_stepBP1`, never applied; named BP
-   because `_stepB1`/`_stepB2` were the browser's). The one before,
-   `_stepA7` (0.2.54).
+4. Versions stay `0.2.N` until the public 0.3.0. The last handoff is
+   `_step57` (prepared 2026-12-21, for release 0.2.57: the riscv64 port,
+   the blackfox rename, 0.2.57's items; 0.2.56 was a test build only, so
+   production's `release.sh` takes `--version 0.2.57`). Before it
+   `_stepBP3` (the image folders) and `_stepBP2` (2026-12-20, for release
+   0.2.55: the boot partition and Web Browser 4.1.0-15; it replaced
+   `_stepBP1`, never applied; named BP because `_stepB1`/`_stepB2` were
+   the browser's).
 5. A new browser program (kept out of git; `userspace/apps/prebuilt`
    holds its size and SHA-256) travels with the handoff as
    `netsurf.gz.part00`, `part01`: `apply.sh` runs
@@ -192,7 +195,7 @@ address answers 200, the root `rustica-live-amd64.img` now points at
 stable 0.2.11; the unrelated dead link `rustica-live-amd64-rustux.img`
 left as it was).
 
-Since `_stepBP3`, in no handoff yet: the riscv64 port, R0-R6 (part)
+Since `_stepBP3`, in `_step57` (prepared 2026-12-21, not applied yet): the riscv64 port, R0-R6 (part)
 (PORTING.md "riscv64": the toolchain, `scripts/elf2efi.py`, rboot and
 the kernel built for riscv64; R1 boots in QEMU with EDK2, with ACPI and
 with a device tree; R2 the kernel's Sv39 page tables, the memory layout
@@ -217,10 +220,12 @@ the firmware's GOP framebuffer on aarch64 and riscv64 (`src/bootfb.rs`,
 moved from x86-64's kmain; `GPU=ramfb run-desktop-test.sh`). The x86-64 binaries in `userspace/bin` rebuilt for
 it (devmgr, inputd, the drivers: x86-64 behaves as before, MSI there):
 `run-riscv64-test.sh`, `qemu-efi-riscv64`
-installed 2026-12-20). It goes in a handoff of its own, with its own
-tests.
+installed 2026-12-20). It goes with 0.2.57 (the owner's plan of
+2026-12-21: the test release for all three architectures), with its own
+tests (`run-riscv64-test.sh`, the riscv64 desktop, its soak and its
+install test, from the release's image too).
 
-Also since `_stepBP3`: **the stable suite's rename, redfox to blackfox**
+Also since `_stepBP3` (in `_step57`): **the stable suite's rename, redfox to blackfox**
 (the owner's call, 2026-12-20; RELEASES.md "The stable suite's rename").
 The owner made the empty `dists/blackfox` on production. `release.sh
 --promote` now publishes stable into both suites (`publish-repo.sh
@@ -233,8 +238,8 @@ The x86-64 Rust programs in `userspace/bin` and `userspace/apps/bin` are
 relinked (the C library changed with the riscv64 work; the C programs
 rebuilt identical).
 
-**0.2.57** (2026-12-21, the owner's plan of that day; not handed off
-yet): the five S items and two menu items. Per-thread names in `ps -T`;
+**0.2.57** (2026-12-21, the owner's plan of that day; in `_step57`,
+not applied yet): the five S items and two menu items. Per-thread names in `ps -T`;
 stdio `FILE` locking (USERSPACE.md); `ls -l`'s "total" (the C library's
 `st_blocks` in 4 KiB pieces off ext2); no bare desktop before the login
 (the compositor's veil, `--veil` as `desktop` starts it: a compositor
@@ -252,6 +257,27 @@ repository now** (`docs/CHECKLIST.md`, from the server's copy of
 keep it current here. **The build service's design**
 (`docs/design/app-build-service.md`) waits for the owner's review: no
 code until then.
+
+The test build for 0.2.57 (2026-12-21, at e80fddfd; later commits
+change only docs): `release.sh --test --version 0.2.57 --arm64
+--riscv64` (all three images, the SDK). Its images: the x86-64 install
+test from its live image (all parts), `run-release-migrate-test.sh`
+(the published 0.2.55 image installed, upgraded to 0.2.57 by its own
+rpg, started from the boot partition), the aarch64 and riscv64 install
+tests from theirs (A1-A4). Before it, from the same code: the command
+tests (24), desktop with a 45-minute soak (153 rounds of vmtest and
+threadtest), packages, updates, services, FAT, ext2, ext4, AHCI,
+virtio-gpu, network, apps, appearance, foxden, ui, window, shell-ui,
+leak, sound, sandbox, appupdates, browser B1, LB1, LB9 GUI, rboot, the
+install test; menus, openwith, users (a little earlier: before the
+compositor's `--veil`); `run-arm64-test.sh`,
+`run-riscv64-test.sh`, the aarch64 and riscv64 desktops (virtio and
+ramfb), their 40-minute soaks (150 and 145 rounds; reported FAIL only
+because the script was edited while they ran: every check passed) and
+install tests. Known failures, as before: display and input (the killed
+service's exit code), server (MariaDB), the browser's cookie check (not
+run this time). Not run: the full browser suite, servotest and jstest
+(not relinked: Servo), real hardware, `release.sh` as root.
 
 The final build for 0.2.55 (2026-12-19/20, at 4ee291c9; later commits
 change only tests and docs): all built from that commit (kernels full
