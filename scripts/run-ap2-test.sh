@@ -9,7 +9,7 @@
 #
 #   scripts/run-ap2-test.sh [KERNEL.efi]
 #
-# Needs qemu-system-x86_64, OVMF, mtools, python3.
+# Needs qemu-system-x86_64, OVMF, mtools, python3, ffmpeg (the songs).
 set -u
 cd "$(dirname "$0")/.."
 EFI=${1:-target/x86_64-unknown-uefi/release/rustux.efi}
@@ -19,7 +19,7 @@ for p in /usr/share/ovmf/OVMF.fd /usr/share/qemu/OVMF.fd /usr/share/edk2-ovmf/x6
     [ -f "$p" ] && OVMF=$p && break
 done
 [ -n "$OVMF" ] || { echo "OVMF firmware not found"; exit 2; }
-for t in qemu-system-x86_64 mformat mmd mcopy python3; do
+for t in qemu-system-x86_64 mformat mmd mcopy python3 ffmpeg; do
     command -v $t >/dev/null || { echo "$t is needed"; exit 2; }
 done
 W=$(mktemp -d)

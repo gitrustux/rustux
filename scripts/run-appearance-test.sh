@@ -215,11 +215,14 @@ rbutton(False)
 time.sleep(1)
 px = screen()
 check(near(px(1000, 204), SURFACE, 6) and near(px(1000, 240), SURFACE, 6), 'a right click on the wallpaper: the menu (%06x)' % px(1000, 204))
-# The desktop's own menu (desk, step F12): its third item, Change background...
-to(960, 278)
+# The desktop's own menu (desk, step F12): Change background..., its
+# 11th row (31 pixels each, from 219; New folder, New file, a line, the
+# five Arrange items since FX1, a line, Open in Terminal: 2026-12-21, it
+# was the third row before)
+to(960, 529)
 time.sleep(0.5)
 px = screen()
-check(near(px(1050, 278), 0x3D2C63, 10), 'the item under the pointer is highlighted (%06x)' % px(1050, 278))
+check(near(px(1050, 529), 0x3D2C63, 10), 'the item under the pointer is highlighted (%06x)' % px(1050, 529))
 button(True)
 button(False)
 time.sleep(6)

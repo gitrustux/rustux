@@ -4,7 +4,7 @@
 # userspace/apps, with their icons and screenshots, and org.test.homeapp
 # asking for files:home; signed with a test apps key) on a second disk.
 # Boots Rustux in QEMU with "desktop", then:
-#   1. FoxDen lists the source's apps (3, none installed; and the three that
+#   1. FoxDen lists the source's apps (3, none installed; and those that
 #      come with the system); its page for
 #      the Calculator; Install (Enter) installs it, Applications lists it,
 #      Open (Enter) starts it sandboxed;
@@ -51,7 +51,9 @@ put() { rel=$("$RPG" pool-path "$2"); mkdir -p "$1/$(dirname "$rel")"; cp "$2" "
 scripts/build-apps.sh "$W/apps" org.rustica.calculator org.rustica.sysmon > /dev/null || { echo "the apps did not build"; exit 2; }
 cp -r userspace/apps "$W/src"
 cp -r "$W/src/org.rustica.calculator" "$W/src/org.test.homeapp"
-sed -i 's/org\.rustica\.calculator/org.test.homeapp/; s/^Name: .*/Name: Home App/; s/^Summary: .*/Summary: needs the whole home/' "$W/src/org.test.homeapp/RPG/control" "$W/src/org.test.homeapp/manifest"
+# (named to come first in FoxDen > Installed, whatever apps come with the
+# system: its network checkbox is clicked at the first row's place)
+sed -i 's/org\.rustica\.calculator/org.test.homeapp/; s/^Name: .*/Name: A Home App/; s/^Summary: .*/Summary: needs the whole home/' "$W/src/org.test.homeapp/RPG/control" "$W/src/org.test.homeapp/manifest"
 printf 'Permissions: files:home network\n' >> "$W/src/org.test.homeapp/manifest"
 APPS_SRC=$W/src scripts/build-apps.sh "$W/apps" org.test.homeapp > /dev/null || { echo "homeapp did not build"; exit 2; }
 for f in "$W"/apps/*.rpg; do put "$D/good" "$f"; done
@@ -209,8 +211,11 @@ NAMES['\\'] = 'backslash'
 
 # The Calculator and the System Monitor come with the system since
 # 2026-12-03: taken away first, so FoxDen installs one as a user would
-out = console('for i in $(seq 240); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done; rpg remove org.rustica.calculator org.rustica.sysmon; mount LABEL=FOXREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test; rpg key list | grep apps-test | cut -d" " -f1 >> /etc/rpg/store-keys; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/good platform 1; rpg update; useradd -m carol; echo carol:pwc | chpasswd; useradd -m -G sudo erin; echo erin:pwe | chpasswd; echo S0-DONE', 280, r'(?<!echo )S0-DONE\r?\n')
+# (once every app that comes with the system is in: the last is not
+# always the same one; NSYS of them, /usr/share/rpg/apps, 2026-12-21)
+out = console('for i in $(seq 400); do left=0; for a in $(ls /usr/share/rpg/apps); do grep -q "$a" /var/lib/rpg/preinstalled 2>/dev/null || left=1; done; test $left = 0 && break; sleep 1; done; echo NSYS=$(ls /usr/share/rpg/apps | wc -l); rpg remove org.rustica.calculator org.rustica.sysmon; mount LABEL=FOXREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test; rpg key list | grep apps-test | cut -d" " -f1 >> /etc/rpg/store-keys; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/good platform 1; rpg update; useradd -m carol; echo carol:pwc | chpasswd; useradd -m -G sudo erin; echo erin:pwe | chpasswd; echo S0-DONE', 280, r'(?<!echo )S0-DONE\r?\n')
 check('file:///mnt/good platform 1: 3 apps' in out, 'the apps source is read (3 apps)')
+NSYS = int((re.search(r'(?<!echo )NSYS=(\d+)', out) or [None, '0'])[1])
 
 def since(n, pat, t):
     return wait(pat, t, n) is not None
@@ -218,7 +223,9 @@ def since(n, pat, t):
 # 1. FoxDen, as root: the list, the Calculator's page, Install, Open
 n = len(log())
 console('RUSTICA_WINDOW_AT=60,40 foxden %s & sleep 1; echo S1-STARTED' % C, 8, r'(?<!echo )S1-STARTED\r?\n')
-check(since(n, r'foxden: 6 apps \(3 installed, 0 to update\)', 20), 'FoxDen lists the source\'s apps (3, none installed) beside the three that come with the system')
+# The NSYS that come with the system and the test's own app; all of them
+# installed but the Calculator and the System Monitor (taken away above)
+check(since(n, r'foxden: %d apps \(%d installed, 0 to update\)' % (NSYS + 1, NSYS - 2), 20), 'FoxDen lists the source\'s apps (3, none installed) beside the %d that come with the system' % NSYS)
 check(since(n, r'foxden: page %s' % re.escape(C), 10), 'it opens the Calculator\'s page')
 time.sleep(4)
 key('ret')
@@ -232,7 +239,7 @@ qmp_click(25, 782)
 time.sleep(4)
 key('esc'); time.sleep(1)
 out = console('logs | grep "launcher: " | tail -1', 4)
-check('launcher: 9 applications, 4 apps' in out, 'Applications lists it (and FoxDen)')
+check(re.search(r'launcher: \d+ applications, %d apps' % (NSYS - 1), out) is not None, 'Applications lists it (and FoxDen): %d apps' % (NSYS - 1))
 n3 = len(log())
 key('ret')
 check(since(n3, r'foxden: open %s' % re.escape(C), 10) and since(n3, r'appctl: started %s \(sandboxed\)' % re.escape(C), 15), 'Open starts it, sandboxed')
@@ -264,7 +271,8 @@ check(since(n, r'foxden: install done %s' % re.escape(H), 60), 'with erin\'s nam
 out = console('logs -t packagesd | grep "allowed by"', 4)
 check('install asked by carol, allowed by erin' in out, 'the installer service logs who allowed it')
 
-# Installed: carol turns the network off for it (its second checkbox)
+# Installed: carol turns the network off for it (its second checkbox; it
+# is the first app in the list, by its name)
 time.sleep(3)
 qmp_click(380, 67)
 time.sleep(3)
