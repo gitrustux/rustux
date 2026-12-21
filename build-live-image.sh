@@ -17,8 +17,11 @@
 #                    commits so far; scripts/make-system-packages.sh)
 #   PACKAGES=0       No packages on the medium (the installer then copies
 #                    the kernel as before step E3)
-#   RUSTUX_ARCH      amd64 (default) or arm64 (the aarch64 kernel, rboot and
-#                    system packages, BOOTAA64.EFI: PORTING.md A7b, A8)
+#   RUSTUX_ARCH      amd64 (default), arm64 (the aarch64 kernel, rboot and
+#                    system packages, BOOTAA64.EFI: PORTING.md A7b, A8) or
+#                    riscv64 (BOOTRISCV64.EFI; the kernel and rboot from
+#                    target/riscv64gc-unknown-uefi-elf, made UEFI
+#                    applications by scripts/elf2efi.py: PORTING.md R8)
 #   KERNEL           the kernel (default target/TRIPLE/release/rustux.efi).
 #                    One built with split_image (releases: B6, docs/BOOT.md
 #                    "The boot partition") carries no system image: its
@@ -37,7 +40,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "${RUSTUX_ARCH:-amd64}" in
 amd64) EFI_TARGET=x86_64-unknown-uefi BOOT_NAME=BOOTX64.EFI ;;
 arm64) EFI_TARGET=aarch64-unknown-uefi BOOT_NAME=BOOTAA64.EFI ;;
-*) echo "build-live-image: RUSTUX_ARCH is amd64 or arm64" >&2; exit 1 ;;
+riscv64) EFI_TARGET=riscv64gc-unknown-uefi-elf BOOT_NAME=BOOTRISCV64.EFI ;;
+*) echo "build-live-image: RUSTUX_ARCH is amd64, arm64 or riscv64" >&2; exit 1 ;;
 esac
 KERNEL_EFI="${KERNEL:-${SCRIPT_DIR}/target/${EFI_TARGET}/release/rustux.efi}"
 SYSTEM_IMG="${SYSTEM_IMG:-$(dirname "$KERNEL_EFI")/system.img}"

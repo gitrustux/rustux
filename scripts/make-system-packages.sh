@@ -20,7 +20,10 @@
 # target/TARGET/release/rustux.efi ($KERNEL) and rboot from
 # rboot/target/TARGET/release/rboot.efi ($RBOOT_EFI). RUSTUX_ARCH=arm64
 # (PORTING.md A8) makes the aarch64 packages (TARGET aarch64-unknown-uefi,
-# Architecture: aarch64); the default is amd64 (x86_64-unknown-uefi).
+# Architecture: aarch64), RUSTUX_ARCH=riscv64 (R8) the riscv64 ones
+# (TARGET riscv64gc-unknown-uefi-elf: the kernel and rboot made UEFI
+# applications by scripts/elf2efi.py, rustux.efi and rboot.efi beside
+# the ELF files); the default is amd64 (x86_64-unknown-uefi).
 set -eu
 # A package's modes are what its files have here: the same for every
 # builder (root's 022, a development account's 002: 2026-12-18)
@@ -31,7 +34,8 @@ V=${2:-0.1.$(git rev-list --count HEAD 2>/dev/null || echo 0)}
 case "${RUSTUX_ARCH:-amd64}" in
 amd64) EFI_TARGET=x86_64-unknown-uefi PKG_ARCH=x86_64 ;;
 arm64) EFI_TARGET=aarch64-unknown-uefi PKG_ARCH=aarch64 ;;
-*) echo "make-system-packages: RUSTUX_ARCH is amd64 or arm64" >&2; exit 2 ;;
+riscv64) EFI_TARGET=riscv64gc-unknown-uefi-elf PKG_ARCH=riscv64 ;;
+*) echo "make-system-packages: RUSTUX_ARCH is amd64, arm64 or riscv64" >&2; exit 2 ;;
 esac
 KERNEL=${KERNEL:-target/$EFI_TARGET/release/rustux.efi}
 # A kernel without its image (the split_image feature, docs/BOOT.md "The

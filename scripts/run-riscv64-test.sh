@@ -22,7 +22,11 @@
 # service running, the command tests (runtests, with the Rust programs
 # from ARCH=riscv64 build-rust.sh; faults as signals), mkfs.ext2 and
 # fsck.ext2 on the disk; the NVMe disk read, the SATA disk written, read
-# back, made ext2 and checked).
+# back, made ext2 and checked), R8 (the firmware's runtime services:
+# efibootmgr reads and writes its variables; a live image as release.sh
+# makes it: build-live-image.sh with a split_image kernel, rboot as
+# BOOTRISCV64.EFI, its menu's server entry, the system image read from
+# beside the kernel, the shell).
 # Also that rboot builds for riscv64 and converts (R0); booting it comes
 # with the image (R8).
 #
@@ -154,6 +158,7 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
     typed 20 'ip addr'
     typed 30 'ping -c 3 10.0.2.2'
     typed 20 'echo failed-services: $(svc list | grep -c failed)'
+    typed 20 'efibootmgr -t 4; efibootmgr | head -1'
     typed 60 'echo nvme-md5: $(blk read nvme0n1 -n 4194304 | md5sum)'
     typed 60 'seq 1 30000 > /tmp/a; blk write sata0 < /tmp/a; echo sata-written'
     typed 60 'test "$(blk read sata0 -n $(wc -c < /tmp/a) | md5sum)" = "$(md5sum < /tmp/a)" && echo sata-read-back'
@@ -182,6 +187,7 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
     check 'boot hart [0-3] \(EFI boot protocol\), 4 harts \(device tree\), timebase 10000000 Hz \(device tree\)' "the boot hart, the harts and the timebase from the device tree"
   fi
   check 'left the firmware \(ExitBootServices\)' "ExitBootServices"
+  check '\[EFI\] runtime services at kernel addresses' "R8: the firmware's runtime services at kernel addresses (SetVirtualAddressMap)"
   check '\[MM\] page allocator: [1-9][0-9]* MiB free' "the page allocator from the memory map"
   check '\[MM\] kernel page tables on \(satp: Sv39\): RAM mapped at 0xffffffc000000000 \([1-9][0-9]* ranges\), devices at 0xffffffe000000000' "R2: the kernel's page tables, Sv39 (the direct map, the device window)"
   check '\[MM\] kernel image relocated to 0xffffffff80000000' "R2: the image relocated to KERNEL_VBASE"
@@ -262,6 +268,7 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
     check 'inet 10\.0\.2\.15/24 .*eth0' "R6: netd: eth0 has its address (DHCP over virtio-net, Rust programs)"
     check '^3 packets transmitted, 3 received' "R6: ping the gateway: 3 replies"
     check '^failed-services: 0$' "R6: no service failed (svc list)"
+    check '^Timeout: 4 seconds' "R8: efibootmgr writes a firmware variable and reads it back"
     check 'nvme 01:00\.0: interrupts: INTx' "R6: the NVMe disk behind a PCIe root port on its wired interrupt"
     check "^nvme-md5: $(head -c 4194304 "$W/disk.img" | md5sum | cut -d' ' -f1) " "R6: the NVMe disk's first 4 MiB read are the host's"
     check 'ahci 02:02\.0: AHCI [0-9.]+, [0-9]+ ports .*, INTx$' "R6: the AHCI controller behind a PCI bridge on its wired interrupt (the pin swizzled)"
@@ -294,6 +301,41 @@ boot acpi virt acpi
 boot devicetree virt,acpi=off fdt
 # no Sstc, as the U74: the tick through SBI TIME
 boot devicetree-nosstc virt,acpi=off fdt ,sstc=off
+# R8: a live image as release.sh makes it (build-live-image.sh): a
+# split_image kernel, its system.img beside it, rboot as BOOTRISCV64.EFI,
+# the system packages; booted from a virtio disk, the menu's server entry
+# (2) chosen on the serial terminal
+if [ "$#" -eq 0 ]; then
+  echo "--- boot: live image"
+  SPLIT=target/split-riscv64
+  R=$SPLIT/riscv64gc-unknown-uefi-elf/release
+  if RUSTC_BOOTSTRAP=1 cargo build "${BUILD[@]}" --target-dir "$SPLIT" --bin rustux --features "uefi_kernel split_image" >/dev/null 2>&1 \
+     && python3 scripts/elf2efi.py "$R/rustux" "$R/rustux.efi" >/dev/null \
+     && KERNEL="$R/rustux.efi" RUSTUX_ARCH=riscv64 RUSTUX_VERSION=0.0.1 PKG_VERSION=0.0.1 OUTPUT_DIR="$W/live" ./build-live-image.sh >/dev/null 2>&1; then
+    log="$W/serial-live.log" sock="$W/serial-live.sock"
+    cp "$VARS" "$W/vars.fd"
+    qemu-system-riscv64 -M virt,acpi=off -cpu rv64,sv48=off,svadu=off -m 1G -smp 4 -nographic -no-reboot \
+      -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE" -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
+      -drive file="$W/live/rustica-live-riscv64-0.0.1.img",format=raw,if=none,id=boot,snapshot=on -device virtio-blk-pci,drive=boot \
+      -chardev socket,id=c0,path="$sock",server=on,wait=off,logfile="$log" -serial chardev:c0 -monitor none </dev/null >/dev/null 2>&1 &
+    pid=$!
+    for t in $(seq 120); do grep -aq 'R U S T I C A' "$log" 2>/dev/null && break; sleep 1; done
+    sleep 2
+    printf '2' | socat - UNIX-CONNECT:"$sock" >/dev/null 2>&1
+    for t in $(seq 180); do grep -aqE 'rustux.*:.*/root.* > |PANIC|EXCEPTION' "$log" 2>/dev/null && break; sleep 1; done
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+    LOG=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log" | tr -d '\r\0')
+    LOGS+="--- live image"$'\n'"$LOG"$'\n'
+    check 'Try Rustica Server' "R8: the firmware starts rboot (BOOTRISCV64.EFI), its menu"
+    check 'rboot: booting rustica ' "R8: the server entry chosen (2, on the serial terminal)"
+    check '\[INIT\] boot image from bootfs=' "R8: the split kernel reads its system image from beside it"
+    check 'rustux.*:.*/root.* > ' "R8: the image's system reaches the shell"
+    if printf '%s\n' "$LOG" | grep -qE 'PANIC|FATAL|KERNEL EXCEPTION'; then echo "  FAIL R8: no panic"; fails=$((fails + 1)); fi
+  else
+    echo "  FAIL R8: the split kernel or the live image did not build"
+    fails=$((fails + 1))
+  fi
+fi
 LOG=$LOGS
 if [ "$fails" -ne 0 ]; then
   echo "--- serial log (last 40 lines)"

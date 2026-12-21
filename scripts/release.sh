@@ -4,10 +4,10 @@
 # the live image is named by it, so an installed Rustica's update check
 # finds each build and the image says which one it is.
 #
-#   scripts/release.sh [--key KEYFILE] [--version V] [--arm64] [--dry-run]
+#   scripts/release.sh [--key KEYFILE] [--version V] [--arm64] [--riscv64] [--dry-run]
 #   scripts/release.sh --promote [V] [--key KEYFILE] [--dry-run]
 #   scripts/release.sh --index
-#   scripts/release.sh --test DIR [--version V] [--arm64] [--promote [V]]
+#   scripts/release.sh --test DIR [--version V] [--arm64] [--riscv64] [--promote [V]]
 #
 # --test DIR (2026-12-18): a release made as a development account can,
 # into DIR and nothing else: the signed repository in
@@ -92,6 +92,15 @@
 # Needs: rustup target add aarch64-unknown-uefi; rustup component add
 # rust-src; clang, lld and the aarch64 libgcc (Debian/Ubuntu: apt install
 # clang lld libgcc-13-dev-arm64-cross). Checked before anything is built.
+#
+# --riscv64 (PORTING.md R8; off unless given): the same for riscv64:
+# testing/riscv64/rustica-live-riscv64-V.img, a preview line on the page
+# until an image has run on a real board. The kernel and rboot are built
+# for targets/riscv64gc-unknown-uefi-elf.json (-Zbuild-std) and made UEFI
+# applications by scripts/elf2efi.py. Needs: rustup component add
+# rust-src; rustup target add riscv64gc-unknown-linux-musl (the Rust
+# programs); clang, lld, python3 and the riscv64 libgcc (apt install
+# clang lld libgcc-13-dev-riscv64-cross). Checked before anything is built.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PROD=$PWD
@@ -104,6 +113,7 @@ KEEP_STABLE=3
 V=""
 DRY=0
 ARM=0
+RV=0
 MODE=build
 TEST=""
 KEY_GIVEN=0
@@ -115,11 +125,12 @@ while [ $# -gt 0 ]; do
         --version) V=${2:-}; shift 2 ;;
         --dry-run) DRY=1; shift ;;
         --arm64) ARM=1; shift ;;
+        --riscv64) RV=1; shift ;;
         --promote) MODE=promote; shift; case ${1:-} in [0-9]*) V=$1; shift ;; esac ;;
         # (--page: its name before releases.json replaced the page)
         --index|--page) MODE=index; shift ;;
         -h|--help) sed -n "2,/^set -euo/p" "$0" | sed "\$d"; exit 0 ;;
-        *) echo "release.sh: $1? (--key PATH, --version V, --arm64, --promote [V], --index, --dry-run, --test DIR)"; exit 2 ;;
+        *) echo "release.sh: $1? (--key PATH, --version V, --arm64, --riscv64, --promote [V], --index, --dry-run, --test DIR)"; exit 2 ;;
     esac
 done
 # The published repository: where the number comes from (only read in a test)
@@ -416,6 +427,16 @@ if [ $ARM -eq 1 ]; then
     ls /usr/lib/gcc-cross/aarch64-linux-gnu/*/libgcc.a >/dev/null 2>&1 || missing="$missing libgcc-13-dev-arm64-cross"
     [ -z "$missing" ] || die "--arm64 needs:$missing (see the top of this script); nothing was built"
 fi
+if [ $RV -eq 1 ]; then
+    missing=""
+    [ -d "$(rustc --print sysroot)/lib/rustlib/src/rust/library" ] || missing="$missing rustup-component:rust-src"
+    [ -d "$(rustc --print target-libdir --target riscv64gc-unknown-linux-musl 2>/dev/null)" ] || missing="$missing rustup-target:riscv64gc-unknown-linux-musl"
+    command -v clang >/dev/null || missing="$missing clang"
+    command -v ld.lld >/dev/null || missing="$missing lld"
+    command -v python3 >/dev/null || missing="$missing python3"
+    ls /usr/lib/gcc-cross/riscv64-linux-gnu/*/libgcc.a >/dev/null 2>&1 || missing="$missing libgcc-13-dev-riscv64-cross"
+    [ -z "$missing" ] || die "--riscv64 needs:$missing (see the top of this script); nothing was built"
+fi
 layout
 
 # --- 2. rboot and the kernels (B6, 2026-12-18; docs/BOOT.md "The boot
@@ -437,6 +458,21 @@ kernels() {   # TRIPLE
     rm -f target/"$t"/release/system.img
     cp target/"$t"/release/rustux.efi "$k/rustux-full.efi"
 }
+# riscv64 (R8): the kernel for the target file, with -Zbuild-std, made a
+# UEFI application by elf2efi (rustux.efi beside the ELF), as kernels does
+RV_T=riscv64gc-unknown-uefi-elf
+RV_BUILD=(--release --target "$PWD/targets/$RV_T.json" -Zbuild-std=core,alloc,compiler_builtins -Zbuild-std-features=compiler-builtins-mem)
+kernels_riscv64() {
+    local k=target/release-kernels/$RV_T r=target/$RV_T/release
+    rm -rf "$k"; mkdir -p "$k"
+    RUSTICA_VERSION="$V" RUSTC_BOOTSTRAP=1 cargo build "${RV_BUILD[@]}" --bin rustux --features "uefi_kernel split_image" || die "the riscv64 kernel (split_image) did not build"
+    python3 scripts/elf2efi.py "$r/rustux" "$k/rustux.efi" >/dev/null || die "elf2efi: the riscv64 split kernel"
+    cp "$r/system.img" "$k/" || die "no riscv64 system.img"
+    [ "$(stat -c %s "$k/rustux.efi")" -lt $((32 * 1024 * 1024)) ] || die "the riscv64 split kernel still carries its image"
+    RUSTICA_VERSION="$V" RUSTC_BOOTSTRAP=1 cargo build "${RV_BUILD[@]}" --bin rustux --features uefi_kernel || die "the riscv64 kernel did not build"
+    rm -f "$r/system.img"
+    python3 scripts/elf2efi.py "$r/rustux" "$k/rustux-full.efi" >/dev/null || die "elf2efi: the riscv64 kernel"
+}
 say "Building rboot and the kernels"
 # The programs kept out of git (the browser: userspace/apps/prebuilt)
 scripts/fetch-prebuilt.sh || die "a program kept out of git is missing (above)"
@@ -450,15 +486,25 @@ if [ $ARM -eq 1 ]; then
     (cd rboot && cargo build --release --target aarch64-unknown-uefi) || die "rboot did not build for aarch64"
     kernels aarch64-unknown-uefi
 fi
+if [ $RV -eq 1 ]; then
+    say "Building for riscv64: the programs, rboot and the kernels"
+    # (into userspace/build/riscv64: nothing committed changes)
+    (cd userspace && ARCH=riscv64 ./build.sh >/dev/null) || die "the riscv64 C programs did not build"
+    (cd userspace && ARCH=riscv64 ./build-rust.sh >/dev/null) || die "the riscv64 Rust programs did not build"
+    (cd rboot && RUSTC_BOOTSTRAP=1 cargo build "${RV_BUILD[@]}") || die "rboot did not build for riscv64"
+    python3 scripts/elf2efi.py rboot/target/$RV_T/release/rboot rboot/target/$RV_T/release/rboot.efi >/dev/null || die "elf2efi: rboot for riscv64"
+    kernels_riscv64
+fi
 # What the packages and the live images take (make-system-packages.sh and
 # build-live-image.sh read KERNEL and SYSTEM_IMG)
 KX=target/release-kernels/x86_64-unknown-uefi
 KA=target/release-kernels/aarch64-unknown-uefi
+KR=target/release-kernels/$RV_T
 
 # --- 3. the system packages, published as V in the testing channel
 say "Publishing the system as $V (testing)"
-SYSTEM_KERNEL_AMD64="$KX/rustux.efi" SYSTEM_KERNEL_ARM64="$KA/rustux.efi" \
-    scripts/publish-repo.sh --key "$KEY" "${PUB_ARGS[@]}" --suite testing --keep "$KEEP_TESTING" --version "$V" $([ $ARM -eq 1 ] && echo --arm64) "$REPO_DIR" || die "publishing failed; the previous index is still in place"
+SYSTEM_KERNEL_AMD64="$KX/rustux.efi" SYSTEM_KERNEL_ARM64="$KA/rustux.efi" SYSTEM_KERNEL_RISCV64="$KR/rustux.efi" \
+    scripts/publish-repo.sh --key "$KEY" "${PUB_ARGS[@]}" --suite testing --keep "$KEEP_TESTING" --version "$V" $([ $ARM -eq 1 ] && echo --arm64) $([ $RV -eq 1 ] && echo --riscv64) "$REPO_DIR" || die "publishing failed; the previous index is still in place"
 
 # --- 4. the live image
 say "Building the live image $V"
@@ -476,6 +522,17 @@ if [ $ARM -eq 1 ]; then
         prune "$TESTING/arm64" "$KEEP_TESTING" - arm64
     else
         echo "release: the aarch64 image did not build (above); the x86-64 build goes on"
+    fi
+fi
+if [ $RV -eq 1 ]; then
+    say "Building the riscv64 live image $V (preview)"
+    mkdir -p "$TESTING/riscv64"; chmod 755 "$TESTING/riscv64"
+    if KERNEL="$KR/rustux.efi" RUSTUX_ARCH=riscv64 RUSTUX_VERSION="$V" PKG_VERSION="$V" OUTPUT_DIR="$TESTING/riscv64" ./build-live-image.sh; then
+        RIMG="$TESTING/riscv64/rustica-live-riscv64-$V.img"
+        echo "$(sha256sum "$RIMG" | cut -d' ' -f1)  rustica-live-riscv64-$V.img" > "$RIMG.sha256"
+        prune "$TESTING/riscv64" "$KEEP_TESTING" - riscv64
+    else
+        echo "release: the riscv64 image did not build (above); the x86-64 build goes on"
     fi
 fi
 

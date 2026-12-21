@@ -251,8 +251,11 @@ from bootfs=`). rboot must be built (`build.sh` does it).
 
 ## Installer test (step 20)
 
-`scripts/run-install-test.sh` (INSTALL.md "Tests"; `ARCH=aarch64` for
-QEMU virt, `PARTS=` for some parts only): with a live medium as
+`scripts/run-install-test.sh` (INSTALL.md "Tests"; `ARCH=aarch64` or
+`ARCH=riscv64` for QEMU virt, `PARTS=` for some parts only; on riscv64,
+whose EDK2 firmware has no USB keyboard driver, rboot's menu and the
+installer are answered on the serial terminal, a socket, and a menu entry
+is chosen by its digit): with a live medium as
 `build-live-image.sh` makes it, eleven QEMU boots: the menu's Install
 entry and the installer answered on the console onto an empty NVMe disk
 (write-locked until then), the disk alone booting through rboot to a
@@ -960,7 +963,7 @@ RISC-V firmware, the same devices and checks; the kernel
 `run-riscv64-test.sh` built).
 docs/PORTING.md.
 
-## riscv64 test (port steps R0-R6; R7: the desktop test above)
+## riscv64 test (port steps R0-R6, R8; R7: the desktop test above)
 
 `scripts/run-riscv64-test.sh` (QEMU `virt` with EDK2's RISC-V firmware
 on OpenSBI, four harts with Sv39 and no Svadu (`-cpu
@@ -1009,7 +1012,15 @@ and `ping 10.0.2.2` (netd on virtio-net: the Rust programs from
 `snapshot=on`; up to 25 min), then `mkfs.ext2 -I` and `fsck.ext2` on the
 disk; the NVMe disk's first 4 MiB read (the host's md5), the SATA disk
 written and read back (md5), `mkfs.ext2` and `fsck.ext2` on it; then QEMU is stopped (up to 180 s a boot
-for the prompt). On the ACPI boot QEMU 8.2 has no MCFG (as no PLIC), so
+for the prompt). R8: on every boot the firmware's runtime services
+moved to kernel addresses (`SetVirtualAddressMap`), and on the
+device-tree boot `efibootmgr -t 4` writes a firmware variable that
+`efibootmgr` reads back; then a fourth boot, from a live image
+(`RUSTUX_ARCH=riscv64 build-live-image.sh` with a split kernel built
+for it) on virtio-blk: the firmware starts rboot as
+`\EFI\BOOT\BOOTRISCV64.EFI`, its menu, the server entry chosen by
+pressing 2 on the serial terminal, the kernel reading `system.img`
+from beside it (`bootfs=`), the shell's prompt. On the ACPI boot QEMU 8.2 has no MCFG (as no PLIC), so
 PCI is not tested there; the test says so. An early trap, a kernel
 exception or a program's fault fails it. Needs socat. Before booting, it
 checks that the kernel never uses gp (`llvm-objdump`: only the trap

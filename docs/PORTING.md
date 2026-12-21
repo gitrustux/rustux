@@ -467,10 +467,23 @@ other harts, power off) is asked of the firmware through SBI.
   virtio-gpu, and the riscv64 kernel (as aarch64's) does not take the
   firmware's GOP framebuffer yet, as x86-64's does: that is the first
   step there.
-- **R8** the image (rboot as
-  `\EFI\BOOT\BOOTRISCV64.EFI`), installing, packages for riscv64
-  (`rpg` knows it already), and `release.sh --riscv64` into
-  `testing/riscv64/` (the folder exists; release.sh makes it).
+- **R8** the image (done 2026-12-20): rboot as
+  `\EFI\BOOT\BOOTRISCV64.EFI` on a live image
+  (`RUSTUX_ARCH=riscv64 build-live-image.sh`), the split kernel
+  (`split_image`: `system.img` from beside it, or `bootfs=`, as on
+  x86-64), the firmware's runtime services after ExitBootServices
+  (`SetVirtualAddressMap`, `efibootmgr`; `noefi` skips them), packages
+  for riscv64 (`make-system-packages.sh`, `publish-repo.sh --riscv64`),
+  the installer (`rustica-install`: `BOOTRISCV64.EFI`, the riscv64
+  kernel package), and `release.sh --riscv64` (the programs, rboot and
+  both kernels built for the target file and converted by elf2efi; the
+  image into `testing/riscv64/`, made with the first one). Tests:
+  `run-riscv64-test.sh` boots such an image through rboot's menu, and
+  `ARCH=riscv64 run-install-test.sh` passes all its parts (A1-H) on
+  `virt,acpi=off`. EDK2's RISC-V firmware has no USB keyboard driver,
+  so rboot's menu (and the firmware's) is used on the serial terminal
+  there; a board's firmware (U-Boot's UEFI on the VisionFive 2) is
+  untested. Next: the firmware's GOP framebuffer (R7's note).
 
 ## What a port still has to do
 

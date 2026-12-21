@@ -51,6 +51,10 @@
 #   scripts/run-install-test.sh [KERNEL.efi]
 #   ARCH=aarch64 scripts/run-install-test.sh     (PORTING.md A8: QEMU virt
 #        with AAVMF, a USB keyboard, the serial console as the log)
+#   ARCH=riscv64 scripts/run-install-test.sh     (PORTING.md R8: QEMU virt
+#        with a device tree and EDK2's RISC-V firmware, a USB keyboard,
+#        the serial console as the log; the kernel, rboot and fakeos made
+#        UEFI applications by scripts/elf2efi.py)
 #   PARTS="A1 A2 C" ...                          (only those parts; default
 #        all: A1 A2 A3 A4 B C D E F G H; G and H need F's installation)
 #
@@ -62,7 +66,7 @@ cd "$(dirname "$0")/.."
 ARCH=${ARCH:-x86_64}
 PARTS=" ${PARTS:-A1 A2 A3 A4 B C D E F G H} "
 part() { [[ $PARTS == *" $1 "* ]]; }
-CODE="" VARS=""
+CODE="" VARS="" SERIAL_IN=0
 case $ARCH in
 x86_64)
     TARGET=x86_64-unknown-uefi FALLBACK=BOOTX64.EFI RUSTUX_ARCH=amd64 QEMU=qemu-system-x86_64
@@ -82,14 +86,27 @@ aarch64)
     CONSOLE=serial INPUT="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0"
     # every instruction emulated: waits are longer
     SLOW=3 ;;
-*) echo "ARCH is x86_64 or aarch64"; exit 2 ;;
+riscv64)
+    TARGET=riscv64gc-unknown-uefi-elf FALLBACK=BOOTRISCV64.EFI RUSTUX_ARCH=riscv64 QEMU=qemu-system-riscv64
+    FW=${RISCV64_FIRMWARE:-/usr/share/qemu-efi-riscv64}
+    [ -f "$FW/RISCV_VIRT_VARS.fd" ] && CODE=$FW/RISCV_VIRT_CODE.fd VARS=$FW/RISCV_VIRT_VARS.fd
+    # (a device tree, as boards; Sv39 harts without Svadu, as
+    # run-riscv64-test.sh)
+    MACHINE="-machine virt,acpi=off -cpu rv64,sv48=off,svadu=off -m 1G -smp 2"
+    CONSOLE=serial INPUT="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0"
+    # (typed on the serial port: EDK2's RISC-V firmware has no USB
+    # keyboard driver, so rboot reads the serial terminal; the kernel
+    # reads it too. Ctrl+Alt+F1 still on the USB keyboard)
+    SERIAL_IN=1
+    SLOW=3 ;;
+*) echo "ARCH is x86_64, aarch64 or riscv64"; exit 2 ;;
 esac
 export RUSTUX_ARCH
 PKG_ARCH=$ARCH
 EFI=${1:-target/$TARGET/release/rustux.efi}
 RB=rboot/target/$TARGET/release
 [ -f "$EFI" ] || { echo "no $EFI (build it first)"; exit 2; }
-[ -f $RB/rboot.efi ] && [ -f $RB/fakeos.efi ] || { echo "no $RB/rboot.efi or fakeos.efi (build.sh builds them)"; exit 2; }
+[ -f $RB/rboot.efi ] && [ -f $RB/fakeos.efi ] || { echo "no $RB/rboot.efi or fakeos.efi (build.sh builds them; riscv64: cargo build for the target file, then scripts/elf2efi.py)"; exit 2; }
 [ -n "$CODE" ] || { echo "the firmware's code and variables (OVMF, AAVMF) not found"; exit 2; }
 export PATH=$PATH:/sbin:/usr/sbin
 for t in $QEMU mkfs.fat fsck.fat mcopy mdir mshowfat e2fsck debugfs socat python3 sha256sum openssl cargo; do
@@ -245,10 +262,12 @@ start_qemu() {  # VARS-FILE DEVICES...
     local vars=$1; shift
     [ -f "$vars" ] || cp "$VARS" "$vars"
     keep_log
-    rm -f "$W/dbg.log" "$W/mon.sock"
+    rm -f "$W/dbg.log" "$W/mon.sock" "$W/ser.sock"
+    local con=(-$CONSOLE file:"$W/dbg.log")
+    [ $SERIAL_IN -eq 1 ] && con=(-chardev socket,id=c0,path="$W/ser.sock",server=on,wait=off,logfile="$W/dbg.log" -serial chardev:c0)
     $QEMU $MACHINE \
         -drive if=pflash,format=raw,readonly=on,file="$CODE" -drive if=pflash,format=raw,file="$vars" \
-        $INPUT $* -nic none -display none -$CONSOLE file:"$W/dbg.log" $([ -n "${ALLOW_REBOOT:-}" ] || echo -no-reboot) -monitor unix:"$W/mon.sock",server,nowait >/dev/null 2>&1 &
+        $INPUT $* -nic none -display none "${con[@]}" $([ -n "${ALLOW_REBOOT:-}" ] || echo -no-reboot) -monitor unix:"$W/mon.sock",server,nowait >/dev/null 2>&1 &
     QPID=$!
 }
 wait_for() {  # TEXT COUNT SECONDS (times SLOW)
@@ -274,8 +293,24 @@ for c in sys.argv[1]:
 print(' '.join(out))
 PY
 }
-keys() { for k in "$@"; do echo "sendkey $k" | socat - UNIX-CONNECT:"$W/mon.sock" >/dev/null; sleep 0.12; done; }
-type_text() { keys $(keymap "$1"); }
+# (SERIAL_IN: keys a terminal sends as bytes go to the serial port)
+serial() { printf '%s' "$1" | socat - UNIX-CONNECT:"$W/ser.sock" >/dev/null; }
+keys() {
+    for k in "$@"; do
+        if [ $SERIAL_IN -eq 1 ]; then
+            case $k in
+            up) serial $'\e[A' ;; down) serial $'\e[B' ;; end) serial $'\e[F' ;; home) serial $'\e[H' ;;
+            ret) serial $'\r' ;; esc) serial $'\e' ;; spc) serial ' ' ;;
+            ?) serial "$k" ;;
+            *) echo "sendkey $k" | socat - UNIX-CONNECT:"$W/mon.sock" >/dev/null ;;
+            esac
+        else
+            echo "sendkey $k" | socat - UNIX-CONNECT:"$W/mon.sock" >/dev/null
+        fi
+        sleep 0.12
+    done
+}
+type_text() { if [ $SERIAL_IN -eq 1 ]; then serial "${1//$'\n'/$'\r'}"; else keys $(keymap "$1"); fi; }
 answer() { wait_for "$1" 1 "${3:-30}" && type_text "$2"; }  # PROMPT TEXT [SECONDS]
 wait_end() { for _ in $(seq $(($1 * 2 * SLOW))); do kill -0 $QPID 2>/dev/null || { QPID=""; return 0; }; sleep 0.5; done; echo "FAIL: QEMU still running"; kill $QPID; QPID=""; fail=1; }
 stop_qemu() { [ -n "$QPID" ] && kill $QPID 2>/dev/null; wait $QPID 2>/dev/null; QPID=""; }
@@ -316,11 +351,18 @@ echo "== A1: install on the empty NVMe disk from the menu's Install entry"
 start_qemu "$W/vars-a.fd" $LIVE $NVME
 if wait_for "rboot: booting rustica in 2 s" 1 60; then
     # (from the default, rustica, down to install: as many rows as rboot's
-    # list has between them; the release medium has its desktop entry too)
-    ents=" $(log | sed -n 's/^rboot: [0-9]* entries: //p' | head -1 | tr -d '\r') "
+    # list has between them; the release medium has its desktop entry too.
+    # Not "^rboot:": the RISC-V firmware's "Press ESCAPE" ends no line)
+    ents=" $(log | sed -n 's/.*rboot: [0-9]* entries: //p' | head -1 | tr -d '\r') "
     pre=${ents%% install *}; from=${ents%% rustica *}
-    for _ in $(seq $(( $(wc -w <<< "$pre") - $(wc -w <<< "$from") ))); do keys down; done
-    keys ret
+    if [ $SERIAL_IN -eq 1 ]; then
+        # (the entry's digit: one byte, where an arrow key is an escape
+        # sequence the firmware's terminal must put back together)
+        keys $(( $(wc -w <<< "$pre") + 1 ))
+    else
+        for _ in $(seq $(( $(wc -w <<< "$pre") - $(wc -w <<< "$from") ))); do keys down; done
+        keys ret
+    fi
     answer "Edition" $'\n' 120
     answer "Keyboard layout" $'\n' 30
     answer "Host name" $'testbox\n'
@@ -518,7 +560,12 @@ echo "-- the menu: Windows"
 start_qemu "$W/vars-c.fd" $DUAL
 if wait_for "rboot: booting rustica in 5 s" 1 90; then
     log | grep -a "rboot: [0-9]* entries"
-    keys end up ret
+    # (Windows is the entry before the last, the firmware setup)
+    if [ $SERIAL_IN -eq 1 ]; then
+        keys $(( $(log | sed -n 's/.*rboot: \([0-9]*\) entries: .*/\1/p' | tail -1) - 1 ))
+    else
+        keys end up ret
+    fi
 fi
 wait_end 60
 expect "auto-windows"

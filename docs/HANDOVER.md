@@ -60,7 +60,7 @@ Server paths that matter:
    `RX_STEPS=~rxdev/handoff`), after reading it.
 3. The owner runs `bash /var/www/rustux.com/step/_stepXX/apply.sh --yes`
    (checks, fast-forward, build, push to GitHub, publish apps), then
-   `cd /var/www/rustux.com/prod && scripts/release.sh` (`--arm64`: the aarch64 image too; the next 0.2.N in
+   `cd /var/www/rustux.com/prod && scripts/release.sh` (`--arm64`, `--riscv64`: those images too; the next 0.2.N in
    the testing channel; `--promote` later makes it stable).
 4. Versions stay `0.2.N` until the public 0.3.0. The last handoff was
    `_stepBP2` (2026-12-20, for release 0.2.55: the boot partition and
@@ -161,10 +161,10 @@ Everything runs in QEMU (`docs/TESTS.md` describes each). Useful ones:
 | `run-desktop-test.sh` (`ARCH=aarch64`, `ARCH=riscv64` too) | 28 desktop checks | 3 min (riscv64 7) |
 | `run-packages-test.sh` | rpg, upgrades | 6 min |
 | `run-rboot-test.sh` | the boot manager, old layout | 1.5 min |
-| `run-install-test.sh` (`ARCH=aarch64`, `PARTS="A1 A2"`, `KEEP_WORK=1`) | installer: erase, upgrades, boot counting, replace, alongside Windows, power cut; F G H: migrating the old layout (B5) | 60-90 min |
+| `run-install-test.sh` (`ARCH=aarch64`, `ARCH=riscv64`, `PARTS="A1 A2"`, `KEEP_WORK=1`) | installer: erase, upgrades, boot counting, replace, alongside Windows, power cut; F G H: migrating the old layout (B5) | 60-90 min |
 | `run-release-migrate-test.sh OLD.img REPODIR PUB.pem` | a released old-layout install (0.2.54) upgraded to a `release.sh --test` build and migrated | 40 min |
 | `run-arm64-test.sh` | aarch64: GICv3, GICv2, rboot image | 7 min |
-| `run-riscv64-test.sh` | riscv64: R0-R1, ACPI and device tree boots | 1.5 min |
+| `run-riscv64-test.sh` | riscv64: R0-R8, ACPI and device tree boots, a live image through rboot | 15-35 min (runtests) |
 | `run-fat-test.sh` | FAT driver against the host's tools | 1.5 min |
 | `run-browser-b1-test.sh`, `run-browser-b2-test.sh`, `run-lb4-review-test.sh`, `run-appupdates-test.sh` | browser, FoxLabs review, app updates | 4-11 min |
 | `run-browser-yt1-test.sh` (`YT_REPLAY=DIR`: a recording made with `YT_RECORD=DIR`, kept out of git) | IntersectionObserver; a recorded YouTube page offline | 6 min; 25 with `YT_REPLAY` |
@@ -210,7 +210,9 @@ polled on the tick as elsewhere), the serial console's input by the UART's inter
 records to inputd); the Rust programs (`ARCH=riscv64 build-rust.sh`),
 faults as signals, the command tests passing on riscv64; R7 the
 desktop (`ARCH=riscv64 run-desktop-test.sh`: the 28 checks pass, no
-kernel change needed). The x86-64 binaries in `userspace/bin` rebuilt for
+kernel change needed); R8 the image (rboot as `BOOTRISCV64.EFI`, the
+split kernel, EFI runtime services, packages, the installer,
+`release.sh --riscv64`; `ARCH=riscv64 run-install-test.sh` passes). The x86-64 binaries in `userspace/bin` rebuilt for
 it (devmgr, inputd, the drivers: x86-64 behaves as before, MSI there):
 `run-riscv64-test.sh`, `qemu-efi-riscv64`
 installed 2026-12-20). It goes in a handoff of its own, with its own

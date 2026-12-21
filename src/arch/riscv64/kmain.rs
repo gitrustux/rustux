@@ -322,6 +322,18 @@ fn main() -> Status {
         say(cmdline());
         say("\n");
     }
+    // bootfs=PATH: the system image from a file on the volume this kernel
+    // was loaded from (rustux::bootfs; docs/BOOT.md "The boot partition");
+    // else, a kernel without its image: the one named after this kernel's
+    // file, beside it (as on x86-64 and aarch64)
+    let found = match cmdline_value("bootfs") {
+        Some(path) => rustux::bootfs::load_file(path),
+        None if cfg!(feature = "split_image") => rustux::bootfs::load_beside_kernel(),
+        None => None,
+    };
+    if let Some(found) = found {
+        unsafe { *BOOTFS_FILE.boot_mut() = found };
+    }
 
     // The firmware's clock, for the wall clock
     if let Ok(t) = uefi::runtime::get_time() {
@@ -330,12 +342,18 @@ fn main() -> Status {
         BOOT_UTC_S.store((s - tz).max(0) as u64, Ordering::Relaxed);
     }
 
+    // The firmware's runtime services (variables: boot entries) are moved
+    // to kernel addresses later (rustux::efi::init)
+    if let Some(st) = uefi::table::system_table_raw() {
+        rustux::efi::note_system_table(st.as_ptr() as u64);
+    }
     let map = unsafe { uefi::boot::exit_boot_services(None) };
     {
         use uefi::boot::MemoryType;
         use uefi::mem::memory_map::MemoryMap;
         let ram = unsafe { RAM.boot_mut() };
         for d in map.entries() {
+            rustux::efi::note_descriptor(d);
             if d.ty == MemoryType::CONVENTIONAL {
                 pmm::note_usable_memory(d.phys_start, d.page_count);
             }
@@ -427,6 +445,17 @@ extern "C" fn kernel_main_high() -> ! {
     say("[MM] running at ");
     say_hex(pc);
     say(" on the kernel stack\n");
+
+    // R8: the firmware's runtime services move to kernel addresses while
+    // its identity map is still there (it runs at physical addresses
+    // during SetVirtualAddressMap); `noefi` skips them (as on aarch64)
+    if cmdline().split(' ').any(|w| w == "noefi") {
+        say("[EFI] noefi: no runtime services\n");
+    } else {
+        say("[EFI] ");
+        say(unsafe { rustux::efi::init() });
+        say("\n");
+    }
 
     // Nothing low is used any more
     unsafe { mmu::drop_identity_map() };
@@ -538,6 +567,10 @@ fn on_svc(f: &mut trap::Frame) {
 struct PageAligned<B: ?Sized>(B);
 static BOOT_PAGES: &PageAligned<[u8]> = &PageAligned(*include_bytes!(concat!(env!("OUT_DIR"), "/bootfs-embed.img")));
 
+/// The system image read from a file (bootfs=, or beside a split kernel):
+/// physical address and length, whole pages; (0, 0) when none
+static BOOTFS_FILE: rustux::sync::BootCell<(u64, usize)> = rustux::sync::BootCell::new((0, 0));
+
 /// R6: the PCI host's configuration space (ECAM): ACPI's MCFG, or the
 /// device tree's host, for which an MCFG is made (rustux::arch::riscv64::pci)
 fn pci_host() {
@@ -572,8 +605,20 @@ fn pci_host() {
 fn start_init() {
     use rustux::kobj::{KObject, Rights};
     use rustux::process::launch::{self, pa};
-    let image: &[u8] = &BOOT_PAGES.0;
+    // bootfs= or the image beside the kernel (loaded before
+    // ExitBootServices), else the image built in
+    let (loaded, loaded_len) = *BOOTFS_FILE.get();
+    let image: &[u8] = if loaded != 0 {
+        say("[INIT] boot image from bootfs=\n");
+        unsafe { core::slice::from_raw_parts(mmu::phys_to_virt(loaded) as *const u8, loaded_len) }
+    } else {
+        &BOOT_PAGES.0
+    };
     if image.is_empty() {
+        if cfg!(feature = "split_image") {
+            panic!("no system image: this kernel carries none and bootfs= was not given or not readable");
+        }
+        // (built before ARCH=riscv64 userspace/build.sh: build.rs allows it)
         say("[INIT] this kernel carries no boot image\n");
         return;
     }
@@ -581,9 +626,10 @@ fn start_init() {
         say("[INIT] no bin/init in the boot image (ARCH=riscv64 userspace/build.sh)\n");
         return;
     };
-    let base = mmu::virt_to_phys(image.as_ptr() as u64);
-    // SAFETY: the image is whole pages in the kernel image, never freed,
-    // and only read through the VMO's mappings
+    let base = if loaded != 0 { loaded } else { mmu::virt_to_phys(image.as_ptr() as u64) };
+    // SAFETY: the image is whole pages (build.rs pads it; a loaded one is
+    // whole LOADER_DATA pages the page allocator never hands out), never
+    // freed, and only read through the VMO's mappings
     let bootfs = match unsafe { rustux::kobj::Vmo::new_wired(base, image.len() as u64) } {
         Ok(v) => v,
         Err(_) => {
@@ -619,6 +665,11 @@ fn start_init() {
     let mut args = launch::ProcArgs::default();
     args.args.extend_from_slice(b"/bin/init\0");
     args.argc = 1;
+    // A test of boot counting (package step E4): an image that fails to
+    // start, as a broken one would (with panic=N it restarts)
+    if cmdline_value("crash") == Some("boot") {
+        panic!("crash=boot on the command line: failing to start, as asked (a test)");
+    }
     for word in cmdline().split(' ').filter(|w| !w.is_empty()) {
         args.args.extend_from_slice(word.as_bytes());
         args.args.push(0);

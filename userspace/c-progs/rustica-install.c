@@ -90,6 +90,10 @@ extern char **environ;
 #define FALLBACK_EFI "BOOTAA64.EFI"
 #define EFI_SUFFIX "aa64"
 #define PKG_ARCH "aarch64"
+#elif defined(__riscv) && __riscv_xlen == 64
+#define FALLBACK_EFI "BOOTRISCV64.EFI"
+#define EFI_SUFFIX "riscv64"
+#define PKG_ARCH "riscv64"
 #else
 #define FALLBACK_EFI "BOOTX64.EFI"
 #define EFI_SUFFIX "x64"
