@@ -964,8 +964,12 @@ and tablet; the same 28 checks, its pauses and time limits three times
 x86-64's: `TIME_SCALE`), and on riscv64: `ARCH=riscv64
 scripts/run-desktop-test.sh` (QEMU virt with a device tree, EDK2's
 RISC-V firmware, the same devices and checks; the kernel
-`run-riscv64-test.sh` built).
-docs/PORTING.md.
+`run-riscv64-test.sh` built). With `GPU=ramfb` (aarch64, riscv64;
+2026-12-20) the screen is the firmware's framebuffer instead (UEFI GOP
+on QEMU's `ramfb`, no virtio-gpu): the kernel's text console and the
+display service on it, at 1024x768 (`video=1024x768`: ramfb offers no
+1280x800); the test's places on the panel are measured from the
+screen's bottom and right (`SCREEN=WxH`, which `GPU=ramfb` sets).
 
 ## riscv64 test (port steps R0-R6, R8; R7: the desktop test above)
 

@@ -464,9 +464,8 @@ other harts, power off) is asked of the firmware through SBI.
   driver, R6), on `virt,acpi=off`: the session, the launcher, windows,
   notifications, logging out and in, the lock screen, the console
   (Ctrl+Alt+F1). Untested: a board's display. The JH7110's is not
-  virtio-gpu, and the riscv64 kernel (as aarch64's) does not take the
-  firmware's GOP framebuffer yet, as x86-64's does: that is the first
-  step there.
+  virtio-gpu; the firmware's GOP framebuffer is the first step there
+  (done 2026-12-20, below).
 - **R8** the image (done 2026-12-20): rboot as
   `\EFI\BOOT\BOOTRISCV64.EFI` on a live image
   (`RUSTUX_ARCH=riscv64 build-live-image.sh`), the split kernel
@@ -483,7 +482,25 @@ other harts, power off) is asked of the firmware through SBI.
   `virt,acpi=off`. EDK2's RISC-V firmware has no USB keyboard driver,
   so rboot's menu (and the firmware's) is used on the serial terminal
   there; a board's firmware (U-Boot's UEFI on the VisionFive 2) is
-  untested. Next: the firmware's GOP framebuffer (R7's note).
+  untested.
+- **The firmware's framebuffer on aarch64 and riscv64** (done
+  2026-12-20): x86-64's GOP code (the mode by `video=` or the screen's
+  EDID, the outputs logged as `[gop]`, the framebuffer recorded for
+  `display_claim`) moved from its kmain to `src/bootfb.rs`, which every
+  architecture calls before ExitBootServices. aarch64 and riscv64 map
+  the framebuffer into the device window for the kernel's text console
+  with `mmu::map_wc`: Normal non-cacheable on aarch64 (the firmware's
+  MAIR index for it, or a free index claimed once its identity map is
+  gone; Device memory would fault on the console's unaligned copies),
+  Svpbmt's NC on riscv64 (without Svpbmt the platform's attributes
+  decide). The display service maps it write-combining as on x86-64
+  (the same portable cache policy). Tests: QEMU's `ramfb` with each
+  firmware: the console (boot messages, the shell) on the screen, and
+  `GPU=ramfb run-desktop-test.sh`'s 28 checks on both. Untested: a
+  board's firmware framebuffer (U-Boot's GOP on the VisionFive 2), and
+  a framebuffer whose display engine does not snoop caches (the
+  direct map still maps a RAM framebuffer cacheable beside the
+  non-cacheable mapping; nothing writes it through the direct map).
 
 ## What a port still has to do
 

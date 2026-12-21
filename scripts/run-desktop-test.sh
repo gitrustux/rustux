@@ -18,6 +18,7 @@
 #   scripts/run-desktop-test.sh [KERNEL.efi]
 #   ARCH=aarch64 scripts/run-desktop-test.sh [KERNEL.efi]
 #   ARCH=riscv64 scripts/run-desktop-test.sh [KERNEL.efi]
+#   ARCH=aarch64|riscv64 GPU=ramfb scripts/run-desktop-test.sh [KERNEL.efi]
 #
 # Needs qemu-system-x86_64, OVMF, mtools, python3. ARCH=aarch64 (PORTING.md
 # A7): QEMU's virt machine with AAVMF instead, the kernel passed with
@@ -31,6 +32,16 @@ set -u
 cd "$(dirname "$0")/.."
 ARCH=${ARCH:-x86_64}
 case $ARCH in x86_64|aarch64|riscv64) ;; *) echo "ARCH is x86_64, aarch64 or riscv64"; exit 2;; esac
+# GPU=ramfb (aarch64, riscv64): the firmware's framebuffer (GOP on QEMU's
+# ramfb) instead of virtio-gpu-pci: the kernel's console and the display
+# service on it, at 1024x768 (video=; ramfb offers no 1280x800)
+GPU=${GPU:-virtio}
+case $GPU in
+virtio) GPU_DEV=-device\ virtio-gpu-pci VIDEO="" ;;
+ramfb) [ "$ARCH" != x86_64 ] || { echo "GPU=ramfb is for ARCH=aarch64 or riscv64"; exit 2; }
+       GPU_DEV=-device\ ramfb VIDEO=" video=1024x768"; export SCREEN=1024x768 ;;
+*) echo "GPU is virtio or ramfb"; exit 2 ;;
+esac
 if [ "$ARCH" = aarch64 ]; then
     EFI=${1:-target/aarch64-unknown-uefi/release/rustux.efi}
     [ -f "$EFI" ] || { echo "no $EFI (build it first)"; exit 2; }
@@ -47,7 +58,7 @@ if [ "$ARCH" = aarch64 ]; then
         cp /usr/share/AAVMF/AAVMF_VARS.fd "$W/vars.fd"
         qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a72 -m "${MEM:-1G}" -smp 2 \
             -drive if=pflash,format=raw,readonly=on,file="$W/code.fd" -drive if=pflash,format=raw,file="$W/vars.fd" \
-            -kernel "$EFI" -append "desktop nowelcome" -device virtio-gpu-pci \
+            -kernel "$EFI" -append "desktop nowelcome$VIDEO" $GPU_DEV \
             -device qemu-xhci,id=kx -device usb-kbd,bus=kx.0 \
             -display none -serial file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
             -qmp unix:"$W/qmp",server,nowait "${@:2}" >/dev/null 2>&1 &
@@ -72,7 +83,7 @@ if [ "$ARCH" = riscv64 ]; then
         qemu-system-riscv64 -machine virt,acpi=off -cpu rv64,sv48=off,svadu=off -m "${MEM:-1G}" -smp 2 \
             -drive if=pflash,format=raw,unit=0,readonly=on,file="$FW/RISCV_VIRT_CODE.fd" \
             -drive if=pflash,format=raw,unit=1,file="$W/vars.fd" \
-            -kernel "$EFI" -append "desktop nowelcome" -device virtio-gpu-pci \
+            -kernel "$EFI" -append "desktop nowelcome$VIDEO" $GPU_DEV \
             -device qemu-xhci,id=kx -device usb-kbd,bus=kx.0 \
             -display none -serial file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
             -qmp unix:"$W/qmp",server,nowait "${@:2}" >/dev/null 2>&1 &
@@ -156,7 +167,13 @@ def qmp_events(events):
     qmp.readline()
     time.sleep(0.15)
 
-SW, SH = 1280, 800
+# The screen (SCREEN=WxH: ramfb's 1024x768); the panel's places are
+# measured from the bottom and right of x86-64's 1280x800
+SW, SH = map(int, os.environ.get('SCREEN', '1280x800').split('x'))
+def R(x):
+    return SW - (1280 - x)
+def B(y):
+    return SH - (800 - y)
 
 def to(x, y):
     # The compositor maps 0..32767 onto 0..SW-1: the smallest value that lands on x
@@ -261,14 +278,14 @@ if not wait(r'rustux.*:.*/root.* > ', 120):
     sys.exit(1)
 
 # 1. The desktop at boot
-check(wait_pixel(25, 787, ACCENT, 90), 'the desktop starts at boot: the panel (Applications)')
+check(wait_pixel(25, B(787), ACCENT, 90), 'the desktop starts at boot: the panel (Applications)')
 px = screen()
-check(not near(px(640, 300), 0x0B0A10, 2), 'the wallpaper (%06x)' % px(640, 300))
+check(not near(px(SW // 2, 300), 0x0B0A10, 2), 'the wallpaper (%06x)' % px(SW // 2, 300))
 
 # 2. The launcher
-click(25, 782)
+click(25, B(782))
 check(wait_pixel(160, 90, 0x16141E, 20), 'Apps opens the menu (its Files favorite; %06x)' % screen()(160, 90))
-click(25, 782)
+click(25, B(782))
 pause(3)
 check(not near(screen()(160, 90), 0x16141E, 2), 'Apps again closes the menu (%06x)' % screen()(160, 90))
 key('meta_l')
@@ -291,7 +308,7 @@ def rclick(x, y):
 def find_in_panel(colour, tol=6, x0=40, x1=900):
     px = screen()
     for x in range(x0, x1):
-        if near(px(x, 782), colour, tol):
+        if near(px(x, B(782)), colour, tol):
             return x
     return None
 
@@ -307,7 +324,7 @@ pause(6)
 gx = find_in_panel(GEAR_TILE)
 check(gx is not None, "Settings' window button has its icon, the gear (x %s)" % gx)
 if gx is not None:
-    rclick_menu(gx + 4, 782)
+    rclick_menu(gx + 4, B(782))
     # New window, Pin to taskbar, Close window (2026-12-09): the second
     key('tab')
     key('tab')
@@ -316,7 +333,7 @@ if gx is not None:
     gx2 = find_in_panel(GEAR_TILE, 6, 40, 400)
     check(gx2 is not None, 'a right click on its button, Pin to taskbar: Settings is a launcher (x %s)' % gx2)
     if gx2 is not None:
-        rclick_menu(gx2 + 4, 782)
+        rclick_menu(gx2 + 4, B(782))
         key('tab')
         key('tab')
         key('ret')
@@ -352,9 +369,9 @@ key('ctrl-alt-f7')
 pause(1)
 
 # 4. Log out (the power button, its menu's Log out), the login, alice
-click(1252, 782)
+click(R(1252), B(782))
 pause(3)
-click(1145, 525)
+click(R(1145), B(525))
 check(wait_pixel(SW // 2, 20, 0x0B0A10, 15, 2), 'Log out: the graphical login, full screen')
 pause(2)
 type_('alice')
@@ -364,17 +381,17 @@ key('ret')
 pause(3)
 type_('secret')
 key('ret')
-check(wait_pixel(25, 787, ACCENT, 30), 'alice logs in: her panel')
+check(wait_pixel(25, B(787), ACCENT, 30), 'alice logs in: her panel')
 pause(2)
 
 # 5. Lock
-click(25, 782)
+click(25, B(782))
 pause(3)
 key('ret')          # an application in her session, to be killed at logout
 pause(3)
-click(1252, 782)    # the power button, its menu's Lock screen
+click(R(1252), B(782))    # the power button, its menu's Lock screen
 pause(3)
-click(1145, 487)
+click(R(1145), B(487))
 pause(2)
 px = screen()
 check(px(SW // 2, SH // 2 - 30) == LOCKBOX, 'Lock: the lock screen')
@@ -387,12 +404,12 @@ type_('secret')
 key('ret')
 pause(2)
 px = screen()
-check(px(SW // 2, SH // 2 - 30) != LOCKBOX and near(px(25, 787), ACCENT, 8), 'her password unlocks')
+check(px(SW // 2, SH // 2 - 30) != LOCKBOX and near(px(25, B(787)), ACCENT, 8), 'her password unlocks')
 
 # Log out again: her programs go
-click(1252, 782)
+click(R(1252), B(782))
 pause(3)
-click(1145, 525)
+click(R(1145), B(525))
 pause(4)
 
 # 6. The console, and what happened

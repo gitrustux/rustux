@@ -347,6 +347,9 @@ fn main() -> Status {
     if let Some(st) = uefi::table::system_table_raw() {
         rustux::efi::note_system_table(st.as_ptr() as u64);
     }
+    // The firmware's framebuffer, while its graphics output can be asked
+    // (video= chooses the mode, as on x86-64)
+    rustux::bootfb::capture(cmdline_value("video"));
     let map = unsafe { uefi::boot::exit_boot_services(None) };
     {
         use uefi::boot::MemoryType;
@@ -479,6 +482,10 @@ extern "C" fn kernel_main_high() -> ! {
         platform::set_boot_utc(utc as i64 * 1_000_000_000);
     }
 
+    // The text console on the firmware's framebuffer (rustux::bootfb),
+    // mapped non-cacheable into the device window
+    let quiet = cmdline().split(' ').any(|w| w == "quiet");
+    rustux::bootfb::start_console(|a, n| unsafe { mmu::map_wc(a, n, page) }, quiet);
     self_test();
     mmu_self_test(pc);
     traps_and_interrupts();

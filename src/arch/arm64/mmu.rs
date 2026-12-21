@@ -197,6 +197,8 @@ pub unsafe fn init(ram: &[(u64, u64)], alloc: AllocFn) -> Result<(), &'static st
         }
     };
     let device = mair_index(mair, &[0x00, 0x04]).ok_or("mmu: no device MAIR index")?;
+    // Normal non-cacheable (framebuffers): the firmware's; without one, a
+    // free index once its identity map is gone (claim_nc_index)
     if let Some(nc) = mair_index(mair, &[0x44]) {
         NC_IDX.store(nc, Ordering::Relaxed);
     }
@@ -269,6 +271,21 @@ pub unsafe fn map_firmware(paddr: u64, size: u64, code: bool, alloc: AllocFn) ->
 
 /// Device registers mapped into the kernel's device window; their address
 pub unsafe fn map_mmio(paddr: u64, size: u64, alloc: AllocFn) -> Result<u64, &'static str> {
+    map_window(paddr, size, attrs(Kind::Device), alloc)
+}
+
+/// A framebuffer mapped into the device window: Normal non-cacheable
+/// (any access size and alignment, as the console's copies need; Device
+/// memory faults on unaligned ones), never executable; its address
+pub unsafe fn map_wc(paddr: u64, size: u64, alloc: AllocFn) -> Result<u64, &'static str> {
+    let nc = NC_IDX.load(Ordering::Relaxed);
+    if nc == u64::MAX {
+        return Err("mmu: no non-cacheable MAIR index");
+    }
+    map_window(paddr, size, (nc << 2) | AF | PXN | UXN, alloc)
+}
+
+unsafe fn map_window(paddr: u64, size: u64, flags: u64, alloc: AllocFn) -> Result<u64, &'static str> {
     let off = paddr & (PAGE - 1);
     let pa = paddr - off;
     let len = (size + off + PAGE - 1) & !(PAGE - 1);
@@ -279,7 +296,7 @@ pub unsafe fn map_mmio(paddr: u64, size: u64, alloc: AllocFn) -> Result<u64, &'s
     // pages only: device mappings are small and scattered
     let mut i = 0;
     while i < len {
-        map_page(kernel_root(), va + i, pa + i, attrs(Kind::Device), alloc)?;
+        map_page(kernel_root(), va + i, pa + i, flags, alloc)?;
         i += PAGE;
     }
     asm!("dsb ishst", "isb", options(nostack, preserves_flags));
@@ -400,6 +417,30 @@ pub unsafe fn drop_identity_map() {
         tcr = in(reg) tcr,
         options(nostack, preserves_flags),
     );
+    claim_nc_index();
+}
+
+/// Normal non-cacheable for framebuffers (`map_wc`, user write-combining)
+/// when the firmware's MAIR has none: an index whose attribute is 0 and
+/// that is not the kernel's Normal or Device one. Only now, with the
+/// firmware's identity map gone (it may map devices through such an
+/// index); every CPU, the others with the value the boot CPU chose.
+unsafe fn claim_nc_index() {
+    let mut mair: u64;
+    asm!("mrs {}, mair_el1", out(reg) mair, options(nomem, nostack, preserves_flags));
+    let mut nc = NC_IDX.load(Ordering::Acquire);
+    if nc == u64::MAX {
+        let (normal, device) = (NORMAL_IDX.load(Ordering::Relaxed), DEVICE_IDX.load(Ordering::Relaxed));
+        let Some(i) = (1..8).find(|&i| i != normal && i != device && (mair >> (i * 8)) & 0xff == 0) else {
+            return;
+        };
+        NC_IDX.store(i, Ordering::Release);
+        nc = i;
+    }
+    if (mair >> (nc * 8)) & 0xff != 0x44 {
+        mair = (mair & !(0xff << (nc * 8))) | (0x44 << (nc * 8));
+        asm!("msr mair_el1, {}", "isb", in(reg) mair, options(nostack, preserves_flags));
+    }
 }
 
 // ---------------------------------------------------------------------

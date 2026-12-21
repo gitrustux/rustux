@@ -328,6 +328,14 @@ pub unsafe fn map_mmio(paddr: u64, size: u64, alloc: AllocFn) -> Result<u64, &'s
     map_window(paddr, size, attrs(Kind::Device), alloc)
 }
 
+/// A framebuffer mapped into the device window: non-cacheable memory
+/// (Svpbmt's NC, which allows any access size and alignment; without
+/// Svpbmt the platform's memory attributes decide), never executable;
+/// its address
+pub unsafe fn map_wc(paddr: u64, size: u64, alloc: AllocFn) -> Result<u64, &'static str> {
+    map_window(paddr, size, V | R | W | G | A | D | if svpbmt() { PBMT_NC } else { 0 }, alloc)
+}
+
 unsafe fn map_window(paddr: u64, size: u64, bits: u64, alloc: AllocFn) -> Result<u64, &'static str> {
     if !hhdm_ready() {
         return Err("mmu: no kernel page tables yet");
