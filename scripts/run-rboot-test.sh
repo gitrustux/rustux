@@ -156,14 +156,16 @@ if wait_for "$PROMPT" 1 120; then
 fi
 wait_end 60
 log | grep -a "^rboot: booting\|rescue mode" | head -5
-log | sed -n '/efibootmgr | head/,$p' | head -8
+# (from the first command's output, not the line typed: a driver's late
+# message, ahci's about the CD drive, can land in the middle of it)
+log | sed -n '/^BootCurrent:/,$p' | head -8
 [ -n "$NUM" ] && expect "BootCurrent: $NUM"
 expect "rboot: booting rustica-recovery in 1 s"
 expect "rboot: booting rustica-recovery (\\EFI\\Rustica\\rustux.efi rescue)"
 expect "init: rescue mode"
 expect "Current entry: rustica-recovery"
 expect "Default entry: rustica-recovery (set with bootctl set-default)"
-log | sed -n '/efibootmgr | head/,$p' | grep -aq "^yes" || { echo "FAIL: reboot-to-firmware did not read back yes"; fail=1; }
+log | sed -n '/^BootCurrent:/,$p' | grep -aq "^yes" || { echo "FAIL: reboot-to-firmware did not read back yes"; fail=1; }
 
 if [ -n "$BOOTFS" ]; then
     echo "== boot 6: the boot image from the ESP (bootfs=)"
