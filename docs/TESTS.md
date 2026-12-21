@@ -315,8 +315,12 @@ why the old layout stays; the partition table is unchanged, byte for byte.
 `LIVE_IMG=FILE` (2026-12-18): the medium is that live image (a copy; its
 loader.conf set to the server entry, 2 s), as `release.sh` made it, not
 one made from the kernel given; the versions checked are its packages'
-and the next two (the upgrades, made from the kernel given). A1 counts
+and the next two (the upgrades, made from the kernel given), and its
+image package's files are counted as its kernel is built (split, with
+`system.img` beside it, or not), whatever the kernel given. A1 counts
 the rows from the default entry to Install in rboot's list.
+`ARCH=riscv64 LIVE_IMG=` with `release.sh --test --riscv64`'s image
+passes A1-A4 (2026-12-20).
 
 ## A released installation upgraded and migrated (2026-12-18)
 

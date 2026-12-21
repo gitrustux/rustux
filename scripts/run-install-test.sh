@@ -150,10 +150,14 @@ PY
     V1=$(mdir -b -i "$LP" ::/rustica/packages | sed -n 's|.*/rustica-system-\([^_/]*\)_.*|\1|p' | head -1)
     [ -n "$V1" ] || { echo "$LIVE_IMG: no rustica-system package in \\rustica\\packages"; exit 2; }
     mtype -i "$LP" ::/EFI/Rustica/rustux.efi > /dev/null || exit 2
+    # (its kernel split from its image, as releases are, or not: what the
+    # base's package holds, whichever kernel this test was given)
+    V1_SLIM=0
+    mtype -i "$LP" ::/EFI/Rustica/system.img > /dev/null 2>&1 && V1_SLIM=1
     V2=${V1%.*}.$((${V1##*.} + 1)) V3=${V1%.*}.$((${V1##*.} + 2))
     echo "the live medium: $LIVE_IMG (image $V1); the upgrades: $V2, $V3"
 else
-V1=0.1.1 V2=0.1.2 V3=0.1.3
+V1=0.1.1 V2=0.1.2 V3=0.1.3 V1_SLIM=$SLIM
 mkdir -p "$W/live/EFI/BOOT" "$W/live/EFI/Rustica" "$W/live/loader/entries"
 cp $RB/rboot.efi "$W/live/EFI/BOOT/$FALLBACK"
 cp $RB/rboot.efi "$W/live/EFI/Rustica/rboot.efi"
@@ -416,7 +420,7 @@ expect "Rustica Server  (default)  (selected)"
 expect "rpg boot: Rustica Server $V1 (the server edition)"
 expect_re "rustica-system-$V1RE +$V1RE +$PKG_ARCH +the Rustica system image $V1RE"
 expect_re "rustica-server +$V1RE +all +Rustica's server edition"
-expect "rustica-system-$V1: $((1 + SLIM)) files as installed"
+expect "rustica-system-$V1: $((1 + V1_SLIM)) files as installed"
 expect_re "newest +$V1RE "
 expect "file:///mnt/repo redfox: 5 packages"
 expect "rustica-system: $V1 -> $V2 (0 files)"
