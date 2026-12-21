@@ -186,6 +186,7 @@ migrate test from 0.2.57.
 | B5 | A Google test account to try them with (the owner's) | question |
 | B6 | Rumble: indexedDB (on in Servo, or a store of ours), the ad's player | M |
 | B7 | Files dropped on a page (uploads by drag and drop) | M |
+| B8 | Images that need the sign-in: rustux.com's forum serves attachments only to members (`index.php?attachments/...` answers 403 "must be logged-in" without its cookie); in Rustica the screenshot in a post (thread foxlab-reports, post 6) does not show though the browser was signed in. Likely the session cookie is not sent with image requests, or not kept across the browser's restart (the browser test's one known failing check: a lasting cookie not sent after a restart). A local test: an image behind a cookie, before and after a restart | S-M |
 | M-ad | The ad and tracker blocker (an M item): it may also clear Rumble's pre-roll | M |
 | M-rv | Reader view (an M item) | M |
 
