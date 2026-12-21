@@ -21,7 +21,15 @@
 #     status, then the migration;
 #  4. the boot partition starts (counted), is blessed, the old files leave
 #     the EFI partition; rpg verify, rpg boot status.
-# Then the host's e2fsck and fsck.fat. KEEP_WORK=1, LOGDIR=DIR as in
+# Then the host's e2fsck and fsck.fat.
+#
+# An old image of the new layout (0.2.55 on: its EFI partition holds
+# EFI/Rustica/system.img, the split kernel's image; 2026-12-20) installs
+# with --mode erase on an empty disk, upgrades the same way, and its third
+# boot is the new build from the boot partition (counted, then good),
+# rpg verify; every partition clean on the host. No migration.
+#
+# KEEP_WORK=1, LOGDIR=DIR as in
 # run-install-test.sh. 2 GiB of memory (MEM=): 0.2.54's live session runs
 # out of 1 GiB while its rpg installs (fixed in B4, after 0.2.54).
 set -u
@@ -149,8 +157,11 @@ import struct, sys
 d = open(sys.argv[1], 'rb'); d.seek(1024 + 32); print(struct.unpack('<Q', d.read(8))[0])
 PY
 )
-OLDV=$(mdir -b -i "$W/live.img@@$((OLDV * 512))" ::/rustica/packages | sed -n 's|.*/rustica-system-\([^_/]*\)_.*|\1|p' | head -1)
-echo "the old image: $OLDV ($OLD); the new: $NEWV ($REPO, suite $SUITE)"
+LIVEOFF=$((OLDV * 512))
+OLDV=$(mdir -b -i "$W/live.img@@$LIVEOFF" ::/rustica/packages | sed -n 's|.*/rustica-system-\([^_/]*\)_.*|\1|p' | head -1)
+NEWL=0
+mdir -b -i "$W/live.img@@$LIVEOFF" ::/EFI/Rustica/system.img >/dev/null 2>&1 && NEWL=1
+echo "the old image: $OLDV ($OLD$([ $NEWL = 1 ] && echo ', the boot partition layout')); the new: $NEWV ($REPO, suite $SUITE)"
 
 # ---- UPGRADE_FROM=DIR: only the upgrade, from a disk SAVE_BEFORE_UPGRADE
 # saved (2026-12-18: 0.2.54's rpg sometimes fails to write the new image):
@@ -201,6 +212,74 @@ if [ -n "${UPGRADE_FROM:-}" ]; then
     esp_report first before
     [ "$att1" = FAILED ] && esp_report second before
     exit 0
+fi
+
+# Every partition of the disk, checked by its type (the new layout's)
+check_all() {
+    python3 - "$W/disk.img" <<'PY' > "$W/parts"
+import struct, sys, uuid
+d = open(sys.argv[1], 'rb')
+for i in range(128):
+    d.seek(1024 + i * 128); e = d.read(128)
+    t = str(uuid.UUID(bytes_le=e[:16]))
+    if t == '00000000-0000-0000-0000-000000000000': continue
+    kind = {'c12a7328-f81f-11d2-ba4b-00a0c93ec93b': 'fat the-EFI-partition', 'bc13c2ff-59e6-4262-a352-b275fd6f7172': 'fat the-boot-partition',
+            '0fc63daf-8483-4772-8e79-3d69d8477de4': 'ext4 the-root'}.get(t, 'other ' + t)
+    print(i + 1, kind)
+PY
+    while read -r n fs name; do
+        [ "$fs" = other ] && { echo "partition $n: type $name, not checked"; continue; }
+        check_part "$n" "${name//-/ } (p$n)" "$fs"
+    done < "$W/parts"
+}
+
+if [ $NEWL = 1 ]; then
+    truncate -s 4G "$W/disk.img"
+    echo "== 1: $OLDV's live session installs Rustica on an empty disk (erase mode: the boot partition layout)"
+    start_qemu $LIVE $DISK
+    if wait_for "rboot: booting desktop in" 1 90; then
+        keys down ret
+        if wait_for "rustux:/root > " 1 240; then
+            type_text "rustica-install --disk nvme0n1 --mode erase --user dave --password pw4 --hostname oldbox --yes --no-reboot && echo INSTALLED-\$((40+2)); poweroff"$'\n'
+        fi
+    fi
+    wait_end 2400
+    log | grep -a "^Boot:\|installed on\|rustica-install:" | head -5
+    [ "$(log | grep -ac "^INSTALLED-42")" -ge 1 ] || { echo "FAIL: not installed"; fail=1; }
+
+    echo "== 2: $OLDV installed: its rpg takes the test key and the repository, upgrades to $NEWV"
+    start_qemu $DISK $REPOD
+    if answer "oldbox $LOGIN" $'dave\n' 240; then
+        answer "Password: " $'pw4\n'
+        answer "dave@" $'cat /etc/os-release | grep VERSION_ID; rpg boot status\n'
+        wait_for "dave@" 2 60 && type_text $'echo pw4 | sudo -S sh -c "mount \\$(blkid -L RPGREPO) /mnt && sh /mnt/upgrade.sh"; echo UPGRADED-$((40+2)); sudo poweroff\n'
+        wait_for "UPGRADED-42" 1 2400 && answer "assword" $'pw4\n'
+    fi
+    wait_end 120
+    log | grep -a "VERSION_ID\|rpg\|rustica-system" | grep -v '^dave@' | head -20
+    expect "VERSION_ID=$OLDV"
+    expect "rustica-system: $OLDV -> $NEWV"
+    log | grep -a "^UPGRADE-RETRIED\|; nothing was changed" | sed 's/^/FAIL: /'
+    log | grep -aq "^UPGRADE-RETRIED" && fail=1
+
+    echo "== 3: $NEWV starts from the boot partition (counted), is blessed; rpg verify"
+    start_qemu $DISK
+    if answer "oldbox $LOGIN" $'dave\n' 240; then
+        answer "Password: " $'pw4\n'
+        answer "dave@" $'cat /etc/os-release | grep VERSION_ID; for i in $(seq 90); do rpg boot status | grep -q "good: it started" && break; sleep 2; done; rpg boot status; mount | grep nvme0n1; rpg verify; echo pw4 | sudo -S poweroff\n'
+        wait_for "power-off" 1 400
+    fi
+    wait_end 120
+    log | grep -a "^rboot: \|VERSION_ID\|good\|files as installed" | head -20
+    expect "VERSION_ID=$NEWV"
+    expect_re "rboot: boot partition [0-9a-f-]+"
+    expect_re "rboot: rustica: try 1 of 3"
+    expect_re "newest +$NEWV +good: it started"
+    expect_re "on /boot/rustica type vfat \(rw\)"
+    expect_re "rustica-system-$NEWV: [0-9]+ files as installed"
+    check_all
+    [ $fail = 0 ] && echo "run-release-migrate-test: all checks passed"
+    exit $fail
 fi
 
 echo "== 1: $OLDV's live session installs the old layout (manual mode)"

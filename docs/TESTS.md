@@ -339,6 +339,14 @@ fixed in B4, after 0.2.54). First passed 2026-12-18: 0.2.54 to 0.2.55.
 In a full run, when 0.2.54's rpg cannot write the image (below) the test
 runs `rpg upgrade` again and says so (`NOTE: UPGRADE-RETRIED`).
 
+An old image of the boot partition layout (0.2.55 on; told by the split
+kernel's `EFI/Rustica/system.img` on its EFI partition; 2026-12-20): it
+installs with `--mode erase` on an empty 4 GiB disk, its rpg upgrades once
+(a second try fails the test here), and the new build starts from the
+boot partition, counted (try 1 of 3) and then good; `rpg verify`; every
+partition, found by its type, clean on the host. No migration. The PC's
+path: 0.2.55 to the next build.
+
 The upgrade alone, repeatable: `SAVE_BEFORE_UPGRADE=DIR` stops after the
 installation and keeps its disk and firmware variables;
 `UPGRADE_FROM=DIR` (the same arguments) runs only the upgrade from a copy
