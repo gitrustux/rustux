@@ -94,13 +94,14 @@
 # clang lld libgcc-13-dev-arm64-cross). Checked before anything is built.
 #
 # --riscv64 (PORTING.md R8; off unless given): the same for riscv64:
-# testing/riscv64/rustica-live-riscv64-V.img, a preview line on the page
-# until an image has run on a real board. The kernel and rboot are built
-# for targets/riscv64gc-unknown-uefi-elf.json (-Zbuild-std) and made UEFI
-# applications by scripts/elf2efi.py. Needs: rustup component add
-# rust-src; rustup target add riscv64gc-unknown-linux-musl (the Rust
-# programs); clang, lld, python3 and the riscv64 libgcc (apt install
-# clang lld libgcc-13-dev-riscv64-cross). Checked before anything is built.
+# testing/riscv64/rustica-live-riscv64-V.img, a preview until an image
+# has run on a real board. The kernel and rboot are built for
+# targets/riscv64gc-unknown-uefi-elf.json and the Rust programs for
+# riscv64gc-unknown-linux-musl, all with -Zbuild-std (no rustup target
+# to add), the kernel and rboot made UEFI applications by
+# scripts/elf2efi.py. Needs: rustup component add rust-src; clang, lld,
+# python3 and the riscv64 libgcc (apt install clang lld
+# libgcc-13-dev-riscv64-cross). Checked before anything is built.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PROD=$PWD
@@ -430,7 +431,6 @@ fi
 if [ $RV -eq 1 ]; then
     missing=""
     [ -d "$(rustc --print sysroot)/lib/rustlib/src/rust/library" ] || missing="$missing rustup-component:rust-src"
-    [ -d "$(rustc --print target-libdir --target riscv64gc-unknown-linux-musl 2>/dev/null)" ] || missing="$missing rustup-target:riscv64gc-unknown-linux-musl"
     command -v clang >/dev/null || missing="$missing clang"
     command -v ld.lld >/dev/null || missing="$missing lld"
     command -v python3 >/dev/null || missing="$missing python3"

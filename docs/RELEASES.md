@@ -145,9 +145,9 @@ x86-64 only for now.
 riscv64: `testing/riscv64/rustica-live-riscv64-V.img`, a preview until an
 image has run on a real board. Its kernel and rboot are built for
 `targets/riscv64gc-unknown-uefi-elf.json` and made UEFI applications by
-`scripts/elf2efi.py`. It needs rust-src, the
-`riscv64gc-unknown-linux-musl` Rust target, clang, lld, python3 and the
-riscv64 libgcc (`libgcc-13-dev-riscv64-cross`), checked before anything
+`scripts/elf2efi.py`; everything for riscv64 is built with
+`-Zbuild-std`, so it needs rust-src (no rustup target), clang, lld,
+python3 and the riscv64 libgcc (`libgcc-13-dev-riscv64-cross`), checked before anything
 is built. `--arm64` and `--riscv64` go together.
 
 ### releases.json
