@@ -923,7 +923,10 @@ sandboxed and tiled right, a desktop folder dropped on it; three FoxLabs
 "all" reports by a user through sudo and 200 `ls /boot` (fsd once freed
 the boot image's top directory twice); `fshold` fills fsd's connections
 (opens fail with "Too many open files", fsd warns in the kernel log,
-programs start again once they are closed). Passes when the kernel log
+programs start again once they are closed); a root-only
+`mkdir /run/fsd-test-pause` makes fsd answer nothing for 25 s, and init's
+watchdog must say so ("has not answered for 1x s") and then "answers
+again" (2026-12-22). Passes when the kernel log
 has no "filesystem service ended" and no bad free.
 
 ## Leak test (2026-11-26)

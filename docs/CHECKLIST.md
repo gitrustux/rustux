@@ -711,9 +711,9 @@ The owner's tests and four reports; the plan for all of it, with the M items, is
 What is left after 0.2.58's group 1, in order (the plan for groups 2-4 is `docs/design/plan-0.2.58.md`; FoxLabs' steps are `LABS.md`, what is built `LAB.md`).
 
 **0.2.58, still open**
-- [ ] **A watchdog for `fsd`**: init asks it something every few seconds and logs, with `fsd`'s CPU time, when it does not answer (L2's last part)
-- [ ] **`fsd` restarted when it ends**: the programs' open files would have to reconnect; to be designed first, not promised (L3's last part)
-- [ ] The release checks: the installer test (A1-A4) and the migrate test from 0.2.57
+- [x] **A watchdog for `fsd`** (2026-12-22, QEMU): init stats `/` every 5 s and logs, with `fsd`'s CPU time, when it is 15 s late, each minute after, and when it answers again; `run-fsd-test.sh` pauses fsd 25 s to check it
+- [ ] **`fsd` restarted when it ends**: designed and deferred (2026-12-22): fsd holds the tmpfs, the mounts and every program's open files, so a new one would leave every program failing; needs the state outside fsd and libc reconnecting (plan-0.2.58 L3)
+- [x] The release checks: the installer test (A1-A4) and the migrate test from 0.2.57 (2026-12-21, all three architectures)
 - [ ] Publishing (the owner's): stable published into `dists/blackfox`, empty on the server today (the image's source says blackfox now)
 
 **Group 2 (0.2.59), the browser's sites**

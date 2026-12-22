@@ -189,7 +189,7 @@ fixes; "Open within..."; blackFox and cosmic wallpapers; the dock an
 option in Settings). Every architecture carries the same version number
 (0.2.58 on amd64, arm64 and riscv64). Group 1 prepared as `_step58`
 (2026-12-21, at the owner's word): the lockup found and fixed (a double free in `fsd`, the
-plan's "Found"), L2 (without the watchdog), L3 (`run-fsd-test.sh`),
+plan's "Found"), L2 (the watchdog after, 2026-12-22), L3 (`run-fsd-test.sh`),
 D1-D5, the sources on blackfox. **Before 0.2.58 is published:** the
 server's `dists/blackfox` is an empty folder (no signed Release, checked
 2026-12-21); the image's source now says blackfox, so stable must be

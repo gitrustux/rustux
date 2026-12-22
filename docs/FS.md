@@ -98,7 +98,12 @@ exist (step 17).
    (`RX_SPAWN_CLONE_NS`).
 
 If `fsd` ends, `init` says so; nothing restarts it (its files would be gone
-anyway).
+anyway, and every program's open files and current directory are channels
+to it: see `docs/design/plan-0.2.58.md`, L3). If it stops answering,
+`init`'s watchdog (a thread that stats `/` every 5 s) logs "the filesystem
+service has not answered for N s (its CPU time: M ms)" after 15 s, again
+each minute while it lasts (saying whether `fsd` is busy or waiting), and
+"answers again" when it does.
 
 ## Connections
 

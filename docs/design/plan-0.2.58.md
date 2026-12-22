@@ -195,8 +195,20 @@ gives EMFILE); L3 as `scripts/run-fsd-test.sh` (the sequence, the full
 table; killing `fsd` was checked by hand, not in the test; a restarted
 `fsd` not attempted); D1-D5; B1 (the right button to the page; the browser's menu when the
 page lets it); B2 (the two "crashes" were the system going down: told
-apart now, and a real one carries the browser's last lines). Not yet:
-the watchdog.
+apart now, and a real one carries the browser's last lines). The
+watchdog (2026-12-22): a thread in `init` stats `/` every 5 s; when the
+answer is 15 s late it logs "init: warning: the filesystem service has not
+answered for N s (its CPU time: M ms)", again each minute (busy or
+waiting, from whether the CPU time grew), and "answers again (after N s)".
+Tested by a root-only `mkdir /run/fsd-test-pause`, which makes `fsd` sleep
+25 s. **A restarted `fsd`: not done, by decision.** `fsd` holds the tmpfs
+(`/run`, `/tmp`, the desktop's sockets and state), the mount table and
+every program's open files and current directories as channels; a new
+`fsd` would start with none of them, so every running program would fail
+at its next file call and the services' state would be gone. A safe
+restart needs the state outside `fsd` (or kept across the restart) and
+libc reconnecting by path; too large for 0.2.58. When it ends, init says
+so, the desktop toasts it, and a reboot is the remedy.
 
 ### Group 2 (0.2.59): the browser's sites
 

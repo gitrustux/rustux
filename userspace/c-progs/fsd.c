@@ -1902,6 +1902,14 @@ again:
         char name[256];
         memcpy(name, last, last_len);
         name[last_len] = 0;
+        // A test of init's watchdog (2026-12-22, scripts/run-fsd-test.sh):
+        // root's mkdir /run/fsd-test-pause makes fsd answer nothing for
+        // 25 s (root can end fsd anyway); nothing is made
+        if (who.euid == 0 && parent->parent == root && !strcmp(parent->name, "run") && !strcmp(name, "fsd-test-pause")) {
+            fprintf(stderr, "fsd: test: answering nothing for 25 s (mkdir /run/fsd-test-pause)\n");
+            sleep(25);
+            break;
+        }
         if (!new_node(RX_FS_TYPE_DIR, name, parent, u32 & 07777)) st = -ENOSPC;
         break;
     }

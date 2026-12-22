@@ -43,6 +43,9 @@
 //! control channel; init passes both on to inputd.
 
 #include <errno.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <sys/stat.h>
 #include <stdarg.h>
 #include <rustux/auth.h>
 #include <rustux/console.h>
@@ -328,6 +331,54 @@ static void choose_autologin(void) {
 
 #include "svcmgr.h"
 
+// The filesystem service's watchdog (2026-12-22, plan 0.2.58 L2): a
+// thread asks fsd about "/" every 5 s; the main loop says in the kernel
+// log when an answer is 15 s late (with fsd's CPU time, so a spinning fsd
+// is told from a stuck one), each minute while it stays late, and when it
+// answers again. libc sends one request at a time per process, so this
+// thread and init's own file calls do not mix their replies.
+static _Atomic int64_t fsd_asked;   // when the question waiting was asked; 0: none
+static void *fsd_watch(void *arg) {
+    (void)arg;
+    for (;;) {
+        struct stat st;
+        atomic_store(&fsd_asked, mono_ns());
+        stat("/", &st);
+        atomic_store(&fsd_asked, 0);
+        sleep(5);
+    }
+    return 0;
+}
+
+static int64_t fsd_cpu_ms(void) {
+    rx_info_task_runtime_t rt = { 0 };
+    if (!fsd_proc || rx_object_get_info(fsd_proc, RX_INFO_TASK_RUNTIME, &rt, sizeof rt, 0, 0) != RX_OK) return -1;
+    return rt.cpu_time / 1000000;
+}
+
+static void fsd_watch_check(void) {
+    static int64_t late_since, said_at, cpu_then;
+    int64_t a = atomic_load(&fsd_asked), now = mono_ns();
+    if (late_since && a != late_since) {
+        klogf("init: the filesystem service answers again (after %lld s)\n", (long long)((now - late_since) / 1000000000));
+        late_since = 0;
+    }
+    if (!fsd_proc || !a || now - a < 15000000000ll) return;
+    int64_t cpu = fsd_cpu_ms();
+    if (!late_since) {
+        late_since = a;
+        said_at = now;
+        cpu_then = cpu;
+        klogf("init: warning: the filesystem service has not answered for %lld s (its CPU time: %lld ms)\n",
+              (long long)((now - a) / 1000000000), (long long)cpu);
+    } else if (now - said_at >= 60000000000ll) {
+        klogf("init: warning: the filesystem service still has not answered (%lld s; %lld ms of CPU in the last minute: %s)\n",
+              (long long)((now - a) / 1000000000), (long long)(cpu - cpu_then), cpu - cpu_then > 1000 ? "busy" : "waiting");
+        said_at = now;
+        cpu_then = cpu;
+    }
+}
+
 // ---- /svc/system (step 17) ----
 
 static void publish_system(void) {
@@ -499,6 +550,8 @@ int main(int argc, char **argv) {
     boot_argv = argv;
     choose_autologin();
     svc_boot(argc, argv);
+    pthread_t watch;
+    if (pthread_create(&watch, 0, fsd_watch, 0) == 0) pthread_detach(watch);
 
     for (;;) {
         rx_wait_item_t items[12 + MAX_SYS_CLIENTS + MAX_UNITS];
@@ -520,7 +573,10 @@ int main(int argc, char **argv) {
         for (int k = 0; k < nunits; k++)
             if (units[k].proc) { proc_of[nu] = units[k].proc; unit_of[nu++] = k; items[n++] = (rx_wait_item_t){ units[k].proc, RX_PROCESS_TERMINATED, 0 }; }
 
-        rx_status_t ws = rx_object_wait_many(items, n, svc_deadline());
+        // (at least every 5 s, for the watchdog)
+        uint64_t dl = svc_deadline(), wd = (uint64_t)mono_ns() + 5000000000ull;
+        rx_status_t ws = rx_object_wait_many(items, n, dl < wd ? dl : wd);
+        fsd_watch_check();
         if (ws != RX_OK) {
             svc_tick();
             continue;

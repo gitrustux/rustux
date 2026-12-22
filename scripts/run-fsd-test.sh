@@ -12,6 +12,8 @@
 #      programs still start;
 #   3. fsd's connections filled (fshold): opens fail with EMFILE, fsd says
 #      so in the kernel log, and serves again once they are closed;
+#   3b. init's watchdog: fsd paused 25 s (a test hook), the warning and
+#      the recovery in the kernel log;
 #   4. no "filesystem service ended" and no bad free in the kernel log.
 # Exit status 0 if all is well.
 #
@@ -255,6 +257,18 @@ check('fsd: warning: all 1000 connections in use' in log(), 'fsd full: said in t
 time.sleep(30)
 out = run('ls /bin | grep -c .', 'F2', 60, 4)
 check(out is not None and re.search(r'^2[0-9][0-9]\s*$', out, re.M) is not None, 'fsd serves again once they are closed')
+
+# 3b. (2026-12-22) init's watchdog: fsd made to answer nothing for 25 s
+# (root's mkdir /run/fsd-test-pause): init says so after 15 s, with fsd's
+# CPU time, and says when it answers again
+n = len(log())
+console('mkdir /run/fsd-test-pause &', 2)
+time.sleep(45)
+w = log()[n:]
+check(re.search(r'init: warning: the filesystem service has not answered for 1\d s \(its CPU time: \d+ ms\)', w) is not None, "fsd silent: init's watchdog says so in the kernel log")
+check(re.search(r'init: the filesystem service answers again \(after \d+ s\)', w) is not None, 'and says when it answers again')
+out = run('ls /bin | grep -c .', 'W1', 60, 4)
+check(out is not None and re.search(r'^2[0-9][0-9]\s*$', out, re.M) is not None, 'programs start again after the pause')
 
 # 4. Nothing of fsd's end, no bad free
 check('filesystem service ended' not in log(), 'fsd did not end')
