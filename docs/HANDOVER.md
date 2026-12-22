@@ -216,7 +216,11 @@ way: `sysinfod` asking every process's TASK_STATS every 2 s lost console
 keystrokes, because `Vmar::stats` was quadratic in the mappings under the
 address space's spin lock; made linear, the probe lost none. Why a busy
 kernel drops keys at all (a keyboard queue not read in time, most likely)
-is not found: CHECKLIST.
+is not found: CHECKLIST. Also found: rpg built at opt-level "s" became
+twice as slow on Rustica after the web apps' small change (the browser's
+`rpg build` 71 s at 0.2.58, 153 s; the same on the host), which made the
+live session's first install wait past `run-install-test.sh`'s part B
+limit; rpg is built at opt-level 3 now (55 s, 0.7 MB more).
 
 Applied: `_stepBP2` (2026-12-20; rustux `b1c81188`, rustica `5cac3a8`;
 0.2.55 built, the PC on it): A8a, A8 (installing on aarch64, packages per

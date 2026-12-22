@@ -16,4 +16,9 @@ webpki-roots = "0.26"
 
 [profile.release]
 panic = "abort"
-opt-level = "s"
+# 3, not "s" (2026-12-22): at "s" a small change elsewhere in rpg (the web
+# apps) made rpg build twice as slow on Rustica (the browser's package:
+# 71 s at 0.2.58, 153 s), the compression's and hashing's generic code
+# inlined differently; at 3 it takes 55 s, for 0.7 MB more. The live
+# session's first install waits for that (run-install-test.sh's part B)
+opt-level = 3
