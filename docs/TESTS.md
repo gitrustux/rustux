@@ -915,6 +915,17 @@ the wheel scrolls Settings > Panel; `panel.conf` puts the panel on the
 left, then at the top with auto-hide, hidden until the pointer reaches
 the top edge.
 
+## Filesystem service test (2026-12-21)
+
+`scripts/run-fsd-test.sh` (plan 0.2.58 L1-L3, the PC's lockup): the
+desktop on an ext4 root (`root=UUID`) with a USB tablet. The browser
+sandboxed and tiled right, a desktop folder dropped on it; three FoxLabs
+"all" reports by a user through sudo and 200 `ls /boot` (fsd once freed
+the boot image's top directory twice); `fshold` fills fsd's connections
+(opens fail with "Too many open files", fsd warns in the kernel log,
+programs start again once they are closed). Passes when the kernel log
+has no "filesystem service ended" and no bad free.
+
 ## Leak test (2026-11-26)
 
 `scripts/run-leak-test.sh`: the desktop in QEMU; from the console 40
@@ -1390,6 +1401,15 @@ also checks libcurl with `curltest` (an unknown CA refused, HTTPS with
 Hypercorn server on the host (`pip install hypercorn h2 brotli
 zstandard`; skipped without them), HTTP/2 over TLS and answers encoded
 with Brotli and with Zstandard.
+
+Since 2026-12-21 (0.2.58, B1): a page that cancels `contextmenu` gets the
+right click, and the browser's menu does not open over it. The BlackFox
+wallpaper has pixels of a link's blue and of the theme's violet, so the
+link is looked for under the page's green box, and `find` with a row
+length needs the whole row inside the screen (also in the other browser
+tests). Known failure, older than 0.2.58: "the browser closed and started
+again sends it back", a lasting cookie not sent after a restart (failed
+on the 0.2.57 tree as well).
 
 ## Sound test (2026-11-26)
 

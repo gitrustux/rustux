@@ -117,9 +117,10 @@ Ctrl+Alt+F1 throughout.
   dropped on the trash, or with Delete, it goes to the trash. Files,
   folders and shortcuts can be dragged into Files (and Files' rows onto
   the desktop, a folder icon or the trash), through the compositor's drag
-  and drop; Home, Trash and drives stay. A right
-  click on an icon: Open, Open the folder it is in, Rename, Copy the path,
-  Move to the trash, Properties (Files' window); on the trash, Empty the
+  and drop (a plain drag moves, Ctrl copies, Ctrl+Shift makes a link); Home, Trash and drives stay. A right
+  click on an icon: Open, Open within... (the folder it is in), Rename,
+  Copy the path, Compress to NAME.tar.gz or NAME.zip, Move to the trash,
+  Properties (Files' window); on the trash, Empty the
   trash; on the desktop: New folder and New file (named at once), Arrange
   by name, type, size or date, Keep arranged (auto-arrange: the icons
   kept in that order, `arrange=` in desktop.conf), Open in Terminal,

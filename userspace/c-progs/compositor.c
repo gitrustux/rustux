@@ -924,6 +924,7 @@ static char saver_kind[16] = "blank";
 static uint64_t last_input;
 static int saver_on;
 
+static uint32_t key_mods;       // the modifiers held (the last key event's): a drop's Ctrl, Shift
 static int grab_win = -1;       // the window a button went down in
 static int dnd_active, dnd_src = -1;
 static char dnd_text[RX_WINDOW_MAX_CLIPBOARD + 1];
@@ -1772,6 +1773,26 @@ static void request_close(int k) {
 
 // ---- client requests ----
 
+// A new window inside the work area (2026-12-21, D2: the menu at a
+// larger scale ran off the screen's edge and under the panel): moved in,
+// and asked to be smaller (as maximising asks) if it cannot fit
+static void fit_new(window_t *w) {
+    int ax, ay, aw, ah;
+    work_area(&ax, &ay, &aw, &ah);
+    int maxw = aw - 2 * BORDER, maxh = ah - TITLE_H - 2 * BORDER;
+    int ww = (int)w->w, wh = (int)w->h;
+    if (maxw > MIN_W && maxh > MIN_H && (ww > maxw || wh > maxh)) {
+        ww = ww < maxw ? ww : maxw;
+        wh = wh < maxh ? wh : maxh;
+        vlog("window \"%s\" %ux%u does not fit: asked for %dx%d\n", w->title, w->w, w->h, ww, wh);
+        configure(w, (uint32_t)ww, (uint32_t)wh);
+    }
+    if (w->x + ww + BORDER > ax + aw) w->x = ax + aw - ww - BORDER;
+    if (w->y + wh + BORDER > ay + ah) w->y = ay + ah - wh - BORDER;
+    if (w->x < ax + BORDER) w->x = ax + BORDER;
+    if (w->y < ay + TITLE_H + BORDER) w->y = ay + TITLE_H + BORDER;
+}
+
 static int new_window(rx_handle_t ch, const rx_window_req_t *r, const char *payload, uint32_t plen, rx_handle_t vmo) {
     int k = 0;
     while (k < MAX_WINDOWS && wins[k].used) k++;
@@ -1804,6 +1825,7 @@ static int new_window(rx_handle_t ch, const rx_window_req_t *r, const char *payl
     w->used = 1;
     w->ch = ch;
     order[norder++] = k;
+    fit_new(w);
     vlog("window \"%s\" %ux%u at %d,%d\n", w->title, w->w, w->h, w->x, w->y);
     raise(k); // under the panels
     return k;
@@ -2571,12 +2593,15 @@ static void pointer_event(const rx_input_event_t *e) {
             ev.op = RX_WINDOW_EV_DROP;
             ev.x = cx - wins[t].x;
             ev.y = cy - wins[t].y;
-            ev.flags = t == dnd_src ? 1u : 0u;
+            // Ctrl held: copy; Ctrl+Shift: a link (2026-12-21, D4, as Windows)
+            int ctrl = !!(key_mods & (RX_INPUT_MOD_LCTRL | RX_INPUT_MOD_RCTRL));
+            int shift = !!(key_mods & (RX_INPUT_MOD_LSHIFT | RX_INPUT_MOD_RSHIFT));
+            ev.flags = (t == dnd_src ? 1u : 0u) | (ctrl ? 2u : 0u) | (shift ? 4u : 0u);
             ev.n = (uint32_t)dnd_len;
             memcpy(out, &ev, sizeof ev);
             memcpy(out + sizeof ev, dnd_text, dnd_len);
             rx_channel_write(wins[t].ch, 0, out, (uint32_t)(sizeof ev + dnd_len), 0, 0);
-            vlog("drop on \"%s\": %s\n", wins[t].title, dnd_label);
+            vlog("drop on \"%s\": %s%s\n", wins[t].title, dnd_label, ctrl && shift ? " (link)" : ctrl ? " (copy)" : "");
             if (t != dnd_src && !wins[t].desktop) {
                 raise(t);
                 set_focus(t);
@@ -2733,6 +2758,7 @@ static int super_alone;
 
 static void key_event(const rx_input_event_t *e) {
     int pressed = e->flags & RX_INPUT_PRESSED;
+    key_mods = e->mods;
     if (locked) {
         super_alone = 0;
         lock_key(e);

@@ -127,8 +127,9 @@ pub enum Event {
     /// 2 the appearance settings)
     Desktop(u32),
     /// A drag ended over this window (step F12): where, whether it came
-    /// from this window, its text (file paths, a line each)
-    Drop { x: i32, y: i32, same: bool, text: String },
+    /// from this window, Ctrl and Shift held as it ended (Ctrl: copy,
+    /// Ctrl+Shift: a link; 2026-12-21), its text (file paths, a line each)
+    Drop { x: i32, y: i32, same: bool, ctrl: bool, shift: bool, text: String },
     /// The window's pop-up was dismissed by the compositor (a click
     /// elsewhere, the focus lost; 2026-12-04): it is hidden
     PopupDismiss,
@@ -384,7 +385,14 @@ impl Window {
                 let mut buf = vec![0u8; 4097];
                 let n = unsafe { rx_window_drop_text(buf.as_mut_ptr(), buf.len()) }.max(0) as usize;
                 buf.truncate(n.min(4096));
-                Event::Drop { x: ev.x, y: ev.y, same: ev.flags & 1 != 0, text: String::from_utf8_lossy(&buf).into_owned() }
+                Event::Drop {
+                    x: ev.x,
+                    y: ev.y,
+                    same: ev.flags & 1 != 0,
+                    ctrl: ev.flags & 2 != 0,
+                    shift: ev.flags & 4 != 0,
+                    text: String::from_utf8_lossy(&buf).into_owned(),
+                }
             }
             WINDOW_INFO => {
                 let len = ev.text.iter().position(|&b| b == 0).unwrap_or(ev.text.len());

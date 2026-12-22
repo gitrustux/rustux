@@ -154,7 +154,8 @@ static unsigned kernel_prio(const char *s, size_t n) {
     for (size_t i = 0; i < m; i++) low[i] = (char)(s[i] >= 'A' && s[i] <= 'Z' ? s[i] + 32 : s[i]);
     low[m] = 0;
     if (strstr(low, "panic")) return 0;
-    if (strstr(low, "error") || strstr(low, "fail")) return 3;
+    // (a program's crash, a bad free's abort: 2026-12-21, L2)
+    if (strstr(low, "error") || strstr(low, "fail") || strstr(low, "[fault]") || strstr(low, "bad pointer")) return 3;
     if (strstr(low, "warn")) return 4;
     return 6;
 }

@@ -34,6 +34,8 @@
 #      words typed there searched for, full screen (F11);
 #  14. WF2: the right-click menu (Copy link address), a middle click to a
 #      tab behind, the library (Ctrl+J, Ctrl+H), Ctrl+Shift+T, Ctrl+U;
+#      (B1, 2026-12-21) a page that cancels contextmenu gets the right
+#      click, and the browser's menu does not open over it;
 #  15. WF3: zoom kept per site, the site's menu, the settings clearing
 #      browsing data, a private window, the tabs back after a crash.
 # Exit status 0 if all is well.
@@ -109,6 +111,10 @@ def png(c):
 open('$W/www/img.png', 'wb').write(png((200, 120, 40)))
 "
 echo '<html><body style="background:#2468ac;margin:0"><h1>After</h1></body></html>' > "$W/www/after.html"
+# (B1, 2026-12-21) a page with a menu of its own: it cancels contextmenu
+cat > "$W/www/ownmenu.html" <<'EOF'
+<html><body style="background:#2468ac;margin:0;height:100vh" oncontextmenu="event.preventDefault(); document.body.style.background='#ab12cd'"><h1>Own menu</h1></body></html>
+EOF
 # JavaScript (2026-11-30, W2a): a script that runs as the page is parsed
 # (the box turns green), what most scripts use that NetSurf's bindings lack
 # (the polyfills: querySelector and the rest; a blue box), a timer that adds
@@ -453,10 +459,21 @@ def find(colour, box, tol=12, run=1):
         p = 3 * (y * w + x)
         return abs(data[p] - r0) <= tol and abs(data[p + 1] - g0) <= tol and abs(data[p + 2] - b0) <= tol
     for y in range(box[1], box[3]):
-        for x in range(box[0], box[2]):
-            if same(x, y) and all(same(min(x + i, w - 1), y) for i in range(0, run, 4)):
+        # (a row must fit: 2026-12-21, a pixel of the wallpaper at the
+        # screen's right edge passed as a row of run)
+        for x in range(box[0], min(box[2], w - run + 1)):
+            if same(x, y) and all(same(x + i, y) for i in range(0, run, 4)):
                 return x, y
     return None
+
+def find_link():
+    """The test page's link, under its green box: only there (2026-12-21:
+    the BlackFox wallpaper has pixels of a link's blue)"""
+    g = find(0x12AB34, (0, 0, SW, SH), 6, 40)
+    if not g:
+        return None
+    b = (max(0, g[0] - 10), g[1] + 80, min(SW, g[0] + 500), min(SH, g[1] + 220))
+    return find(0x0000EE, b, 40) or find(0x0000FF, b, 40)
 
 if not wait(r'rustux.*:.*/root.* > ', 150):
     print('no shell prompt')
@@ -492,7 +509,7 @@ check(blue >= 300, 'the heading in its colour and font (%d pixels of #3456cd)' %
 check(count(0x000000, (40, 100, 700, 380), 60) >= 60, 'the text (dark pixels under the heading)')
 
 # 2. A click on the link downloads the file
-link = find(0x0000EE, (40, 200, 900, 600), 40) or find(0x0000FF, (40, 200, 900, 600), 40)
+link = find_link()
 check(link is not None, 'the link is drawn in its colour (%s)' % (link,))
 if link:
     # The pointer over it: the hand (its hot spot at the finger's tip; a
@@ -632,7 +649,7 @@ n0 = len(log())
 console('rm -f /root/Downloads/big*.zip; browser http://10.0.2.2:%s/ &' % HP)
 desktop()
 wait_colour(0x12AB34, 9000, 90)
-link = find(0x0000EE, (40, 200, 900, 600), 40) or find(0x0000FF, (40, 200, 900, 600), 40)
+link = find_link()
 check(link is not None, 'the page and its link (%s)' % (link,))
 if link:
     btn(link[0] + 20, link[1] + 6, 'right')
@@ -676,6 +693,20 @@ if link:
     snap('source')
     g = count(0x12AB34)
     check(g < 500 and count(0x000000) > 500, 'as text, not as the page (%d pixels of the box)' % g)
+mon('sendkey alt-f4')
+time.sleep(3)
+
+# 14b. (B1, 2026-12-21) the right click goes to the page first: a page
+# that cancels contextmenu (a site's own menu, as Google Drive's) gets the
+# event, and the browser's menu does not open over it
+n0 = len(log())
+console('browser http://10.0.2.2:%s/ownmenu.html &' % HP)
+desktop()
+wait_colour(0x2468AC, 50000, 90)
+btn(SW // 2, SH // 2, 'right')
+purple = wait_colour(0xAB12CD, 50000, 15)
+check(purple >= 50000, 'a right click: the page\'s contextmenu event (%d pixels of #ab12cd)' % purple)
+check(re.search(r'browser: context menu', log()[n0:]) is None, 'the page cancelled it: no browser menu over the page\'s own')
 mon('sendkey alt-f4')
 time.sleep(3)
 

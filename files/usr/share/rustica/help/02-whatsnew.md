@@ -1,5 +1,14 @@
 # What's new
 
+## 0.2.58
+
+- The desktop no longer loses its files after a FoxLabs report: the file service ended when /boot was opened and closed again. Should a system service end, the kernel log says so, and the panel says when a program cannot start.
+- Text boxes wrap at the edge; rows of buttons wrap instead of running off; a window bigger than the screen is made to fit.
+- Desktop icons: Open within... (the folder it is in), Compress to .tar.gz or .zip. Dragging with Ctrl copies, with Ctrl+Shift makes a link (desktop and Files).
+- Web Browser: a right click reaches the page, so sites with menus of their own (Google Drive) show them; the browser's menu shows elsewhere. After the system restarts with the browser open, its tabs come back without a crash report.
+- New wallpapers: BlackFox (the default) and Cosmic; the old one is Fox lines.
+- The system's package source is now the blackfox suite.
+
 ## 0.2.57
 
 - RISC-V: Rustica runs on 64-bit RISC-V computers with UEFI (tested in QEMU), with its own images and packages.

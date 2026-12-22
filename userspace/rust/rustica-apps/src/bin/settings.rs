@@ -513,7 +513,9 @@ struct Pending {
 }
 
 /// The system's wallpapers (/usr/share/backgrounds), any with any theme
-const WALLPAPERS: [(&str, &str); 7] = [
+/// (2026-12-21: blackfox the cosmic fox, cosmic beside it, the black fox
+/// before it as Fox lines; at the end, so the others keep their places)
+const WALLPAPERS: [(&str, &str); 9] = [
     ("blackfox", "BlackFox"),
     ("rustica", "Rustica fox"),
     ("dracula", "Dracula"),
@@ -521,6 +523,8 @@ const WALLPAPERS: [(&str, &str); 7] = [
     ("arctic", "Arctic"),
     ("sakura", "Sakura"),
     ("gradient", "Gradient"),
+    ("cosmic", "Cosmic"),
+    ("foxlines", "Fox lines"),
 ];
 
 /// What each token of a theme is, for people
@@ -2391,7 +2395,7 @@ impl Settings {
                 self.src_suite.clear();
                 self.src_key_info = None;
                 if self.src_suite.is_empty() {
-                    self.src_suite = if updates_conf("channel").as_deref() == Some("testing") { "testing".into() } else { "redfox".into() };
+                    self.src_suite = if updates_conf("channel").as_deref() == Some("testing") { "testing".into() } else { "blackfox".into() };
                 }
             }
         } else {

@@ -366,8 +366,10 @@ def find(colour, box, tol=12, run=1):
         p = 3 * (y * w + x)
         return abs(data[p] - r0) <= tol and abs(data[p + 1] - g0) <= tol and abs(data[p + 2] - b0) <= tol
     for y in range(box[1], box[3]):
-        for x in range(box[0], box[2]):
-            if same(x, y) and all(same(min(x + i, w - 1), y) for i in range(0, run, 4)):
+        # (a row must fit: 2026-12-21, a pixel of the wallpaper at the
+        # screen's right edge passed as a row of run)
+        for x in range(box[0], min(box[2], w - run + 1)):
+            if same(x, y) and all(same(x + i, y) for i in range(0, run, 4)):
                 return x, y
     return None
 

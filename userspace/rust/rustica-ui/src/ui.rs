@@ -633,6 +633,8 @@ const TEXT_MENU: [&str; 7] = ["Undo\tCtrl+Z", "Cut\tCtrl+X", "Copy\tCtrl+C", "Pa
 enum Dir {
     Column,
     Row,
+    /// A row that wraps onto more lines when it runs out of width
+    Flow,
 }
 
 struct Layout {
@@ -991,7 +993,7 @@ impl Ui {
         let l = self.layouts.last().unwrap();
         match l.dir {
             Dir::Column => l.width,
-            Dir::Row => l.width - (l.x - l.start_x),
+            Dir::Row | Dir::Flow => l.width - (l.x - l.start_x),
         }
     }
 
@@ -1014,6 +1016,19 @@ impl Ui {
                 l.max = l.max.max(h);
                 r
             }
+            Dir::Flow => {
+                // On the next line when it does not fit (and is not first)
+                if w > 0.0 && l.x > l.start_x && l.x - l.start_x + w > l.width {
+                    l.x = l.start_x;
+                    l.y += l.max + gap;
+                    l.max = 0.0;
+                }
+                let w = if w <= 0.0 { (l.width - (l.x - l.start_x)).max(0.0) } else { w.min(l.width) };
+                let r = Rect::new(l.x, l.y, w, h);
+                l.x += w + gap;
+                l.max = l.max.max(h);
+                r
+            }
         }
     }
 
@@ -1029,6 +1044,42 @@ impl Ui {
         let l = self.layouts.pop().unwrap();
         self.alloc(l.x - l.start_x - self.u(8.0), l.max);
         r
+    }
+
+    /// Widgets side by side, on more lines if they need the room
+    /// (2026-12-21, D2: the menu's buttons were cut off at its edge)
+    pub fn wrap_row<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R {
+        let (x, y, width) = {
+            let l = self.layouts.last().unwrap();
+            (l.x, l.y, self.available_width())
+        };
+        let bottom = self.layouts.last().unwrap().bottom;
+        self.layouts.push(Layout { dir: Dir::Flow, x, y, width, start_x: x, start_y: y, max: 0.0, bottom });
+        let r = f(self);
+        let l = self.layouts.pop().unwrap();
+        // All of its lines: the whole width once it wrapped
+        let used = if l.y > l.start_y { width } else { l.x - l.start_x - self.u(8.0) };
+        self.alloc(used, l.y - l.start_y + l.max);
+        r
+    }
+
+    /// How many lines a wrap_row of these buttons takes here (a window
+    /// that sizes what is above them)
+    pub fn button_lines(&mut self, labels: &[&str]) -> usize {
+        let width = self.available_width();
+        let gap = self.u(8.0);
+        let px = self.font_px();
+        let (mut x, mut lines) = (0.0, 1);
+        for l in labels {
+            // (as wide as a bold primary button's, the widest)
+            let w = self.bold.width(l, px) + self.u(32.0);
+            if x > 0.0 && x + w > width {
+                lines += 1;
+                x = 0.0;
+            }
+            x += w + gap;
+        }
+        lines
     }
 
     /// Widgets side by side in the rectangle r, wherever it is (r.h is
@@ -1757,7 +1808,56 @@ impl Ui {
         (changed, submitted)
     }
 
-    /// A multi-line text editor field of w x h (w 0: the whole width): changed
+    /// The rows a text area shows: (first character, characters) of each,
+    /// the text's lines wrapped at `maxw` (at a space when one fits, else
+    /// inside the word). Every line has at least one row.
+    fn wrap_rows(&mut self, text: &str, px: f32, maxw: f32) -> Vec<(usize, usize)> {
+        let mut rows = Vec::new();
+        let mut off = 0usize;
+        for line in text.split('\n') {
+            let chars: Vec<char> = line.chars().collect();
+            let adv = self.face.advances(line, px);
+            let n = chars.len();
+            let mut start = 0usize;
+            loop {
+                let mut x = 0.0;
+                let mut cut = start;
+                while cut < n && (cut == start || x + adv[cut] <= maxw) {
+                    x += adv[cut];
+                    cut += 1;
+                }
+                if cut >= n {
+                    rows.push((off + start, n - start));
+                    break;
+                }
+                // Back to the last space of the row, if there is one
+                let end = match (start + 1..cut).rev().find(|&i| chars[i - 1] == ' ') {
+                    Some(i) => i,
+                    None => cut,
+                };
+                rows.push((off + start, end - start));
+                start = end;
+            }
+            off += n + 1;
+        }
+        rows
+    }
+
+    /// The row the cursor is on (the end of a wrapped row is the start of
+    /// the next one)
+    fn row_of(rows: &[(usize, usize)], cursor: usize) -> usize {
+        for (k, &(s, n)) in rows.iter().enumerate() {
+            let line_end = rows.get(k + 1).map_or(true, |&(s2, _)| s2 != s + n);
+            if cursor >= s && (cursor < s + n || (cursor == s + n && line_end)) {
+                return k;
+            }
+        }
+        rows.len().saturating_sub(1)
+    }
+
+    /// A multi-line text editor field of w x h (w 0: the whole width): changed.
+    /// Long lines wrap at the field's width (2026-12-21, D1: FoxLabs'
+    /// "Tell us what happened" ran off to the right).
     pub fn text_area(&mut self, name: &str, text: &mut String, w: f32, h: f32) -> bool {
         let id = self.id(name);
         let w = if w <= 0.0 { 0.0 } else { self.u(w) };
@@ -1767,33 +1867,31 @@ impl Ui {
         let px = self.font_px();
         let lh = self.line_h();
         let pad = self.u(8.0);
-        let lines: Vec<String> = text.split('\n').map(|s| s.to_string()).collect();
-        // The mouse: line from y, column from x
-        if self.active == Some(id) && self.input.down && !self.blocked() {
-            let li = (((self.input.mouse.1 - r.y - pad + st.scroll) / lh).floor().max(0.0) as usize).min(lines.len() - 1);
-            let adv = self.face.advances(&lines[li], px);
+        let maxw = (r.w - 2.0 * pad - self.u(4.0)).max(self.u(20.0));
+        // The character under the mouse
+        let at_mouse = |ui: &mut Self, text: &str, scroll: f32| -> usize {
+            let rows = ui.wrap_rows(text, px, maxw);
+            let k = (((ui.input.mouse.1 - r.y - pad + scroll) / lh).floor().max(0.0) as usize).min(rows.len() - 1);
+            let (s, n) = rows[k];
+            let row: String = text.chars().skip(s).take(n).collect();
+            let adv = ui.face.advances(&row, px);
             let mut x = r.x + pad;
             let mut col = 0;
-            while col < adv.len() && x + adv[col] / 2.0 < self.input.mouse.0 {
+            while col < adv.len() && x + adv[col] / 2.0 < ui.input.mouse.0 {
                 x += adv[col];
                 col += 1;
             }
-            let c: usize = lines[..li].iter().map(|l| l.chars().count() + 1).sum::<usize>() + col;
+            s + col
+        };
+        if self.active == Some(id) && self.input.down && !self.blocked() {
+            let c = at_mouse(self, text, st.scroll);
             st.cursor = c;
             if self.input.pressed {
                 st.anchor = c;
             }
         }
         if self.input.right_pressed && self.hover(r) && self.popup_id.is_none() {
-            let li = (((self.input.mouse.1 - r.y - pad + st.scroll) / lh).floor().max(0.0) as usize).min(lines.len() - 1);
-            let adv = self.face.advances(&lines[li], px);
-            let mut x = r.x + pad;
-            let mut col = 0;
-            while col < adv.len() && x + adv[col] / 2.0 < self.input.mouse.0 {
-                x += adv[col];
-                col += 1;
-            }
-            let c: usize = lines[..li].iter().map(|l| l.chars().count() + 1).sum::<usize>() + col;
+            let c = at_mouse(self, text, st.scroll);
             if !Self::keep_selection(&st, c) {
                 st.cursor = c;
                 st.anchor = c;
@@ -1808,16 +1906,11 @@ impl Ui {
         keys.extend(menu_keys);
         let had_keys = !keys.is_empty();
         let (changed, _) = self.edit(&mut st, text, &keys, true);
-        let lines: Vec<String> = text.split('\n').map(|s| s.to_string()).collect();
-        // Cursor line and column
-        let mut rem = st.cursor;
-        let mut cl = 0;
-        while cl < lines.len() - 1 && rem > lines[cl].chars().count() {
-            rem -= lines[cl].chars().count() + 1;
-            cl += 1;
-        }
+        let rows = self.wrap_rows(text, px, maxw);
+        let chars: Vec<char> = text.chars().collect();
+        let cl = Self::row_of(&rows, st.cursor);
         let inner_h = r.h - 2.0 * pad;
-        let max_scroll = (lines.len() as f32 * lh - inner_h).max(0.0);
+        let max_scroll = (rows.len() as f32 * lh - inner_h).max(0.0);
         if had_keys {
             let cy = cl as f32 * lh;
             if cy < st.scroll {
@@ -1833,12 +1926,11 @@ impl Ui {
         self.canvas.stroke_rounded(r, self.u(6.0), 1.0, if focused { th.accent } else { th.border });
         self.canvas.push_clip(r.shrink(2.0));
         let (sa, sb) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
-        let mut start = 0usize;
-        for (i, line) in lines.iter().enumerate() {
+        for (i, &(start, n)) in rows.iter().enumerate() {
             let y = r.y + pad + i as f32 * lh - st.scroll;
-            let n = line.chars().count();
             if y + lh >= r.y && y <= r.bottom() {
-                let adv = self.face.advances(line, px);
+                let line: String = chars[start..start + n].iter().collect();
+                let adv = self.face.advances(&line, px);
                 let pos = |c: usize| -> f32 { adv[..c.min(adv.len())].iter().sum() };
                 if focused && sa != sb && sb > start && sa <= start + n {
                     let a = sa.max(start) - start;
@@ -1846,12 +1938,12 @@ impl Ui {
                     let extra = if sb > start + n { self.u(6.0) } else { 0.0 };
                     self.canvas.fill_rect(Rect::new(r.x + pad + pos(a), y, pos(b) - pos(a) + extra, lh), th.selection);
                 }
-                self.draw_text(false, r.x + pad, y, line, px, th.text);
+                self.draw_text(false, r.x + pad, y, &line, px, th.text);
                 if focused && i == cl {
-                    self.canvas.fill_rect(Rect::new((r.x + pad + pos(rem)).round(), y, self.u(2.0).max(1.0), lh), th.accent);
+                    let col = st.cursor.saturating_sub(start).min(n);
+                    self.canvas.fill_rect(Rect::new((r.x + pad + pos(col)).round(), y, self.u(2.0).max(1.0), lh), th.accent);
                 }
             }
-            start += n + 1;
         }
         self.canvas.pop_clip();
         self.focus_ring(r, focused);

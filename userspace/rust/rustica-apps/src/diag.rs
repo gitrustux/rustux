@@ -419,6 +419,8 @@ pub fn plan(topic: &str) -> Plan {
             p.kernel.extend(["nvme", "usb", "blk", "ext", "fat", "mount"]);
             p.services.push(("lsblk", "/bin/lsblk", vec!["-f"]));
             p.services.push(("df", "/bin/df", vec!["-h"]));
+            // the filesystem service's connections in use (IUsed of 1000)
+            p.services.push(("fsd-connections", "/bin/df", vec!["-i", "/run"]));
             p.services.push(("fstab", "/bin/cat", vec!["/etc/fstab"]));
             p.services.push(("mtab", "/bin/cat", vec!["/etc/mtab"]));
         }
@@ -599,6 +601,11 @@ pub fn make(base: &str, date: &str, version: &str, topic: &str, device: &str, de
     if logs && (topic == "boot" || topic == "all") {
         if let Some(t) = run_admin(admin, "/bin/logs", &["-b", "-1", "-p", "warning", "-n", "500", "-o", "short-iso"]) {
             r.put("logs/previous-boot-warnings.txt", &t);
+        }
+        // How the previous boot ended, every line (2026-12-21, L2: a boot
+        // that locked up shows its last minutes here after the restart)
+        if let Some(t) = run_admin(admin, "/bin/logs", &["-b", "-1", "-n", "400", "-o", "short-iso"]) {
+            r.put("logs/previous-boot-end.txt", &collapse(&t, 3));
         }
     }
     // the topic's services
@@ -888,7 +895,12 @@ pub fn crashes_in(dmesg: &str, events: &str, system: &str) -> Vec<Crash> {
             lines.dedup();
             v.push(Crash { key: l.to_string(), program: program.clone(), kind: "panic".into(), signature: format!("{program}|panic|{}", sig_text(&place)), lines });
         } else if msg.starts_with("browser: restored") && msg.contains("after a crash") {
-            v.push(Crash { key: l.to_string(), program: "browser".into(), kind: "ended unexpectedly (found at its next start)".into(), signature: "browser|ended unexpectedly".into(), lines: vec![l.to_string()] });
+            // (2026-12-21: with the browser's last lines before it, when
+            // the log has them: what it was doing)
+            let mut lines: Vec<String> = sys[..i].iter().rev().filter(|x| x.contains(" browser: ") && !x.contains("servo WARN")).take(12).map(|x| x.to_string()).collect();
+            lines.reverse();
+            lines.push(l.to_string());
+            v.push(Crash { key: l.to_string(), program: "browser".into(), kind: "ended unexpectedly (found at its next start)".into(), signature: "browser|ended unexpectedly".into(), lines });
         }
     }
     v
@@ -1250,6 +1262,12 @@ mod tests {
         assert_eq!(c[2].signature, "browser|ended unexpectedly");
         assert_eq!(c[3].kind, "panic");
         assert_eq!(c[3].signature, "desktop|panic|src/x.rs:#:#");
+        // (2026-12-21) the browser's lines before it go with it; the system
+        // going down with the browser open is not the browser's crash
+        let sys = "T host desktop[1]: browser: load https://a\nT host desktop[1]: browser: servo WARN x\nT host init[1]: other\nT host desktop[1]: browser: restored 1 tabs after a crash\nT host desktop[1]: browser: restored 3 tabs after the system restarted\n";
+        let c = crashes_in("", "", sys);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].lines, vec!["T host desktop[1]: browser: load https://a", "T host desktop[1]: browser: restored 1 tabs after a crash"]);
     }
 
     #[test]

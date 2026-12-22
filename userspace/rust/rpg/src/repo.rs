@@ -114,7 +114,7 @@ pub fn parse_source(line: &str, file: &Path) -> Result<Option<Source>, String> {
         Kind::System
     };
     if w.len() < 3 {
-        return Err(format!("{line:?}: a source is URL SUITE SECTION... (https://rustux.com/download/rustica redfox main)"));
+        return Err(format!("{line:?}: a source is URL SUITE SECTION... (https://rustux.com/download/rustica blackfox main)"));
     }
     let url = w[0];
     if !["https://", "http://", "file://"].iter().any(|p| url.starts_with(p)) {

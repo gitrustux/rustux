@@ -244,28 +244,56 @@ pub fn clock_text(secs: u64) -> String {
 }
 
 /// The open tabs, kept while the browser runs (session.tsv): the first
-/// line "running" until it ends ("ended"), so a start after a crash knows;
-/// then the current tab's number, then an address a line
+/// line "running BOOT" until it ends ("ended"), so a start after a crash
+/// knows, BOOT when this boot started (2026-12-21: a crash found in a
+/// later boot is the system going down with the browser open, not the
+/// browser's); then the current tab's number, then an address a line
 pub struct Session {
     pub crashed: bool,
+    /// It was running when the system went down (another boot)
+    pub restarted: bool,
     pub cur: usize,
     pub urls: Vec<String>,
+}
+
+/// When this boot started, in seconds since 1970: the time less the
+/// monotonic clock's (which starts at boot)
+pub fn boot_started() -> u64 {
+    #[repr(C)]
+    struct Ts {
+        s: i64,
+        ns: i64,
+    }
+    extern "C" {
+        fn clock_gettime(clock: i32, t: *mut Ts) -> i32;
+    }
+    let mut t = Ts { s: 0, ns: 0 };
+    // (CLOCK_MONOTONIC)
+    if unsafe { clock_gettime(1, &mut t) } != 0 {
+        return 0;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    now.saturating_sub(t.s.max(0) as u64)
 }
 
 pub fn load_session() -> Option<Session> {
     let text = std::fs::read_to_string(data_dir().join("session.tsv")).ok()?;
     let mut l = text.lines();
-    let crashed = l.next()? == "running";
+    let mut first = l.next()?.split_whitespace();
+    let crashed = first.next() == Some("running");
+    // (another boot: more than 30 s apart, the clock's corrections aside;
+    // a file from before 0.2.58 says no boot, and counts as a crash)
+    let restarted = crashed && first.next().and_then(|b| b.parse::<u64>().ok()).is_some_and(|b| b.abs_diff(boot_started()) > 30);
     let cur = l.next()?.trim().parse().unwrap_or(0);
     let urls: Vec<String> = l.filter(|u| !u.trim().is_empty()).map(String::from).collect();
     if urls.is_empty() {
         return None;
     }
-    Some(Session { crashed, cur, urls })
+    Some(Session { crashed, restarted, cur, urls })
 }
 
 pub fn save_session(running: bool, cur: usize, urls: &[String]) {
-    let mut text = format!("{}\n{cur}\n", if running { "running" } else { "ended" });
+    let mut text = if running { format!("running {}\n{cur}\n", boot_started()) } else { format!("ended\n{cur}\n") };
     for u in urls {
         text.push_str(u);
         text.push('\n');

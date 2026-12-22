@@ -148,7 +148,8 @@ typedef struct {
 // 2 the appearance settings)
 #define RX_WINDOW_EV_DESKTOP       111u
 // A drag (RX_WINDOW_DRAG_START) ended over this window: x, y in the content,
-// flags 1 if it came from this same window; n bytes of text follow (the
+// flags 1 if it came from this same window, 2 Ctrl held (copy), 4 Shift
+// held (with Ctrl: a link; 2026-12-21); n bytes of text follow (the
 // paths, a line each): rx_window_drop_text gives them
 #define RX_WINDOW_EV_DROP          112u
 // The pop-up was dismissed by the compositor (a click outside it, focus

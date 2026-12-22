@@ -92,6 +92,7 @@ struct node {
     uint64_t ino;
     int64_t mtime;
     int linked;             // still in a directory
+    int keep;               // never freed: the root, the boot image's top (in no directory)
     int open;               // open file descriptions referring to it
     // File contents: tmpfs files own `data`; bootfs files point into the image
     char *data;
@@ -256,7 +257,18 @@ static void detach(struct node *n) {
 }
 
 static void maybe_free(struct node *n) {
-    if (n->linked || n->open) return;
+    if (n->linked || n->open || n->keep) return;
+    // Its entries go with it: each freed now, or at its own last close
+    // (2026-12-21: they were left pointing at it, freed; fsd's own /var
+    // when the root filesystem was mounted over it)
+    while (n->first) {
+        struct node *c = n->first;
+        n->first = c->next;
+        c->next = 0;
+        c->parent = 0;
+        c->linked = 0;
+        maybe_free(c);
+    }
     if (n->svc) rx_handle_close(n->svc);
     free(n->data);
     free(n->name);
@@ -366,6 +378,13 @@ static void attr_of(struct node *n, rx_fs_attr_t *a) {
 
 static int add_conn(rx_handle_t ch, struct ofd *o) {
     if (nconns == MAX_CONNS) {
+        // Said once a minute at most (the kernel log: L2, 2026-12-21)
+        static uint64_t said;
+        uint64_t now = rx_clock_get_monotonic();
+        if (!said || now - said > 60000000000ull) {
+            said = now;
+            fprintf(stderr, "fsd: warning: all %d connections in use; opens fail (Too many open files)\n", MAX_CONNS);
+        }
         rx_handle_close(ch);
         return -EMFILE;
     }
@@ -392,18 +411,29 @@ static void view_put(struct view *v) {
     }
 }
 
+// An open file no connection has any more
+static void ofd_free(struct ofd *o) {
+    if (o->rdir) rx_handle_close(o->rdir);
+    view_put(o->view);
+    free(o->vpath);
+    o->node->open--;
+    maybe_free(o->node);
+    free(o);
+}
+
 static void drop_conn(int i) {
     struct ofd *o = conns[i].ofd;
     rx_handle_close(conns[i].ch);
     conns[i] = conns[--nconns];
-    if (--o->refs == 0) {
-        if (o->rdir) rx_handle_close(o->rdir);
-        view_put(o->view);
-        free(o->vpath);
-        o->node->open--;
-        maybe_free(o->node);
-        free(o);
-    }
+    if (--o->refs == 0) ofd_free(o);
+}
+
+// add_conn for an open file of its own (refs 0): freed if the table is
+// full (2026-12-21: it was kept, with its view and handle, for ever)
+static int add_conn_new(rx_handle_t ch, struct ofd *o) {
+    int r = add_conn(ch, o);
+    if (r < 0) ofd_free(o);
+    return r;
 }
 
 // ---- mounted filesystems ----
@@ -858,6 +888,8 @@ static int do_open(struct ofd *dir, const char *path, size_t plen, uint32_t flag
     o->can_read = can_read;
     r = add_conn(server, o);
     if (r < 0) {
+        // (add_conn closed it: the caller must not close it again)
+        *consumed = 1;
         n->open--;
         free(o);
         return r;
@@ -1503,7 +1535,7 @@ static int view_open_ro(struct view *v, const char *p, size_t pl, uint32_t flags
             rx_handle_close(h);
             return -ENOMEM;
         }
-        return add_conn(h, x);
+        return add_conn_new(h, x);
     }
     r = forward_ch(c, RX_FS_OP_CLONE, 0, 0, 0, 0, h, 0, 0, 0);
     rx_handle_close(c);
@@ -1553,7 +1585,7 @@ static int view_path_op(struct view *v, uint32_t op, const char *body, size_t bl
             if (writing) { *st = (flags & O_ACCMODE) != O_RDONLY ? -EISDIR : -EACCES; return 1; }
             struct ofd *x = view_ofd(v, root, p, 1, 1, 0);
             if (!x) { *st = -ENOMEM; return 1; }
-            *st = add_conn(*h, x);
+            *st = add_conn_new(*h, x);
             *h = 0;
             if (*st == 0) {
                 uint32_t t = RX_FS_TYPE_DIR;
@@ -1998,6 +2030,8 @@ static struct node *bootfs_load(rx_handle_t vmo) {
     image_vmo = vmo;
     image_base = img;
     struct node *top = new_node(RX_FS_TYPE_DIR, "boot", 0, 0555);
+    if (!top) return 0;
+    top->keep = 1;   // reached through /boot's mount, in no directory
     top->read_only = 1;
     top->fsid = 2;
     if (size < 12 || rd32(img) != 0x52555458) return top;
@@ -2038,6 +2072,8 @@ int main(void) {
         return 1;
     }
     root = new_node(RX_FS_TYPE_DIR, "", 0, 0755);
+    if (!root) return 1;
+    root->keep = 1;
     new_node(RX_FS_TYPE_DIR, "tmp", root, 01777);
     new_node(RX_FS_TYPE_DIR, "root", root, 0700);
     new_node(RX_FS_TYPE_DIR, "home", root, 0755);
@@ -2118,7 +2154,14 @@ int main(void) {
             items[i].pending = 0;
         }
         if (n == 0) return 0; // nobody left to serve
-        if (rx_object_wait_many(items, (uint64_t)n, RX_TIME_INFINITE) != RX_OK) continue;
+        rx_status_t ws = rx_object_wait_many(items, (uint64_t)n, RX_TIME_INFINITE);
+        if (ws != RX_OK) {
+            // (2026-12-21, L2: said, and not at full speed for ever)
+            static int said;
+            if (!said++) fprintf(stderr, "fsd: error: waiting on %d connections failed (%d)\n", n, (int)ws);
+            usleep(10000);
+            continue;
+        }
         // Serve from the end so drop_conn (which moves the last entry into
         // the freed slot) doesn't disturb entries not yet visited
         for (int i = n - 1; i >= 0; i--) {

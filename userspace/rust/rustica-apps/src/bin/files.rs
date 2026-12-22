@@ -561,12 +561,15 @@ impl Files {
 
     /// Paths dropped on this window: moved into `target` (the trash: put
     /// in the trash), on another filesystem copied
-    fn drop_paths(&mut self, text: &str, target: &Path, same: bool, _in_trash: bool) {
+    /// Paths dropped here: moved (how 0), copied (1, Ctrl held) or linked
+    /// (2, Ctrl+Shift)
+    fn drop_paths(&mut self, text: &str, target: &Path, same: bool, _in_trash: bool, how: u8) {
         let mut n = 0;
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
             let p = PathBuf::from(line);
-            if p.parent() == Some(target) || p == target || target.starts_with(&p) {
-                continue; // where it is already, or into itself
+            // where it is already (a copy or a link goes beside it), or into itself
+            if (how == 0 && p.parent() == Some(target)) || p == target || target.starts_with(&p) {
+                continue;
             }
             if is_trash(target) {
                 self.trash(p);
@@ -575,19 +578,26 @@ impl Files {
             }
             let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let to = free_name(target, &name);
-            match move_path(&p, &to) {
+            let r = match how {
+                1 => copy_tree(&p, &to),
+                2 => std::os::unix::fs::symlink(&p, &to),
+                _ => move_path(&p, &to),
+            };
+            match r {
                 Ok(()) => {
-                    say(&format!("dropped {} -> {}", p.display(), to.display()));
+                    say(&format!("dropped {} -> {} ({})", p.display(), to.display(), ["moved", "copied", "linked"][how as usize]));
                     n += 1;
                 }
-                Err(e) if denied(&e) => self.admin.push(AdminOp::Move(p.clone(), to)),
+                Err(e) if how == 0 && denied(&e) => self.admin.push(AdminOp::Move(p.clone(), to)),
                 Err(e) => {
-                    self.dialog = Some(Dialog::Info("Could not move".into(), format!("{name}: {e}")));
+                    let what = ["move", "copy", "link"][how as usize];
+                    self.dialog = Some(Dialog::Info(format!("Could not {what}"), format!("{name}: {e}")));
                 }
             }
         }
         if n > 0 {
-            self.status = format!("Moved {n} item{} here", if n == 1 { "" } else { "s" });
+            let verb = ["Moved", "Copied", "Linked"][how as usize];
+            self.status = format!("{verb} {n} item{} here", if n == 1 { "" } else { "s" });
         }
         let _ = same;
         self.load();
@@ -1168,20 +1178,22 @@ impl Files {
             self.dragging = false;
         }
         // Dropped here: into the folder under the pointer, else this one
-        let drops: Vec<(bool, String)> = ctl
+        let drops: Vec<(bool, bool, bool, String)> = ctl
             .events
             .iter()
             .filter_map(|e| match e {
-                rustica_ui::rustica_window::Event::Drop { same, text, .. } => Some((*same, text.clone())),
+                rustica_ui::rustica_window::Event::Drop { same, ctrl, shift, text, .. } => Some((*same, *ctrl, *shift, text.clone())),
                 _ => None,
             })
             .collect();
-        for (same, text) in drops {
+        for (same, ctrl, shift, text) in drops {
             let target = match table_hover.and_then(|i| self.entries.get(i)) {
                 Some(e) if e.dir => e.path.clone(),
                 _ => self.cwd.clone(),
             };
-            self.drop_paths(&text, &target, same, in_trash);
+            // Ctrl held: copied; Ctrl+Shift: links (2026-12-21, D4)
+            let how = if ctrl && shift { 2 } else if ctrl { 1 } else { 0 };
+            self.drop_paths(&text, &target, same, in_trash, how);
         }
         for k in table_keys {
             self.key(&k, in_trash);
@@ -1268,8 +1280,9 @@ impl Files {
                     items.push(("Copy\tCtrl+C".into(), Some(Ctx::Copy)));
                     items.push(("Copy the paths".into(), Some(Ctx::CopyPath)));
                     items.push(("-".into(), None));
-                    items.push(("Compress to Archive.zip".into(), Some(Ctx::CompressZip)));
+                    // (tar.gz first, the default: 2026-12-21, D3)
                     items.push(("Compress to Archive.tar.gz".into(), Some(Ctx::Compress)));
+                    items.push(("Compress to Archive.zip".into(), Some(Ctx::CompressZip)));
                     if self.cwd != sys::home().join("Desktop") {
                         items.push(("Send to the desktop (links)".into(), Some(Ctx::ToDesktop)));
                     }
@@ -1314,8 +1327,8 @@ impl Files {
                 if [".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst"].iter().any(|x| n.ends_with(x)) {
                     items.push(("Extract here".into(), Some(Ctx::Extract)));
                 } else {
-                    items.push((format!("Compress to {}.zip", e.name), Some(Ctx::CompressZip)));
                     items.push((format!("Compress to {}.tar.gz", e.name), Some(Ctx::Compress)));
+                    items.push((format!("Compress to {}.zip", e.name), Some(Ctx::CompressZip)));
                 }
                 items.push(("-".into(), None));
                 items.push(("Move to the trash\tDel".into(), Some(Ctx::Trash)));

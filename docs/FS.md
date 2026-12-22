@@ -114,6 +114,12 @@ shell's `> file`), so parent and child write at the same offset.
 
 A file removed while open stays readable and writable through its open
 connections until the last one closes.
+A directory removed while open goes the same way, and its entries with
+it. The root and each mount's top directory are in no directory (opening
+`/boot` follows the mount to the boot image's top) and are never freed:
+until 0.2.58 the boot image's top was freed when the last open `/boot`
+closed, and again at the next, and `fsd` ended at libc's bad-free check
+(2026-12-21, `scripts/run-fsd-test.sh`).
 
 ## Protocol (`<rustux/fs.h>`)
 
@@ -432,7 +438,11 @@ otherwise) and are refused `SERVE`, `MOUNT`, `UNMOUNT`, `SHUTDOWN_ALL`
 ## Limits
 
 - `fsd` serves up to 1000 connections (open files and directories of all
-  programs together) and handles one request at a time.
+  programs together) and handles one request at a time. When all are in
+  use an open fails with `EMFILE` (Too many open files) and `fsd` says so
+  in the kernel log, at most once a minute; `df -i /run` shows how many
+  are in use. `fsd`'s own messages go to the kernel log (`logs -k`), and
+  `init` logs there when `fsd` ends (files are gone until a reboot).
 - tmpfs files grow in memory without a quota.
 
 ## Boot image (bootfs) layout

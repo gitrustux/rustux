@@ -161,6 +161,12 @@ pub fn choose(i: Option<usize>) {
     }
 }
 
+/// A right click the page let through (Servo; NetSurf's pages have no
+/// contextmenu event, and the browser's menu shows at once)
+pub fn context_asked() -> bool {
+    is_servo() && sv::context_asked()
+}
+
 pub fn menu_waiting() -> bool {
     is_servo() && sv::menu_waiting()
 }

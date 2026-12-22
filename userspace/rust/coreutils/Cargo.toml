@@ -887,3 +887,7 @@ path = "../vendor/platform-info"
 
 [patch.crates-io.uu_tail]
 path = "../vendor/uu_tail"
+
+# (uutils' validation.rs asks for cfg(pgo_training), which no build sets)
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(pgo_training)"] }

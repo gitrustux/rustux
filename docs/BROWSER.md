@@ -167,7 +167,12 @@ Added in step WF3 (2026-12-04):
   (`session.tsv`: "running" or "ended", the current tab, an address a
   line; the start page as `start`, a page's source as its page). A start
   after a crash (the file still says "running") opens them again with a
-  note; with "Open the tabs from last time" every start does.
+  note; with "Open the tabs from last time" every start does. Since
+  0.2.58 "running" carries when the boot started: found in a later boot,
+  the system went down with the browser open (the PC's lockup, 0.2.57),
+  and the note says so; it is not counted as the browser's crash
+  (FoxLabs' reports count "restored N tabs after a crash" only, with the
+  browser's last log lines before it).
 
 **W4, a modern engine: Servo** (decided 2026-12-04). Servo is Rust
 (the `servo` crate, embedded with its software rendering context); its
@@ -652,6 +657,15 @@ stream a page feeds (YouTube's, MSE) **Open video page in new tab** and
 **Copy video address at this time** (the page with `t=123s` on YouTube,
 `#t=123` elsewhere). Links: Open link in new tab, Open link behind this
 tab; pictures: Open image in new tab (as before, now found on YouTube).
+
+Since 0.2.58 (B1, 2026-12-21) a right click goes to the page first, as
+in other browsers: Servo fires the page's `contextmenu` event, and the
+browser's menu shows only when the page does not cancel it. Sites with
+menus of their own (Google Drive's files, Gmail's messages) show theirs.
+Before, the right button never reached the page, so those menus never
+opened. (The owner's "no right-click menu": the browser's menu did open,
+4 times in the report's log, one used for View page source.) A page whose
+script is busy shows the menu late, as in other browsers.
 
 ### 4.1.0-11 (LB8): the seek hang was a deadlock
 

@@ -16,8 +16,9 @@
 //! - A click chooses one, a double click (or Enter) opens it: a folder in
 //!   Files, a file with its application, an app by its command. Dropped on
 //!   the trash, or with Delete, a file goes to the trash.
-//! - A right click: on an icon, Open, Open the folder it is in, Rename,
-//!   Copy the path, Move to the trash, Properties (Empty the trash for the
+//! - A right click: on an icon, Open, Open within... (the folder it is
+//!   in, in Files, the icon chosen), Rename, Copy the path, Compress (to
+//!   NAME.tar.gz, or .zip: the Archive Manager), Move to the trash, Properties (Empty the trash for the
 //!   trash); on the desktop, New folder, New file, Arrange icons by name,
 //!   type, size or date, Auto-arrange, Open in Terminal, Change
 //!   background, Desktop settings (2026-12-04: rename, arrange).
@@ -255,6 +256,47 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     } else {
         std::fs::copy(from, to).map(|_| ())
     }
+}
+
+/// What a drop does: Ctrl held copies, Ctrl+Shift makes a link (as
+/// Windows; 2026-12-21, D4), else it moves
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Move,
+    Copy,
+    Link,
+}
+
+impl Mode {
+    fn of(ctrl: bool, shift: bool) -> Mode {
+        match (ctrl, shift) {
+            (true, true) => Mode::Link,
+            (true, false) => Mode::Copy,
+            _ => Mode::Move,
+        }
+    }
+}
+
+/// Into a folder as the drop says: moved, copied or linked; the new path
+fn put_into(p: &Path, dir: &Path, mode: Mode) -> std::io::Result<PathBuf> {
+    if mode == Mode::Move {
+        return move_into(p, dir);
+    }
+    let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut to = dir.join(&name);
+    let mut n = 2;
+    while std::fs::symlink_metadata(&to).is_ok() {
+        to = dir.join(format!("{name} ({n})"));
+        n += 1;
+    }
+    if mode == Mode::Copy {
+        copy_tree(p, &to)?;
+        say(&format!("copied {} -> {}", p.display(), to.display()));
+    } else {
+        std::os::unix::fs::symlink(p, &to)?;
+        say(&format!("linked {} -> {}", to.display(), p.display()));
+    }
+    Ok(to)
 }
 
 /// Move into a folder (on another filesystem: copy, then remove); the new path
@@ -555,15 +597,15 @@ fn main() {
 
         // Something dropped on the desktop (step F12): on the trash, on a
         // folder, or anywhere else (into ~/Desktop, at that place)
-        let drops: Vec<(bool, String)> = ctl
+        let drops: Vec<(bool, Mode, String)> = ctl
             .events
             .iter()
             .filter_map(|e| match e {
-                rustica_ui::rustica_window::Event::Drop { same, text, .. } => Some((*same, text.clone())),
+                rustica_ui::rustica_window::Event::Drop { same, ctrl, shift, text, .. } => Some((*same, Mode::of(*ctrl, *shift), text.clone())),
                 _ => None,
             })
             .collect();
-        for (same, text) in drops {
+        for (same, mode, text) in drops {
             let from = if same { dnd_from.take() } else { None };
             let paths: Vec<PathBuf> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).collect();
             let cell = (((mx - 8.0 * s) / cw).floor().max(0.0) as i32, ((my - 8.0 * s) / ch).floor().clamp(0.0, rows as f32 - 1.0) as i32);
@@ -576,12 +618,12 @@ fn main() {
                 Some(t) if matches!(t.kind, Kind::Folder | Kind::Home | Kind::Drive) => {
                     for p in &paths {
                         if !t.path.starts_with(p) {
-                            let _ = move_into(p, &t.path);
+                            let _ = put_into(p, &t.path, mode);
                         }
                     }
                 }
                 _ => {
-                    if let Some(i) = from {
+                    if let (Some(i), Mode::Move) = (from, mode) {
                         // An icon moved on the desktop
                         if !cells.iter().enumerate().any(|(j, &cc)| j != i && cc == cell) {
                             pos.insert(list[i].key.clone(), cell);
@@ -590,10 +632,11 @@ fn main() {
                         }
                     } else {
                         for (k, p) in paths.iter().enumerate() {
-                            if p.parent() == Some(desktop_dir().as_path()) {
+                            // (moved to where it is: nothing; a copy or a link of it: beside it)
+                            if mode == Mode::Move && p.parent() == Some(desktop_dir().as_path()) {
                                 continue;
                             }
-                            if let Ok(to) = move_into(p, &desktop_dir()) {
+                            if let Ok(to) = put_into(p, &desktop_dir(), mode) {
                                 if k == 0 && !cells.contains(&cell) {
                                     let key = to.file_name().unwrap().to_string_lossy().into_owned();
                                     pos.insert(key, cell);
@@ -684,16 +727,17 @@ fn main() {
                 let entries: Vec<String> = match under.map(|i| &list[i].kind) {
                     Some(Kind::Trash) => vec!["Open".into(), "Empty the trash".into()],
                     Some(Kind::Home) | Some(Kind::Drive) => vec!["Open".into(), "Properties".into()],
-                    Some(_) => vec![
-                        "Open".into(),
-                        "Open the folder it is in".into(),
-                        "-".into(),
-                        "Rename...".into(),
-                        "Copy the path".into(),
-                        "Move to the trash".into(),
-                        "-".into(),
-                        "Properties".into(),
-                    ],
+                    Some(k) => {
+                        let mut v: Vec<String> = vec!["Open".into(), "Open within...".into(), "-".into(), "Rename...".into(), "Copy the path".into()];
+                        // (2026-12-21, D3: tar.gz the default, zip beside it)
+                        if matches!(k, Kind::File | Kind::Folder) {
+                            let name = list[under.unwrap()].path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                            v.push(format!("Compress to {name}.tar.gz"));
+                            v.push(format!("Compress to {name}.zip"));
+                        }
+                        v.extend(["Move to the trash".into(), "-".into(), "Properties".into()]);
+                        v
+                    }
                     None => vec![
                         "New folder".into(),
                         "New file".into(),
@@ -768,11 +812,29 @@ fn main() {
                         renaming = Some((i, list[i].key.clone(), true));
                     }
                 }
-                "Open the folder it is in" => {
+                "Open within..." => {
                     if let Some(i) = item {
                         let dir = list[i].path.parent().map(|d| d.display().to_string()).unwrap_or_default();
                         let name = list[i].path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         let _ = sys::launch("/bin/files", &[&dir, "--select", &name], None);
+                    }
+                }
+                c if c.starts_with("Compress to ") => {
+                    // In the background (a big folder takes a while); the
+                    // archive appears at the next look at the folder
+                    if let Some(i) = item {
+                        let src = list[i].path.clone();
+                        let zip = c.ends_with(".zip");
+                        let base = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let out = free_in(&desktop_dir(), &format!("{base}.{}", if zip { "zip" } else { "tar.gz" }));
+                        say(&format!("compress {} -> {}", src.display(), out.display()));
+                        std::thread::spawn(move || {
+                            match std::process::Command::new("/bin/archives").arg("--compress").arg(&out).arg(&src).output() {
+                                Ok(o) if o.status.success() => say(&format!("made {}", out.display())),
+                                Ok(o) => say(&format!("compress failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
+                                Err(e) => say(&format!("compress failed: archives: {e}")),
+                            }
+                        });
                     }
                 }
                 "Copy the path" => {

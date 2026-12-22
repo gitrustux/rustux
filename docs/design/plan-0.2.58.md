@@ -69,6 +69,17 @@ connection count, a watchdog (init asks `fsd` for a `STAT` every few
 seconds and logs, with `fsd`'s CPU time, when it does not answer). Then
 the fix, and a test that does the sequence (L3).
 
+**Found (2026-12-21):** a double free in `fsd`. Opening `/boot` follows
+the mount to the boot image's top directory, which is in no directory;
+`fsd` freed it when the last open `/boot` closed, and freed it again at
+the next close. FoxLabs' reports look under `/boot` (lsblk, bootctl,
+efibootmgr). libc's bad-free check then aborted `fsd` (code -6), and the
+message went only to the screen's console. Reproduced in QEMU on an ext4
+root: on tmpfs the corruption stayed silent. A guard then showed a second
+case: directories removed while open were freed while their entries
+still pointed at them. Both are fixed: the mounts' tops and the root are
+kept, and a freed directory's entries are freed with it.
+
 ### The browser
 
 - **Rumble, black video**: the page loads; the browser read one video,
@@ -176,6 +187,16 @@ Tests: command, desktop (with a soak), menus, openwith, the window and
 ui tests, the browser B1 test, a new one for D1/D2 (screenshots); all
 three architectures; the release's images installed (A1-A4) and the
 migrate test from 0.2.57.
+
+Done (2026-12-21, QEMU x86): L1; L2 except the watchdog (`init` and
+`fsd` log to the kernel log, the panel toasts a program that cannot start,
+reports carry the previous boot's end and `df -i /run`, a full table
+gives EMFILE); L3 as `scripts/run-fsd-test.sh` (the sequence, the full
+table; killing `fsd` was checked by hand, not in the test; a restarted
+`fsd` not attempted); D1-D5; B1 (the right button to the page; the browser's menu when the
+page lets it); B2 (the two "crashes" were the system going down: told
+apart now, and a real one carries the browser's last lines). Not yet:
+the watchdog.
 
 ### Group 2 (0.2.59): the browser's sites
 

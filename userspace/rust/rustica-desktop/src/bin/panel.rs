@@ -157,7 +157,13 @@ fn toggle(slot: &mut Option<std::process::Child>, prog: &str, args: &[&str], wha
         }
     }
     println!("panel: {what}");
-    *slot = std::process::Command::new(prog).args(args).spawn().ok();
+    *slot = match std::process::Command::new(prog).args(args).spawn() {
+        Ok(c) => Some(c),
+        Err(e) => {
+            not_started(prog, &e);
+            None
+        }
+    };
 }
 
 /// The panel's settings
@@ -334,10 +340,33 @@ fn launcher(id: &str) -> Option<Launcher> {
     None
 }
 
+/// Start a program (the panel's buttons, the menu's apps)
 fn start(cmd: &[String]) {
     if let Some((p, a)) = cmd.split_first() {
         println!("panel: start {}", cmd.join(" "));
-        let _ = std::process::Command::new(p).args(a).spawn();
+        if let Err(e) = std::process::Command::new(p).args(a).spawn() {
+            not_started(p, &e);
+        }
+    }
+}
+
+/// What could not start, told on the desktop at the next frame
+/// (2026-12-21: on the PC, FoxLabs was clicked six times without a word
+/// when the filesystem service had ended; told through the panel's own
+/// window, which needs no file)
+static NOT_STARTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn not_started(prog: &str, e: &std::io::Error) {
+    println!("panel: error: cannot start {prog}: {e}");
+    let name = prog.rsplit('/').next().unwrap_or(prog);
+    // (EIO, EBADF: the filesystem service is gone; short, as a toast is)
+    let t = if matches!(e.raw_os_error(), Some(5) | Some(9)) {
+        format!("{name}: files unreadable; restart")
+    } else {
+        format!("{name}: {e}")
+    };
+    if let Ok(mut v) = NOT_STARTED.lock() {
+        v.push(t);
     }
 }
 
@@ -411,6 +440,12 @@ fn main() {
             let size = if cfg.edge == EDGE_LEFT || cfg.edge == EDGE_RIGHT { cfg.width } else { cfg.size };
             ctl.requests.push(Request::SetPanel { edge: cfg.edge, size, autohide: cfg.autohide });
             first = false;
+        }
+        // What could not start (in the last frame)
+        if let Ok(mut v) = NOT_STARTED.lock() {
+            for t in v.drain(..) {
+                ctl.requests.push(Request::Notify(t));
+            }
         }
         // Every second when the clock shows seconds
         ctl.wake_after = Some(Duration::from_secs(if rustica_ui::clock::Formats::current().seconds { 1 } else { 2 }));

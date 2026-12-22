@@ -179,10 +179,18 @@ device). Tests make sparse disk images; a full install test needs about
 ## Where the work stands (2026-12-20)
 
 **Next (2026-12-21): `docs/design/plan-0.2.58.md`**, the owner's tests of
-0.2.57 on the PC (a lockup, likely `fsd` ending; browser sites; desktop
-fixes; the look) and the M items in one order. Waiting for the owner's
-approval: no code until then. Every architecture carries the same version
-number (0.2.58 on amd64, arm64 and riscv64).
+0.2.57 on the PC (a lockup; browser sites; desktop fixes; the look) and
+the M items in one order. Approved 2026-12-21 (the look after the browser
+fixes; "Open within..."; blackFox and cosmic wallpapers; the dock an
+option in Settings). Every architecture carries the same version number
+(0.2.58 on amd64, arm64 and riscv64). In progress on `riscv64-r1`, not
+handed off: the lockup found and fixed (a double free in `fsd`, the
+plan's "Found"), L2 (without the watchdog), L3 (`run-fsd-test.sh`),
+D1-D5, the sources on blackfox. **Before 0.2.58 is published:** the
+server's `dists/blackfox` is an empty folder (no signed Release, checked
+2026-12-21); the image's source now says blackfox, so stable must be
+published into blackfox (publish-repo.sh's stable writes both suites)
+or a new stable system cannot update.
 
 Applied: `_stepBP2` (2026-12-20; rustux `b1c81188`, rustica `5cac3a8`;
 0.2.55 built, the PC on it): A8a, A8 (installing on aarch64, packages per

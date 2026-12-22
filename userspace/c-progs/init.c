@@ -43,6 +43,7 @@
 //! control channel; init passes both on to inputd.
 
 #include <errno.h>
+#include <stdarg.h>
 #include <rustux/auth.h>
 #include <rustux/console.h>
 #include <rustux/input.h>
@@ -140,6 +141,28 @@ static rx_handle_t console_copy(void) {
     return h;
 }
 
+// The kernel log (2026-12-21, L2): what is written here shows on the
+// screen as the console does, and goes into the kernel log too, which logd
+// keeps on disk (`logs -k`, `logs -b -1`). For the services files depend on
+// (fsd's own messages, a bad free's in it) and for their end: on the PC
+// (boot 77) fsd ended and nothing of it was in the log.
+static rx_handle_t ring_log;
+static rx_handle_t ring_copy(void) {
+    rx_handle_t h = 0;
+    if (ring_log) rx_handle_duplicate(ring_log, RX_RIGHT_SAME_RIGHTS, &h);
+    return h;
+}
+__attribute__((format(printf, 1, 2))) static void klogf(const char *fmt, ...) {
+    char b[256];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n >= (int)sizeof b) n = sizeof b - 1;
+    if (!ring_log || rx_debuglog_write(ring_log, 0, b, (uint64_t)n) != RX_OK) printf("%s", b);
+}
+
 // ---- children ----
 
 static uint32_t rd32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -165,11 +188,13 @@ static void start_fsd(rx_handle_t bootfs) {
     }
     rx_handle_t client, server;
     rx_channel_create(0, &client, &server);
+    // Its output into the kernel log (the screen too), else the console
+    rx_handle_t o1 = ring_copy(), o2 = ring_copy();
     rx_spawn_handle_t hs[] = {
         { RX_PA_VMO_BOOTFS, bootfs },
         { RX_PA_USER0, server },
-        { RX_PA_HND(RX_PA_FD, 1), console_copy() },
-        { RX_PA_HND(RX_PA_FD, 2), console_copy() },
+        { o1 ? RX_FD_INFO(1, RX_FD_LOG) : RX_PA_HND(RX_PA_FD, 1), o1 ? o1 : console_copy() },
+        { o2 ? RX_FD_INFO(2, RX_FD_LOG) : RX_PA_HND(RX_PA_FD, 2), o2 ? o2 : console_copy() },
     };
     char *argv[] = { "fsd", 0 };
     if (!elf || rx_spawn_image(rx_job_default, "fsd", elf, len, argv, 0, 0, hs, 4, &fsd_proc) != RX_OK) {
@@ -448,6 +473,7 @@ int main(int argc, char **argv) {
     rx_fd_bind(1, RX_FD_LOG, log);
     rx_fd_bind(2, RX_FD_LOG, log2);
     setvbuf(stdout, 0, _IONBF, 0);
+    if (rx_debuglog_create(resource, RX_LOG_FLAG_RING, &ring_log) != RX_OK) ring_log = 0;
     rx_channel_create(0, &con_server, &con_client);
     rx_ldisc_init(&ldisc, con_server, echo, 0);
     {
@@ -506,8 +532,8 @@ int main(int argc, char **argv) {
         if (i_sh >= 0 && (items[i_sh].pending & RX_CHANNEL_READABLE)) command();
         if (i_iproc >= 0 && (items[i_iproc].pending & RX_PROCESS_TERMINATED)) input_ended();
         if (i_fsd >= 0 && (items[i_fsd].pending & RX_PROCESS_TERMINATED)) {
-            printf("init: the filesystem service ended (code %lld); files are gone until a reboot\n",
-                   (long long)rx_wait_process(fsd_proc));
+            klogf("init: error: the filesystem service ended (code %lld); files are gone until a reboot\n",
+                  (long long)rx_wait_process(fsd_proc));
             fsd_proc = 0;
         }
         if (i_dm >= 0 && (items[i_dm].pending & RX_PROCESS_TERMINATED)) {
@@ -515,10 +541,10 @@ int main(int argc, char **argv) {
             long long code = (long long)rx_wait_process(dm_proc);
             dm_proc = 0;
             if (++dm_restarts <= 3) {
-                printf("init: the device manager ended (code %lld); starting it again\n", code);
+                klogf("init: error: the device manager ended (code %lld); starting it again\n", code);
                 start_devmgr();
             } else {
-                printf("init: the device manager ended (code %lld); not starting it again\n", code);
+                klogf("init: error: the device manager ended (code %lld); not starting it again\n", code);
             }
         }
         for (int k = nsys_clients - 1; k >= 0; k--)

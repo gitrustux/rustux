@@ -261,6 +261,9 @@ struct Sv {
     messages: VecDeque<String>,
     pending: Option<Pending>,
     menu: Option<(i32, i32, Vec<String>)>,
+    /// The page let a right click through (its contextmenu event not
+    /// cancelled): the browser's menu shows (B1, 2026-12-21)
+    context_asked: bool,
 }
 
 thread_local! {
@@ -372,6 +375,7 @@ pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
             messages: VecDeque::new(),
             pending: None,
             menu: None,
+            context_asked: false,
         })
     });
     Ok(())
@@ -689,7 +693,12 @@ fn control(wv: WebView, c: EmbedderControl) {
                 Err(_) => fp.dismiss(),
             }
         }
-        EmbedderControl::ContextMenu(m) => m.dismiss(),
+        // (Servo's own items are Back, Forward, Reload; the browser's menu
+        // has those and more, main.rs's context_menu)
+        EmbedderControl::ContextMenu(m) => {
+            with(|s| s.context_asked = true);
+            m.dismiss();
+        }
         _ => {}
     }
 }
@@ -724,6 +733,12 @@ pub fn choose(i: Option<usize>) {
         }
         None => {}
     }
+}
+
+/// Whether the page let a right click through since the last call (its
+/// contextmenu event not cancelled)
+pub fn context_asked() -> bool {
+    with(|s| std::mem::take(&mut s.context_asked))
 }
 
 /// Whether a list asked for is waiting for its answer
@@ -1433,12 +1448,15 @@ impl Tab {
         let ev = match kind {
             0 => InputEvent::MouseMove(MouseMoveEvent::new(point)),
             _ => {
-                // (the right button is the browser's menu)
-                if button != 1 {
-                    return;
-                }
+                // (the right button goes to the page first: its contextmenu
+                // event, and the browser's menu if the page lets it)
+                let b = match button {
+                    1 => MouseButton::Primary,
+                    2 => MouseButton::Secondary,
+                    _ => return,
+                };
                 let action = if kind == 1 { MouseButtonAction::Down } else { MouseButtonAction::Up };
-                InputEvent::MouseButton(MouseButtonEvent::new(action, MouseButton::Primary, point))
+                InputEvent::MouseButton(MouseButtonEvent::new(action, b, point))
             }
         };
         wv.notify_input_event(ev);

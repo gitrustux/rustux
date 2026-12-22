@@ -852,14 +852,11 @@ static int set_updates_conf(const char *key, const char *value) {
 // of each Rustica source in /etc/rpg/sources.list (not the apps' lines)
 // set to the stable suite (builds the project has tried) or testing (every
 // new build); 0 when written, 1 when there was no such source. The stable
-// suite is blackfox (2026-12-20), redfox before: while the project
-// publishes into both, stable is written as redfox, which every
-// repository has, and rpg update moves Rustux's line to blackfox once its
-// index is there and signed (rpg's repo.rs, STABLE); a line on either
-// counts as a channel's, and one on blackfox already stays on it for
-// stable. Stable becomes blackfox here when redfox goes.
+// suite is blackfox (2026-12-20; redfox before, which the project still
+// publishes for systems older than 0.2.56): a line on redfox, blackfox or
+// testing counts as a channel's, and stable writes blackfox.
 static int set_channel(const char *channel) {
-    const char *suite = !strcmp(channel, "testing") ? "testing" : "redfox";
+    const char *suite = !strcmp(channel, "testing") ? "testing" : "blackfox";
     struct text t = { 0, 0, 0 };
     FILE *f = fopen("/etc/rpg/sources.list", "r");
     if (!f) return 1;
@@ -871,10 +868,8 @@ static int set_channel(const char *channel) {
         int n = 0;
         if (line[0] != '#' && sscanf(line, "%599s %63s %n", url, st, &n) == 2 && strcmp(url, "apps") &&
             (!strcmp(st, "redfox") || !strcmp(st, "blackfox") || !strcmp(st, "testing"))) {
-            // A line rpg has moved to blackfox stays there on stable
-            const char *s = !strcmp(suite, "redfox") && !strcmp(st, "blackfox") ? "blackfox" : suite;
             char out[1024];
-            snprintf(out, sizeof out, "%s  %s  %s", url, s, line + n);
+            snprintf(out, sizeof out, "%s  %s  %s", url, suite, line + n);
             text_add(&t, out);
             changed++;
             continue;

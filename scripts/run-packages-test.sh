@@ -290,22 +290,21 @@ kill $HTTPS 2>/dev/null
 OUT=$(section boot4)
 printf '%s\n' "$OUT" | sed -n '/PKGTEST boot4/,/PKGTEST done4/p'
 expect "rpg 0.1.0 (FoxDen step FD3: the apps repository)"
-expect "https://rustux.com/download/rustica  redfox  main"
+expect "https://rustux.com/download/rustica  blackfox  main"
 expect "apps https://rustux.com/download/apps  platform  1"
 expect "65527118d2c1e504  rustux-archive-2026"
 expect "rustux-apps-2026  /etc/rpg/keys/apps/rustux-apps-2026.pub  (apps)"
-# (2026-12-20) the channel switched both ways, the line on blackfox
-# counted as the stable channel's (and kept on blackfox for stable; from
-# testing, stable is redfox while both are published); rpg source edit, a
-# bad address refused
+# (2026-12-21) the image's source on blackfox (redfox dropped from the
+# sources); the channel switched both ways, an older system's redfox line
+# counted as a channel's and written as blackfox for stable; rpg source
+# edit, a bad address refused
 expect "  1  https://rustux.com/download/rustica  testing  main"
-expect "changed: https://rustux.com/download/rustica  testing  main -> https://rustux.com/download/rustica  blackfox  main"
+expect "changed: https://rustux.com/download/rustica  testing  main -> https://rustux.com/download/rustica  redfox  main"
 expect "ftp://example.org: a source's address starts with https://, http:// or file://"
 expect "  1  https://rustux.com/download/rustica  blackfox  main"
-expect "  1  https://rustux.com/download/rustica  redfox  main"
 expect "channel stable"
 expect "removed: apps https://rustux.com/download/apps  platform  1"
-expect "removed: https://rustux.com/download/rustica  redfox  main"
+expect "removed: https://rustux.com/download/rustica  blackfox  main"
 expect " rpg-test (/etc/rpg/keys/rpg-test.pub)"
 expect "https://10.0.2.2:8443/live redfox: 3 packages"
 expect "3 packages available; everything installed is up to date"

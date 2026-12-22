@@ -442,8 +442,10 @@ fn main() {
                     }
                 }
                 enter |= submitted;
-                // 4 more for the space under the session's buttons (2026-11-30)
-                let h = (ui.remaining_height() / ui.scale - 96.0).max(80.0);
+                // 4 more for the space under the session's buttons (2026-11-30);
+                // a line more for each the button rows wrap onto (2026-12-21, D2)
+                let more = ui.button_lines(&ACTIONS) + ui.button_lines(&["Open", "Unfavorite", "Pin to panel", "To desktop"]) - 2;
+                let h = (ui.remaining_height() / ui.scale - 96.0 - more as f32 * (ui.row_h() / ui.scale + 8.0)).max(80.0);
                 let labels: Vec<String> = shown.iter().map(|x| hit_label(&list, x)).collect();
                 ui.row(|ui| {
                     if query.trim().is_empty() {
@@ -470,7 +472,7 @@ fn main() {
                         let a = &list[*i];
                         ui.dim_label(if !status.is_empty() { &status } else if a.comment.is_empty() { " " } else { &a.comment });
                         let fav = favs.contains(&a.id);
-                        ui.row(|ui| {
+                        ui.wrap_row(|ui| {
                             if ui.primary_button("Open") {
                                 go = act(&list, &Hit::App(*i));
                             }
@@ -505,7 +507,7 @@ fn main() {
                     }
                 }
                 // The session
-                ui.row(|ui| {
+                ui.wrap_row(|ui| {
                     for a in ACTIONS {
                         if ui.button(a) {
                             go = act(&list, &Hit::Action(a));

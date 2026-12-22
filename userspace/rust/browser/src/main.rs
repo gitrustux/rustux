@@ -266,6 +266,10 @@ struct Browser {
     content: Rect,
     mouse: (i32, i32),
     pressed: bool,
+    /// A right click sent to the page (Servo): where, in the page and in
+    /// the window, for the browser's menu if the page lets it through;
+    /// and whether the button is still down there
+    right_at: Option<(i32, i32, f32, f32)>,
     right_down: bool,
     content_focus: bool,
     scroll_drag: Option<f32>,
@@ -1973,9 +1977,23 @@ impl Browser {
             t.mouse(1, 1, x, y, mods);
             self.pressed = true;
         }
-        // Right click: the menu of what is under the pointer (WF2)
+        // Right click: the menu of what is under the pointer (WF2). With
+        // Servo the page has it first (B1, 2026-12-21): its contextmenu
+        // event, which a site such as Google Drive uses for its own menu;
+        // the browser's shows when the page does not cancel it
         if ui.input.right_pressed && inside {
-            self.context_menu(ui, t, x, y, (mx, my));
+            if ns::is_servo() {
+                t.mouse(1, 2, x, y, mods);
+                self.right_at = Some((x, y, mx, my));
+                self.right_down = true;
+            } else {
+                self.context_menu(ui, t, x, y, (mx, my));
+            }
+        }
+        if ns::context_asked() {
+            if let Some((px, py, wx, wy)) = self.right_at.take() {
+                self.context_menu(ui, t, px, py, (wx, wy));
+            }
         }
         // Middle click on a link: it opens in a tab behind this one
         if ui.input.buttons_pressed & 4 != 0 && inside {
@@ -2166,6 +2184,7 @@ fn main() {
         content: Rect::new(0.0, 0.0, 1.0, 1.0),
         mouse: (-1, -1),
         pressed: false,
+        right_at: None,
         right_down: false,
         content_focus: true,
         scroll_drag: None,
@@ -2199,10 +2218,14 @@ fn main() {
     if let Some(s) = &restore {
         firsts = s.urls.iter().map(|u| if u == "start" { b.start_url.clone() } else { u.clone() }).collect();
         cur = s.cur.min(firsts.len() - 1);
-        if s.crashed {
+        if s.restarted {
+            b.note = Some(("The system restarted while the browser was open: its tabs are back".into(), Instant::now()));
+        } else if s.crashed {
             b.note = Some(("The browser did not close properly: its tabs are back".into(), Instant::now()));
         }
-        say(&format!("restored {} tabs{}", firsts.len(), if s.crashed { " after a crash" } else { "" }));
+        // (FoxLabs counts "after a crash" as the browser's crash, diag.rs;
+        // the system going down is not one)
+        say(&format!("restored {} tabs{}", firsts.len(), if s.restarted { " after the system restarted" } else if s.crashed { " after a crash" } else { "" }));
     }
     match &arg {
         Some(a) => {
