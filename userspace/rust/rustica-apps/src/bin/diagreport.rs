@@ -10,11 +10,12 @@
 //!
 //! ```text
 //! diagreport [TOPIC] [--device WHERE] [--describe TEXT | --describe-file F]
-//!            [--admin-stdin] [--no-redact] [--out DIR] [--pack]
+//!            [--admin-stdin] [--no-redact] [--registers] [--out DIR] [--pack]
 //! ```
 //!
 //! TOPIC is all (the default), audio, network, usb, display, storage or
-//! boot. It prints the report's folder (and, with --pack, the .tar.gz
+//! boot. --registers adds the devices' registers (devctl dump, as root:
+//! FoxLabs AI2b R1). It prints the report's folder (and, with --pack, the .tar.gz
 //! made of it). Nothing is sent unless asked:
 //!
 //! ```text
@@ -26,7 +27,7 @@
 use rustica_apps::diag;
 
 fn usage() -> ! {
-    eprintln!("usage: diagreport [all|audio|network|usb|display|storage|boot|browser] [--device WHERE] [--describe TEXT | --describe-file FILE] [--admin-stdin] [--no-redact] [--out DIR] [--pack]");
+    eprintln!("usage: diagreport [all|audio|network|usb|display|storage|boot|browser] [--device WHERE] [--describe TEXT | --describe-file FILE] [--admin-stdin] [--no-redact] [--registers] [--out DIR] [--pack]");
     eprintln!("       diagreport --send FILE.tar.gz [--yes]     (to rustux.com, after you reviewed it)");
     eprintln!("       diagreport --sent");
     eprintln!("       diagreport --crash-scan     (crash reports; the panel runs it)");
@@ -152,6 +153,7 @@ fn main() {
     let mut admin_stdin = false;
     let mut redact = true;
     let mut pack = false;
+    let mut registers = false;
     let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
     let mut out = format!("{home}/Diagnostics");
     let mut i = 0;
@@ -175,6 +177,7 @@ fn main() {
             "--admin-stdin" => admin_stdin = true,
             "--no-redact" => redact = false,
             "--pack" => pack = true,
+            "--registers" => registers = true,
             "-h" | "--help" => usage(),
             t if diag::TOPICS.contains(&t) => topic = t.to_string(),
             _ => {
@@ -199,7 +202,7 @@ fn main() {
         .find_map(|l| l.strip_prefix("VERSION_ID=").map(|v| v.trim_matches('"').to_string()))
         .unwrap_or_default();
     let private = format!("{home}/.cache/foxlabs");
-    let r = diag::make(&out, &date, &version, &topic, &device, &describe, redact, true, password.as_deref(), &private);
+    let r = diag::make_with(&out, &date, &version, &topic, &device, &describe, redact, true, password.as_deref(), &private, registers);
     for n in &r.notes {
         eprintln!("diagreport: {n}");
     }

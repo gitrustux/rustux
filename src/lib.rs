@@ -67,6 +67,10 @@ pub mod kobj;
 #[cfg(feature = "uefi")]
 pub mod efi;
 
+// The crash log that survives a reset (FoxLabs AI2b, R3)
+#[cfg(feature = "uefi")]
+pub mod pstore;
+
 /// The system image from a file (bootfs=), read through the firmware
 #[cfg(feature = "uefi")]
 pub mod bootfs;

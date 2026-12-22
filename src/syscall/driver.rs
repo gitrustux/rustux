@@ -64,6 +64,8 @@ pub const LOG_FLAG_READABLE: usize = 0x4000_0000;
 /// Option of debuglog_create: what is written also goes into the kernel
 /// log (devmgr's handles for its drivers' output)
 pub const LOG_FLAG_RING: usize = 0x1;
+/// Option of debuglog_read: the previous boot's log (the crash log, AI2b R3)
+pub const LOG_READ_PREVIOUS: usize = 0x1;
 
 /// debuglog_create(resource, options, *out) — a debug log handle: for
 /// writing (needs the root resource) or, with LOG_FLAG_READABLE, for
@@ -107,7 +109,9 @@ pub fn sys_debuglog_write(args: SyscallArgs) -> SyscallRet {
 
 /// debuglog_read(handle, options, *buf, len) — kernel log bytes not read
 /// yet through this handle (from the oldest kept, 64 KiB); SHOULD_WAIT when
-/// there are none. Returns the count.
+/// there are none. Returns the count. Option 1 (LOG_READ_PREVIOUS): the
+/// previous boot's log, kept by the crash log (`pstore`), from its start
+/// (give 64 KiB of room); NOT_FOUND if there is none.
 pub fn sys_debuglog_read(args: SyscallArgs) -> SyscallRet {
     let (h, options, buf, len) = (args.arg_u32(0), args.arg(1), args.arg(2), args.arg(3));
     ret((|| {
@@ -115,6 +119,17 @@ pub fn sys_debuglog_read(args: SyscallArgs) -> SyscallRet {
         let KObject::DebugLog(log) = obj else { return Err(RxStatus::ERR_WRONG_TYPE) };
         if !rights.has(Rights::READ) {
             return Err(RxStatus::ERR_ACCESS_DENIED);
+        }
+        if options == LOG_READ_PREVIOUS {
+            user::check(buf, len, true)?;
+            let mut tmp = alloc::vec![0u8; len.min(crate::klog::RING)];
+            #[cfg(feature = "uefi")]
+            let got = crate::pstore::previous(&mut tmp);
+            #[cfg(not(feature = "uefi"))]
+            let got: Option<usize> = None;
+            let n = got.ok_or(RxStatus::ERR_NOT_FOUND)?;
+            user::write_bytes(buf, &tmp[..n])?;
+            return Ok(n);
         }
         if options != 0 {
             return Err(RxStatus::ERR_INVALID_ARGS);

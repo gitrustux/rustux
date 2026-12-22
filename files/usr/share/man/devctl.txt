@@ -8,6 +8,7 @@ USAGE
     devctl bind WHERE PROGRAM           (root)
     devctl restore WHERE                (root)
     devctl rescan                       (root)
+    devctl dump WHERE [--private] [--regs FILE] [--json]   (root)
 
     devmgr starts a driver for each device the drivers files name
     (/etc/drivers, /etc/drivers.d/*.conf, /drivers/ID/drivers.conf of
@@ -41,6 +42,15 @@ USAGE
                 installed; the drivers unit does it at boot); a device
                 on a fallback whose package's driver was replaced gets
                 that one again
+    dump        read the device's registers that its driver's list names
+                (/usr/share/hwdb/regs/DRIVER.regs, or --regs FILE: its
+                README says the format) while the driver runs, and its
+                configuration space (4096 bytes; 256 without ECAM). Only
+                registers whose reading changes nothing are listed. A MAC
+                address or serial shows "(private)", and the PCIe serial
+                number zeros, unless --private. --json for diagcompare.
+                diagreport --registers puts it in a report; on Linux,
+                tools/rx-refcapture.sh reads the same registers
 
     The display's driver and the kernel's own devices (the screen, xHCI)
     cannot be unbound. Unbinding a disk's controller takes its disks
@@ -51,6 +61,7 @@ EXAMPLES
     devctl lines 07:00.0
     sudo devctl bind 07:00.0 /tmp/rtl8125-test
     sudo devctl restore 07:00.0
+    sudo devctl dump 07:00.0
 
 SEE ALSO
-    lspci, lsusb, hwinfo, dmesg
+    lspci, lsusb, hwinfo, dmesg, diagreport, diagcompare

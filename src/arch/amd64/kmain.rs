@@ -53,6 +53,10 @@ fn main() -> Status {
     if let Some(st) = uefi::table::system_table_raw() {
         rustux::efi::note_system_table(st.as_ptr() as u64);
     }
+    // The crash log's memory (AI2b R3), while the firmware can give it
+    rustux::pstore::reserve(!cmdline_has("nopstore"));
+    // Loaded over the network? (AI2b R6)
+    rustux::efi::capture_boot_uri();
     let memory_map = unsafe { uefi::boot::exit_boot_services(None) };
     record_phys_limit(&memory_map);
 
@@ -114,6 +118,9 @@ fn kernel_main() -> ! {
                     debug_print(rustux::efi::init());
                     debug_print("\n");
                 }
+                // The previous boot's crash log kept, this boot's started
+                rustux::pstore::init();
+                rustux::efi::report_boot_uri();
                 boot_mark(2);
             }
             Err(e) => {
@@ -1209,6 +1216,8 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     // The text console comes back even if the display service has the screen
     rustux::drivers::display::force_show();
     let _ = write!(Out, "\n[PANIC] {}\n", info);
+    // The crash log: the message kept for the next boot (AI2b R3)
+    rustux::pstore::panic_info(info);
     // panic=N (as Linux's): restart after N seconds, so that the boot
     // manager can try again or fall back to the previous image (package
     // step E4). Without it the CPU stops, the message stays on the screen.

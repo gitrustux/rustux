@@ -109,8 +109,12 @@ pub fn sys_system_get_stats(args: SyscallArgs) -> SyscallRet {
 /// Commands for system_powerctl
 pub const POWER_REBOOT: u32 = 1;
 pub const POWER_OFF: u32 = 2;
+/// A deliberate kernel panic: the crash log's test (AI2b R3; `reboot
+/// --test-panic`)
+pub const POWER_TEST_PANIC: u32 = 3;
 
-/// system_powerctl(resource, cmd) — restart (1) or power off (2); needs
+/// system_powerctl(resource, cmd) — restart (1), power off (2) or a test
+/// panic (3); needs
 /// the root or the power resource. Returns only if power-off failed.
 pub fn sys_system_powerctl(args: SyscallArgs) -> SyscallRet {
     let (res, cmd) = (args.arg_u32(0), args.arg_u32(1));
@@ -119,13 +123,21 @@ pub fn sys_system_powerctl(args: SyscallArgs) -> SyscallRet {
         match cmd {
             POWER_REBOOT => {
                 crate::klog::write(b"[POWER] restarting\n");
+                #[cfg(feature = "uefi")]
+                crate::pstore::clean();
                 platform::reboot()
             }
             POWER_OFF => {
                 crate::klog::write(b"[POWER] powering off\n");
+                #[cfg(feature = "uefi")]
+                crate::pstore::clean();
                 platform::power_off();
                 crate::klog::write(b"[POWER] ACPI power-off did not work\n");
                 Err(RxStatus::ERR_NOT_SUPPORTED)
+            }
+            POWER_TEST_PANIC => {
+                crate::klog::write(b"[POWER] a test panic, as asked\n");
+                panic!("a test panic (system_powerctl 3: the crash log's test)")
             }
             _ => Err(RxStatus::ERR_INVALID_ARGS),
         }

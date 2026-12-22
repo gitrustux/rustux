@@ -461,6 +461,16 @@ static void sys_request(int k) {
     } else if (op == RX_SYSTEM_OP_POWEROFF || op == RX_SYSTEM_OP_REBOOT) {
         shut_down(op == RX_SYSTEM_OP_REBOOT ? RX_SYSTEM_POWERCTL_REBOOT : RX_SYSTEM_POWERCTL_POWEROFF);
         st = -EIO;
+    } else if (op == RX_SYSTEM_OP_TEST_PANIC && who.euid == 0) {
+        // (the crash log's test, FoxLabs AI2b R3: the disks first)
+        printf("init: a test panic, as root asked\n");
+        ulog(LOG_WARNING, "a test panic, as root asked (reboot --test-panic)");
+        sync();
+        usleep(200000);
+        rx_handle_t power = 0;
+        if (resource) rx_resource_create(resource, RX_RSRC_KIND_POWER, &power);
+        rx_system_powerctl(power, RX_SYSTEM_POWERCTL_TEST_PANIC);
+        st = -EIO;
     } else if (op == RX_SYSTEM_OP_SET_TIME && nb >= 12) {
         int64_t ns;
         memcpy(&ns, msg + 4, 8);

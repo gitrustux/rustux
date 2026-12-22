@@ -15,6 +15,9 @@
 #   a driver package's drivers.conf (/drivers/ID) with "override": taken
 #     by devctl restore, given back when removed; one whose driver keeps
 #     failing: the image's instead, until its file changes (FoxLabs AI9)
+#   devctl dump: edu's ID register, the configuration space, e1000e's MAC
+#     "(private)" unless --private, --json, root only; diagreport
+#     --registers (FoxLabs AI2b, R1); diagcompare of two such reports (R2)
 #   hwinfo: support levels from the hardware database, --unsupported,
 #     --device, --json parses
 # Exit status 0 if all is well.
@@ -83,7 +86,7 @@ NAMES = {' ': 'spc', '\n': 'ret', '-': 'minus', '/': 'slash', '.': 'dot', ';': '
          '&': 'shift-7', '=': 'equal', '|': 'shift-backslash', '_': 'shift-minus', '"': 'shift-apostrophe', "'": 'apostrophe',
          ':': 'shift-semicolon', ',': 'comma', '$': 'shift-4', '*': 'shift-8', '(': 'shift-9', ')': 'shift-0', '+': 'shift-equal',
          '#': 'shift-3', '!': 'shift-1', '?': 'shift-slash', '@': 'shift-2', '%': 'shift-5', '[': 'bracket_left',
-         ']': 'bracket_right', '{': 'shift-bracket_left', '}': 'shift-bracket_right', '\\': 'backslash', '~': 'shift-grave_accent'}
+         ']': 'bracket_right', '{': 'shift-bracket_left', '}': 'shift-bracket_right', '\\': 'backslash', '~': 'shift-grave_accent', '^': 'shift-6'}
 
 def type_(t):
     for ch in t:
@@ -183,8 +186,9 @@ out = sh('devctl lines %s' % E1K)
 check('status: ready' in out, 'and it works (its status line)')
 out = sh('devctl restore %s; sleep 2; devctl %s' % (E1K, E1K))
 check(re.search(r'e1000e\s+running', out) is not None and 'program: /bin/e1000e' in out, 'devctl restore: back to /bin/e1000e')
-out = sh('su nobody -c "devctl unbind %s"; echo RC=$?' % E1K)
-check('only root' in out or 'RC=1' in out, 'a user who is not root cannot unbind')
+# (an account with a shell: nobody's is /bin/false, which ran nothing)
+out = sh('useradd -m dave; su dave -c "devctl unbind %s 2>&1; echo RC=\\$?"; devctl %s' % (E1K, E1K))
+check('only root' in out and 'RC=1' in out and re.search(r'e1000e\s+running', out) is not None, 'a user who is not root cannot unbind')
 
 # 6. A driver package (as rpg installs one): /drivers/ID/drivers.conf
 out = sh('mkdir -p /drivers/test.edu; cp /bin/edu /drivers/test.edu/edu2; chmod 755 /drivers/test.edu/edu2; '
@@ -215,6 +219,37 @@ out = sh('rm -r /drivers/test.bad; devctl restore %s; sleep 2; devctl %s' % (EDU
 check(re.search(r'edu\s+running', out) is not None and 'program: /bin/edu' in out, 'the package gone: /bin/edu')
 out = sh('svc status drivers')
 check(re.search(r'exited|inactive', out) is not None, 'the drivers unit ran at boot (devctl rescan)')
+
+# 6c. devctl dump (FoxLabs AI2b, R1): the registers of
+# /usr/share/hwdb/regs/edu.regs (QEMU's edu: ID 0x010000ed) and the
+# configuration space; e1000e's MAC registers "(private)" unless --private;
+# a user who is not root refused
+out = sh('devctl dump %s' % EDU)
+check(re.search(r'ID\s+bar0\+0x0000 32\s+0x010000ed', out) is not None, 'devctl dump: edu\'s ID register (0x010000ed)')
+check(re.search(r'^000: 34 12 e8 11', out, re.M) is not None, 'devctl dump: its configuration space (1234:11e8)')
+out = sh('devctl dump %s' % E1K)
+print(out[-1800:])
+check(re.search(r'RAL0\s+bar0\+0x5400 32\s+\(private\)', out) is not None and re.search(r'STATUS\s+bar0\+0x0008 32\s+0x[0-9a-f]{8}', out) is not None,
+      'devctl dump: e1000e\'s STATUS read, its MAC "(private)"')
+out = sh('devctl dump %s --json' % E1K)
+check('"serial_hidden": true' in out, 'devctl dump: e1000e\'s PCIe serial number zeros without --private')
+out = sh('devctl dump %s --private --json' % E1K)
+try:
+    js = json.loads(out[out.index('{'):out.rindex('}') + 1])
+    ral = [r for r in js['registers'] if r['name'] == 'RAL0'][0]
+    check(ral['value'] is not None and len(js['config']) >= 512 and js['driver'] == 'e1000e', 'devctl dump --private --json: the MAC read, 256+ config bytes')
+except Exception as e:
+    check(False, 'devctl dump --json parses (%s)' % e)
+out = sh('rm -rf /tmp/rr; diagreport --device %s --registers --out /tmp/rr; cat /tmp/rr/*/hardware/registers.txt; '
+         'grep -c RAL0 /tmp/rr/*/hardware/registers.json; grep -o \'"RAL0"[^}]*\' /tmp/rr/*/hardware/registers.json' % E1K, 60)
+check(re.search(r'STATUS\s+bar0\+0x0008 32\s+0x[0-9a-f]{8}', out) is not None and '"value": null' in out,
+      'diagreport --registers: hardware/registers.txt and .json, the MAC left out')
+out = sh('rm -rf /tmp/rr2; diagreport --device %s --registers --out /tmp/rr2 --pack >/dev/null; diagcompare /tmp/rr/rustica-diag-*/ /tmp/rr2/*.tar.gz; echo RC=$?' % E1K, 60)
+print(out[-1500:])
+check('== 8086:10d3' in out and 'configuration space: 0 fields differ' in out and 'RC=0' in out,
+      'diagcompare: two reports of e1000e, its configuration space the same')
+out = sh('su dave -c "devctl dump %s 2>&1; echo RC=\\$?"' % EDU)
+check('only root' in out and 'RC=1' in out, 'devctl dump: a user who is not root refused')
 
 # 7. hwinfo
 out = sh('hwinfo', 40)

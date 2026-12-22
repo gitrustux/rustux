@@ -63,6 +63,7 @@ are `init`'s arguments and are in `/run/cmdline`:
 | `panic=N` | restart N seconds after a kernel panic (as Linux's; without it the CPU stops); rpg's boot entries have `panic=10` (package step E4, `PACKAGES.md`) |
 | `BOOT_IMAGE=PATH` | the kernel file rboot started (rboot adds it, as GRUB does; `rpg boot status` reads it) |
 | `crash=boot` | for tests: the kernel panics just before init, as a broken image would (package step E4) |
+| `nopstore` | no crash log kept across restarts (FoxLabs AI2b R3, `LAB.md` "The crash log"): no memory reserved, no firmware variable written |
 
 If the root filesystem cannot be mounted, `init` says so and the system
 runs from memory.

@@ -1,0 +1,28 @@
+# Intel High Definition Audio controllers (hda.c): BAR 0. The codecs'
+# verbs and pin settings go through the CORB/RIRB the driver owns: not
+# here (diagreport adds the driver's codec lines)
+linux snd_hda_intel
+0 00 16 GCAP
+0 02 8 VMIN
+0 03 8 VMAJ
+0 04 16 OUTPAY
+0 06 16 INPAY
+0 08 32 GCTL
+0 0c 16 WAKEEN
+0 0e 16 STATESTS
+0 20 32 INTCTL
+0 24 32 INTSTS noise
+0 30 32 WALCLK noise
+0 40 32 CORBLBASE noise
+0 44 32 CORBUBASE noise
+0 48 16 CORBWP noise
+0 4a 16 CORBRP noise
+0 4c 8 CORBCTL
+0 4e 8 CORBSIZE
+0 50 32 RIRBLBASE noise
+0 54 32 RIRBUBASE noise
+0 58 16 RIRBWP noise
+0 5a 16 RINTCNT
+0 5c 8 RIRBCTL
+0 5d 8 RIRBSTS noise
+0 5e 8 RIRBSIZE

@@ -17,6 +17,14 @@
 //                                        (LoaderDevicePartUUID); LOADER defaults
 //                                        to \EFI\Rustica\rboot.efi, LABEL to Rustica
 //   efibootmgr -t SECONDS | -T           set / delete Timeout
+//   efibootmgr -c -u URL [-L LABEL] [--next]
+//                                        a network boot entry (UEFI HTTP Boot,
+//                                        FoxLabs AI2b R6): its path is Uri(URL)
+//                                        alone, the firmware tries its network
+//                                        cards; not in BootOrder, so it starts
+//                                        only through BootNext (--next: once,
+//                                        at the next start). The same URL's
+//                                        entry is reused.
 //
 // Changes need root. The new entry's path is HD(PART)/File(LOADER), the
 // short form (the firmware finds the partition by its GUID).
@@ -121,29 +129,50 @@ static int find_partition(const char *disk, int part, rx_block_info_t *info) {
     return -1;
 }
 
-static int create(const char *disk, int part, const char *loader, const char *label) {
+static int create(const char *disk, int part, const char *loader, const char *label, const char *uri, int set_next) {
     rx_block_info_t info;
-    if (disk ? find_partition(disk, part, &info) < 0 : boot_partition(&info) < 0) return 1;
     uint8_t dp[600], opt[1200];
-    size_t dl = dp_build_hd_file(dp, sizeof dp, info.number, info.start, info.block_count, info.guid, loader);
+    size_t dl;
+    if (uri) {
+        if (strncmp(uri, "http://", 7) && strncmp(uri, "https://", 8)) {
+            fprintf(stderr, "efibootmgr: -u wants an http:// or https:// address\n");
+            return 1;
+        }
+        dl = dp_build_uri(dp, sizeof dp, uri);
+    } else {
+        if (disk ? find_partition(disk, part, &info) < 0 : boot_partition(&info) < 0) return 1;
+        dl = dp_build_hd_file(dp, sizeof dp, info.number, info.start, info.block_count, info.guid, loader);
+    }
     size_t ol = dl ? lo_build(opt, sizeof opt, LOAD_OPTION_ACTIVE, label, dp, dl) : 0;
     if (!ol) {
         fprintf(stderr, "efibootmgr: the loader path or label is too long\n");
         return 1;
     }
-    // The first free number
+    // The first free number (a network entry: the one with the same path
+    // again, if there is one)
     uint16_t num = 0;
     char name[16];
-    uint8_t tmp[8];
+    uint8_t tmp[1200];
+    int reused = 0;
     for (;; num++) {
         snprintf(name, sizeof name, "Boot%04X", num);
         int r = ev_get(EFI_GLOBAL_GUID, name, tmp, sizeof tmp, 0);
         if (r == -ENOENT) break;
         if (r == -ENOSYS) return fail("cannot read the variables", r);
+        load_option_t lo;
+        if (uri && r > 0 && lo_parse(tmp, (size_t)r, &lo) == 0 && lo.dp_len == dl && !memcmp(lo.dp, dp, dl)) {
+            reused = 1;
+            break;
+        }
         if (num == 0xFFFF) return 1;
     }
     int r = ev_set(EFI_GLOBAL_GUID, name, EV_DEFAULT, opt, ol);
     if (r < 0) return fail(name, r);
+    if (uri) {
+        if (set_next && (r = ev_set(EFI_GLOBAL_GUID, "BootNext", EV_DEFAULT, &num, 2)) < 0) return fail("BootNext", r);
+        if (!quiet) printf("%s %s: %s (network boot%s)\n", reused ? "Updated" : "Created", name, label, set_next ? "; BootNext: the next start only" : "; efibootmgr -n to start it once");
+        return 0;
+    }
     uint16_t order[128];
     int n = ev_boot_order(order, 127);
     if (n < 0) n = 0;
@@ -204,13 +233,15 @@ static int usage(int code) {
             "       efibootmgr -b XXXX -a | -A     make it active / inactive\n"
             "       efibootmgr -c [-d DISK [-p PART]] [-l LOADER] [-L LABEL]\n"
             "       efibootmgr -t SECONDS | -T     set / delete Timeout\n"
+            "       efibootmgr -c -u URL [-L LABEL] [--next]   a network boot entry (UEFI HTTP Boot)\n"
             "Changes need root. -q: quiet. See man efibootmgr.\n");
     return code;
 }
 
 int main(int argc, char **argv) {
     int create_it = 0, del = 0, act = -1, del_next = 0, del_timeout = 0, part = 1;
-    const char *order = 0, *next = 0, *num_s = 0, *disk = 0, *loader = "\\EFI\\Rustica\\rboot.efi", *label = "Rustica", *timeout = 0;
+    const char *order = 0, *next = 0, *num_s = 0, *disk = 0, *loader = "\\EFI\\Rustica\\rboot.efi", *label = 0, *timeout = 0, *uri = 0;
+    int set_next = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
 #define NEXTARG() (i + 1 < argc ? argv[++i] : (fprintf(stderr, "efibootmgr: %s needs a value\n", a), exit(2), ""))
@@ -228,6 +259,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "-p") || !strcmp(a, "--part")) part = atoi(NEXTARG());
         else if (!strcmp(a, "-l") || !strcmp(a, "--loader")) loader = NEXTARG();
         else if (!strcmp(a, "-L") || !strcmp(a, "--label")) label = NEXTARG();
+        else if (!strcmp(a, "-u") || !strcmp(a, "--uri")) uri = NEXTARG();
+        else if (!strcmp(a, "--next")) set_next = 1;
         else if (!strcmp(a, "-t") || !strcmp(a, "--timeout")) timeout = NEXTARG();
         else if (!strcmp(a, "-T") || !strcmp(a, "--delete-timeout")) del_timeout = 1;
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) return usage(0);
@@ -240,7 +273,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (create_it) {
-        rc |= create(disk, part, loader, label), changed = 1;
+        if (!label) label = uri ? "Rustica test build (network)" : "Rustica";
+        rc |= create(disk, part, loader, label, uri, set_next), changed = 1;
     }
     if (del) {
         if (!num_s) return usage(2);

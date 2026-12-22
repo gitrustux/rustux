@@ -14,6 +14,9 @@
 //   devctl bind WHERE PROGRAM          run PROGRAM as its driver (root)
 //   devctl restore WHERE               back to the configured driver (root)
 //   devctl rescan                      read the drivers files again (root)
+//   devctl dump WHERE [--private] [--regs FILE] [--json]
+//                                      its registers and configuration space (root;
+//                                      FoxLabs AI2b, R1: /usr/share/hwdb/regs)
 //
 // WHERE: a PCI address (00:1f.3), usb:ID, or display.
 
@@ -160,6 +163,144 @@ static int simple(uint32_t op, const char *where, const char *program) {
     return 0;
 }
 
+// devctl dump (FoxLabs AI2b, R1): the registers its driver's list names
+// (/usr/share/hwdb/regs/DRIVER.regs, or --regs FILE), read by devmgr
+// while the driver runs, and the configuration space
+#define REGS_DIR "/usr/share/hwdb/regs"
+
+struct regline {
+    char name[32], flags[48];
+};
+
+static int dump(const char *where, const char *regs_file, int private_too, int json) {
+    rx_drv_state_t *s;
+    int n = hw_states(&s);
+    if (n < 0) {
+        fprintf(stderr, "%s: cannot reach devmgr: %s\n", prog, strerror(-n));
+        return 1;
+    }
+    rx_drv_state_t *d = 0;
+    for (int k = 0; k < n; k++)
+        if (!strcmp(s[k].where, where) && s[k].bus == 0) d = &s[k];
+    if (!d) {
+        fprintf(stderr, "%s: no PCI device %s (lspci)\n", prog, where);
+        return 1;
+    }
+    char path[160];
+    if (regs_file) snprintf(path, sizeof path, "%s", regs_file);
+    else snprintf(path, sizeof path, REGS_DIR "/%s.regs", d->driver);
+    static struct {
+        rx_dm_dump_req_t h;
+        rx_dm_reg_t r[256];
+    } req;
+    static struct regline names[256];
+    uint32_t nr = 0;
+    char linux_names[96] = "";
+    FILE *f = (regs_file || d->driver[0]) ? fopen(path, "r") : 0;
+    if (f) {
+        char line[256];
+        while (fgets(line, sizeof line, f) && nr < 256) {
+            unsigned bar, width;
+            unsigned long off;
+            char name[32], fl[3][16] = { "", "", "" };
+            if (line[0] == '#') continue;
+            if (!strncmp(line, "linux", 5) && (line[5] == ' ' || line[5] == '\n')) {
+                snprintf(linux_names, sizeof linux_names, "%s", line + 5 + (line[5] == ' '));
+                linux_names[strcspn(linux_names, "\n")] = 0;
+                continue;
+            }
+            int got = sscanf(line, "%u %lx %u %31s %15s %15s %15s", &bar, &off, &width, name, fl[0], fl[1], fl[2]);
+            if (got < 4) continue;
+            req.r[nr] = (rx_dm_reg_t){ (uint8_t)bar, (uint8_t)width, 0, (uint32_t)off };
+            snprintf(names[nr].name, sizeof names[nr].name, "%s", name);
+            snprintf(names[nr].flags, sizeof names[nr].flags, "%s%s%s%s%s", fl[0], fl[1][0] ? " " : "", fl[1], fl[2][0] ? " " : "", fl[2]);
+            nr++;
+        }
+        fclose(f);
+    } else if (regs_file) {
+        fprintf(stderr, "%s: %s: %s\n", prog, regs_file, strerror(errno));
+        return 1;
+    }
+    snprintf(req.h.where, sizeof req.h.where, "%s", where);
+    req.h.n = nr;
+    static char out[65536];
+    size_t got = 0;
+    int r = rx_dev_call(hw_dm, RX_DM_OP_DUMP, &req, sizeof req.h + nr * sizeof(rx_dm_reg_t), 0, out, sizeof out, &got, 0);
+    if (r == -EPERM) {
+        fprintf(stderr, "%s: only root may read a device's registers (sudo devctl dump ...)\n", prog);
+        return 1;
+    }
+    if (r < 0 || got < 8) {
+        fprintf(stderr, "%s: dump %s: %s\n", prog, where, strerror(r < 0 ? -r : EIO));
+        return 1;
+    }
+    uint32_t cfg_len, nv;
+    memcpy(&cfg_len, out, 4);
+    memcpy(&nv, out + 4, 4);
+    if (nv != nr || 8 + nv * sizeof(rx_dm_regval_t) + cfg_len > got) {
+        fprintf(stderr, "%s: dump %s: a short reply\n", prog, where);
+        return 1;
+    }
+    rx_dm_regval_t *vals = (rx_dm_regval_t *)(out + 8);
+    uint8_t *cfg = (uint8_t *)(vals + nv);
+    // The PCIe Device Serial Number (extended capability 3) is a serial:
+    // zeros unless --private
+    int dsn_hidden = 0;
+    for (uint32_t off = 0x100, hops = 0; !private_too && off && off + 12 <= cfg_len && hops < 64; hops++) {
+        uint32_t h;
+        memcpy(&h, cfg + off, 4);
+        if (h == 0 || h == 0xffffffffu) break;
+        if ((h & 0xffff) == 3) {
+            memset(cfg + off + 4, 0, 8);
+            dsn_hidden = 1;
+        }
+        uint32_t next = h >> 20;
+        if (next <= off) break;
+        off = next;
+    }
+    if (json) {
+        printf("{\"where\": \"%s\", \"vendor\": \"%04x\", \"device\": \"%04x\", \"driver\": ", where, d->vendor, d->device);
+        hw_json_str(stdout, d->driver);
+        printf(", \"linux\": ");
+        hw_json_str(stdout, linux_names);
+        printf(", \"registers\": [");
+        for (uint32_t k = 0; k < nr; k++) {
+            int priv = strstr(names[k].flags, "private") != 0;
+            printf("%s\n  {\"name\": ", k ? "," : "");
+            hw_json_str(stdout, names[k].name);
+            printf(", \"bar\": %u, \"offset\": \"%x\", \"width\": %u, \"flags\": ", req.r[k].bar, req.r[k].offset, req.r[k].width);
+            hw_json_str(stdout, names[k].flags);
+            if (vals[k].status) printf(", \"error\": \"%s\"}", strerror(-vals[k].status));
+            else if (priv && !private_too) printf(", \"value\": null}");
+            else printf(", \"value\": \"%0*llx\"}", req.r[k].width / 4, (unsigned long long)vals[k].value);
+        }
+        printf("\n], \"serial_hidden\": %s, \"config\": \"", dsn_hidden ? "true" : "false");
+        for (uint32_t k = 0; k < cfg_len; k++) printf("%02x", cfg[k]);
+        printf("\"}\n");
+        return 0;
+    }
+    printf("device %s %04x:%04x, driver %s; registers from %s%s%s\n", where, d->vendor, d->device, d->driver[0] ? d->driver : "-",
+           nr ? path : "(no list)", linux_names[0] ? "; Linux: " : "", linux_names);
+    for (uint32_t k = 0; k < nr; k++) {
+        char val[24];
+        int priv = strstr(names[k].flags, "private") != 0;
+        if (vals[k].status) snprintf(val, sizeof val, "(%s)", strerror(-vals[k].status));
+        else if (priv && !private_too) snprintf(val, sizeof val, "(private)");
+        else snprintf(val, sizeof val, "0x%0*llx", req.r[k].width / 4, (unsigned long long)vals[k].value);
+        printf("  %-22s bar%u+0x%04x %2u  %-12s %s\n", names[k].name, req.r[k].bar, req.r[k].offset, req.r[k].width, val, names[k].flags);
+    }
+    printf("configuration space (%u bytes%s):\n", cfg_len, dsn_hidden ? "; its serial number zeros: --private shows it" : "");
+    for (uint32_t off = 0; off < cfg_len; off += 16) {
+        int zero = 1;
+        for (int b = 0; b < 16; b++) zero &= cfg[off + b] == 0 || cfg[off + b] == 0xff;
+        if (zero && off >= 256) continue;   // (lspci -xxxx prints all; empty extended rows left out)
+        printf("%03x:", off);
+        for (int b = 0; b < 16; b++) printf(" %02x", cfg[off + b]);
+        printf("\n");
+    }
+    return 0;
+}
+
 static int usage(void) {
     fprintf(stderr,
             "usage: devctl [status] [WHERE] [--json]\n"
@@ -168,17 +309,21 @@ static int usage(void) {
             "       devctl unbind|restore WHERE      (root)\n"
             "       devctl bind WHERE PROGRAM        (root)\n"
             "       devctl rescan                    (root)\n"
+            "       devctl dump WHERE [--private] [--regs FILE] [--json]   (root)\n"
             "WHERE: a PCI address (00:1f.3), usb:ID or display\n");
     return 2;
 }
 
 int main(int argc, char **argv) {
-    int json = 0, last = 0;
+    int json = 0, last = 0, private_too = 0;
+    const char *regs_file = 0;
     char *args[8];
     int na = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--json") || !strcmp(argv[i], "-j")) json = 1;
         else if (!strcmp(argv[i], "-n") && i + 1 < argc) last = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--private")) private_too = 1;
+        else if (!strcmp(argv[i], "--regs") && i + 1 < argc) regs_file = argv[++i];
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) return usage() - 2;
         else if (na < 8) args[na++] = argv[i];
     }
@@ -191,5 +336,6 @@ int main(int argc, char **argv) {
     if (!strcmp(cmd, "restore") && na == 2) return simple(RX_DM_OP_RESTORE, args[1], 0);
     if (!strcmp(cmd, "bind") && na == 3) return simple(RX_DM_OP_BIND, args[1], args[2]);
     if (!strcmp(cmd, "rescan")) return simple(RX_DM_OP_RESCAN, 0, 0);
+    if (!strcmp(cmd, "dump") && na == 2) return dump(args[1], regs_file, private_too, json);
     return usage();
 }

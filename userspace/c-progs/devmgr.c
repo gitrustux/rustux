@@ -1268,6 +1268,60 @@ static struct pci *find_pci(const char *where) {
     return 0;
 }
 
+// devctl dump (FoxLabs AI2b, R1): registers read from the device's memory
+// BARs, a page mapped read-only at a time (the driver keeps its own
+// mapping), and its configuration space. The caller asks only for
+// registers whose reading changes nothing (/usr/share/hwdb/regs)
+static size_t dump_regs(struct pci *p, const rx_dm_reg_t *regs, uint32_t n, char *out, size_t cap) {
+    rx_pci_info_t *i = &p->info;
+    uint32_t cfg_len = use_ecam ? 4096 : 256;
+    size_t need = 8 + (size_t)n * sizeof(rx_dm_regval_t) + cfg_len;
+    if (need > cap) return 0;
+    memcpy(out, &cfg_len, 4);
+    memcpy(out + 4, &n, 4);
+    rx_dm_regval_t *vals = (rx_dm_regval_t *)(out + 8);
+    int decoding = R16(i, 4) & 2;
+    uint64_t mapped_page = ~0ull, addr = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        const rx_dm_reg_t *r = &regs[k];
+        rx_dm_regval_t v = { 0, 0, 0 };
+        unsigned w = r->width / 8;
+        const rx_pci_bar_t *b = r->bar < 6 ? &i->bars[r->bar] : 0;
+        if (!b || b->type == RX_PCI_BAR_NONE || !b->size) v.status = -ENOENT;
+        else if (b->type != RX_PCI_BAR_MEM) v.status = -ENOTSUP;
+        else if ((w != 1 && w != 2 && w != 4) || r->offset % w) v.status = -EINVAL;
+        else if ((uint64_t)r->offset + w > b->size) v.status = -ERANGE;
+        else if (!decoding) v.status = -ENODEV;
+        else {
+            uint64_t pa = b->address + r->offset, page = pa & ~0xFFFull;
+            if (page != mapped_page) {
+                if (addr) rx_vmar_unmap(rx_vmar_root, addr, 4096);
+                addr = 0;
+                mapped_page = ~0ull;
+                rx_handle_t vmo;
+                if (rx_vmo_create_physical(resource, page, 4096, &vmo) == RX_OK) {
+                    if (rx_vmar_map(rx_vmar_root, RX_VM_PERM_READ, 0, vmo, 0, 4096, &addr) != RX_OK) addr = 0;
+                    rx_handle_close(vmo);
+                }
+                if (addr) mapped_page = page;
+            }
+            if (!addr) v.status = -EIO;
+            else {
+                volatile uint8_t *q = (volatile uint8_t *)(addr + (pa & 0xFFF));
+                v.value = w == 1 ? *q : w == 2 ? *(volatile uint16_t *)q : *(volatile uint32_t *)q;
+            }
+        }
+        vals[k] = v;
+    }
+    if (addr) rx_vmar_unmap(rx_vmar_root, addr, 4096);
+    uint8_t *cfg = (uint8_t *)(vals + n);
+    for (uint32_t off = 0; off < cfg_len; off += 4) {
+        uint32_t x = R32(i, (uint16_t)off);
+        memcpy(cfg + off, &x, 4);
+    }
+    return need;
+}
+
 static struct drvout *find_out(const char *where) {
     if (!strcmp(where, "display")) return &disp.out;
     struct pci *p = find_pci(where);
@@ -1582,6 +1636,34 @@ static void client_request(int c) {
         }
         uint32_t started = (uint32_t)rescan();
         reply(ch, hdr.txid, 0, &started, 4, 0);
+        break;
+    }
+    case RX_DM_OP_DUMP: {
+        if (h) rx_handle_close(h);
+        if (who.euid != 0) {
+            reply(ch, hdr.txid, -EPERM, 0, 0, 0);
+            break;
+        }
+        rx_dm_dump_req_t dr;
+        if (blen < sizeof dr) {
+            reply(ch, hdr.txid, -EINVAL, 0, 0, 0);
+            break;
+        }
+        memcpy(&dr, body, sizeof dr);
+        dr.where[sizeof dr.where - 1] = 0;
+        if (dr.n > 256 || blen < sizeof dr + dr.n * sizeof(rx_dm_reg_t)) {
+            reply(ch, hdr.txid, -EINVAL, 0, 0, 0);
+            break;
+        }
+        struct pci *p = find_pci(dr.where);
+        if (!p) {
+            reply(ch, hdr.txid, -ENOENT, 0, 0, 0);
+            break;
+        }
+        static rx_dm_reg_t regs[256];
+        memcpy(regs, body + sizeof dr, dr.n * sizeof(rx_dm_reg_t));
+        size_t len = dump_regs(p, regs, dr.n, out, sizeof out);
+        reply(ch, hdr.txid, len ? 0 : -E2BIG, out, len, 0);
         break;
     }
     case RX_DM_OP_LIST_USB: {

@@ -350,6 +350,10 @@ fn main() -> Status {
     // The firmware's framebuffer, while its graphics output can be asked
     // (video= chooses the mode, as on x86-64)
     rustux::bootfb::capture(cmdline_value("video"));
+    // The crash log's memory (AI2b R3), while the firmware can give it
+    rustux::pstore::reserve(!cmdline().split(' ').any(|w| w == "nopstore"));
+    // Loaded over the network? (AI2b R6)
+    rustux::efi::capture_boot_uri();
     let map = unsafe { uefi::boot::exit_boot_services(None) };
     {
         use uefi::boot::MemoryType;
@@ -460,6 +464,9 @@ extern "C" fn kernel_main_high() -> ! {
         say(unsafe { rustux::efi::init() });
         say("\n");
     }
+    // The previous boot's crash log kept, this boot's started (AI2b R3)
+    rustux::pstore::init();
+    rustux::efi::report_boot_uri();
 
     // Nothing low is used any more
     unsafe { mmu::drop_identity_map() };
@@ -1047,6 +1054,8 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     }
     use core::fmt::Write;
     let _ = write!(Out, "\n[PANIC] {}\n", info);
+    // The crash log: the message kept for the next boot (AI2b R3)
+    rustux::pstore::panic_info(info);
     if let Some(secs) = cmdline_value("panic").and_then(|v| v.parse::<u64>().ok()).filter(|&n| n > 0) {
         let _ = write!(Out, "Restarting in {} s (panic={})\n", secs, secs);
         let end = timer::counter() + secs.min(3600) * timer::frequency();

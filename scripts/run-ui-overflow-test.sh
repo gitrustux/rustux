@@ -9,7 +9,9 @@
 #      photo: its three buttons ran out of the box): every button inside;
 #   2. every section of Settings, every tab of FoxLabs, FoxDen's Home,
 #      Updates and Drivers, Files, Terminal and the Log viewer: no
-#      overflow.
+#      overflow; and FoxLabs' Compare with Linux with a comparison shown
+#      (a diagreport --registers report of the edu device and a copy of
+#      it as the Linux capture: AI2b R2).
 # Exit status 0 if all is well; the overflows found are listed.
 #
 #   scripts/run-ui-overflow-test.sh [KERNEL.efi]
@@ -42,7 +44,7 @@ mcopy -i "$W/boot.img" "$W/cmdline.txt" ::/EFI/BOOT/cmdline.txt
 HP=0
 qemu-system-x86_64 -machine q35 -m 1536M -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw,if=none,id=u \
     -device qemu-xhci -device usb-storage,drive=u -device usb-tablet \
-    -nic user,model=virtio-net-pci \
+    -nic user,model=virtio-net-pci -device edu \
     -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
     -qmp unix:"$W/qmp",server,nowait >/dev/null 2>&1 &
 Q=$!
@@ -253,13 +255,20 @@ n = console('r() { echo "== $*" >> %s; RX_UI_CHECK=overflow "$@" >> %s 2>&1 & };
 wait(r'RF-42', 20, n)
 for sec in ['display', 'appearance', 'panel', 'desktop', 'keyboard', 'mouse', 'sound', 'power', 'network', 'date', 'users', 'disks', 'updates', 'apps', 'default', 'about']:
     run_app('settings %s' % sec, 'settings ' + sec)
+# (AI2b R2: a report with the edu device's registers, and a copy of it as a
+# Linux capture, so the Reports tab lists one and shows a comparison)
+n = console('diagreport --registers --pack > /tmp/dr.log 2>&1; L=$(ls -t /root/Diagnostics/rustica-diag-*.tar.gz | head -n 1); '
+            'cp $L /root/Diagnostics/rustica-linuxref-test-1.tar.gz; echo $L > /tmp/latest; tar -tzf $L | grep -c registers.json; echo DR-$((40+2))', 2)
+wait(r'DR-42', 120, n)
+check(re.search(r'^1\s*$', log()[n:], re.M) is not None, 'diagreport --registers: a report with hardware/registers.json (the edu device)')
 for tab in ['overview', 'hardware', 'events', 'gpu', 'browser', 'reports', 'assistant', 'projects']:
     run_app('foxlabs --tab %s' % tab, 'foxlabs ' + tab)
+run_app('foxlabs --tab reports --compare /root/Diagnostics/rustica-linuxref-test-1.tar.gz $(cat /tmp/latest)', 'foxlabs compare')
 for arg in ['', '--updates', '--drivers']:
     run_app('foxden %s' % arg, 'foxden ' + arg)
 for cmd in ['files /root', 'terminal', 'logviewer']:
     run_app(cmd, cmd)
-n = console('grep -c "^== " %s; grep "ui: overflow" %s | sort | uniq; echo OV-$((40+2))' % (OUT, OUT), 3)
+n = console('grep -c "^== " %s; grep "ui: overflow" %s | sort | uniq; grep -c "foxlabs: compared rustica-linuxref-test-1.tar.gz with rustica-diag-.*: 1 devices in both" %s; echo OV-$((40+2))' % (OUT, OUT, OUT), 3)
 wait(r'OV-42', 30, n)
 out = log()[n:]
 m = re.search(r'^(\d+)\s*$', out, re.M)
@@ -268,6 +277,7 @@ for f in found:
     print('    ' + f)
 check(m is not None and int(m.group(1)) >= 30, 'the apps were started (%s pages)' % (m.group(1) if m else '?'))
 check(not found, 'no text past its column, card or window in any of them (%d found)' % len(found))
+check(re.search(r'^1\s*$', out, re.M) is not None, 'FoxLabs --compare: the comparison shown (one device in both)')
 
 print('run-ui-overflow-test: %s' % ('all checks passed' if fails == 0 else '%d checks failed' % fails))
 sys.exit(1 if fails else 0)

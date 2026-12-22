@@ -15,6 +15,9 @@
 //     off or the computer restarts (there is no reply then).
 //   RX_SYSTEM_OP_SET_TIME: i64 ns since 1970 (UTC): the clock.
 //   RX_SYSTEM_OP_RELOAD_KEYMAP: the console reads /etc/keymap again (anyone).
+//   RX_SYSTEM_OP_TEST_PANIC (root): the disks written out, then a deliberate
+//     kernel panic (the crash log's test, FoxLabs AI2b R3; reboot
+//     --test-panic). No reply: the kernel stops, or restarts with panic=N.
 //   RX_SYSTEM_OP_SVC (step 18): the service manager. rx_svc_req_t: a
 //     command and a unit name (or a target for ISOLATE). Reply: i32 status,
 //     then text: for LIST and STATUS one line per unit (RX_SVC_LIST_FIELDS,
@@ -58,6 +61,7 @@ extern "C" {
 // top and kill started outside a login shell (a desktop session's
 // Terminal) see every process (2026-12-04). Reply: int32 status + handle
 #define RX_SYSTEM_OP_JOB_LOOK      6u
+#define RX_SYSTEM_OP_TEST_PANIC    7u
 
 #define RX_SVC_LIST         1u
 #define RX_SVC_STATUS       2u

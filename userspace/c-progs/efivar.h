@@ -191,7 +191,7 @@ static __attribute__((unused)) void dp_text(const uint8_t *p, size_t len, char *
         } else if (t == 3 && st == 13) {
             DP_ADD("IPv6(...)");
         } else if (t == 3 && st == 24) {
-            DP_ADD("Uri(...)");
+            DP_ADD("Uri(%.*s)", (int)(dl < 400 ? dl : 400), (const char *)d);
         } else if (t == 3 && st == 5) {
             DP_ADD("USB(0x%x,0x%x)", dl > 0 ? d[0] : 0, dl > 1 ? d[1] : 0);
         } else if (t == 3 && st == 23 && dl >= 4) {
@@ -206,6 +206,22 @@ static __attribute__((unused)) void dp_text(const uint8_t *p, size_t len, char *
         off += l;
     }
 #undef DP_ADD
+}
+
+// Uri(URL)/End: the short form of a network boot entry (UEFI HTTP Boot):
+// the firmware's boot manager tries its network cards that can boot over
+// HTTP with this address (FoxLabs AI2b R6). The length, 0 if too long.
+static __attribute__((unused)) size_t dp_build_uri(uint8_t *out, size_t cap, const char *url) {
+    size_t n = strlen(url);
+    if (n + 8 > cap || n + 4 > 0xFFFF) return 0;
+    out[0] = 3;   // messaging
+    out[1] = 24;  // URI
+    out[2] = (uint8_t)((n + 4) & 0xFF);
+    out[3] = (uint8_t)((n + 4) >> 8);
+    memcpy(out + 4, url, n);
+    uint8_t *e = out + 4 + n;
+    e[0] = 0x7F, e[1] = 0xFF, e[2] = 4, e[3] = 0;
+    return n + 8;
 }
 
 // HD(part)/File(path)/End: the short form efibootmgr writes too (the

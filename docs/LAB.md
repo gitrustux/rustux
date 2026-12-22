@@ -695,6 +695,205 @@ fetching (and, for received frames, writing) memory that driver had given
 back. LB13b: reset first, bus mastering after; devmgr clears bus mastering
 before it stops a driver, not after.
 
+## AI2b: reference captures and the test rig (0.2.63, 2026-12-22)
+
+What Linux does with a device, beside what Rustica does, by name. The
+plan: `docs/design/plan-0.2.62.md` "Group 4".
+
+### Register dumps (R1)
+
+- **The register lists**, `/usr/share/hwdb/regs/DRIVER.regs` (the
+  README there gives the format): for each driver, the registers worth
+  comparing, by BAR, offset, width and name, and the Linux drivers of the
+  same devices (`linux r8169`). rtl8125, igc, e1000e, hda and edu first.
+  Only registers whose reading changes nothing (never e1000e's ICR or a
+  statistics counter, which clear when read); `private` marks a MAC
+  address, `noise` what changes by itself (ring pointers, DMA addresses,
+  interrupt status).
+- **`devctl dump WHERE`** (root): devmgr reads the listed registers
+  itself, through a read-only mapping of the BAR, one page at a time, and
+  the configuration space (4096 bytes with ECAM). The driver goes on
+  running: nothing is asked of it. A MAC shows `(private)` and the PCIe
+  Device Serial Number zeros unless `--private`; `--json` for the
+  comparison. An I/O BAR, a BAR its device does not decode, an offset
+  past the BAR: said for that register.
+- **`diagreport --registers`** (FoxLabs: "Include the devices'
+  registers"): `hardware/registers.txt` and `registers.json`, `devctl
+  dump` of the report's devices whose driver has a list, as root (the
+  password), without the private registers and the serial.
+- **`tools/rx-refcapture.sh`**: the same on Linux, run as root from a
+  live USB on the same computer. The registers through
+  `/sys/bus/pci/devices/X/resourceN` (one access of the register's
+  width), the configuration space from `config`; besides, `lspci -nnvvv
+  -k` and `-xxxx`, `ethtool -i/-d/-S` (and `phytool`) for each network
+  card, the firmware files the drivers ask for, `lsusb -v`, each
+  connector's EDID, `/proc/asound`'s codecs and `alsa-info`, `acpidump`,
+  `dmesg`. In the format of a Rustica report (`manifest.json`, the same
+  placeholders; also serial numbers: the PCIe DSN, USB `iSerial`, the
+  EDID's), packed as `rustica-linuxref-DATE-N.tar.gz`. Copy the script
+  and `files/usr/share/hwdb/regs` to the stick. A kernel with
+  `CONFIG_IO_STRICT_DEVMEM` (most distributions') refuses a BAR its driver
+  holds: those registers say "blocked", the manifest suggests booting with
+  `iomem=relaxed`; for r8169 the first 256 bytes come from `ethtool -d
+  raw` instead.
+
+The plan said each driver would answer a `DUMP` request. devmgr reads the
+BARs itself instead: no driver changes, and it works for a driver that
+is stuck (the case that most needs it). The cost: a register whose
+reading has side effects must stay out of the lists (the README says so).
+
+### Comparing with Linux (R2)
+
+`diagcompare A B` (and FoxLabs' Reports tab, "Compare with Linux": a
+Linux capture copied to `~/Diagnostics` and a saved report, shown as a
+table). Devices matched by vendor:device, registers by name; the
+configuration space by field: the header's by name, each capability by
+its ID (the PCI Express capability's Device Control, Link Control and the
+rest by name), each extended capability's dwords; the serial never
+compared. Noise is listed apart, after what differs: the lists' `noise`
+registers and what each system assigns for itself (the BARs, the
+interrupt line, the MSI address). Read on one side only (blocked on
+Linux, or not in that version's list): listed too. `--json` for tools.
+
+Not yet tested on real hardware: the first capture is the owner's, from a
+Linux live USB on the PC (the RTL8126, the ALC897). The script ran on a
+fake sysfs only (below).
+
+### The crash log (R3)
+
+What the PC's hangs and resets have lacked: the last lines before them.
+The kernel (`src/pstore.rs`) keeps them in two places.
+
+- **68 KiB of RAM** reserved before ExitBootServices, at the same address
+  each boot (the firmware variable `RustuxCrashLog` remembers it, written
+  only when it changes; else 64 MiB, 96, 128, 256, else anywhere): a header
+  page (a magic, a checksum, the boot's number, how it ended, a panic's
+  message with its own checksum) and a copy of the kernel log's 64 KiB
+  ring, every byte as it is logged, through the direct map, its cache line
+  written back at each newline. The next boot copies it out before reusing
+  it and says how that boot ended, in `dmesg`:
+  - `[pstore] the previous boot (N) ended in a kernel panic: MESSAGE`
+  - `[pstore] the previous boot (N) ended with a restart or power-off`
+    (`system_powerctl`: init's reboot and power-off)
+  - `[pstore] the previous boot (N) ended without a shutdown or a panic (a
+    reset, a hang, or the power)`, with its last three lines
+  - `[pstore] the crash log at 0x...: nothing from a previous boot` (the
+    first boot, or the firmware cleared or tested the memory)
+- **A firmware variable**, `RustuxPanic`, written by the panic handler if
+  the firmware's lock is free (a panic inside a firmware call would
+  otherwise wait for ever): the message and the log's last 1.5 KiB. It
+  survives the power; the next boot says it (`[pstore] the firmware kept a
+  kernel panic of boot N: ...`) unless the RAM already told of the same
+  panic, and deletes it.
+
+`dmesg --previous` prints the previous boot's log (or the variable's
+text). diagreport's crash scan turns the panic and the stop without a
+shutdown into crash reports ("kernel panic (the previous boot)", "stopped
+without a shutdown (the previous boot)"), with `logs/previous-boot.txt`;
+the topics all and boot put it in too. `reboot --test-panic` (root) makes
+the kernel panic on purpose after the disks are written out; with
+`panic=N` it restarts. `nopstore` on the command line turns all of it off.
+
+Whether the PC's firmware keeps RAM across a reset is the open question
+(AMD's memory training at a cold start clears it; a warm reset often keeps
+it): the first `[pstore]` line after a reset there says. The variable does
+not depend on it, but holds only panics, not hangs. Tested in QEMU on
+x86-64 (below); aarch64 and riscv64 build it and boot with it, riscv64
+without writing cache lines back (no standard instruction; QEMU keeps
+memory regardless).
+
+### The site suite every night (R5)
+
+`scripts/run-site-suite.sh` runs FoxLabs' browser suite on a build in
+QEMU (the desktop, `foxlabs --run-suite`; the browser installed as it is
+with the system) and compares it with the last run:
+
+- each screenshot in a grid of 4 x 4 regions: a region where more than 5%
+  of the pixels changed (by more than 48 of 255; `--pixels` changes the
+  5) is named ("the screen changed: top left, middle");
+- page errors (the browser's `browser: page error` lines, numbers aside)
+  that were not there before;
+- a load more than 1.5 times and 2 s slower; a page that loaded before
+  and not now; a crash.
+
+The results come back on a second disk (FAT, `SUITEOUT`). `~/site-suite`
+(`--out`) holds `baseline/` (the last run whole: the report, the logs, the
+screenshots, the results as JSON) and one folder a night,
+`YYYYMMDD-HHMMSS/summary.txt`, with only the sites that differ kept beside
+it (`NN.png`, `NN-before.png`, `NN.log`); then the night's run is the
+baseline. The first run only makes it. Exit status 0: nothing differs; 1:
+something does (cron mails what it printed); 2: the run failed (QEMU, the
+browser not installed in 10 minutes, the disk).
+
+On the rxdev account, after the night's build (not installed: the owner's
+`crontab -e`):
+
+```
+17 4 * * * cd ~/work/rustux && scripts/run-site-suite.sh --kernel PATH >> ~/site-suite/cron.log 2>&1
+```
+
+The default list is FoxLabs' own (the sites the owner uses), so it needs
+the internet; `--sites FILE` takes another (one address a line). A site
+that changes its page by itself every day (news, video) is named every
+night: the regions say where, and a list of local pages is the steady
+check.
+
+### Booting a test build over the network (R6)
+
+A test build without a USB stick: the PC's firmware fetches the kernel
+over HTTP (UEFI HTTP Boot) for one start, and the next start is the
+installed system again.
+
+1. On the lab computer (not a web server's folder; `tools/rx-netboot-serve.sh`
+   refuses `/var/www`):
+   ```
+   mkdir ~/netboot && cp rustux.efi ~/netboot/BOOTX64.EFI
+   tools/rx-netboot-serve.sh --allow PC-ADDRESS ~/netboot
+   ```
+   GET and HEAD only, Range requests, no folder listing, nothing outside
+   the folder (no hidden files, no links leading out), every address but
+   the PC's refused (403). `--bind ADDR` and `--port N` (default 8080).
+2. On the PC, from Rustica (root):
+   ```
+   efibootmgr -c -u http://LAB-COMPUTER:8080/BOOTX64.EFI --next
+   reboot
+   ```
+   The entry ("Rustica test build (network)", `-L` another name) has only
+   a `Uri(...)` path, which the firmware expands with the network card it
+   finds; it is not put in BootOrder, and the same address again updates
+   the same entry. `--next` sets BootNext: the firmware uses it once. Without
+   `--next`, `efibootmgr -n NNNN` does the same later.
+3. The kernel says where it came from: `[boot] started over the network
+   from URL (UEFI HTTP boot; the system runs from memory)` (the Uri node
+   of the image's or the device's path). There is no `cmdline.txt` over
+   the network, so it runs from memory with the boot image inside the
+   kernel; the PC's disks are there to look at, not booted from.
+
+The MSI board's firmware (AMI): Settings > Advanced > Network Stack
+Configuration: Network Stack **Enabled**, **IPv4 HTTP Support Enabled**
+(IPv4 PXE Support is not needed). Its DHCP must give the PC an address;
+plain `http://` only (HTTPS needs the server's certificate in the
+firmware). The kernel image is the whole system (about 180 MiB), so the
+fetch takes a while on a slow network, and the firmware holds it in RAM.
+Tested in QEMU with OVMF (below); the PC's firmware not yet.
+
+### Reports grouped by signature (R8)
+
+`scripts/diag-inbox.sh` already grouped the inbox's crash reports by
+their signature in text (LB7). `scripts/diag-inbox.sh --html FILE`
+writes the same as one page with nothing else needed (no script, no
+outside files): each crash (program, kind, signature) with how many
+reports and how many times in all (a report counts its repeats), the
+first and the last, the versions and the devices, its reports newest
+first (folded); then the other reports. The most reported first.
+
+The reports come from the users' machines, so the page is private: it is
+written with mode 600, marked `noindex`, and the script refuses a FILE
+under `/var/www`. To have it on rustux.com, the owner copies it there
+behind the site's password (not done: whether, and where, is the
+owner's choice). With few reports yet, the text listing is enough; the
+page is for when there are more.
+
 ## Tests
 
 `scripts/run-lb1-test.sh`, `scripts/run-lb2-test.sh`,
@@ -703,4 +902,7 @@ before it stops a driver, not after.
 `scripts/run-lb7-test.sh`, `scripts/run-lb9-test.sh`,
 `scripts/run-lb9-gui-test.sh`, `scripts/run-lb10-test.sh`,
 `scripts/run-lb10-gui-test.sh`, `scripts/run-lb11-test.sh` and
-`scripts/run-lb12-test.sh` and `scripts/run-lb13-test.sh` (`docs/TESTS.md`).
+`scripts/run-lb12-test.sh` and `scripts/run-lb13-test.sh`;
+`scripts/run-refcapture-test.sh`, `scripts/run-pstore-test.sh`,
+`scripts/run-site-suite-test.sh`, `scripts/run-netboot-test.sh` (AI2b)
+(`docs/TESTS.md`).

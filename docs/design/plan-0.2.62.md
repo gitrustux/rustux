@@ -270,6 +270,40 @@ AI2b in LABS.md's own order:
 |---|------|------|
 | T2 | **Helix**: tokio on Rustica (or the parts Helix uses), its terminal back end on our TTY, tree-sitter grammars linked in statically (Rustica has no dynamic loading) | L |
 
+As built, R1 and R2 (2026-12-22; `docs/LAB.md` "AI2b"): the register
+lists in `/usr/share/hwdb/regs` (rtl8125, igc, e1000e, hda, edu), `devctl
+dump`, `diagreport --registers`, `tools/rx-refcapture.sh`, `diagcompare`
+and FoxLabs' "Compare with Linux". One change: devmgr reads the
+registers itself (a read-only mapping of the BAR) rather than asking each
+driver for a `DUMP`: no driver changes, and it works when the driver is
+stuck. The cost: the lists may hold only registers whose reading changes
+nothing. The script ran on a fake sysfs only; the first real capture is
+the owner's.
+
+As built, R3 (2026-12-22; `docs/LAB.md` "The crash log"): as planned,
+both: 68 KiB of RAM (the kernel log mirrored into it as it is written, so
+a hang followed by a reset leaves its last lines, not only a panic) and
+the `RustuxPanic` variable from the panic handler. Added: how the
+previous boot ended (a panic, a restart, neither), `dmesg --previous`,
+crash reports of it, `reboot --test-panic`, `nopstore`. Tested in QEMU
+(`run-pstore-test.sh`); whether the PC's firmware keeps RAM is still to
+be seen.
+
+As built, R5 and R6 (2026-12-22; `docs/LAB.md`): R5,
+`scripts/run-site-suite.sh` (QEMU, `foxlabs --run-suite`, the results on
+a second disk; screenshots compared by 4 x 4 regions, new page errors,
+slower loads, crashes; a baseline and a folder a night); the cron line is
+documented, not installed. R6, `efibootmgr -c -u URL --next`,
+`tools/rx-netboot-serve.sh` (a small read-only server for one address),
+the kernel's `[boot] started over the network` line on all three
+architectures. Both tested in QEMU (`run-site-suite-test.sh`,
+`run-netboot-test.sh`); the PC's firmware's HTTP boot not yet.
+
+As built, R8: `scripts/diag-inbox.sh --html FILE`, the text grouping
+(LB7's) as a private page (mode 600, `noindex`, refused under
+`/var/www`); putting it on rustux.com is left to the owner. Checked by
+hand on a made-up inbox (escaping, counts, the refusal); no script test.
+
 Helix is in this group, not 0.2.62, because it is the largest single
 item here and carries the most risk (tokio, and some 20 grammars as C
 built in); it should not hold up the others. It can start as soon as

@@ -1,0 +1,10 @@
+# QEMU's edu test device (edu.c): BAR 0 (the tests' device)
+linux
+0 00 32 ID
+0 04 32 LIVENESS
+0 20 32 STATUS
+0 24 32 IRQ_STATUS noise
+0 80 32 DMA_SRC noise
+0 88 32 DMA_DST noise
+0 90 32 DMA_COUNT
+0 98 32 DMA_CMD

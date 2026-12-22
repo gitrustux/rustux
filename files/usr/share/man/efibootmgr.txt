@@ -7,6 +7,7 @@ USAGE
     efibootmgr -b XXXX -B             delete entry XXXX
     efibootmgr -b XXXX -a | -A        make it active / inactive
     efibootmgr -c [-d DISK [-p PART]] [-l LOADER] [-L LABEL]
+    efibootmgr -c -u URL [-L LABEL] [--next]   a network (HTTP boot) entry
     efibootmgr -t SECONDS | -T        the firmware's own menu timeout
 
     The firmware (UEFI) keeps a list of what it can start (Boot0000,
@@ -20,6 +21,17 @@ USAGE
     without -d, on the EFI partition rboot started this boot from.
     LABEL defaults to Rustica. Numbers are hexadecimal, as 0001.
 
+    -c -u URL makes an entry that boots over the network (UEFI HTTP
+    boot): its path is Uri(URL) alone, which the firmware completes with
+    the network card it finds. It is not put in BootOrder (a test build
+    starts once, then the installed system again); the same URL again
+    updates the same entry. --next sets BootNext to it: the next start
+    only. LABEL defaults to "Rustica test build (network)". The firmware
+    must have HTTP boot on (AMI: Network Stack, IPv4 HTTP Support);
+    plain http:// only. A kernel started that way says so in dmesg
+    ("[boot] started over the network from URL") and runs from memory.
+    Serving the file: tools/rx-netboot-serve.sh (docs/LAB.md).
+
     Anyone may look; changes need root. Without UEFI runtime services
     (noefi on the kernel command line) it says so.
 
@@ -28,6 +40,7 @@ EXAMPLES
     sudo efibootmgr -c -L Rustica
     sudo efibootmgr -o 0003,0000
     sudo efibootmgr -n 0000           Windows next time, once
+    sudo efibootmgr -c -u http://10.0.0.5:8080/BOOTX64.EFI --next
 
 SEE ALSO
     bootctl, rboot (docs/BOOT.md)

@@ -209,6 +209,10 @@ fn main() -> Status {
     // The firmware's framebuffer, while its graphics output can be asked
     // (video= chooses the mode, as on x86-64)
     rustux::bootfb::capture(cmdline_value("video"));
+    // The crash log's memory (AI2b R3), while the firmware can give it
+    rustux::pstore::reserve(!cmdline().split(' ').any(|w| w == "nopstore"));
+    // Loaded over the network? (AI2b R6)
+    rustux::efi::capture_boot_uri();
     let map = unsafe { uefi::boot::exit_boot_services(None) };
     {
         use uefi::boot::MemoryType;
@@ -323,6 +327,9 @@ extern "C" fn kernel_main_high() -> ! {
         say(unsafe { rustux::efi::init() });
         say("\n");
     }
+    // The previous boot's crash log kept, this boot's started (AI2b R3)
+    rustux::pstore::init();
+    rustux::efi::report_boot_uri();
 
     // Nothing low is used any more
     unsafe { mmu::drop_identity_map() };
@@ -708,6 +715,8 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     use core::fmt::Write;
     rustux::drivers::display::force_show();
     let _ = write!(Out, "\n[PANIC] {}\n", info);
+    // The crash log: the message kept for the next boot (AI2b R3)
+    rustux::pstore::panic_info(info);
     // panic=N (as Linux's): restart after N seconds, so that the boot
     // manager can try again or fall back to the previous image (package
     // step E4). Without it the CPU stops, the message stays on the screen.

@@ -49,7 +49,7 @@
 //!
 //! `foxlabs [--tab NAME] [--run-suite] [--sites FILE] [--secs N]
 //! [--make TOPIC [--describe TEXT]] [--ask TEXT [--attach REPORT]]
-//! [--project NAME]`: --make makes a report of TOPIC at
+//! [--project NAME] [--compare LINUX REPORT]`: --make makes a report of TOPIC at
 //! once (TEXT as what happened) and opens its review. Otherwise: start
 //! on a tab (overview, hardware, events, gpu, browser, reports); run the
 //! browser suite at once, on the sites in FILE, N seconds each (the
@@ -58,6 +58,7 @@
 //! devices, M need attention").
 
 use rustica_apps::diag;
+use rustica_apps::diagcmp;
 use rustica_ui::rustica_window as rw;
 use rustica_ui::ui::{Column, Row};
 use rustica_ui::{Control, Icon, Ui};
@@ -520,6 +521,33 @@ impl Review {
 
 // ---- the app ----
 
+/// A comparison's rows: each device's differences, then what was read on
+/// one side only, then the noise; a device on one side only
+fn compare_rows(c: &diagcmp::Cmp) -> Vec<Row> {
+    let mut rows = vec![];
+    let row = |id: &str, kind: &str, d: &diagcmp::Diff| Row { icon: Icon::None, cells: vec![id.to_string(), kind.to_string(), d.name.clone(), d.where_.clone(), d.a.clone(), d.b.clone()] };
+    for d in &c.devs {
+        let n = d.regs.iter().chain(d.config.iter()).filter(|x| !x.noise).count();
+        rows.push(Row { icon: Icon::None, cells: vec![d.id.clone(), if n == 0 { "the same".into() } else { format!("{n} differ") }, format!("{} same registers, {} same fields", d.regs_same, d.config_same), String::new(), d.a_driver.clone(), d.b_driver.clone()] });
+        for x in d.regs.iter().chain(d.config.iter()).filter(|x| !x.noise) {
+            rows.push(row("", "differs", x));
+        }
+        for x in &d.regs_one_side {
+            rows.push(row("", "one side", x));
+        }
+        for x in d.regs.iter().chain(d.config.iter()).filter(|x| x.noise) {
+            rows.push(row("", "noise", x));
+        }
+    }
+    for x in &c.only_a {
+        rows.push(Row { icon: Icon::None, cells: vec![String::new(), "only in A".into(), x.clone(), String::new(), String::new(), String::new()] });
+    }
+    for x in &c.only_b {
+        rows.push(Row { icon: Icon::None, cells: vec![String::new(), "only in B".into(), x.clone(), String::new(), String::new(), String::new()] });
+    }
+    rows
+}
+
 struct App {
     tab: usize,
     devs: Vec<Dev>,
@@ -553,6 +581,13 @@ struct App {
     rep_device: String,
     describe: String,
     with_log: bool,
+    /// AI2b R2: the devices' registers in the report (devctl dump)
+    with_regs: bool,
+    /// A Linux capture chosen, and a comparison shown
+    linux_sel: Option<usize>,
+    compared: Option<(String, Vec<Row>)>,
+    compared_sel: Option<usize>,
+    cmp_status: String,
     rep_password: String,
     making: Arc<Mutex<Option<Option<diag::Report>>>>,
     review: Option<Review>,
@@ -1187,8 +1222,9 @@ impl App {
         let topic = diag::TOPICS[self.topic].to_string();
         let device = self.rep_device.clone();
         let describe = self.describe.clone();
-        let password = if self.with_log && !self.rep_password.is_empty() { Some(std::mem::take(&mut self.rep_password)) } else { None };
+        let password = if (self.with_log || self.with_regs) && !self.rep_password.is_empty() { Some(std::mem::take(&mut self.rep_password)) } else { None };
         let with_log = self.with_log;
+        let with_regs = self.with_regs;
         let slot = self.making.clone();
         *slot.lock().unwrap() = Some(None);
         println!("foxlabs: making a report ({topic}){}", if device.is_empty() { String::new() } else { format!(" for {device}") });
@@ -1198,7 +1234,7 @@ impl App {
             let date = format!("{}{:02}{:02}-{:02}{:02}", tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min);
             let version = std::fs::read_to_string("/etc/os-release").unwrap_or_default().lines().find_map(|l| l.strip_prefix("VERSION_ID=").map(|v| v.trim_matches('"').to_string())).unwrap_or_default();
             // without "Include the system log" (or a password), sudo is not tried
-            let r = diag::make(&format!("{home}/Diagnostics"), &date, &version, &topic, &device, &describe, true, with_log, password.as_deref(), &format!("{home}/.cache/foxlabs"));
+            let r = diag::make_with(&format!("{home}/Diagnostics"), &date, &version, &topic, &device, &describe, true, with_log, password.as_deref(), &format!("{home}/.cache/foxlabs"), with_regs);
             *slot.lock().unwrap() = Some(Some(r));
         });
         ctl.wake_after = Some(Duration::from_millis(300));
@@ -1266,7 +1302,8 @@ impl App {
         ui.label("What happened? (Report a bug: what you did, what you expected, what you saw)");
         ui.text_area("describe", &mut self.describe, 0.0, 64.0);
         ui.checkbox(&mut self.with_log, "Include the system log (the services' messages: the administrator's password)");
-        if self.with_log {
+        ui.checkbox(&mut self.with_regs, "Include the devices' registers, to compare with Linux (the administrator's password)");
+        if self.with_log || self.with_regs {
             ui.row(|ui| {
                 ui.label("Password");
                 let pw = ui.u(220.0);
@@ -1283,7 +1320,81 @@ impl App {
         ui.space(8.0);
         self.saved_reports(ui, ctl, w);
         ui.space(8.0);
+        self.compare_section(ui, w);
+        ui.space(8.0);
         self.report_settings(ui, w);
+    }
+
+    /// AI2b R2: a Linux capture (tools/rx-refcapture.sh's .tar.gz, copied to
+    /// ~/Diagnostics) compared with the saved report chosen above, as
+    /// diagcompare does: what differs first, the noise apart
+    fn compare_section(&mut self, ui: &mut Ui, w: f32) {
+        let dir = format!("{}/Diagnostics", home());
+        ui.heading("Compare with Linux");
+        let caps = diagcmp::linux_captures(&dir);
+        if caps.is_empty() {
+            wrapped(ui, "No Linux capture in ~/Diagnostics. On Linux (a live USB), run tools/rx-refcapture.sh as root, copy its rustica-linuxref-….tar.gz here, then make a report with the devices' registers and compare the two.", w, true);
+        } else {
+            let rows: Vec<Row> = caps.iter().map(|n| Row { icon: Icon::None, cells: vec![n.clone()] }).collect();
+            let cols = [Column { title: "Linux capture", width: 520.0, right: false }];
+            if self.linux_sel.is_some_and(|i| i >= caps.len()) {
+                self.linux_sel = None;
+            }
+            ui.table("linuxcaps", &cols, &rows, &mut self.linux_sel, 72.0);
+            let saved = diag::packed(&dir);
+            let report = self.saved_sel.and_then(|i| saved.get(i)).cloned();
+            let linux = self.linux_sel.and_then(|i| caps.get(i)).cloned();
+            ui.row(|ui| match (&linux, &report) {
+                (Some(l), Some(r)) => {
+                    if ui.primary_button("Compare") {
+                        self.compare(&format!("{dir}/{l}"), &format!("{dir}/{r}"));
+                    }
+                }
+                (Some(_), None) => ui.dim_label("Choose the report to compare it with, in Saved reports above."),
+                _ => ui.dim_label("Choose a Linux capture."),
+            });
+        }
+        if !self.cmp_status.is_empty() {
+            wrapped(ui, &self.cmp_status.clone(), w, true);
+        }
+        let mut close = false;
+        if let Some((title, rows)) = &self.compared {
+            ui.space(4.0);
+            wrapped(ui, title, w, true);
+            let cols = [
+                Column { title: "Device", width: 90.0, right: false },
+                Column { title: "", width: 90.0, right: false },
+                Column { title: "Register or field", width: 230.0, right: false },
+                Column { title: "Where", width: 100.0, right: false },
+                Column { title: "A (Linux)", width: 120.0, right: false },
+                Column { title: "B", width: 120.0, right: false },
+            ];
+            ui.table("compared", &cols, rows, &mut self.compared_sel, 240.0);
+            close = ui.button("Close the comparison");
+        }
+        if close {
+            self.compared = None;
+        }
+    }
+
+    /// A comparison (diagcmp, as diagcompare): shown under Compare with Linux
+    fn compare(&mut self, linux: &str, report: &str) {
+        let tmp = format!("{}/.cache/foxlabs/compare", home());
+        let res = diagcmp::load(linux, &tmp).and_then(|a| diagcmp::load(report, &tmp).map(|b| (a, b)));
+        let _ = std::fs::remove_dir_all(&tmp);
+        match res {
+            Ok((a, b)) => {
+                let c = diagcmp::compare(&a, &b);
+                println!("foxlabs: compared {} with {}: {} devices in both", a.label, b.label, c.devs.len());
+                self.compared = Some((format!("A: {}  B: {}", a.label, b.label), compare_rows(&c)));
+                self.compared_sel = None;
+                self.cmp_status.clear();
+            }
+            Err(e) => {
+                println!("foxlabs: compare: {e}");
+                self.cmp_status = e;
+            }
+        }
     }
 
     /// LB7: crash reports sent without asking; the system log without the
@@ -1798,6 +1909,11 @@ fn main() {
         rep_device: String::new(),
         describe: String::new(),
         with_log: false,
+        with_regs: false,
+        linux_sel: None,
+        compared: None,
+        compared_sel: None,
+        cmp_status: String::new(),
         rep_password: String::new(),
         making: Arc::new(Mutex::new(None)),
         review: None,
@@ -1870,6 +1986,12 @@ fn main() {
             std::process::exit(2);
         }
         None => {}
+    }
+    // --compare LINUX REPORT: a comparison shown at once (the overflow test)
+    if let Some(i) = args.iter().position(|a| a == "--compare") {
+        if let (Some(a), Some(b)) = (args.get(i + 1), args.get(i + 2)) {
+            app.compare(a, b);
+        }
     }
     let mut auto = args.iter().any(|a| a == "--run-suite");
     // --make TOPIC: a report made at once, the review open (the tests)

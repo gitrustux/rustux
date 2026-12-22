@@ -1,0 +1,15 @@
+# Register lists (FoxLabs AI2b, R1; docs/LAB.md "Register dumps"): for each
+# driver, the registers devctl dump reads (devmgr reads them, while the
+# driver runs) and tools/rx-refcapture.sh reads on Linux for the same
+# device, so that diagcompare can put the two side by side by name.
+#
+# One file per driver, NAME.regs (NAME as devctl shows the driver):
+#   linux DRIVER...            the Linux drivers of the same devices
+#   BAR OFFSET WIDTH NAME [FLAG...]
+# BAR 0-5 (a memory BAR), OFFSET in hex, WIDTH 8, 16 or 32. Only
+# registers whose reading changes nothing: never one that clears on
+# read (e1000e's ICR, the statistics counters). Flags:
+#   private  a MAC address or serial: shown as "(private)" unless
+#            devctl dump --private (diagreport leaves them out)
+#   noise    changes by itself (pointers, DMA addresses, clocks,
+#            interrupt status): diagcompare lists it apart

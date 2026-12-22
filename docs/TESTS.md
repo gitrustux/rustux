@@ -539,10 +539,13 @@ the mouse behind it, the tablet, the stick with usb-storage; edu killed
 three times makes three restarts and three events, five quick endings
 make it give up (devctl, `lspci -k`, `hwinfo --unsupported`, an event);
 `devctl restore` brings it back; e1000e unbound, bound to a copy (a copy
-others may change refused), restored; a non-root user refused; a driver
+others may change refused), restored; a non-root user refused (since
+0.2.63 a real account: `nobody`'s shell is `/bin/false`, so the check
+before ran nothing and passed on the exit status alone); a driver
 package's `drivers.conf` with `override` taken by `devctl restore` and
 given back; one whose driver keeps failing falls back to the image's
-until its file changes (0.2.62, AI9: 5 checks); the `drivers` unit ran;
+until its file changes (0.2.62, AI9: 5 checks); `devctl dump`,
+`diagreport --registers` and `diagcompare` (0.2.63, AI2b: 7 checks); the `drivers` unit ran;
 `hwinfo` with support levels from the hardware database, `--device`,
 `--json`. 36 checks.
 
@@ -981,6 +984,83 @@ default: compile the two files with `rustc --test`); the toolkit's
 fallback test is `cargo test --target x86_64-unknown-linux-gnu --lib` in
 `rustica-ui`.
 
+## Register dumps and Linux comparison tests (0.2.63, 2026-12-22)
+
+`scripts/run-refcapture-test.sh` (AI2b R1 and R2, `docs/LAB.md`
+"Register dumps", "Comparing with Linux"; on the build machine, a few
+seconds): `tools/rx-refcapture.sh` on a fake sysfs (`RX_SYSFS`,
+`RX_PROC`): an e1000e whose BAR 0 is a file and whose configuration space
+holds a PCIe serial number, an RTL8125 (r8169) whose BAR cannot be opened
+(as `CONFIG_IO_STRICT_DEVMEM` refuses). The capture: e1000e's STATUS read
+from the BAR, its MAC left out, the serial zeros; r8169's registers
+"blocked" and the note about `iomem=relaxed`; a codec; the manifest; the
+.tar.gz; `--no-redact` keeps the MAC and serial. Then `diagcompare`
+(built for the host) between the capture and a Rustica report: STATUS
+differs, the noise register and a BAR listed apart, PCIe Link Control
+differs, the serial never compared, the RTL8125 only in A, `--json`
+parses, a report without registers refused. The comparison's unit tests:
+`cargo test --target x86_64-unknown-linux-gnu --lib diagcmp` in
+`rustica-apps`. On real Linux the script has not run yet (sysfs's
+`resourceN` of a real BAR, `ethtool -d raw`, lspci's output).
+
+In QEMU, the LB1 test (section 6c): `devctl dump` of edu (its ID register,
+0x010000ed; the configuration space) and e1000e (STATUS read, the MAC
+`(private)`, the serial zeros, `--private --json`), refused to a user who
+is not root; `diagreport --registers`; `diagcompare` of two such reports
+(nothing differs in the configuration space). The overflow test shows
+FoxLabs' comparison table (`foxlabs --compare`).
+
+## Crash log test (0.2.63, 2026-12-22)
+
+`scripts/run-pstore-test.sh` (AI2b R3, `docs/LAB.md` "The crash log"):
+five boots in QEMU at the console, OVMF's code and a copy of its variable
+store as flash (so its variables are kept), `panic=1`, without
+`-no-reboot`. Boot 1: "nothing from a previous boot", `dmesg --previous`
+has none, `reboot --test-panic` refused to a user who is not root; as
+root: the panic, kept in the firmware's variable too, the restart. Boot 2:
+"the previous boot (1) ended in a kernel panic: ... a test panic", the
+variable not told twice, `dmesg --previous` holds the `[PANIC]` line,
+`diagreport --crash-scan` makes a crash report, a boot report holds
+`logs/previous-boot.txt`; `reboot`. Boot 3: "ended with a restart or
+power-off"; QEMU's `system_reset`. Boot 4: "ended without a shutdown or a
+panic" with its last lines, the crash scan; another test panic, QEMU quit
+within the second before the restart. Boot 5, QEMU started again (new
+memory, the variable store kept): the region holds nothing, "the firmware
+kept a kernel panic of boot 4", `dmesg --previous` its text. 23 checks.
+The crash scan's parsing has a unit test in diag.rs (`previous_boot`).
+Not tested: real firmware (whether it keeps RAM; its variable store's
+limits), aarch64 and riscv64 beyond booting with it.
+
+## Site suite test (0.2.63, 2026-12-22)
+
+`scripts/run-site-suite-test.sh` (AI2b R5, `docs/LAB.md` "The site suite
+every night"; about 8 minutes): `scripts/run-site-suite.sh` run twice in
+QEMU on two pages served from the build machine (`--sites`, 20 s each).
+The first run makes the baseline (exit 0). Then page A is broken on
+purpose (another colour, a script error, a 5 s wait before the server
+answers); page B stays. The second run must exit 1, its summary name page
+A (the screen's regions, the new page error, slower) and not B, keep A's
+screenshots (before and now) and log beside it, and become the baseline.
+7 checks. Not tested: the default list over the internet, and cron (not
+installed; the line is in `docs/LAB.md`).
+
+## Network boot test (0.2.63, 2026-12-22)
+
+`scripts/run-netboot-test.sh` (AI2b R6, `docs/LAB.md` "Booting a test
+build over the network"; about 3 minutes): QEMU with OVMF's code and a
+copy of its variable store as flash, the kernel served from the build
+machine by `tools/rx-netboot-serve.sh` (QEMU's user network). Boot 1 (the
+disk): `efibootmgr -c -u URL --next` makes the entry, BootNext set, its
+path `Uri(URL)`, not in BootOrder, the same URL again updates it;
+`reboot`. Boot 2: the firmware fetched the kernel (the server's log: HEAD,
+then GET), `[boot] started over the network from URL`, BootNext used up;
+`reboot`. Boot 3: the disk again, the server not asked; `efibootmgr -B`
+removes the entry. 16 checks. The server's refusals (another address:
+403; `..`, hidden files, links out, folders: 404; POST: 405; a bad Range:
+416; `/var/www` refused) were checked by hand with curl, not by a script.
+Not tested: the PC's AMI firmware, a real network's DHCP, aarch64 and
+riscv64 (they build the same detection, untested).
+
 ## Driver packages tests (2026-12-22)
 
 `scripts/rpg-driver-test.sh` (0.2.62, P2, `docs/DRIVERS.md` "Driver
@@ -1056,7 +1136,9 @@ each section of Settings, each tab of FoxLabs, FoxDen's Home, Updates and
 Drivers, Files, Terminal and the Log viewer started with
 `RX_UI_CHECK=overflow`, tiled to half the screen and maximized: no
 `ui: overflow` line. Slow (about 25 minutes: everything is typed at the
-console).
+console). Since 0.2.63 also with an edu device: a `diagreport
+--registers` report and a copy of it as a Linux capture, FoxLabs' Reports
+tab listing it and `foxlabs --compare` showing the comparison.
 
 ## Browser tabs test (2026-12-22)
 

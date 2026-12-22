@@ -31,6 +31,20 @@ pub fn put(b: u8) {
     port_put(b);
     let at = WRITTEN.fetch_add(1, Ordering::Relaxed);
     BUF[(at % RING as u64) as usize].store(b, Ordering::Relaxed);
+    // (the crash log that survives a reset: AI2b R3)
+    #[cfg(feature = "uefi")]
+    crate::pstore::mirror(at, b);
+}
+
+/// Bytes ever written
+pub fn written() -> u64 {
+    WRITTEN.load(Ordering::Acquire)
+}
+
+/// The byte at position `at` (if the ring still holds it; else whatever
+/// replaced it)
+pub fn byte_at(at: u64) -> u8 {
+    BUF[(at % RING as u64) as usize].load(Ordering::Relaxed)
 }
 
 /// Log a string

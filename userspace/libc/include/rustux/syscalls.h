@@ -374,6 +374,9 @@ static inline rx_status_t rx_debuglog_write(rx_handle_t h, uint32_t options, con
 // handle reads the kernel log: debuglog_read returns the byte count, or
 // RX_ERR_SHOULD_WAIT when everything has been read
 #define RX_LOG_FLAG_READABLE 0x40000000u
+// rx_debuglog_read's option: the previous boot's log, kept by the crash log
+// (FoxLabs AI2b R3), from its start; RX_ERR_NOT_FOUND if there is none
+#define RX_LOG_READ_PREVIOUS 0x1u
 // With RX_LOG_FLAG_RING (root resource) what is written also goes into the
 // kernel log (dmesg, logs -k): devmgr's handles for its drivers' output
 #define RX_LOG_FLAG_RING 0x1u
@@ -531,6 +534,7 @@ static inline rx_status_t rx_system_get_version(char *buf, uint64_t len) { retur
 static inline rx_status_t rx_system_get_stats(rx_system_stats_t *s) { return RX_SYS(0x91, s, sizeof *s, 0, 0); }
 #define RX_SYSTEM_POWERCTL_REBOOT   1u
 #define RX_SYSTEM_POWERCTL_POWEROFF 2u
+#define RX_SYSTEM_POWERCTL_TEST_PANIC 3u   // a deliberate kernel panic (the crash log's test)
 // Needs the root or the power resource; returns only on failure
 static inline rx_status_t rx_system_powerctl(rx_handle_t resource, uint32_t cmd) { return RX_SYS(0x92, resource, cmd, 0, 0); }
 

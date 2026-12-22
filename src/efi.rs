@@ -176,6 +176,24 @@ pub fn set(name: &[u16], guid: [u8; 16], attrs: u32, data: &[u8]) -> Result<(), 
     call(|| uefi::runtime::set_variable(n, &vendor, a, data)).map_err(|e| status(e.status()))
 }
 
+/// SetVariable from the panic path (the crash log, `pstore`): never waits
+/// for the lock, as this CPU may hold it (a panic inside a firmware call)
+pub fn try_set(name: &[u16], guid: [u8; 16], attrs: u32, data: &[u8]) -> Result<(), RxStatus> {
+    if !ready() {
+        return Err(RxStatus::ERR_NOT_SUPPORTED);
+    }
+    let n = name16(name)?;
+    let vendor = VariableVendor(Guid::from_bytes(guid));
+    let a = VariableAttributes::from_bits_retain(attrs);
+    let Some(g) = LOCK.try_lock() else { return Err(RxStatus::ERR_SHOULD_WAIT) };
+    let mut fx = crate::arch::cpu::FpuArea::new();
+    fx.save();
+    let r = uefi::runtime::set_variable(n, &vendor, a, data).map_err(|e| status(e.status()));
+    fx.restore();
+    drop(g);
+    r
+}
+
 /// GetNextVariableName: `name` (NUL-terminated, "" to start) and `guid`
 /// are replaced by the next variable's
 pub fn next(name: &mut [u16], guid: &mut [u8; 16]) -> Result<(), RxStatus> {
@@ -186,4 +204,66 @@ pub fn next(name: &mut [u16], guid: &mut [u8; 16]) -> Result<(), RxStatus> {
     call(|| uefi::runtime::get_next_variable_key(name, &mut vendor)).map_err(|e| status(e.status()))?;
     *guid = vendor.0.to_bytes();
     Ok(())
+}
+
+/// The address the firmware loaded this kernel from when it came over the
+/// network (UEFI HTTP boot, AI2b R6): the Uri node of the boot device's
+/// path, or empty
+static BOOT_URI: BootCell<([u8; 256], usize)> = BootCell::new(([0; 256], 0));
+
+/// Find the Uri node of the boot device's path (before ExitBootServices;
+/// no heap). The device is only looked at (GET_PROTOCOL), not taken from
+/// its driver.
+pub fn capture_boot_uri() {
+    use uefi::boot::{self, OpenProtocolAttributes, OpenProtocolParams};
+    use uefi::proto::device_path::DevicePath;
+    use uefi::proto::loaded_image::LoadedImage;
+
+    let Ok(image) = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle()) else { return };
+    // The firmware's HTTP boot loads through its LoadFile: the Uri node is
+    // then the image's own file path, or the device's path ends with it
+    if let Some(path) = image.file_path() {
+        if note_uri(path) {
+            return;
+        }
+    }
+    let Some(device) = image.device() else { return };
+    let params = OpenProtocolParams { handle: device, agent: boot::image_handle(), controller: None };
+    if let Ok(path) = unsafe { boot::open_protocol::<DevicePath>(params, OpenProtocolAttributes::GetProtocol) } {
+        note_uri(&path);
+    }
+}
+
+fn note_uri(path: &uefi::proto::device_path::DevicePath) -> bool {
+    use uefi::proto::device_path::{DeviceSubType, DeviceType};
+    for node in path.node_iter() {
+        if node.device_type() == DeviceType::MESSAGING && node.sub_type() == DeviceSubType::MESSAGING_URI {
+            let uri = node.data();
+            let n = uri.iter().take(256).take_while(|&&b| b != 0).count();
+            if n > 0 && uri[..n].iter().all(|&b| (0x21..0x7f).contains(&b)) {
+                // One CPU, before anything reads it
+                let cell = unsafe { BOOT_URI.boot_mut() };
+                cell.0[..n].copy_from_slice(&uri[..n]);
+                cell.1 = n;
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The network address this kernel was loaded from, if it was
+pub fn boot_uri() -> Option<&'static [u8]> {
+    let (buf, n) = BOOT_URI.get();
+    if *n > 0 { Some(&buf[..*n]) } else { None }
+}
+
+/// Say in the kernel's log where the kernel came from when it came over the
+/// network (no cmdline.txt there: the system runs from memory)
+pub fn report_boot_uri() {
+    if let Some(uri) = boot_uri() {
+        crate::klog::write(b"[boot] started over the network from ");
+        crate::klog::write(uri);
+        crate::klog::write(b" (UEFI HTTP boot; the system runs from memory)\n");
+    }
 }

@@ -2,7 +2,7 @@ diagreport - a diagnostic report by topic
 
 USAGE
     diagreport [TOPIC] [--device WHERE] [--describe TEXT | --describe-file FILE]
-               [--admin-stdin] [--no-redact] [--out DIR] [--pack]
+               [--admin-stdin] [--no-redact] [--registers] [--out DIR] [--pack]
     diagreport --send FILE.tar.gz [--yes]
     diagreport --sent
     diagreport --crash-scan
@@ -40,6 +40,11 @@ USAGE
     --describe-file F   the same, from a file
     --admin-stdin       read the administrator's password for the log
     --no-redact         replace nothing (for your own use)
+    --registers         also hardware/registers.txt and registers.json:
+                        devctl dump of its devices whose driver has a
+                        register list (root's: --admin-stdin), without the
+                        private registers and the PCIe serial number. To
+                        compare with Linux: diagcompare
     --out DIR           where the folder goes (~/Diagnostics)
     --pack              also DIR/NAME.tar.gz, printed after the folder
 

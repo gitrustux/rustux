@@ -45,6 +45,10 @@ name = "foxlabs"
 path = "src/bin/foxlabs.rs"
 
 [[bin]]
+name = "diagcompare"
+path = "src/bin/diagcompare.rs"
+
+[[bin]]
 name = "diagreport"
 path = "src/bin/diagreport.rs"
 

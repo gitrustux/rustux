@@ -286,6 +286,7 @@ DMAs only to what it pinned, and only while pinned, needs no change.
 | `RESTORE` 10 | where | — root's: the drivers files read again and the configured driver started (also after it gave up) |
 | `RESCAN` 11 | — | `u32` drivers started: the drivers files read again, drivers started for devices with none running (not those unbound or bound by hand) |
 | `LIST_USB` 12 | — | `u32 count`, `rx_usb_dev_t[count]`: every USB device the kernel enumerated (`usb_devices`, syscall 0x9D) |
+| `DUMP` 13 | `rx_dm_dump_req_t` (where, `n`), `rx_dm_reg_t[n]` (BAR, width, offset; at most 256) | root's: `u32 cfg_len`, `u32 n`, `rx_dm_regval_t[n]` (status, value), the configuration space (4096 bytes with ECAM, else 256). devmgr reads the registers itself, through a read-only mapping of the BAR, while the driver runs; a register's status `-ENOTSUP` for an I/O BAR, `-ENODEV` when its memory decoding is off, `-ERANGE` past the BAR (`devctl dump`, `docs/LAB.md` "Register dumps") |
 
 "where" is a PCI address (`00:1f.3`), `usb:ID` (a USB storage device's
 id) or `display`. Looking is anyone's (`devctl`, `lsusb`, `hwinfo`);

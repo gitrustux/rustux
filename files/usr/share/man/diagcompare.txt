@@ -1,0 +1,40 @@
+diagcompare - two reports' registers side by side (Linux and Rustica)
+
+USAGE
+    diagcompare A B [--json] [--all]
+
+    A and B are diagnostic reports, folders or their .tar.gz, that hold
+    hardware/registers.json: a Linux reference capture
+    (tools/rx-refcapture.sh, run as root on Linux on the same computer)
+    and a Rustica report (diagreport --registers), or two of either
+    (before and after a change to a driver).
+
+    Devices are matched by vendor:device (several alike: by their PCI
+    address, then in order); registers by name, as the register lists
+    in /usr/share/hwdb/regs name them. For each device it shows the
+    registers that differ, then the configuration space's fields that
+    differ: the header's by name, each capability by its ID (the PCI
+    Express capability's Device Control, Link Control and the rest by
+    name), each extended capability's dwords. The PCIe serial number is
+    never compared.
+
+    Registers a list marks "noise" (pointers, DMA addresses, interrupt
+    status) and the fields each system assigns for itself (the BARs, the
+    interrupt line, the MSI address) differ between any two readings:
+    they are listed apart, after the rest. A register read on one side
+    only (blocked on Linux, or not in that version's list) is listed too.
+
+    --json    the same as JSON (FoxLabs' Reports tab shows it as a table:
+              Compare with Linux)
+    --all     list the noise even for a device with no other difference
+
+    Exit status 0 when both were read (whether or not they differ), 1 if
+    one could not be, 2 for a usage error.
+
+EXAMPLES
+    sudo diagreport network --registers --pack
+    diagcompare /media/stick/rustica-linuxref-20261223-1010-1.tar.gz \
+        ~/Diagnostics/rustica-diag-20261223-1102-1.tar.gz
+
+SEE ALSO
+    diagreport, devctl (dump), hwinfo, lspci

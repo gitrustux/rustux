@@ -210,6 +210,33 @@ typedef struct {
 // every USB device the kernel enumerated
 #define RX_DM_OP_LIST_USB     12
 
+// Request: rx_dm_dump_req_t, then n rx_dm_reg_t (at most 256). Reply: u32
+// cfg_len, u32 n, n rx_dm_regval_t, then cfg_len bytes of the device's
+// configuration space (4096 with ECAM, else 256). The registers are read
+// from the device's memory BARs while its driver runs (devctl dump,
+// diagreport --registers: FoxLabs AI2b, R1), so a caller asks only for
+// registers whose reading changes nothing (/usr/share/hwdb/regs). Root's.
+#define RX_DM_OP_DUMP         13
+
+typedef struct {
+    char where[24];
+    uint32_t n;
+} rx_dm_dump_req_t;
+
+typedef struct {
+    uint8_t bar;            // 0-5, a memory BAR
+    uint8_t width;          // 8, 16 or 32
+    uint16_t reserved;
+    uint32_t offset;
+} rx_dm_reg_t;
+
+typedef struct {
+    int32_t status;         // 0, or -ENOENT (no such BAR), -ERANGE (past its end),
+                            // -ENODEV (memory decoding off), -ENOTSUP (an I/O BAR)
+    uint32_t reserved;
+    uint64_t value;
+} rx_dm_regval_t;
+
 #include <rustux/syscalls.h>
 #include <stddef.h>
 

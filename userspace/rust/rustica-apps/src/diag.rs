@@ -16,7 +16,8 @@
 //!                   what the user changed in review
 //!   description.txt what the user wrote, if anything
 //!   system/         version, command line, uptime, memory
-//!   hardware/       hwinfo --json, lsusb --json, lspci -vv
+//!   hardware/       hwinfo --json, lsusb --json, lspci -vv; with
+//!                   --registers, registers.txt and .json (devctl dump)
 //!   drivers/        devctl, its events, the topic's drivers' last lines
 //!   logs/           dmesg, the system log's lines for the topic's services
 //!   services/       the topic's own state (soundctl, ip, lsblk, bootctl...)
@@ -517,7 +518,18 @@ pub fn json_str(s: &str) -> String {
 /// by root, otherwise through sudo with `admin`, the administrator's
 /// password (None: not tried)
 #[allow(clippy::too_many_arguments)]
+/// Where the register lists are (FoxLabs AI2b, R1): DRIVER.regs
+pub const REGS_DIR: &str = "/usr/share/hwdb/regs";
+
 pub fn make(base: &str, date: &str, version: &str, topic: &str, device: &str, description: &str, redact: bool, logs: bool, admin: Option<&str>, private_dir: &str) -> Report {
+    make_with(base, date, version, topic, device, description, redact, logs, admin, private_dir, false)
+}
+
+/// make, and with registers: hardware/registers.txt and registers.json,
+/// devctl dump of the report's devices whose driver has a register list
+/// (as root: the password; the private registers and the PCIe serial
+/// number left out)
+pub fn make_with(base: &str, date: &str, version: &str, topic: &str, device: &str, description: &str, redact: bool, logs: bool, admin: Option<&str>, private_dir: &str, registers: bool) -> Report {
     let dir = new_dir(base, date);
     let _ = std::fs::create_dir_all(&dir);
     let mut r = Report { dir: dir.clone(), topic: topic.into(), device: device.into(), files: vec![], notes: vec![], red: if redact { Some(Redactor::new()) } else { None } };
@@ -554,6 +566,7 @@ pub fn make(base: &str, date: &str, version: &str, topic: &str, device: &str, de
     let states = run("/bin/devctl", &["status"]);
     let pci_classes = run("/bin/hwinfo", &["--json"]);
     let mut lines = String::new();
+    let mut dump_places: Vec<String> = Vec::new();
     for l in states.lines().skip(1) {
         let w: Vec<&str> = l.split_whitespace().collect();
         if w.len() < 2 || w[1] == "-" {
@@ -567,9 +580,34 @@ pub fn make(base: &str, date: &str, version: &str, topic: &str, device: &str, de
         };
         if wanted {
             lines += &format!("== {place} {drv} ==\n{}\n", run("/bin/devctl", &["lines", place]));
+            if place.contains(':') && !place.starts_with("usb") && std::path::Path::new(&format!("{REGS_DIR}/{drv}.regs")).exists() {
+                dump_places.push(place.to_string());
+            }
         }
     }
     r.put("drivers/lines.txt", &lines);
+    if registers {
+        let (mut txt, mut js, mut refused) = (String::new(), Vec::new(), false);
+        for place in &dump_places {
+            match (run_admin(admin, "/bin/devctl", &["dump", place]), run_admin(admin, "/bin/devctl", &["dump", place, "--json"])) {
+                (Some(t), Some(j)) => {
+                    txt += &format!("{t}\n");
+                    if let (Some(a), Some(b)) = (j.find('{'), j.rfind('}')) {
+                        js.push(j[a..=b].to_string());
+                    }
+                }
+                _ => refused = true,
+            }
+        }
+        if refused && js.is_empty() {
+            r.notes.push(if admin.is_some() { "the registers are not in it: the password was not accepted".into() } else { "the registers are not in it: they need the administrator's password".into() });
+        } else if dump_places.is_empty() {
+            r.notes.push("no registers: none of its devices' drivers has a register list".into());
+        } else {
+            r.put("hardware/registers.txt", &txt);
+            r.put("hardware/registers.json", &format!("[{}]\n", js.join(",\n")));
+        }
+    }
     // logs: the kernel's (anyone's), the system log's (the administrator's)
     let dm = run("/bin/dmesg", &[]);
     let kernel: String = if p.kernel.is_empty() {
@@ -581,6 +619,13 @@ pub fn make(base: &str, date: &str, version: &str, topic: &str, device: &str, de
         }).map(|l| format!("{l}\n")).collect()
     };
     r.put("logs/kernel.txt", &kernel);
+    // (AI2b R3) the previous boot's kernel log, if the crash log kept it
+    if topic == "all" || topic == "boot" {
+        let prev = run("/bin/dmesg", &["--previous"]);
+        if !prev.trim().is_empty() {
+            r.put("logs/previous-boot.txt", &prev);
+        }
+    }
     let mut args: Vec<&str> = vec!["-b", "-n", "3000", "-o", "short-iso"];
     if topic != "all" {
         for u in &p.units {
@@ -873,6 +918,28 @@ pub fn crashes_in(dmesg: &str, events: &str, system: &str) -> Vec<Crash> {
             });
         }
     }
+    // (AI2b R3) the crash log's word on the previous boot: a kernel panic
+    // (from memory, or the firmware's variable), or no shutdown at all
+    let dl: Vec<&str> = dmesg.lines().collect();
+    for (k, l) in dl.iter().enumerate() {
+        let Some(i) = l.find("[pstore] ") else { continue };
+        let t = &l[i + 9..];
+        let panic = t.split_once(") ended in a kernel panic: ").map(|x| x.1).or_else(|| t.strip_prefix("the firmware kept a kernel panic of boot ").and_then(|r| r.split_once(": ")).map(|x| x.1));
+        let stopped = t.starts_with("the previous boot (") && t.contains(") ended without a shutdown");
+        if panic.is_none() && !stopped {
+            continue;
+        }
+        // with the lines after it ("| ..." and "its log is kept")
+        let mut lines = vec![l.trim().to_string()];
+        lines.extend(dl[k + 1..].iter().take_while(|x| x.contains("[pstore] | ") || x.contains("[pstore] its ")).map(|x| x.trim().to_string()));
+        let (kind, signature) = match panic {
+            Some(m) => ("kernel panic (the previous boot)".to_string(), format!("kernel|panic|{}", sig_text(m))),
+            None => ("stopped without a shutdown (the previous boot)".to_string(), "kernel|no shutdown".to_string()),
+        };
+        // (the region and the variable tell of the same panic only once:
+        // pstore says the variable's only when the region did not)
+        v.push(Crash { key: l.trim().to_string(), program: "the kernel".into(), kind, signature, lines });
+    }
     // devctl events: WHERE DRIVER gave up: ended 5 times in a row (code N)
     for l in events.lines() {
         if l.contains("gave up") {
@@ -943,6 +1010,14 @@ pub fn make_crash(base: &str, date: &str, version: &str, c: &Crash, count: usize
     let dm = run("/bin/dmesg", &[]);
     let tail: Vec<&str> = dm.lines().rev().take(200).collect();
     r.put("logs/kernel.txt", &tail.into_iter().rev().map(|l| format!("{l}\n")).collect::<String>());
+    // (AI2b R3) a crash of the previous boot: the end of its log
+    if c.kind.ends_with("(the previous boot)") {
+        let prev = run("/bin/dmesg", &["--previous"]);
+        let tail: Vec<&str> = prev.lines().rev().take(300).collect();
+        if !tail.is_empty() {
+            r.put("logs/previous-boot.txt", &tail.into_iter().rev().map(|l| format!("{l}\n")).collect::<String>());
+        }
+    }
     if can_read_log() {
         let g = if c.program == "browser" { "browser:".to_string() } else { c.program.clone() };
         let t = run("/bin/logs", &["-b", "-n", "400", "-o", "short-iso", "-g", &g]);
@@ -1268,6 +1343,21 @@ mod tests {
         let c = crashes_in("", "", sys);
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].lines, vec!["T host desktop[1]: browser: load https://a", "T host desktop[1]: browser: restored 1 tabs after a crash"]);
+    }
+
+    #[test]
+    fn previous_boot() {
+        let dm = "[pstore] the previous boot (7) ended in a kernel panic: panicked at src/x.rs:12:5:\n[pstore] its log is kept: dmesg --previous\nother\n\
+                  [pstore] the previous boot (8) ended without a shutdown or a panic (a reset, a hang, or the power): dmesg --previous has its last lines\n[pstore] | a\n[pstore] | b\n\
+                  [pstore] the previous boot (9) ended with a restart or power-off\n[pstore] the firmware kept a kernel panic of boot 4: oops 0x1234\n";
+        let c = crashes_in(dm, "", "");
+        assert_eq!(c.len(), 3);
+        assert_eq!(c[0].kind, "kernel panic (the previous boot)");
+        assert_eq!(c[0].signature, "kernel|panic|panicked at src/x.rs:#:#:");
+        assert_eq!(c[0].lines.len(), 2);
+        assert_eq!(c[1].kind, "stopped without a shutdown (the previous boot)");
+        assert_eq!(c[1].lines.len(), 3);
+        assert_eq!(c[2].signature, "kernel|panic|oops #x#");
     }
 
     #[test]
