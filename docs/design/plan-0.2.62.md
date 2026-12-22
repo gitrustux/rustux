@@ -38,16 +38,60 @@ limit, and the plan then says what it would take (a polyfill script, as
 the blocker's are, or work in Servo), with a size, instead of stopping at
 "limitations".
 
-### The 400 at Google's sign-in
+### The report from the PC (2026-12-22, `~/incoming/20261222-5038bd8a632c048b`)
 
-It happens on Android too, and the sign-in completes. So it is not
-Rustica's browser. Most likely it is one of the requests a sign-in page
-makes on the side (Google's "One Tap" or FedCM check, a stale second
-attempt) that fails, while the real sign-in succeeds. If this is
-**Guacable's "Sign in with Google"**, it belongs to Guacable's site (its
-OAuth client settings at Google: the redirect address and the JavaScript
-origins, or the Google Identity script loaded twice). Nothing for 0.2.62
-to change; one question for the owner (below).
+A crash report (topic crash, 0.2.61), 09:48-09:51: Gmail, Drive, then
+Guacable's Google sign-in. What it shows:
+
+- **Gmail and Drive fail on the same error**: `Error: int64` from
+  Google's protobuf code (Gmail at 09:48:19 as an unhandled
+  `goog.Promise` rejection; Drive at 09:49:00), and in Drive two coded
+  errors after it (`id\`pVbxBc`, `hd\`n7wSQ\`Tmjjhc`, Google's obfuscated
+  messages). In Drive's script (fetched 2026-12-22, the same address) the
+  check is `if(!wca(a))throw Error("int64")`: a 64-bit field got a value
+  that is neither a BigInt, a finite number, nor a decimal string. So
+  something hands Google's code `NaN`, `undefined` turned to a number, or
+  an object, and the value most likely comes from a Web API Servo answers
+  differently. **Not proved to be "engine limitations"**: one wrong value
+  can stop both apps. Which value is not known yet: the log has no stack.
+- **The stack is cut off by the browser itself**: `page_error`
+  (`browser/src/store.rs`) keeps 400 characters, and Google's script
+  addresses alone are 300, so the stack never survives. The uncaught
+  errors carry no line and column either.
+- **"SecurityError: The operation is insecure"** from four scripts
+  (Gmail's, Google's bar, Google search, Cloudflare's beacon on
+  Guacable), each in the second a page was being left
+  (`window.location.origin` in Cloudflare's, `clearTimeout` in Google's
+  bar). Servo apparently refuses a leaving page's handlers what they
+  touch. Harmless to the page being left, but to be checked against
+  Servo.
+- **Guacable**: Alpine.js from unpkg fails to parse (`cdn.min.js:3:36
+  unexpected token ':'`): Guacable's site works without it, but it is a
+  parse failure to check (likely a syntax our SpiderMonkey lacks, or
+  unpkg answering with something other than the script).
+
+### The 400 at Google's sign-in: found
+
+The owner: it shows in Google's own sign-in pop-up, and once that is
+closed the sign-in has worked. The report shows why. Google's sign-in
+ends by passing through `https://accounts.youtube.com/accounts/SetSID`
+(it signs the browser in to YouTube too). Guacable's `Sign-In` list
+holds `https://accounts.google.com/` only, so the app treated that step
+as outside and **opened it in the web browser**, without what the
+sign-in had sent with it; Google answered there "Error 400 (Bad
+Request)", the window the owner closed. The app itself was already
+signed in. The Android wrapper sends sign-in to Chrome in the same way,
+which explains the same 400 there (Guacable's own matter).
+
+### The crash in the report was not one
+
+The browser did not crash. The SetSID address started a second browser
+at 09:50:30 while the first (Gmail, Drive) was still open (its log line
+"another browser has the sites' storage" says so). The second one found
+the first's session marked `running`, took it for a crash
+(`store.rs`: `crashed = first line == "running"`), restored the first's
+tab and counted a crash, which FoxLabs then reported. Every second
+browser window opened while one is running does the same.
 
 ## What was looked at (2026-12-22, no code changed)
 
@@ -103,7 +147,9 @@ Sizes: S (a day or less), M (a few days), L (a week or more).
 
 | # | What | Size |
 |---|------|------|
-| G1 | **Gmail and Drive, with evidence**: read the page errors from a report of the PC (below); a switch or a polyfill if that is what they name; otherwise a written finding: what is missing, and its size | S to find; the fix unknown until then |
+| G1 | **Gmail and Drive, with evidence**: (a) page errors keep their stack (script addresses shortened to host and file, line and column kept, 2000 characters) and uncaught errors their position; (b) with that, from the PC or a recorded copy of the page, the caller of the `int64` check read in Google's script (public, as done above), and the Web API that hands it the wrong value found; (c) fixed in the browser if ours (a value Servo gives wrong, as YouTube's switch was), otherwise a written finding with its size; (d) the leaving page's SecurityError checked against Servo | S for (a); (b)-(c) unknown until then |
+| G5 | **Sign-in that passes through other Google addresses**: a sign-in started in the app window stays in it until it comes back into the Scope (every redirect of the chain, not only the addresses in `Sign-In`); `accounts.youtube.com` added to Guacable's `Sign-In` as well; a test with a sign-in chain of three hosts | S |
+| G6 | **No crash counted for a second browser**: the session's mark says which process holds it; a browser that finds it held by a live process neither restores its tabs nor counts a crash; FoxLabs' crash count follows | S |
 | G2 | **The tab's menu**: New tab, Reload, Duplicate, Mute/Unmute site, Bookmark tab, Close tab, Close other tabs, Close tabs to the right, Reopen closed tab; a speaker mark on a tab that plays sound, clickable to mute | S-M |
 | G4 | **Dialogs whose buttons break out of the box** (FoxLabs > Reports > Clear all, the owner's photo, 2026-12-22): the toolkit's `dialog` (`rustica-ui/src/ui.rs`) makes the box as wide as the message's widest line, never as wide as its title or its row of buttons, which it right-aligns from the box's right edge, so three long buttons run out on the left. The box made wide enough for the title and the buttons; where the window is too narrow, the buttons go on two rows and the message wraps by word (as D1 did for button rows and text boxes). One change for all 17 dialogs in the apps; the Text Editor's "Save the changes?" (three buttons, a short message) is likely just over the edge too. Then **the other containers**: a check in the toolkit (`RX_UI_CHECK=overflow`) that logs any text or control drawn past its card, dialog, popup or panel, and a test that opens each app's screens at three window sizes with it on and fails on a line (`run-ui-overflow-test.sh`); what it finds fixed in this group | S-M |
 | G3 | **MariaDB starts**: reproduce in QEMU; ship `/etc/mariadb/conf.d` (a README in it so git keeps it, or made by the package script, as for php); a check in `run-server-test.sh` that mariadbd answers | S |
@@ -204,8 +250,9 @@ group 2's Terminal work is in (Helix draws wide characters).
 
 ### The split, in short
 
-0.2.62 = groups 1, 2 and 3 (G1-G4, S1-S5, P1-P3). 0.2.63 = group 4
-(AI2b and Helix). Later = group 5. The owner's earlier list put all of it
+0.2.62 = groups 1, 2 and 3 (G1-G6, S1-S5, P1-P3). 0.2.63 = group 4
+(AI2b and Helix). Later = group 5. **Approved by the owner
+(2026-12-22).** The owner's earlier list put all of it
 in 0.2.62: I suggest against it. Groups 1-3 are already the size of
 0.2.58-0.2.61 together, AI2b depends on hardware and on the owner's time
 at the PC, and Helix alone is a week; putting them in one release means
@@ -213,22 +260,23 @@ the fixes the owner sees (G1-G3) wait for all of it.
 
 ## Questions for the owner
 
-1. **Gmail and Drive**: on 0.2.61, open Drive and let it fail, then open
-   Gmail and a reply; then FoxLabs > Report > Browser, review, and send
-   it (or save it to `~/incoming`). Its page errors decide G1.
-2. **The 400**: on which page exactly: Google's own sign-in
-   (accounts.google.com), or Guacable's "Sign in with Google"? If
-   Guacable's, its OAuth client settings at Google are where to look.
-3. **Driver packages** (P2): may I plan on a `gitrustux/drivers`
-   repository (you make it)? Signed with the archive key, or a key of
-   their own?
-4. **The build service**: the five questions in
-   `docs/design/app-build-service.md` (one daemon or two; tokens bound to
-   developer keys; who signs; how long builds are kept; quotas).
-5. **The rig** (group 4): does the PC have a COM header, or should it be
-   a USB-to-serial adapter on the server's side? Does its firmware offer
-   UEFI HTTP Boot? A remote reset: wanted, and which hardware?
-6. **The split**: 0.2.62 as groups 1-3, AI2b and Helix in 0.2.63?
+Answered 2026-12-22: the report is in `~/incoming` (a crash report: its
+system log had the page errors; G1 needs their stacks, which only a build
+with G1(a) gives); the 400 is in Google's own sign-in pop-up (found:
+G5); the split is approved. Open:
+
+1. **Driver packages** (P2): the `gitrustux/drivers` repository (the
+   owner makes it, empty and private until AI8; P2's handoff fills it).
+   Signed with the archive key (as AI0 planned) or a key of their own?
+2. **The build service**: the five questions in
+   `docs/design/app-build-service.md`.
+3. **The rig** (group 4): the PC is an AMD Ryzen 7 9800X3D on an MSI
+   board (its USB lists "MSI USB HID device (on the board)"); the board's
+   model decides whether it has a COM header (`JCOM1`) and whether its
+   firmware offers UEFI HTTP Boot. On Windows: System Information,
+   "BaseBoard Product", or in PowerShell `Get-CimInstance
+   Win32_BaseBoard | Select Manufacturer,Product`. A remote reset: wanted,
+   and which hardware? (Optional.)
 
 ## Not tested, not yet known
 
@@ -236,4 +284,6 @@ the fixes the owner sees (G1-G3) wait for all of it.
 - Whether Web Audio goes through the browser's player (G2's Mute).
 - Whether the PC's firmware keeps RAM across a warm reset (R3) or offers
   HTTP Boot (R6).
-- Gmail's and Drive's cause: unknown until the report.
+- Gmail's and Drive's cause: the `int64` check is found, the value that
+  fails it is not (G1(b) needs the stack).
+- G5 and G6 are read from the log and the code; not reproduced yet.
