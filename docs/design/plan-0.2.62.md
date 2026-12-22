@@ -105,6 +105,7 @@ Sizes: S (a day or less), M (a few days), L (a week or more).
 |---|------|------|
 | G1 | **Gmail and Drive, with evidence**: read the page errors from a report of the PC (below); a switch or a polyfill if that is what they name; otherwise a written finding: what is missing, and its size | S to find; the fix unknown until then |
 | G2 | **The tab's menu**: New tab, Reload, Duplicate, Mute/Unmute site, Bookmark tab, Close tab, Close other tabs, Close tabs to the right, Reopen closed tab; a speaker mark on a tab that plays sound, clickable to mute | S-M |
+| G4 | **Dialogs whose buttons break out of the box** (FoxLabs > Reports > Clear all, the owner's photo, 2026-12-22): the toolkit's `dialog` (`rustica-ui/src/ui.rs`) makes the box as wide as the message's widest line, never as wide as its title or its row of buttons, which it right-aligns from the box's right edge, so three long buttons run out on the left. The box made wide enough for the title and the buttons; where the window is too narrow, the buttons go on two rows and the message wraps by word (as D1 did for button rows and text boxes). One change for all 17 dialogs in the apps; the Text Editor's "Save the changes?" (three buttons, a short message) is likely just over the edge too. Then **the other containers**: a check in the toolkit (`RX_UI_CHECK=overflow`) that logs any text or control drawn past its card, dialog, popup or panel, and a test that opens each app's screens at three window sizes with it on and fails on a line (`run-ui-overflow-test.sh`); what it finds fixed in this group | S-M |
 | G3 | **MariaDB starts**: reproduce in QEMU; ship `/etc/mariadb/conf.d` (a README in it so git keeps it, or made by the package script, as for php); a check in `run-server-test.sh` that mariadbd answers | S |
 
 G2's Mute: every media element of a tab goes through the browser's own
@@ -116,7 +117,9 @@ Done when: (G1) the page errors from the PC are read and either the fix
 is in, tested on a recorded copy of the page (as YouTube's), or the
 finding is written in `BROWSER.md`; (G2) every item works in QEMU, with a
 test (`run-browser-tabs-test.sh`); (G3) MariaDB starts in QEMU from the
-installed package and on the PC.
+installed package and on the PC; (G4) every dialog fits at 800x600 and
+larger, and the overflow test passes for every app that comes with the
+system.
 
 ### Group 2 (0.2.62): the system
 
@@ -201,7 +204,7 @@ group 2's Terminal work is in (Helix draws wide characters).
 
 ### The split, in short
 
-0.2.62 = groups 1, 2 and 3 (G1-G3, S1-S5, P1-P3). 0.2.63 = group 4
+0.2.62 = groups 1, 2 and 3 (G1-G4, S1-S5, P1-P3). 0.2.63 = group 4
 (AI2b and Helix). Later = group 5. The owner's earlier list put all of it
 in 0.2.62: I suggest against it. Groups 1-3 are already the size of
 0.2.58-0.2.61 together, AI2b depends on hardware and on the owner's time
