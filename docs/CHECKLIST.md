@@ -697,7 +697,8 @@ The first boots of the RedFox live image (system 0.1.72-0.1.74) on real machines
 The owner's tests and four reports; the plan for all of it, with the M items, is `docs/design/plan-0.2.58.md` (approved 2026-12-21; group 1 done, what is left under "Outstanding" below).
 
 - [x] **The lockup** (L1-L3, 2026-12-21, QEMU): `fsd` ended (code -6, a double free). Opening `/boot` reaches the boot image's top directory, which is in no directory; `fsd` freed it when the last open `/boot` closed, and again at the next (FoxLabs' reports look under `/boot`). Reproduced on an ext4 root with the drop on the browser and two reports; fixed (the mounts' tops and the root kept, a freed directory's entries freed with it). `init` now says in the kernel log when `fsd` or the device manager ends, `fsd`'s own errors go to the kernel log, a full connection table gives "Too many open files" (and a warning) instead of ending anything, the panel says when a program cannot start, and reports carry the previous boot's end. `scripts/run-fsd-test.sh`.
-- [ ] Browser: Rumble's video still black (an 8 s silent clip was read: likely the pre-roll ad); Google Drive does not start; Gmail's reply shows only the background (group 2).
+- [ ] Browser: Rumble's video still black (an 8 s silent clip was read: likely the pre-roll ad); Google Drive does not start; Gmail's reply shows only the background (group 2; still so on 0.2.61, the owner 2026-12-22; plan-0.2.62 G1).
+- [ ] Browser: no menu on a tab's right click (New tab, Close, Mute, Reload, Bookmark; the owner 2026-12-22; plan-0.2.62 G2).
 - [x] Browser, right-click (B1, 2026-12-21): the browser's menu did open (4 times in the log); what was missing is the page's own menu: the right button never reached the page. Now it does (`contextmenu`), and the browser's menu shows when the page does not cancel it.
 - [x] Browser, "two crashes with no detail" (B2, 2026-12-21): both were found right after the 10:26 and 10:54 boots, the lockup and the forced restart, not the browser's crashes. The browser now tells the system going down from its own crash (no crash report for it), and a real one carries the browser's last log lines.
 - [x] Desktop (D1-D5, 2026-12-21, QEMU): text boxes wrap at the edge (by word); button rows wrap instead of running off (the launcher's); a window bigger than the screen is asked to fit; "Open within..."; Compress to NAME.tar.gz or NAME.zip on desktop files and folders (Files' menus tar.gz first); Ctrl-drag copies, Ctrl+Shift-drag links (desktop and Files).
@@ -715,6 +716,7 @@ What is left after 0.2.58's group 1, in order (the plan for groups 2-4 is `docs/
 - [ ] **`fsd` restarted when it ends**: designed and deferred (2026-12-22): fsd holds the tmpfs, the mounts and every program's open files, so a new one would leave every program failing; needs the state outside fsd and libc reconnecting (plan-0.2.58 L3)
 - [x] The release checks: the installer test (A1-A4) and the migrate test from 0.2.57 (2026-12-21, all three architectures)
 - [ ] Publishing (the owner's): stable published into `dists/blackfox`, empty on the server today (the image's source says blackfox now)
+- [x] 0.2.61 published on testing (`_step61` applied by the owner, 2026-12-22); running and installed on the PC
 
 **Group 2 (0.2.59), the browser's sites**
 - [x] B3: page errors in the browser's log (and in the site suite) (2026-12-22, `BROWSER.md` "Group 2")
@@ -733,7 +735,7 @@ What is left after 0.2.58's group 1, in order (the plan for groups 2-4 is `docs/
 - [ ] The kernel: `object_get_child` caps a child's rights by its type's, not by the parent handle's, though its comment says the parent's (found 2026-12-22, A3: why sandboxed apps get no job handle; System Monitor reads sysinfod instead). To fix with a test of its own
 - [ ] Console keystrokes lost while the kernel is busy (found 2026-12-22 with the web app test: `sysinfod`'s TASK_STATS of every process every 2 s; 2 of 4 typed lines lost in a probe, none with it stopped). `Vmar::stats` was quadratic in the mappings under the address space's spin lock: made linear, the probe lost none. Not found: why a busy kernel loses keys at all, not only delays them (likely the keyboard's queue read too late); a test that types under load would show it
 
-**After them** (each its own handoff)
+**After them** (each its own handoff; planned 2026-12-22 in `docs/design/plan-0.2.62.md`, awaiting the owner's approval: 0.2.62 = the owner's fixes (Gmail and Drive with evidence, the tab menu, MariaDB), the system items and the packages below; 0.2.63 = AI2b and Helix)
 - [ ] Scheduled jobs (cron-style); double-width characters in Terminal; shell built-ins in pipelines; USB hub port changes (the KVM case)
 - [ ] TCC (T1) and Helix (T2); M1 mod packages; AI9 driver packages; the build service (`docs/design/app-build-service.md`); MariaDB's start
 

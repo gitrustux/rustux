@@ -182,7 +182,13 @@ device). Tests make sparse disk images; a full install test needs about
 
 ## Where the work stands (2026-12-20)
 
-**Next (2026-12-21): `docs/design/plan-0.2.58.md`**, the owner's tests of
+**Next (2026-12-22): `docs/design/plan-0.2.62.md`**, the plan after 0.2.61
+(published on testing and installed on the PC; `_step61` applied): the
+owner's word on it (Gmail and Drive, the tab menu, Google's 400), the system
+items, the packages, FoxLabs' AI2b and Helix. **Not approved yet; no code
+until it is.** Its questions for the owner are at its end.
+
+**Before (2026-12-21): `docs/design/plan-0.2.58.md`**, the owner's tests of
 0.2.57 on the PC (a lockup; browser sites; desktop fixes; the look) and
 the M items in one order. Approved 2026-12-21 (the look after the browser
 fixes; "Open within..."; blackFox and cosmic wallpapers; the dock an
