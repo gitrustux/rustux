@@ -526,24 +526,24 @@ Server handoff: `prod/_step20/apply.sh` (builds rboot then the kernel, pushes ru
   - [ ] **M4, deeper slots**: sounds (events), the lock screen and login, window decorations, keyboard shortcuts, the menu; later whole shells (panel, menu, desktop) replaceable as a set
   - [ ] **M5, for mod makers**: an SDK with templates, developer mode for mods, docs of every slot and its version, FoxDen's pages for mods (screenshots, ratings with FD7b)
 - **AI. Rustica AI Lab: see `LABS.md`** (written 2026-12-07 from the proposal in `PALN.md`; replaces the AI-assistant idea of 2026-12-03): hardware diagnostics and AI-assisted driver development. A Rustica that lists its own hardware and each device's support level (`hwdiag`, `hwinfo`, a hardware database), makes reviewed and redacted diagnostic reports (`diagreport`; the back end of the "Report a bug" button), lets an AI model (the user's own key, held by the `labd` service, off by default, Claude first) explain failures from that evidence, helps write a driver in a workspace, builds and emulates it on a builder (no compiler on Rustica yet), tries it on real hardware with the user's approval and automatic rollback (from a live "Lab session" until the IOMMU), and sends it for review as a pull request; merged drivers become signed `Kind: driver` packages (FoxDen > Drivers, FD8). The AI proposes; the user approves tests and anything sent; maintainers merge; only Rustux's infrastructure signs. Steps, in order:
-  - [ ] **AI0, driver plumbing** (no AI; shared with FD8 and "Drivers as their own packages"): drivers outside the image (`/etc/drivers.d`, `Kind: driver`), `devctl` bind/unbind/restore, each driver's state and last lines, `lsusb`
-  - [ ] **AI1, the hardware inventory** (no AI): `hwdiag`, `hwinfo`, hardware events, the hardware database, the compatibility report in Settings > About > Hardware
-  - [ ] **AI2, diagnostic reports** (no AI): `diagreport`, redaction, the review screen, offered when a driver keeps failing
-  - [ ] **AI3, the AI service `labd`**: the provider interface (Claude first), the key kept from apps and drivers, consent per kind of data, what was sent shown, costs and budgets
-  - [ ] **AI4, the diagnostic assistant**: the AI Lab app, read-only tools, guided diagnoses, Explain buttons
-  - [ ] **AI5, the driver workspace**, **AI6, builds and emulated tests** (a builder on a Linux machine, then rustux.com; candidates signed per machine), **AI7, hardware tests** (`devctl try`, the test manager, rollback, Lab sessions), **AI7b, the IOMMU** (VT-d, AMD-Vi)
+  - [x] **AI0, driver plumbing** (no AI; shared with FD8 and "Drivers as their own packages"): drivers outside the image (`/etc/drivers.d`, `Kind: driver`), `devctl` bind/unbind/restore, each driver's state and last lines, `lsusb` (done 2026-12-10, `_stepLB1`, `LAB.md`; what is left is under "Outstanding" below)
+  - [x] **AI1, the hardware inventory** (no AI): `hwdiag`, `hwinfo`, hardware events, the hardware database, the compatibility report in Settings > About > Hardware (done 2026-12-10, `_stepLB1`; left: below)
+  - [x] **AI2, diagnostic reports** (no AI): `diagreport`, redaction, the review screen, offered when a driver keeps failing (done 2026-12-10, `_stepLB4`; left: below)
+  - [x] **AI3, the AI service `labd`**: the provider interface (Claude first), the key kept from apps and drivers, consent per kind of data, what was sent shown, costs and budgets (done 2026-12-11, `_stepLB9`)
+  - [x] **AI4, the diagnostic assistant**: the AI Lab app, read-only tools, guided diagnoses, Explain buttons (done 2026-12-11, `_stepLB9`; left: below)
+  - [x] **AI5, the driver workspace**, **AI6, builds and emulated tests** (a builder on a Linux machine, then rustux.com; candidates signed per machine), **AI7, hardware tests** (`devctl try`, the test manager, rollback, Lab sessions), **AI7b, the IOMMU** (VT-d, AMD-Vi) (done 2026-12-16, `_stepLB10`-`_stepLB13`, AI7b included; left: below)
   - [ ] **AI8, submissions** (pull requests to `gitrustux/drivers`, CI with a GPL similarity check), **AI9, driver packages** (testing then stable, FoxDen > Drivers), **AI10, the hardware testing network**, **AI11, later** (other providers, local models, Rustica Studio)
   - Suggested order: AI0-AI2 early (they help the hardware sessions and FD8, and need no AI), then AI3-AI4, then AI5-AI7b together, AI8-AI9 with FD8, AI10-AI11 when there are outside users
 - **AP. Apps that come with the system** (asked 2026-11-27; app guide: `APPS-GUIDE.md`): each one **published on FoxDen and installed with the system** (in `userspace/apps/preinstalled`, as the Text Editor, Image Viewer and browser are today): updated from the apps repository, removable by the user, sandboxed with the fewest permissions. In order:
   - [x] **Calculator and System Monitor** come with the system (2026-12-03, `_stepBF3`)
-  - [ ] **Music player** (`audio`, `files:music`): WAV first, then MP3, Ogg Vorbis and FLAC through a pure-Rust decoder; a play queue, the panel's volume
-  - [ ] **Document viewer** (PDF): MuPDF ported (C); zoom, pages, search, print later; opened from Files through the file chooser
-  - [ ] **Welcome and Help**: first-run tips, the docs on the machine, what each update brought
-  - [ ] **Archive manager**: zip and tar (`.tar.gz`, `.tar.xz`) opened, extracted and made, from Files
-  - [ ] **Screenshot**: the whole screen, a window or an area, with a delay; a front end to `screenshot`
-  - [ ] **Clock**: alarms, timers, a stopwatch, world clocks (the panel's clock opens it)
-  - [ ] **Notes**: quick notes kept in its own folder, searchable
-  - [ ] **Log viewer**: the system log and `dmesg` readable and filterable, a "copy for a bug report" button
+  - [x] **Music player** (`audio`, `files:music`): WAV first, then MP3, Ogg Vorbis and FLAC through a pure-Rust decoder; a play queue, the panel's volume (done: 0.2.30)
+  - [x] **Document viewer** (PDF): MuPDF ported (C); zoom, pages, search, print later; opened from Files through the file chooser (done: 0.2.31)
+  - [x] **Welcome and Help**: first-run tips, the docs on the machine, what each update brought (done: 0.2.31)
+  - [x] **Archive manager**: zip and tar (`.tar.gz`, `.tar.xz`) opened, extracted and made, from Files (done: 0.2.30)
+  - [x] **Screenshot**: the whole screen, a window or an area, with a delay; a front end to `screenshot` (done: comes with the system)
+  - [x] **Clock**: alarms, timers, a stopwatch, world clocks (the panel's clock opens it) (done: comes with the system)
+  - [x] **Notes**: quick notes kept in its own folder, searchable (done: comes with the system)
+  - [x] **Log viewer**: the system log and `dmesg` readable and filterable, a "copy for a bug report" button (done: comes with the system)
 - **T. Developer tools** (asked 2026-11-27): a compiler on Rustica itself, then an IDE. (2026-12-07: T1 and T4 are developer-environment milestones of their own, **not prerequisites for the AI Lab**, which cross-compiles on Linux with a Rustica SDK: `LABS.md` "Compiler strategy"; Rust preferred for new drivers, C for the existing ones)
   - [ ] **T1, TCC (Tiny C Compiler) ported**: compiles and links C on Rustica against the C library (`/usr/include`, the C library's archive), its programs run by the kernel's loader; spawns instead of exec; `tcc` as a system package and with the IDE. Proves the plumbing a larger toolchain needs (spawning, temporary files, linking, loading)
   - [ ] **T2, Helix** (a terminal editor written in Rust, syntax highlighting built in) ported to run in Terminal: the first real code editor on Rustica
@@ -694,7 +694,7 @@ The first boots of the RedFox live image (system 0.1.72-0.1.74) on real machines
 
 ### 0.2.57 on the PC (2026-12-21)
 
-The owner's tests and four reports; the plan for all of it, with the M items, is `docs/design/plan-0.2.58.md` (waiting for the owner's approval: no code yet).
+The owner's tests and four reports; the plan for all of it, with the M items, is `docs/design/plan-0.2.58.md` (approved 2026-12-21; group 1 done, what is left under "Outstanding" below).
 
 - [x] **The lockup** (L1-L3, 2026-12-21, QEMU): `fsd` ended (code -6, a double free). Opening `/boot` reaches the boot image's top directory, which is in no directory; `fsd` freed it when the last open `/boot` closed, and again at the next (FoxLabs' reports look under `/boot`). Reproduced on an ext4 root with the drop on the browser and two reports; fixed (the mounts' tops and the root kept, a freed directory's entries freed with it). `init` now says in the kernel log when `fsd` or the device manager ends, `fsd`'s own errors go to the kernel log, a full connection table gives "Too many open files" (and a warning) instead of ending anything, the panel says when a program cannot start, and reports carry the previous boot's end. `scripts/run-fsd-test.sh`.
 - [ ] Browser: Rumble's video still black (an 8 s silent clip was read: likely the pre-roll ad); Google Drive does not start; Gmail's reply shows only the background (group 2).
@@ -705,3 +705,45 @@ The owner's tests and four reports; the plan for all of it, with the M items, is
 - [x] Wallpapers: blackFox the default, Cosmic beside it (the owner's originals, 2026-12-21); the old BlackFox lines picture is Fox lines.
 - [x] Sources: the image's source is on blackfox, no longer redfox (2026-12-21); the stable channel writes blackfox; rpg update still moves an older system's redfox line.
 - [ ] MariaDB on the PC: "Fatal error in defaults handling" at every start (the known item).
+
+### Outstanding (2026-12-21)
+
+What is left after 0.2.58's group 1, in order (the plan for groups 2-4 is `docs/design/plan-0.2.58.md`; FoxLabs' steps are `LABS.md`, what is built `LAB.md`).
+
+**0.2.58, still open**
+- [ ] **A watchdog for `fsd`**: init asks it something every few seconds and logs, with `fsd`'s CPU time, when it does not answer (L2's last part)
+- [ ] **`fsd` restarted when it ends**: the programs' open files would have to reconnect; to be designed first, not promised (L3's last part)
+- [ ] The release checks: the installer test (A1-A4) and the migrate test from 0.2.57
+- [ ] Publishing (the owner's): stable published into `dists/blackfox`, empty on the server today (the image's source says blackfox now)
+
+**Group 2 (0.2.59), the browser's sites**
+- [ ] B3: page errors in the browser's log (and in the site suite)
+- [ ] B4: Google Drive starts; Gmail's reply opens (B5: the owner's test account)
+- [ ] B6: Rumble: indexedDB, the pre-roll ad's player
+- [ ] B7: files dropped on a page (uploads)
+- [ ] B8: images that need the sign-in (rustux.com's forum attachments); likely the lasting cookie not sent after a restart (the browser test's one known failure)
+- [ ] The ad and tracker blocker; reader view
+
+**Group 3 (0.2.60), the look**: V1 `docs/DESIGN.md` and the off-black palette; V2 windows (rounded, shadows, merged title bars); V3 tiling made visible; V4 the window overview; V5 the top bar and the dock as an option in Settings; V6 workspaces
+- [ ] V1-V6
+
+**Group 4 (0.2.61), the apps**: A1 FoxDen's cards and Home; A2 Settings' sidebar and cards; A3 System Monitor rebuilt; A4 FoxLabs' coloured outcomes
+- [ ] A1-A4
+
+**After them** (each its own handoff)
+- [ ] Scheduled jobs (cron-style); double-width characters in Terminal; shell built-ins in pipelines; USB hub port changes (the KVM case)
+- [ ] TCC (T1) and Helix (T2); M1 mod packages; AI9 driver packages; the build service (`docs/design/app-build-service.md`); MariaDB's start
+
+**FoxLabs (`LABS.md`)**
+- [ ] **AI2b, reference captures and the test rig** (added 2026-12-21): the Linux reference capture (`tools/rx-refcapture.sh`); `diagreport --registers` with each driver's `DUMP`; `diagcompare`; the persistent crash log; a serial console on the PC; network boot of test builds; a remote reset (optional); the site suite every night; reports grouped by signature on the server
+- [ ] **AI2c, recording and replaying devices** (added 2026-12-21, later): trace mode in the driver library; replay as a scripted fake device; regression tests from the PC's and the laptop's recordings
+- [ ] AI0, left: binding USB devices by hand; function-level reset between drivers; the separate `hwdiag` service
+- [ ] AI1, left: the firmware's vendor and SMBIOS names; ACPI devices (an AML interpreter, phase P); the compatibility report in Settings and the installer
+- [ ] AI2, left: Settings > About > Hardware; IPv6 addresses in the redaction; the site suite's pass/fail rules per site
+- [ ] AI4, left: the `lab` permission for sandboxed apps; Explain buttons in System Monitor and Settings > About; a conversation added to a report; the laptop's headphones checked with the owner's key
+- [ ] AI7, left: the model's hardware-test tool; interrupt and DMA counters for the watchdog; function-level reset before and after; the done-when on the PC's rtl8125
+- [ ] AI7b, left: Intel VT-d; interrupt remapping; PCI segments other than 0
+- [ ] AI8: pull requests to `gitrustux/drivers`, CI with the GPL similarity check, the rustux.com API (sending reports is done: AI8-lite, `_stepLB5`)
+- [ ] AI9: driver packages through the release pipeline, FoxDen > Drivers, rollback of a driver that fails
+- [ ] AI10: the hardware testing network
+- [ ] AI11: other providers, local models, Rustica Studio
