@@ -133,7 +133,9 @@ only. Installing it makes the data folder `/var/lib/mysql`
 (`/opt/bin/mariadb-setup`: the system tables, by `mariadbd --bootstrap`)
 with root's password, a random one, in `/etc/mariadb/root-password`
 (readable by root only); no anonymous users, no test database. Its
-settings are `/etc/mariadb/my.cnf` (and `conf.d/*.cnf`): InnoDB's buffer
+settings are `/etc/mariadb/my.cnf` (and `conf.d/*.cnf`; the folder comes
+with the package since 12.3.4-3: without it MariaDB stopped at every start
+with "Fatal error in defaults handling", as on the PC): InnoDB's buffer
 pool 128 MB (up to 512 MB while running), utf8mb4, the error log
 `/var/log/mariadb/error.log`. `svc stop` sends TERM: InnoDB writes its
 pages out and stops cleanly (`Shutdown complete`); killed after 60 s, its

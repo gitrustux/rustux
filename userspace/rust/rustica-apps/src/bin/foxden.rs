@@ -77,6 +77,9 @@ struct App {
     installed_from: String,
     /// A package file's app (foxden FILE.rpg): the file
     file: Option<String>,
+    /// A mod (0.2.62, P1, docs/MODS.md): themes and wallpapers, no
+    /// program; "Open" is Settings > Appearance
+    is_mod: bool,
 }
 
 /// How an origin reads
@@ -177,12 +180,27 @@ fn load_from(args: &[&str]) -> Result<Vec<App>, String> {
             installed: Some(get("Installed")).filter(|v| !v.is_empty()),
             upgradable: get("Upgradable") == "yes",
             version: get("Version"),
+            is_mod: get("Kind") == "mod",
             source,
             id,
         });
     }
     apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(apps)
+}
+
+/// What "Open" starts: the app, or for a mod Settings > Appearance, where
+/// its themes and wallpapers are
+fn open_command(a: &App) -> Command {
+    if a.is_mod {
+        let mut c = Command::new("/bin/settings");
+        c.arg("appearance");
+        c
+    } else {
+        let mut c = Command::new("/bin/appctl");
+        c.args(["run", &a.id]);
+        c
+    }
 }
 
 // ---- server packages and drivers (FoxDen step FD8) ----
@@ -207,8 +225,14 @@ struct Srv {
     upgradable: bool,
 }
 
+/// One kind's packages, installed or available (rpg list --kind KIND
+/// --available): service (Server) or driver (Drivers, FoxLabs AI9)
 fn load_services() -> Result<Vec<Srv>, String> {
-    let o = Command::new("/bin/rpg").args(["list", "--kind", "service", "--available"]).output().map_err(|e| format!("rpg: {e}"))?;
+    load_kind("service")
+}
+
+fn load_kind(kind: &str) -> Result<Vec<Srv>, String> {
+    let o = Command::new("/bin/rpg").args(["list", "--kind", kind, "--available"]).output().map_err(|e| format!("rpg: {e}"))?;
     if !o.status.success() {
         return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
     }
@@ -514,6 +538,8 @@ struct FoxDen {
     /// Server packages (FD8), their services' states (when looked at),
     /// the devices (Drivers)
     servers: Vec<Srv>,
+    /// driver packages (Drivers, FoxLabs AI9)
+    driver_pkgs: Vec<Srv>,
     states: HashMap<String, (String, String)>,
     states_at: Option<std::time::Instant>,
     devices: Option<Vec<Dev>>,
@@ -578,11 +604,18 @@ impl FoxDen {
             }
             Err(e) => println!("foxden: server packages: {e}"),
         }
+        match load_kind("driver") {
+            Ok(d) => {
+                println!("foxden: {} driver packages ({} installed)", d.len(), d.iter().filter(|x| x.installed.is_some()).count());
+                self.driver_pkgs = d;
+            }
+            Err(e) => println!("foxden: driver packages: {e}"),
+        }
         self.states_at = None;
     }
 
     fn server(&self, id: &str) -> Option<&Srv> {
-        self.servers.iter().find(|s| s.id == id)
+        self.servers.iter().chain(self.driver_pkgs.iter()).find(|s| s.id == id)
     }
 
     /// The installed servers' services, looked at again every 5 s
@@ -688,6 +721,7 @@ impl FoxDen {
             ("service", true) => lines.last().cloned().map(|l| format!("{name}: {l}.")).unwrap_or_else(|| format!("{name}: done.")),
             ("install", true) => format!("{name} is installed."),
             ("remove", true) => format!("{name} is removed. Your data for it stays."),
+            ("rollback", true) => format!("{name}: back to the version before, and held there (Update takes the newest again)."),
             ("upgrade", true) => "The updates are installed.".to_string(),
             ("update", true) => "Checked for new apps and updates.".to_string(),
             (_, false) => lines
@@ -836,7 +870,8 @@ impl FoxDen {
     fn home(&mut self, ui: &mut Ui) {
         let n = self.apps.len();
         ui.heading("Apps for Rustica");
-        ui.dim_label(&format!("{n} app{} from the app sources. They run in a sandbox: each one sees only its own folder and what it asks for.", if n == 1 { "" } else { "s" }));
+        // (wrapped: past a half-screen window's edge, G4's check)
+        ui.note(&format!("{n} app{} from the app sources. They run in a sandbox: each one sees only its own folder and what it asks for.", if n == 1 { "" } else { "s" }));
         let all = self.apps.clone();
         // Featured: the system's list (/usr/share/foxden/featured, an ID a
         // line), those there; else the first four not installed
@@ -959,7 +994,7 @@ impl FoxDen {
                     ui.label(&format!("{}  {}", a.name, a.installed.clone().unwrap_or_default()));
                     if ui.button("Open") {
                         println!("foxden: open {}", a.id);
-                        let _ = Command::new("/bin/appctl").args(["run", &a.id]).spawn();
+                        let _ = open_command(a).spawn();
                     }
                     if ui.button("Details") {
                         self.open_page(Page::App(a.id.clone()));
@@ -1194,7 +1229,7 @@ impl FoxDen {
             Some("remove") => self.confirm_remove = Some(a.id.clone()),
             Some("open") => {
                 println!("foxden: open {}", a.id);
-                if let Err(e) = Command::new("/bin/appctl").args(["run", &a.id]).spawn() {
+                if let Err(e) = open_command(&a).spawn() {
                     self.message = Some((format!("appctl: {e}"), true));
                 }
             }
@@ -1372,16 +1407,52 @@ impl FoxDen {
             self.devices = Some(d);
         }
         ui.heading("Drivers");
-        ui.dim_label("The drivers come with the system and are updated with it. Drivers in packages of their own,");
-        ui.dim_label("for hardware the system does not drive yet, will be listed and installed here.");
+        ui.note("Most drivers come with the system and are updated with it. Driver packages add drivers for hardware the system does not drive yet, or newer ones; installing one asks an administrator. Roll back goes to the version installed before, when a new one does not work for you.");
         if ui.button("Look again") {
             self.devices = None;
             return;
         }
         let list = self.devices.clone().unwrap_or_default();
         let (with, without): (Vec<Dev>, Vec<Dev>) = list.into_iter().partition(|d| !d.driver.is_empty() || d.kernel);
+        let pkgs = self.driver_pkgs.clone();
+        let busy = self.job.is_some();
+        let mut act: Option<(&str, String)> = None;
         let h = (ui.remaining_height() / ui.scale - 8.0).max(80.0);
         ui.scroll_area("drivers", h, |ui| {
+            ui.label(&format!("Driver packages ({})", pkgs.len()));
+            if pkgs.is_empty() {
+                ui.dim_label("    None yet: Check for updates (the Updates page), or rpg update.");
+            }
+            for p in &pkgs {
+                ui.push_id(&p.id);
+                ui.wrap_row(|ui| {
+                    let state = match &p.installed {
+                        None => "not installed".to_string(),
+                        Some(v) => format!("installed {v}{}", if p.upgradable { format!(", {} available", p.version) } else { String::new() }),
+                    };
+                    ui.dim_label(&format!("    {}: {}  ({state})", p.name, p.summary));
+                    if busy {
+                        return;
+                    }
+                    if p.installed.is_none() {
+                        if ui.button("Install") {
+                            act = Some(("install", p.id.clone()));
+                        }
+                    } else {
+                        if p.upgradable && ui.button("Update") {
+                            act = Some(("install", p.id.clone()));
+                        }
+                        if ui.button("Roll back") {
+                            act = Some(("rollback", p.id.clone()));
+                        }
+                        if ui.button("Remove") {
+                            act = Some(("remove", p.id.clone()));
+                        }
+                    }
+                });
+                ui.pop_id();
+            }
+            ui.space(6.0);
             ui.label(&format!("Driven ({})", with.len()));
             for d in &with {
                 let how = if d.kernel {
@@ -1400,6 +1471,21 @@ impl FoxDen {
                 ui.dim_label(&format!("    {}  {}  [{}]", d.slot, d.what, d.ids));
             }
         });
+        match act {
+            Some(("install", id)) => {
+                println!("foxden: driver install {id}");
+                self.devices = None;
+                // (an update held by a rollback: unheld by Update)
+                self.run("install", Some(&id), &["install", "-y", &id]);
+            }
+            Some(("rollback", id)) => {
+                println!("foxden: driver rollback {id}");
+                self.devices = None;
+                self.run("rollback", Some(&id), &["rollback", &id]);
+            }
+            Some(("remove", id)) => self.confirm_remove = Some(id),
+            _ => {}
+        }
     }
 
     /// The administrator's password, for the job waiting on it
@@ -1609,6 +1695,7 @@ fn main() {
     let mut f = FoxDen {
         apps: Vec::new(),
         servers: Vec::new(),
+        driver_pkgs: Vec::new(),
         states: HashMap::new(),
         states_at: None,
         devices: None,

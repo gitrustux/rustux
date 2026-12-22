@@ -142,6 +142,9 @@ pub struct Package {
     pub postrm: Option<Vec<u8>>,
     /// The data: path -> content (files) or target (links)
     pub data: BTreeMap<String, Vec<u8>>,
+    /// The package file itself, for a driver package only (FoxLabs AI9:
+    /// kept as the version to roll back to; others are not copied)
+    pub raw: Option<Vec<u8>>,
 }
 
 impl Package {
@@ -214,7 +217,8 @@ impl Package {
                 return Err(format!("{p}: in the package but not in its files list"));
             }
         }
-        Ok(Package { control, files, postinst, prerm, postrm, data })
+        let raw = (control.kind() == "driver").then(|| bytes.to_vec());
+        Ok(Package { control, files, postinst, prerm, postrm, data, raw })
     }
 }
 
@@ -240,10 +244,13 @@ pub fn build(dir: &Path) -> Result<(Vec<u8>, String), String> {
     let mut data = Vec::new();
     let mut size: u64 = 0;
     let app = control.is_app();
-    let prefix = if app { format!("apps/{}/", control.name()) } else { String::new() };
-    if app {
+    // (a mod's folder is /mods/ID as an app's is /apps/ID: 0.2.62, P1)
+    let top = if control.is_mod() { "mods" } else { "apps" };
+    let own = app || control.is_mod();
+    let prefix = if own { format!("{top}/{}/", control.name()) } else { String::new() };
+    if own {
         let mode = std::fs::metadata(dir).map(|m| m.permissions().mode() & 0o7777).unwrap_or(0o755);
-        for (p, m) in [("apps".to_string(), 0o755), (format!("apps/{}", control.name()), mode)] {
+        for (p, m) in [(top.to_string(), 0o755), (format!("{top}/{}", control.name()), mode)] {
             files.push(FileEntry { typ: FType::Dir, mode: m, uid: 0, gid: 0, hash: String::new(), conf: false, path: format!("/{p}") });
             data.push(Entry { path: format!("data/{p}"), mode: m, kind: Kind::Dir });
         }
@@ -283,6 +290,12 @@ pub fn build(dir: &Path) -> Result<(Vec<u8>, String), String> {
     let bytes = archive::write(&entries);
     if app {
         crate::app::check(&Package::read(&bytes)?)?;
+    }
+    if control.is_mod() {
+        crate::modpkg::check(&Package::read(&bytes)?)?;
+    }
+    if control.kind() == "driver" {
+        crate::drvpkg::check(&Package::read(&bytes)?)?;
     }
     Ok((bytes, name))
 }

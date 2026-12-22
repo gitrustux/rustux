@@ -21,8 +21,9 @@
 //                         firewall; an administrator's
 //
 // For install, remove and upgrade it asks rpg first what would change
-// (rpg plan) and decides: apps from app sources that ask for neither
-// files:home nor system may be installed, upgraded and removed by anyone;
+// (rpg plan) and decides: apps (web apps and mods too, 0.2.62) from app
+// sources that ask for neither files:home nor system may be installed,
+// upgraded and removed by anyone;
 // anything else (a system package, a package file, such an app, --purge,
 // which removes every user's data for an app) needs an administrator: the
 // sender is root, or a second line of the request authenticates one:
@@ -673,7 +674,9 @@ static void needs_admin(const char *plan, int purge, char *why, size_t cap) {
         for (char *t = strtok_r(line, " ", &save); t && nf < 8; t = strtok_r(0, " ", &save)) f[nf++] = t;
         if (nf != 8 || strcmp(f[0], "step")) continue;
         const char *name = f[2], *kind = f[5], *origin = f[6], *perms = f[7];
-        if (strcmp(kind, "app")) {
+        // Apps, web apps and mods (0.2.62: mods, data only; web apps,
+        // which have no program, were counted as system packages here)
+        if (strcmp(kind, "app") && strcmp(kind, "webapp") && strcmp(kind, "mod")) {
             if (!sys++) snprintf(first_sys, sizeof first_sys, "%s", name);
             continue;
         }
@@ -854,12 +857,14 @@ static int set_updates_conf(const char *key, const char *value) {
 // new build); 0 when written, 1 when there was no such source. The stable
 // suite is blackfox (2026-12-20; redfox before, which the project still
 // publishes for systems older than 0.2.56): a line on redfox, blackfox or
-// testing counts as a channel's, and stable writes blackfox.
-static int set_channel(const char *channel) {
-    const char *suite = !strcmp(channel, "testing") ? "testing" : "blackfox";
+// testing counts as a channel's, and stable writes blackfox. The driver
+// packages' line (sources.list.d/drivers.list, FoxLabs AI9) moves with it.
+
+// One sources file's channel lines rewritten: how many (-1: not written)
+static int channel_file(const char *path, const char *suite) {
     struct text t = { 0, 0, 0 };
-    FILE *f = fopen("/etc/rpg/sources.list", "r");
-    if (!f) return 1;
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
     int changed = 0;
     char line[1024];
     while (fgets(line, sizeof line, f)) {
@@ -879,9 +884,11 @@ static int set_channel(const char *channel) {
     fclose(f);
     if (!changed) {
         free(t.s);
-        return 1;
+        return 0;
     }
-    FILE *o = fopen("/etc/rpg/sources.list.new", "w");
+    char tmp[300];
+    snprintf(tmp, sizeof tmp, "%s.new", path);
+    FILE *o = fopen(tmp, "w");
     if (!o) {
         free(t.s);
         return -1;
@@ -889,8 +896,18 @@ static int set_channel(const char *channel) {
     fputs(t.s ? t.s : "", o);
     fclose(o);
     free(t.s);
-    chmod("/etc/rpg/sources.list.new", 0644);
-    if (rename("/etc/rpg/sources.list.new", "/etc/rpg/sources.list")) return -1;
+    chmod(tmp, 0644);
+    if (rename(tmp, path)) return -1;
+    return changed;
+}
+
+static int set_channel(const char *channel) {
+    const char *suite = !strcmp(channel, "testing") ? "testing" : "blackfox";
+    int n = channel_file("/etc/rpg/sources.list", suite);
+    if (n < 0) return -1;
+    if (n == 0) return 1;
+    // The driver packages' repository (FoxLabs AI9): the same channel
+    if (channel_file("/etc/rpg/sources.list.d/drivers.list", suite) < 0) return -1;
     return set_updates_conf("channel", channel);
 }
 
@@ -973,6 +990,32 @@ static void service(rx_handle_t ch, const rx_sender_t *who, char *args, char *au
     send_done(ch, code);
 }
 
+// rollback NAME (FoxLabs AI9): an administrator's; rpg (as root) checks
+// NAME is an installed driver package with an earlier version kept
+static void rollback(rx_handle_t ch, const rx_sender_t *who, char *args, char *auth) {
+    char who_ok[300], name[100] = "";
+    if (sscanf(args, "%99s", name) != 1 || strchr(name, '/') || name[0] == '-') {
+        deny(ch, "rollback", "rollback NAME");
+        return;
+    }
+    int admin = admin_ok(who, auth, who_ok, sizeof who_ok);
+    if (auth) memset(auth, 0, strlen(auth));
+    if (!admin) {
+        char msg[400];
+        if (who_ok[0] && !strstr(who_ok, "wrong password")) snprintf(msg, sizeof msg, "denied %s", who_ok);
+        else snprintf(msg, sizeof msg, "auth %s", who_ok[0] ? who_ok : "rolling back a driver");
+        send_text(ch, msg);
+        return;
+    }
+    char *argv[] = { RPG, "rollback", name, 0 };
+    struct stream st = { ch, "rollback" };
+    pthread_mutex_lock(&busy);
+    int code = run(argv, stream_line, &st);
+    pthread_mutex_unlock(&busy);
+    syslog(code ? LOG_WARNING : LOG_INFO, "rollback %s, by %s: %d", name, who->euid == 0 ? "root" : who_ok, code);
+    send_done(ch, code);
+}
+
 struct client {
     rx_handle_t ch;
 };
@@ -1020,12 +1063,14 @@ static void *serve(void *arg) {
             config(ch, &who, msg + 7, rest);
         } else if (!strncmp(msg, "service ", 8)) {
             service(ch, &who, msg + 8, rest);
+        } else if (!strncmp(msg, "rollback ", 9)) {
+            rollback(ch, &who, msg + 9, rest);
         } else if (!strncmp(msg, "install ", 8) || !strncmp(msg, "remove ", 7)) {
             char *sp = strchr(msg, ' ');
             *sp = 0;
             change(ch, &who, msg, sp + 1, rest);
         } else {
-            send_text(ch, "error status, check, update, install, remove, upgrade, config or service");
+            send_text(ch, "error status, check, update, install, remove, upgrade, config, service or rollback");
         }
         memset(msg, 0, sizeof msg);
     }

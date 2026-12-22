@@ -11,7 +11,8 @@
 #   3. a link inside the Scope stays in the window; a link outside opens
 #      the web browser (a new browser window), the app's page unchanged;
 #   4. a Sign-In address loads in the app window and its redirect back into
-#      the Scope stays there;
+#      the Scope stays there, through a third address as Google's does
+#      (accounts/SetSID: G5, 2026-12-22);
 #   5. a cookie set in the app is not the browser's, and one set in the
 #      browser is not the app's;
 #   6. bridge.js ran on the app's page (with navigator.standalone and
@@ -109,6 +110,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.page(block('e0e040', href='/signin/back') +
                       "<script>if (window.TestNative) document.body.style.background = '#ff0000';</script>", '5050d0')
         elif p == '/signin/back':
+            # (as Google's: back through a third address, outside both the
+            # Scope and Sign-In, before the app: G5; a navigation of the
+            # page's own, as Google's is, so the app's routing sees it:
+            # HTTP redirects inside one load are not routed)
+            self.page("<script>location.replace('/accounts/SetSID?ssdc=1')</script>", 'ffffff')
+        elif p == '/accounts/SetSID':
             self.page('', 'ffffff', code=302, location='/app/signed.html')
         elif p == '/outside/page.html':
             self.page("<script>if (window.TestNative) document.body.style.background = '#ff0000';</script>", '20c0c0')
@@ -360,7 +367,7 @@ n = console('for i in $(seq 120); do test -f /run/rpg-preinstall || break; sleep
             'rpg list --apps | grep com.guacable; grep -c Kind:.webapp /apps/com.guacable.app/manifest; echo GU-$((40+2))', 3)
 wait(r'GU-42', 150, n)
 out = log()[n:]
-check(re.search(r'com\.guacable\.app\s+1\.0\.0-1', out) is not None and re.search(r'^1\s*$', out, re.M) is not None,
+check(re.search(r'com\.guacable\.app\s+1\.0\.1-1', out) is not None and re.search(r'^1\s*$', out, re.M) is not None,
       'Guacable installed as the system starts (the preinstalled web app)')
 # (System Monitor's source, sysinfod: not a web app, but no other test reads it)
 n = console('sleep 3; echo P=$(grep -c . /run/sysinfo/processes) $(grep -c sysinfod /run/sysinfo/processes) '
@@ -430,7 +437,12 @@ p = find(0xE0E040)
 if p:
     click(p[0] + 30, p[1] + 25)
 back = wait_colour(0x7A2A9E, 100000, 30)
-check(back >= 100000, 'its redirect back into the Scope stays in the window (%d pixels of #7a2a9e)' % back)
+check(back >= 100000, 'its redirect back into the Scope, through a third address, stays in the window (%d pixels of #7a2a9e)' % back)
+n = console('grep -c "part of the sign-in, stays: https://10.0.2.2:%s/accounts/SetSID" /tmp/app.log; grep -c "outside the scope: .*SetSID" /tmp/app.log; echo SG-$((40+2))' % HS, 3)
+m = wait(r'(\d+)\s+(\d+)\s+SG-42', 20, n)
+check(m is not None and int(m.group(1)) >= 1 and m.group(2) == '0',
+      'the sign-in\'s third address (SetSID) stayed in the app, not sent to the web browser (G5; %s)' % (str(m.groups()) if m else '?'))
+desktop()
 
 # 5. Cookies apart
 mon('sendkey alt-home')

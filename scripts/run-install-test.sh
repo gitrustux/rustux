@@ -198,6 +198,7 @@ done
 cat > "$W/repo/upgrade.sh" <<'UP'
 rpg key add /mnt/test.pub.pem rpg-test
 rpg source remove 1
+rm -f /etc/rpg/sources.list.d/drivers.list
 rpg source add file:///mnt/repo redfox main
 rpg update
 rpg upgrade -y
@@ -207,6 +208,7 @@ UP
 # kernel then panics before init, as a broken image would)
 cat > "$W/repo/upgrade2.sh" <<'UP'
 rpg source remove 1
+rm -f /etc/rpg/sources.list.d/drivers.list
 rpg source add file:///mnt/repo2 redfox main
 rpg update
 rpg upgrade -y

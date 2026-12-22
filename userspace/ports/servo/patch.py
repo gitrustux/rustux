@@ -400,6 +400,46 @@ edit(C, R,
                             }""")
 
 C = 'servo-script-0.8.0'
+# servo-script (2026-12-22, G2): a frame's page gets the WebView's user
+# scripts and style sheets (UserContentManager) as the top page does. The
+# script thread makes a frame's first pipeline itself (an iframe's src
+# included, not only about:blank) and gave it no UserContentManager, so no
+# frame ever ran the browser's scripts: the tab's Mute did not reach a
+# frame's audio (the frame never had mute.js), and a frame's errors were
+# not recorded with their stacks. The constellation, which makes a frame's
+# later pipelines, already gives the WebView's. The frame's is found as the
+# manager whose scripts its parent window has.
+edit(C, 'dom/window/window.rs',
+     """    pub(crate) fn userscripts(&self) -> &[UserScript] {
+        &self.user_scripts
+    }""",
+     """    pub(crate) fn userscripts(&self) -> &[UserScript] {
+        &self.user_scripts
+    }
+
+    /// (Rustux) The list itself, shared with its UserContentManager's
+    pub(crate) fn userscripts_list(&self) -> &Rc<Vec<UserScript>> {
+        &self.user_scripts
+    }""")
+edit(C, 'event_loop/script_thread.rs',
+     """    pub(crate) fn spawn_pipeline(&self, cx: &mut JSContext, new_pipeline_info: NewPipelineInfo) {""",
+     """    /// (Rustux) The UserContentManager whose scripts a window has
+    pub(crate) fn user_content_manager_of(&self, window: &Window) -> Option<UserContentManagerId> {
+        self.user_contents_for_manager_id
+            .borrow()
+            .iter()
+            .find(|(_, contents)| Rc::ptr_eq(&contents.user_scripts, window.userscripts_list()))
+            .map(|(id, _)| *id)
+    }
+
+    pub(crate) fn spawn_pipeline(&self, cx: &mut JSContext, new_pipeline_info: NewPipelineInfo) {""")
+edit(C, 'dom/html/embedded_content/htmliframeelement.rs',
+     """                    user_content_manager_id: None,""",
+     """                    user_content_manager_id: with_script_thread(|script_thread| {
+                        script_thread.user_content_manager_of(&window)
+                    }),""")
+
+C = 'servo-script-0.8.0'
 # servo-script (2026-12-17, B2): a textarea's rows are lines, not ems (the
 # textarea's effective height: rows x line-height). Google's search box
 # (rows="1", line-height 22px, 16px font) was 16px tall: its words fell

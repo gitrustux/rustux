@@ -43,6 +43,7 @@ unless the recipe says otherwise.
 | pcre2 | 10.49 | BSD | the 8-bit library with Unicode, no JIT (`libpcre2-8`) |
 | nginx | 1.30.8 | BSD-2-Clause | its configure's output for Rustux kept in `objs/` (below); a master and workers, poll, PCRE2; one change, marked `__rustux__` |
 | php | 8.5.13 | PHP 3.01 | its own configure and Makefile with `tools/rx-cc` (a fresh tree each build); `php` and `php-cgi`; the extensions in its recipe |
+| tcc | 0.9.28rc (mob, 2026-12-18) | LGPL 2.1 | TinyCC for Rustica itself: `rustux.patch` (static by default, `__ehdr_start`, `-run` with tcc's own C library), our `stdint.h`; `server/bin/tcc` and `server/tcc/opt/lib/tcc`, the package `tcc` (`docs/TCC.md`) |
 
 Tools:
 

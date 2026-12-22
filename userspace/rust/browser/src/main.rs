@@ -234,6 +234,14 @@ enum Act {
     /// An address opened in the user's web browser (an app window's
     /// "Open in web browser", a link outside its Scope)
     OpenExternal(String),
+    // The tab's menu (G2, 2026-12-22): each for the tab right-clicked
+    TabReload(ns::Tab),
+    TabDuplicate(ns::Tab),
+    TabMute(ns::Tab),
+    TabBookmark(ns::Tab),
+    TabClose(ns::Tab),
+    CloseOthers(ns::Tab),
+    CloseRight(ns::Tab),
 }
 
 struct TabUi {
@@ -258,7 +266,7 @@ struct Shown {
     title: String,
     url: String,
     status: String,
-    tabs: Vec<(String, bool)>,
+    tabs: Vec<(String, bool, bool, bool)>,
     downloads: Vec<(u64, i32)>,
 }
 
@@ -341,6 +349,8 @@ enum Glyph {
     /// The site's icon: a padlock (secure), else a circled i
     Lock,
     Info,
+    /// A tab that plays sound; struck through when muted (G2)
+    Speaker(bool),
 }
 
 fn glyph(ui: &mut Ui, g: Glyph, r: Rect, c: u32) {
@@ -437,6 +447,25 @@ fn glyph(ui: &mut Ui, g: Glyph, r: Rect, c: u32) {
             line(&mut pb, &pts);
             line(&mut pb, &[(0.5, 0.44), (0.5, 0.75)]);
             line(&mut pb, &[(0.5, 0.26), (0.5, 0.3)]);
+        }
+        Glyph::Speaker(muted) => {
+            // the box and the cone, then the waves or a cross
+            line(&mut pb, &[(0.08, 0.38), (0.28, 0.38), (0.52, 0.14), (0.52, 0.86), (0.28, 0.62), (0.08, 0.62), (0.08, 0.38)]);
+            if muted {
+                line(&mut pb, &[(0.66, 0.36), (0.94, 0.64)]);
+                line(&mut pb, &[(0.94, 0.36), (0.66, 0.64)]);
+            } else {
+                let arc = |r: f32| -> Vec<(f32, f32)> {
+                    (0..=8)
+                        .map(|i| {
+                            let a = (-45.0 + i as f32 * 90.0 / 8.0).to_radians();
+                            (0.52 + r * a.cos(), 0.5 + r * a.sin())
+                        })
+                        .collect()
+                };
+                line(&mut pb, &arc(0.2));
+                line(&mut pb, &arc(0.38));
+            }
         }
         Glyph::Plus => {
             line(&mut pb, &[(0.5, 0.12), (0.5, 0.88)]);
@@ -631,6 +660,41 @@ impl Browser {
         say(&format!("tab new {} of {}", self.cur + 1, self.tabs.len()));
     }
 
+    /// Where a tab is now (a menu's tab may have moved or closed)
+    fn index_of(&self, t: ns::Tab) -> Option<usize> {
+        self.tabs.iter().position(|x| x.tab == t)
+    }
+
+    /// The tab's own menu, at its right click (G2, 2026-12-22)
+    fn tab_menu(&mut self, i: usize, at: Rect, ui: &mut Ui) {
+        let t = self.tabs[i].tab;
+        let n = self.tabs.len();
+        let starred = self.bookmarked(&t.url()).is_some();
+        let mut items: Vec<(&str, Option<Act>)> = vec![
+            ("New tab", Some(Act::NewTab)),
+            ("Reload", Some(Act::TabReload(t))),
+            ("Duplicate", Some(Act::TabDuplicate(t))),
+            (if t.muted() { "Unmute tab" } else { "Mute tab" }, Some(Act::TabMute(t))),
+            (if starred { "Remove bookmark" } else { "Bookmark tab" }, Some(Act::TabBookmark(t))),
+            ("-", None),
+            ("Close tab", Some(Act::TabClose(t))),
+        ];
+        if n > 1 {
+            items.push(("Close other tabs", Some(Act::CloseOthers(t))));
+        }
+        if i + 1 < n {
+            items.push(("Close tabs to the right", Some(Act::CloseRight(t))));
+        }
+        if !self.closed.is_empty() {
+            items.push(("Reopen closed tab", Some(Act::ReopenTab)));
+        }
+        let labels: Vec<String> = items.iter().map(|x| x.0.to_string()).collect();
+        self.menu_acts = items.into_iter().map(|x| x.1).collect();
+        say(&format!("tab menu: {}", labels.iter().filter(|l| *l != "-").cloned().collect::<Vec<_>>().join(", ")));
+        let (mx, my) = ui.input.mouse;
+        ui.open_popup("menu", mx.min(at.right()), my.max(at.bottom() - ui.u(4.0)), &labels);
+    }
+
     fn switch(&mut self, i: usize, ui: &mut Ui) {
         if i >= self.tabs.len() {
             return;
@@ -768,6 +832,52 @@ impl Browser {
             }
             Act::FocusAddress => self.focus_address(ui),
             Act::NewTab => self.new_tab(None, ui),
+            Act::TabReload(x) => x.reload(false),
+            Act::TabDuplicate(x) => {
+                if let Some(i) = self.index_of(x) {
+                    let url = x.url();
+                    let c = self.cur;
+                    self.cur = i;
+                    self.new_tab(Some(if url.is_empty() { self.home_url() } else { url }), ui);
+                    say(&format!("tab duplicated (from {}), {} tabs", c + 1, self.tabs.len()));
+                }
+            }
+            Act::TabMute(x) => {
+                let on = !x.muted();
+                x.set_muted(on);
+                say(&format!("tab {}", if on { "muted" } else { "unmuted" }));
+            }
+            Act::TabBookmark(x) => {
+                if let Some(i) = self.index_of(x) {
+                    let c = self.cur;
+                    self.cur = i;
+                    self.act(Act::Bookmark, ui, ctl);
+                    self.cur = c.min(self.tabs.len() - 1);
+                }
+            }
+            Act::TabClose(x) => {
+                if let Some(i) = self.index_of(x) {
+                    self.close_tab(i, ui);
+                }
+            }
+            Act::CloseOthers(x) => {
+                let others: Vec<ns::Tab> = self.tabs.iter().map(|t| t.tab).filter(|&t| t != x).collect();
+                for o in others {
+                    if let Some(i) = self.index_of(o) {
+                        self.close_tab(i, ui);
+                    }
+                }
+            }
+            Act::CloseRight(x) => {
+                if let Some(i) = self.index_of(x) {
+                    let right: Vec<ns::Tab> = self.tabs[i + 1..].iter().map(|t| t.tab).collect();
+                    for o in right {
+                        if let Some(k) = self.index_of(o) {
+                            self.close_tab(k, ui);
+                        }
+                    }
+                }
+            }
             Act::CloseTab => self.close_tab(self.cur, ui),
             Act::Bookmark => {
                 let url = t.url();
@@ -1091,7 +1201,7 @@ impl Browser {
             title: t.title(),
             url: t.url(),
             status: t.status(),
-            tabs: self.tabs.iter().map(|tu| (tu.tab.title(), tu.tab.state().loading != 0)).collect(),
+            tabs: self.tabs.iter().map(|tu| (tu.tab.title(), tu.tab.state().loading != 0, tu.tab.playing(), tu.tab.muted())).collect(),
             downloads: ns::downloads().iter().map(|d| (d.done >> 16, d.state)).collect(),
         }
     }
@@ -1388,6 +1498,8 @@ impl Browser {
         let th_ = ui.row_h();
         let mut switch_to = None;
         let mut close = None;
+        let mut menu = None;
+        let mut mute = None;
         for i in 0..n {
             let x = r.x + pad + i as f32 * tw;
             let tr = Rect::new(x, r.y + ui.u(4.0), tw - ui.u(2.0), th_);
@@ -1402,7 +1514,17 @@ impl Browser {
                 ui.canvas.fill_rect(Rect::new(tr.x + ui.u(8.0), tr.y, tr.w - ui.u(16.0), ui.u(2.0)), th.accent);
             }
             let cb = Rect::new(tr.right() - ui.u(24.0), tr.y + (tr.h - ui.u(20.0)) / 2.0, ui.u(20.0), ui.u(20.0));
-            let room = cb.x - tr.x - ui.u(14.0);
+            // a tab with sound: its speaker before the close button,
+            // clickable (G2)
+            let sound = t.playing() || t.muted();
+            let sp = Rect::new(cb.x - ui.u(22.0), cb.y, ui.u(20.0), ui.u(20.0));
+            let room = if sound { sp.x } else { cb.x } - tr.x - ui.u(14.0);
+            if sound {
+                if ui.hover(sp) {
+                    ui.canvas.fill_rounded(sp, ui.u(4.0), th.surface_hi);
+                }
+                glyph(ui, Glyph::Speaker(t.muted()), sp, if t.muted() { th.dim } else { th.text });
+            }
             let mut label = String::new();
             if t.state().loading != 0 {
                 label.push_str("\u{2022} ");
@@ -1416,9 +1538,14 @@ impl Browser {
             if hot || active {
                 glyph(ui, Glyph::Close, cb, th.dim);
             }
+            if ui.input.right_pressed && ui.hover(tr) {
+                menu = Some((i, tr));
+            }
             if ui.input.pressed && ui.hover(tr) {
                 if ui.hover(cb) {
                     close = Some(i);
+                } else if sound && ui.hover(sp) {
+                    mute = Some(t);
                 } else {
                     switch_to = Some(i);
                     self.tab_drag = Some((i, ui.input.mouse.0, false));
@@ -1465,10 +1592,17 @@ impl Browser {
         if new {
             self.act(Act::NewTab, ui, ctl);
         }
-        if let Some(i) = close {
+        if let Some(t) = mute {
+            self.act(Act::TabMute(t), ui, ctl);
+        } else if let Some(i) = close {
             self.close_tab(i, ui);
         } else if let Some(i) = switch_to {
             self.switch(i, ui);
+        }
+        if let Some((i, tr)) = menu {
+            if self.app.is_none() {
+                self.tab_menu(i, tr, ui);
+            }
         }
     }
 
@@ -2537,8 +2671,8 @@ fn main() {
     };
     b.apply_options();
     // The tabs from last time: after a crash, or when the settings say so
-    // (WF3); never in a private window
-    let restore = if private || app.is_some() { None } else { store::load_session() }.filter(|s| s.crashed || b.settings.startup == "last");
+    // (WF3); never in a private window, nor while another browser has them (G6)
+    let restore = if private || app.is_some() || store::another_browser() { None } else { store::load_session() }.filter(|s| s.crashed || b.settings.startup == "last");
     let mut firsts: Vec<String> = Vec::new();
     let mut cur = 0;
     if let Some(s) = &restore {

@@ -595,10 +595,13 @@ FoxDen has two more tabs, apart from the apps:
   **Open the site** (the default browser) and its folders (Files, which
   asks for the administrator's password for protected folders). Bundles
   are listed first.
-- **Drivers**: the devices (`lspci -k`) and what drives each, the kernel
-  or a driver program (with how often it was restarted), and the devices
-  without one. Read-only: drivers come with the system image until they
-  are packages of their own (`Kind: driver`, `LABS.md` step AI0).
+- **Drivers**: the driver packages (`rpg list --kind driver --available`:
+  0.2.62, AI9, `DRIVERS.md` "Driver packages"), each with Install, or
+  Update, **Roll back** (`rpg rollback`: the version installed before,
+  held there until Update) and Remove, all an administrator's (the
+  installer service); then the devices (`lspci -k`) and what drives each,
+  the kernel or a driver program (with how often it was restarted), and
+  the devices without one.
 
 Not `Kind: service` (2026-12-09): 0.2.18 published them so, and every
 rpg before it refused the whole index for a kind it did not know, which
@@ -631,6 +634,14 @@ as one, and `appctl run ID` starts the Web Browser's app window for it.
 FoxDen's review for them (FD7a's checks for data) is not done: none is
 published yet, and the first, Guacable (`com.guacable.app`), comes with
 the system.
+
+## Mods (0.2.62)
+
+Themes and wallpapers as packages of their own kind, `Kind: mod`, in
+`/mods/ID`, from the app sources with the apps (`docs/MODS.md`). FoxDen
+lists them with the apps; their "Open" is Settings > Appearance. Anyone
+may install one from an app source, and since 0.2.62 a web app too (the
+installer service took web apps for system packages).
 
 ## Not yet
 

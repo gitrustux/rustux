@@ -53,12 +53,85 @@ impl Rect {
 pub struct Face {
     font: fontdue::Font,
     cache: HashMap<(char, u32), (fontdue::Metrics, Vec<u8>)>,
+    fallbacks: Vec<Fallback>,
+}
+
+/// A font a Face falls back to for the characters it lacks (S3,
+/// 2026-12-22: the Terminal's CJK and symbols). Its file is read when a
+/// character first needs it, and only the glyphs drawn are outlined
+/// (ttf-parser, filled by tiny-skia): fontdue outlines every glyph of a
+/// font as it loads it, seconds and hundreds of MB for Noto Sans CJK's
+/// 65,000
+struct Fallback {
+    path: String,
+    index: u32,
+    /// None: not read yet; Some(None): missing or not a font
+    data: Option<Option<Vec<u8>>>,
+}
+
+impl Fallback {
+    fn data(&mut self) -> Option<&[u8]> {
+        if self.data.is_none() {
+            let d = std::fs::read(&self.path).ok().filter(|d| ttf_parser::Face::parse(d, self.index).is_ok());
+            self.data = Some(d);
+        }
+        self.data.as_ref().and_then(|d| d.as_deref())
+    }
+}
+
+struct Outline(PathBuilder, f32);
+
+impl ttf_parser::OutlineBuilder for Outline {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.0.move_to(x * self.1, -y * self.1);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.0.line_to(x * self.1, -y * self.1);
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.0.quad_to(x1 * self.1, -y1 * self.1, x * self.1, -y * self.1);
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.0.cubic_to(x1 * self.1, -y1 * self.1, x2 * self.1, -y2 * self.1, x * self.1, -y * self.1);
+    }
+    fn close(&mut self) {
+        self.0.close();
+    }
+}
+
+/// Character c of a font file, at px, as fontdue gives one (coverage
+/// bytes, its box from the origin with y up); None if the font lacks it
+fn outline_glyph(data: &[u8], index: u32, c: char, px: f32) -> Option<(fontdue::Metrics, Vec<u8>)> {
+    let face = ttf_parser::Face::parse(data, index).ok()?;
+    let gid = face.glyph_index(c)?;
+    let scale = px / face.units_per_em() as f32;
+    let advance = face.glyph_hor_advance(gid).unwrap_or(0) as f32 * scale;
+    let mut b = Outline(PathBuilder::new(), scale);
+    let Some(bb) = face.outline_glyph(gid, &mut b) else {
+        return Some((fontdue::Metrics { advance_width: advance, ..Default::default() }, Vec::new()));
+    };
+    let path = b.0.finish()?;
+    let (x0, x1) = ((bb.x_min as f32 * scale).floor(), (bb.x_max as f32 * scale).ceil());
+    let (y0, y1) = ((bb.y_min as f32 * scale).floor(), (bb.y_max as f32 * scale).ceil());
+    let (w, h) = (((x1 - x0) as u32).max(1), ((y1 - y0) as u32).max(1));
+    let mut pm = Pixmap::new(w, h)?;
+    pm.fill_path(&path, &paint(0xFFFFFF), FillRule::Winding, Transform::from_translate(-x0, y1), None);
+    let cover = pm.pixels().iter().map(|p| p.alpha()).collect();
+    let m = fontdue::Metrics { xmin: x0 as i32, ymin: y0 as i32, width: w as usize, height: h as usize, advance_width: advance, ..Default::default() };
+    Some((m, cover))
 }
 
 impl Face {
     pub fn from_bytes(data: &[u8]) -> Result<Face, String> {
         let font = fontdue::Font::from_bytes(data, fontdue::FontSettings::default()).map_err(|e| e.to_string())?;
-        Ok(Face { font, cache: HashMap::new() })
+        Ok(Face { font, cache: HashMap::new(), fallbacks: Vec::new() })
+    }
+
+    /// A font for the characters this one lacks, tried in the order added:
+    /// a file (index: the face in a collection, .ttc), read when first
+    /// needed; a missing file is passed over
+    pub fn add_fallback(&mut self, path: &str, index: u32) {
+        self.fallbacks.push(Fallback { path: path.to_string(), index, data: None });
     }
 
     pub fn load(path: &str) -> Result<Face, String> {
@@ -68,8 +141,23 @@ impl Face {
 
     fn glyph(&mut self, c: char, px: f32) -> &(fontdue::Metrics, Vec<u8>) {
         let key = (c, (px * 4.0) as u32);
-        let font = &self.font;
-        self.cache.entry(key).or_insert_with(|| font.rasterize(c, px))
+        if !self.cache.contains_key(&key) {
+            let g = self.rasterize(c, px);
+            self.cache.insert(key, g);
+        }
+        &self.cache[&key]
+    }
+
+    fn rasterize(&mut self, c: char, px: f32) -> (fontdue::Metrics, Vec<u8>) {
+        if !self.fallbacks.is_empty() && !c.is_whitespace() && !c.is_control() && self.font.lookup_glyph_index(c) == 0 {
+            for f in &mut self.fallbacks {
+                let index = f.index;
+                if let Some(g) = f.data().and_then(|d| outline_glyph(d, index, c, px)) {
+                    return g;
+                }
+            }
+        }
+        self.font.rasterize(c, px)
     }
 
     /// Ascent and descent (positive down) and the line height
@@ -189,6 +277,11 @@ impl Canvas {
     pub fn pop_clip(&mut self) {
         self.clips.pop();
         self.set_mask();
+    }
+
+    /// Whether drawing is cut to a clip now (push_clip)
+    pub fn clipped(&self) -> bool {
+        !self.clips.is_empty()
     }
 
     pub fn fill_rect(&mut self, r: Rect, c: Color) {
@@ -521,4 +614,39 @@ pub fn encode_qoi(pm: &Pixmap) -> Vec<u8> {
     }
     out.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
     out
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::Face;
+
+    // (the repository's copies of the fonts the system has)
+    fn repo(p: &str) -> String {
+        format!("{}/../../../{p}", env!("CARGO_MANIFEST_DIR"))
+    }
+
+    #[test]
+    fn cjk_and_symbols_from_fallbacks() {
+        let mono = repo("files/usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf");
+        let cjk = repo("userspace/server/fonts-cjk/opt/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc");
+        let sym = repo("files/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf");
+        let mut f = Face::load(&mono).unwrap();
+        let plain = f.glyph('中', 28.0).clone();
+        f.add_fallback("/nonexistent/font.ttf", 0);
+        f.add_fallback(&sym, 0);
+        f.add_fallback(&cjk, 0);
+        f.cache.clear();
+        let (m, cover) = f.glyph('中', 28.0).clone();
+        // drawn (not the main font's empty box): ink, about an em wide, above the baseline
+        assert!(cover.iter().filter(|&&a| a > 128).count() > 60, "too little ink");
+        assert_ne!(cover, plain.1);
+        assert!(m.advance_width > 25.0 && m.advance_width < 31.0, "advance {}", m.advance_width);
+        assert!(m.ymin < 0 && m.ymin + m.height as i32 > 15, "box {m:?}");
+        // the main font's own characters stay its own
+        let a1 = f.glyph('A', 28.0).clone();
+        let a2 = Face::load(&mono).unwrap().glyph('A', 28.0).clone();
+        assert_eq!(a1.1, a2.1);
+        // a symbol from the second fallback (power sign)
+        assert!(f.glyph('\u{23FB}', 28.0).1.iter().any(|&a| a > 128));
+    }
 }

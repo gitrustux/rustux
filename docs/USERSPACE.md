@@ -381,10 +381,22 @@ to 130. Exit codes of killed (137) and crashed (139) programs are printed.
 There is no `fork`: the shell runs built-ins, functions and compound
 commands itself, and starts programs with `rx_spawn`, each command line in
 a job of its own. A pipeline of programs runs them at the same time,
-connected by pipes; a pipeline with a built-in, function or compound
-command in it runs its parts one after another, each part's output going
-through a file in `/tmp` to the next (fine for `for ... done | sort`, not
-for endless producers). `( ... )` runs in the shell with its variables,
+connected by pipes. Since 0.2.62 (S1) a pipeline with a built-in,
+function or compound command in it runs all at the same time too: each
+such part but the last in a child shell (`/bin/shell -c`, given the
+shell's variables that are not exported, its functions, aliases, `-e` and
+`-x`, its arguments, `$$` and `$?`: what a forked subshell would have),
+the last part in the shell itself, so `... | read v` and
+`... | while read l; do n=$((n+1)); done` still set the shell's variables
+(as ksh and zsh, unlike bash). A part whose reader has gone stops at its
+next write, with status 141 (as a writer killed by SIGPIPE): `while true;
+do echo y; done | head -1` ends. Traps are not passed (a subshell's are
+reset). A part with a here-document still runs as before, the parts one
+after another through files in `/tmp` (scripts/run-shell-pipe-test.sh).
+A redirection after a compound command (`while read l; do ...; done <
+FILE`, `if ...; fi > FILE`) applies to the whole command (before 0.2.62 it
+was ignored, and such a loop read the console).
+`( ... )` runs in the shell with its variables,
 directory and options restored afterwards; `$(...)` captures through a
 file in `/tmp`. A program started with `&` runs on but is not followed
 (no job control: `jobs`, `fg`, `bg`, `wait` do nothing).

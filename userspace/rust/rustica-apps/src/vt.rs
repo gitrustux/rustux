@@ -16,6 +16,12 @@
 //!   ?7 (wrap), ?1049/?1047/?47 (alternate screen), 20 (newline mode),
 //!   n (5: status, 6: cursor position), c (device attributes)
 //! - a scrollback of SCROLLBACK lines (not for the alternate screen)
+//! - double-width characters (S2, 2026-12-22): a wide character (CJK, most
+//!   emoji: `wcwidth` 2, libc's table) takes its cell and the next, which
+//!   holds CONT; one that does not fit at the end of a line goes to the
+//!   next, the cell left a PAD blank. Writing or erasing either half
+//!   clears the other. A combining mark (width 0) is kept with the
+//!   character before it (one per cell; more are dropped)
 
 use std::collections::VecDeque;
 
@@ -32,6 +38,13 @@ pub const BOLD: u8 = 1;
 pub const UNDERLINE: u8 = 2;
 pub const REVERSE: u8 = 4;
 pub const DIM: u8 = 8;
+/// A wide character's first cell (the next holds CONT)
+pub const WIDE: u8 = 0x10;
+/// A blank left at the end of a line by a wide character that went on to
+/// the next: not part of the text (copy, a rewrap)
+pub const PAD: u8 = 0x20;
+/// The second cell of a wide character
+pub const CONT: char = '\0';
 /// On a line's last cell: the line goes on in the next (written past the
 /// right margin), so a resize joins them again and wraps anew
 pub const WRAPPED: u8 = 0x80;
@@ -39,13 +52,15 @@ pub const WRAPPED: u8 = 0x80;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Cell {
     pub ch: char,
+    /// A combining mark drawn over ch, '\0' if none
+    pub mark: char,
     pub fg: Color,
     pub bg: Color,
     pub attr: u8,
 }
 
 impl Cell {
-    pub const BLANK: Cell = Cell { ch: ' ', fg: Color::Default, bg: Color::Default, attr: 0 };
+    pub const BLANK: Cell = Cell { ch: ' ', mark: '\0', fg: Color::Default, bg: Color::Default, attr: 0 };
 }
 
 #[derive(Clone, Copy)]
@@ -141,7 +156,29 @@ impl Term {
 
     fn blank(&self) -> Cell {
         // Erasing uses the current background (xterm's behaviour)
-        Cell { ch: ' ', fg: self.fg, bg: self.bg, attr: 0 }
+        Cell { ch: ' ', mark: '\0', fg: self.fg, bg: self.bg, attr: 0 }
+    }
+
+    /// Cells a..b of line y and their neighbours: half a wide character
+    /// left alone (its other half written over or erased) becomes a blank
+    /// in its colours
+    fn heal(&mut self, y: usize, a: usize, b: usize) {
+        let cols = self.cols;
+        let line = &mut self.lines[y];
+        let (a, b) = (a.saturating_sub(1), (b + 1).min(cols));
+        for x in a..b {
+            let c = line[x];
+            let orphan = if c.ch == CONT {
+                x == 0 || line[x - 1].attr & WIDE == 0
+            } else if c.attr & WIDE != 0 {
+                x + 1 >= cols || line[x + 1].ch != CONT
+            } else {
+                false
+            };
+            if orphan {
+                line[x] = Cell { ch: ' ', mark: '\0', fg: c.fg, bg: c.bg, attr: c.attr & WRAPPED };
+            }
+        }
     }
 
     /// A new size (2026-12-04: text was cut off and lost on a resize). On
@@ -231,6 +268,9 @@ impl Term {
                     l.pop();
                 }
             }
+            if l.last().is_some_and(|c| c.attr & PAD != 0) {
+                l.pop();
+            }
             acc.extend(l);
             if !wrapped {
                 logical.push(std::mem::take(&mut acc));
@@ -248,17 +288,35 @@ impl Term {
         for (li, l) in logical.into_iter().enumerate() {
             let start = out.len();
             let need = if li == cur.0 { l.len().max(cur.1 + 1) } else { l.len() };
-            let n = need.div_ceil(cols).max(1);
-            for k in 0..n {
-                let mut row: Vec<Cell> = l.iter().skip(k * cols).take(cols).copied().collect();
-                row.resize(cols, Cell::BLANK);
-                if k + 1 < n {
+            // rows of cols cells; a wide character that would be split goes
+            // to the next row, a PAD blank left in its place
+            let mut row: Vec<Cell> = Vec::with_capacity(cols);
+            let mut at = (start, 0usize);
+            for i in 0..need {
+                let c = l.get(i).copied().unwrap_or(Cell::BLANK);
+                let w = if c.attr & WIDE != 0 && cols >= 2 { 2 } else { 1 };
+                if row.len() + w > cols {
+                    if row.len() < cols {
+                        row.push(Cell { attr: PAD, ..Cell::BLANK });
+                    }
                     row[cols - 1].attr |= WRAPPED;
+                    out.push(std::mem::replace(&mut row, Vec::with_capacity(cols)));
                 }
-                out.push(row);
+                if li == cur.0 && i == cur.1 {
+                    at = (out.len(), row.len());
+                }
+                row.push(c);
             }
+            if li == cur.0 && cur.1 >= need {
+                at = (out.len(), row.len());
+            }
+            row.resize(cols, Cell::BLANK);
+            out.push(row);
             if li == cur.0 {
-                cursor = (start + cur.1 / cols, cur.1 % cols);
+                cursor = at;
+                if cursor.1 >= cols {
+                    cursor.1 = cols - 1;
+                }
             }
         }
         // the screen: the last rows, with the cursor's row on it
@@ -365,6 +423,24 @@ impl Term {
     }
 
     fn put(&mut self, c: char) {
+        let w = crate::wcwidth::wcwidth(c);
+        if w < 0 {
+            return; // (C1 controls: not shown, as xterm)
+        }
+        if w == 0 {
+            // a combining mark: on the character before the cursor
+            let y = self.cy;
+            let mut x = if self.wrap_pending { self.cx } else if self.cx > 0 { self.cx - 1 } else { return };
+            if self.lines[y][x].ch == CONT && x > 0 {
+                x -= 1;
+            }
+            let cell = &mut self.lines[y][x];
+            if cell.mark == '\0' && cell.ch != ' ' {
+                cell.mark = c;
+            }
+            return;
+        }
+        let wide = w == 2 && self.cols >= 2;
         if self.wrap_pending {
             self.wrap_pending = false;
             if self.autowrap {
@@ -374,12 +450,34 @@ impl Term {
                 self.linefeed();
             }
         }
-        let cell = Cell { ch: c, fg: self.fg, bg: self.bg, attr: self.attr };
-        self.lines[self.cy][self.cx] = cell;
-        if self.cx + 1 >= self.cols {
+        if wide && self.cx + 1 >= self.cols {
+            // no room for both halves: the rest of this line a PAD blank,
+            // the character on the next (without wrapping: on the last two
+            // cells)
+            if self.autowrap {
+                let last = self.cols - 1;
+                let pad = Cell { attr: PAD | WRAPPED, ..self.blank() };
+                self.lines[self.cy][last] = pad;
+                self.heal(self.cy, last, last + 1);
+                self.cx = 0;
+                self.linefeed();
+            } else {
+                self.cx = self.cols - 2;
+            }
+        }
+        let (x, y) = (self.cx, self.cy);
+        let cell = Cell { ch: c, mark: '\0', fg: self.fg, bg: self.bg, attr: self.attr | if wide { WIDE } else { 0 } };
+        self.lines[y][x] = cell;
+        if wide {
+            self.lines[y][x + 1] = Cell { ch: CONT, attr: self.attr, ..cell };
+        }
+        let n = if wide { 2 } else { 1 };
+        self.heal(y, x, x + n);
+        if self.cx + n >= self.cols {
+            self.cx = self.cols - 1;
             self.wrap_pending = true;
         } else {
-            self.cx += 1;
+            self.cx += n;
         }
     }
 
@@ -533,9 +631,11 @@ impl Term {
     fn erase_line(&mut self, y: usize, from: usize, to: usize) {
         let blank = self.blank();
         let to = to.min(self.cols);
-        for c in &mut self.lines[y][from.min(to)..to] {
+        let from = from.min(to);
+        for c in &mut self.lines[y][from..to] {
             *c = blank;
         }
+        self.heal(y, from, to);
     }
 
     fn csi(&mut self, cmd: u8) {
@@ -651,6 +751,8 @@ impl Term {
                         *c = blank;
                     }
                 }
+                let y = self.cy;
+                self.heal(y, 0, cols);
             }
             b'S' => self.scroll_up(n),
             b'T' => self.scroll_down(n),
@@ -763,7 +865,16 @@ impl Term {
             let Some(line) = self.line(l) else { break };
             let a = if l == from.0 { from.1 } else { 0 };
             let b = if l == to.0 { (to.1 + 1).min(line.len()) } else { line.len() };
-            let s: String = line[a.min(b)..b].iter().map(|c| c.ch).collect();
+            let mut s = String::new();
+            for c in &line[a.min(b)..b] {
+                if c.ch == CONT || c.attr & PAD != 0 {
+                    continue;
+                }
+                s.push(c.ch);
+                if c.mark != '\0' {
+                    s.push(c.mark);
+                }
+            }
             out.push_str(s.trim_end());
             if l != to.0 {
                 out.push('\n');
@@ -863,6 +974,55 @@ mod tests {
         assert_eq!(row(&t, 1), "4");
         assert_eq!(t.cy, 1);
         assert_eq!(t.scrollback.len(), 2);
+    }
+
+    #[test]
+    fn wide_characters() {
+        let mut t = Term::new(5, 3);
+        t.feed("a中b".as_bytes());
+        assert_eq!(t.lines[0][1].ch, '中');
+        assert_eq!(t.lines[0][1].attr & WIDE, WIDE);
+        assert_eq!(t.lines[0][2].ch, CONT);
+        assert_eq!(t.lines[0][3].ch, 'b');
+        assert_eq!(t.cx, 4);
+        // one that does not fit at the end goes to the next line
+        t.feed("文".as_bytes());
+        assert_eq!(t.lines[0][4].attr & PAD, PAD);
+        assert_eq!(t.lines[1][0].ch, '文');
+        assert_eq!(t.cx, 2);
+        assert_eq!(t.text((0, 0), (1, 4)), "a中b\n文");
+        // writing over a half clears the other
+        t.feed(b"\x1b[1;3HX");
+        assert_eq!(t.lines[0][1].ch, ' ');
+        assert_eq!(t.lines[0][2].ch, 'X');
+        t.feed("\x1b[2;1H字\x1b[2;1H\x1b[K".as_bytes());
+        assert_eq!(t.lines[1][1].ch, ' ');
+        // erasing from its second half erases it all
+        t.feed("\x1b[3;1H字\x1b[3;2H\x1b[K".as_bytes());
+        assert_eq!(t.lines[2][0].ch, ' ');
+    }
+
+    #[test]
+    fn combining_marks() {
+        let mut t = Term::new(10, 2);
+        t.feed("e\u{301}x".as_bytes());
+        assert_eq!(t.lines[0][0].ch, 'e');
+        assert_eq!(t.lines[0][0].mark, '\u{301}');
+        assert_eq!(t.lines[0][1].ch, 'x');
+        assert_eq!(t.text((0, 0), (0, 9)), "e\u{301}x");
+    }
+
+    #[test]
+    fn wide_rewrap() {
+        let mut t = Term::new(6, 3);
+        t.feed("ab中文".as_bytes());
+        // at 5 columns 文 does not fit after ab中: it goes on to the next row
+        t.resize(5, 3);
+        let all: String = t.text((0, 0), (t.scrollback.len() + 2, 4));
+        assert_eq!(all.replace('\n', ""), "ab中文");
+        // and at 6 again, one row
+        t.resize(6, 3);
+        assert_eq!(t.lines[0][4].ch, '文');
     }
 
     #[test]

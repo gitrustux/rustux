@@ -107,7 +107,8 @@ others, or it is not used. Packages are on the root disk, mounted after
 devmgr starts: the `drivers` unit runs `devctl rescan` once the
 filesystems are mounted, and rpg does after installing a driver package
 (an `override` of a driver already running takes over with `devctl
-restore ADDRESS` or at the next start).
+restore ADDRESS` or at the next start). Driver packages, their repository,
+rollback and the fallback: "Driver packages" below.
 
 **The status line** (FoxLabs AI0): a driver prints one line saying its
 state whenever it changes: `status: WORDS` (after its own `name ADDRESS: `
@@ -116,6 +117,78 @@ is `ready`, `starting` or `error`; the rest is the driver's (`link=1000M`,
 `no-link`, `codec=...`, `stuck (tx)`). devmgr keeps the last one (devctl,
 lspci -k, hwinfo) and makes an event of each change. e1000e, igc,
 rtl8125, virtio-net, hda and edu print one.
+
+## Driver packages (FoxLabs AI9, 0.2.62)
+
+A driver package is `Kind: driver`: devmgr's lines in
+`/drivers/NAME/drivers.conf` (NAME the package's name) and the programs
+they name, under `/drivers/NAME/`. rpg (`drvpkg.rs`, at `rpg build`,
+`rpg install` and `rpg index`) refuses one with a file elsewhere, a link,
+a script, anything set-user or that others may change, or a drivers.conf
+line naming a program the package does not have. The hardware database is
+the one exception: the package `hwdb` holds `/var/lib/hwdb/rustica.tsv`
+only (hwinfo and lspci read it after the image's
+`/usr/share/hwdb/rustica.tsv`, its lines winning).
+
+**Where they come from.** Their own repository, beside the system's:
+`https://rustux.com/download/drivers`, read through
+`/etc/rpg/sources.list.d/drivers.list`, signed by the archive key. Apart
+because rpg before 2026-12-09 refused a whole index holding a kind it did
+not know (`publish-repo.sh` still publishes only system and app kinds);
+those systems have no line for this one. Its suites are the channels'
+(`testing`, every driver package published; `blackfox`, the stable one's),
+and the channel switch (Settings, FoxDen, `updates set channel`) moves its
+line with sources.list's.
+
+**Publishing** (on the build machine):
+
+```sh
+scripts/fetch-drivers.sh --arch x86_64 --arch aarch64 CHECKOUT OUT/     # a gitrustux/drivers checkout
+scripts/publish-drivers.sh --key KEY --add OUT/ html/download/drivers   # into testing
+scripts/publish-drivers.sh --key KEY --promote NAME=VERSION html/download/drivers   # into stable
+```
+
+The drivers repository's layout (`fetch-drivers.sh` says it whole):
+`drivers/NAME/RPG/control` (`Architecture: any` is made for each
+`--arch`), `drivers/NAME/drivers.conf`, `drivers/NAME/files/` (copied as
+they are), an optional `drivers/NAME/build.sh` (run with `ARCH`, `RUSTUX`
+and `DEST` set), and `hwdb/rustica.tsv` (with `hwdb/VERSION`, or dated by
+its last commit). `publish-drivers.sh` keeps each package's newest three
+versions per suite (`--keep`), refuses a version published with other
+contents and anything not `Kind: driver`, writes indexes for every
+architecture (empty ones too), checks them as a client would and only
+then replaces the old ones. `release.sh` runs it with nothing to add, so
+that the repository exists (signed, empty) before an image with the line
+goes out.
+
+**Rollback.** rpg keeps a driver package's file at each install
+(`/var/lib/rpg/drivers/NAME/current.rpg`, and the one before it as
+`previous.rpg`, each with where it came from). `rpg rollback NAME`
+installs the one before again and holds it, so that `rpg upgrade` leaves
+it; installing another version by name (FoxDen's Update) ends that hold,
+and `rpg unhold` does too (a hold of `rpg hold`'s own stays). Run by an
+administrator who is not root, it goes through the installer service
+(`rollback NAME`). FoxDen > Drivers has Install, Update, Roll back and
+Remove for each driver package.
+
+**devmgr's fallback** (with AI7's rule): a driver from a package that
+ends 5 times in a row within 5 s each is not given up on at once: the
+device's next line from another file (the image's `/etc/drivers`, or
+another package's) runs instead, an event says so (`gave up: ... falling
+back to /bin/e1000e (/etc/drivers)`), and `devctl ADDRESS` shows `(a
+fallback: ...)`. It stays so while the failing program's file is the same
+(inode, size and time): `devctl rescan` after a new version or a rollback
+replaced it tries the package's driver again; `devctl restore` does at
+once. With no other line, it gives up as before.
+
+**Drivers needed to boot** stay in the image: devmgr starts before the
+root disk is mounted, and packages are on it, so a disk controller's or
+the display's driver from a package would start only after the disks it
+needs (the `drivers` unit's `devctl rescan`). A driver package can take
+over a device the image already drives (`override`); when it fails, the
+fallback above brings the image's back. Copying a package's driver into
+the boot image is not done (the boot image is the system package's,
+read-only and signed with it).
 
 ## The device channel
 
@@ -276,6 +349,30 @@ DMA buffers (`rx_dma_alloc`).
 | `virtio-blk` | `1af4:1001`, `1af4:1042`: QEMU, KVM, cloud servers | virtio 1.0 (the capabilities' configuration structures), one split virtqueue, MSI-X vector 0 (INTx without MSI: riscv64; polling if the device has neither or no interrupt comes within 10 s); `vda`, `vdb`, ...; read-only if the device says so; flush when offered |
 | `usb-storage` | USB class 8, bulk-only (`usb=08:06:50`) | see "USB storage"; `sda`, `sdb`, ...; removable flag from INQUIRY, read-only when the write-protect switch is on |
 | `nvme` | class `01:08:02` | **write-locked** (step 20): every write refused unless `nvme=rw` is on the kernel command line (the entry of a Rustica installed on it) or root sends `RX_BLOCK_OP_ALLOW_WRITE` (the installer, after the user confirmed: INSTALL.md); then write and flush commands, never write-zeroes, format or sanitize; one admin and one I/O queue pair on MSI-X (MSI; INTx without MSI: riscv64; or polling), PRP lists for transfers over 8 KiB, the controller's transfer limit (MDTS), 512-byte and 4 KiB blocks, the first active namespace: `nvme0n1` |
+
+### USB hubs: devices plugged in and out behind them (0.2.62, S4)
+
+The kernel's xHCI code (`src/drivers/usb/device.rs`) enumerated the
+devices behind a hub once, when the hub came; a KVM switch (a hub with
+the keyboard and mouse behind it) moved away and back left them gone.
+Now each hub's status-change endpoint (its interrupt IN endpoint, one bit
+a port) is configured with the hub's slot context and read through the
+same event ring as the keyboards (no polling of our own; if the endpoint
+cannot be configured the hub works as before, with a line in the log).
+A change bit makes the kernel read the port's status, clear its change
+bits (connection, enable, suspend, over-current, reset), release the
+slots of everything behind that port (deeper hubs included) and, after
+the debounce, enumerate what is there now; the log says
+`hub on port N, its port P: connected` (or `disconnected`) with the count
+of devices. A keyboard whose interrupt endpoint stops (a halted endpoint,
+a transfer error) is brought back: `Reset Endpoint` when halted, its ring
+reset, `Set TR Dequeue Pointer`, `CLEAR_FEATURE(ENDPOINT_HALT)`, up to
+five times 200 ms apart, and a hub's endpoint the same way.
+
+Tested in QEMU (`scripts/run-usb-hub-test.sh`: a `usb-hub` at boot, a
+`usb-kbd` added behind it through the monitor and typed on, removed, added
+on another of its ports). Not tested: a halted endpoint (QEMU does not
+halt one); the PC's KVM switch (the owner's).
 
 ### USB storage
 

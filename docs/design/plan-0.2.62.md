@@ -190,6 +190,27 @@ of a pipeline against the expected output (a new test,
 `run-shell-pipe-test.sh`), including `yes | head`, `tail -f | while read`, and a function in
 the middle.
 
+As built (2026-12-22): the state goes on the child's command line
+(`/bin/shell -c` with the variables not exported, the functions as their
+source text, the aliases, `set -e`/`-x`) and the part itself in its
+environment (`RX_SH_PART`), with `$$` and `$?` (`RX_SH_PID`,
+`RX_SH_STATUS`); the folder is the process's own, which a spawned program
+inherits. Not passed: traps. (No readonly marks to pass: the shell's
+`readonly` is `export`.) A part with a here-document keeps the old
+way (files in `/tmp`, one after another). `timeout` is not in the
+system's coreutils, so the `tail -f` check stops tail with a line written
+after the loop has ended.
+
+As built, S2-S5 (2026-12-22): S2 as planned, the width table musl's
+(`wcwidth.rs`, Unicode 15); S3 needed no new package (`fonts-cjk`, Noto
+Sans CJK in `/opt/share/fonts/noto-cjk`, came with W4f): the toolkit got
+font fallbacks (`ttf-parser` for the `.ttc`) and Terminal four of them.
+S4: the hub's status-change endpoint configured and read on the event
+ring; a halted endpoint's reset is written but untested (QEMU cannot halt
+one). S5: as planned, plus `OnCalendar`/`Persistent`/`RandomizedDelaySec`
+accepted for systemd units' simple cases; the next run is reckoned from
+the last run, so a clock change makes at most one run.
+
 Tests: all in QEMU (S4 with QEMU's `usb-hub` and a keyboard added and
 removed behind it through the monitor), and S4 on the PC with the KVM
 switch.
@@ -202,9 +223,33 @@ switch.
 | P2 | **AI9, driver packages**: a `gitrustux/drivers` repository's layout; `fetch-drivers.sh` and `publish-repo` (testing first, then stable); FoxDen > Drivers (FD8); rollback (the previous version kept, `rpg rollback ID`, and devmgr going back to it when the new one keeps failing, with AI7's rule); drivers needed to boot copied into the image; `hwdb` as its own package | M-L |
 | P3 | **T1, TCC**: tinycc built for Rustica (static, our libc, our ELF loader), its `libtcc1.a` and the headers; `tcc -run` in one process; spawn where tcc would exec. A package (`tcc`), with a test that builds and runs hello and a small program with libc | M |
 
-P2 needs the owner: the `gitrustux/drivers` repository made on GitHub,
-and whether driver packages are signed with the archive key (as AI0
-says) or a key of their own.
+As built, P1 and P3 (2026-12-22): P1 with the theme and wallpaper slots;
+fonts and icon packs wait (nothing reads them from a mod yet: the
+browser's font list and an icon lookup by name), mods are installed for
+all in `/mods` rather than per user, by anyone from an app source
+(`docs/MODS.md`). P3 as planned (`docs/TCC.md`); `tcc -run` refuses
+thread-local variables (TinyCC's own limit).
+
+P2 as built (`docs/DRIVERS.md` "Driver packages"): signed with the archive
+key (the owner's answer) but in a repository of their own,
+`download/drivers` (suites testing and blackfox), not the system's: rpg
+before 2026-12-09 refused a whole index with a kind it did not know, so
+`publish-repo.sh` stays system and app; the image reads it through
+`sources.list.d/drivers.list` (its own file: the tests that clear the
+default sources by number are unchanged but for one `rm`), and the
+channel switch moves it too. `fetch-drivers.sh` documents the
+`gitrustux/drivers` layout; the repository itself was not read (it is
+private and this computer has no credentials for it): the first real
+checkout is the first test of it. `release.sh` makes the empty signed
+indexes. Rollback: rpg keeps the current and previous files, `rpg
+rollback` (held, the hold ended by an install by name), FoxDen's Roll back;
+devmgr falls back to the device's next line when a package's driver gives
+up, until its file changes: not to the package's previous version, as the
+plan said (that would have devmgr change installed packages by itself,
+and the version before may fail too; the image's driver is there at
+once, and `rpg rollback` is one step for an administrator). Drivers needed to boot stay in the image
+(packages are on the root disk, mounted after devmgr): documented, not
+copied. `hwdb` is a package of its own (`/var/lib/hwdb/rustica.tsv`).
 
 ### Group 4 (0.2.63): FoxLabs' test rig (AI2b) and Helix
 

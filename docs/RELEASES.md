@@ -320,6 +320,29 @@ can never sign an app. Its private key is kept as the archive key's is:
 `/root/keys/rustux-apps-2026.key` (mode 600) by default, never in git or
 `/var/www`.
 
+## The drivers repository (FoxLabs AI9, 2026-12-22)
+
+`https://rustux.com/download/drivers` (on the server
+`/var/www/rustux.com/html/download/drivers`): the driver packages
+(`Kind: driver`) and the hardware database (`hwdb`), signed by the
+archive key, with the suites `testing` and `blackfox` (the channels').
+The image reads it through `/etc/rpg/sources.list.d/drivers.list`. It is
+a repository of its own because rpg before 2026-12-09 refused a whole
+index with a kind it did not know: `publish-repo.sh` keeps the system's
+to system and app kinds. `release.sh` runs `scripts/publish-drivers.sh`
+after publishing the system, with nothing to add: the first time, it makes
+the signed, empty indexes, so that a 0.2.62 image's line finds them;
+after that it changes nothing. Driver packages are published by hand:
+
+```
+scripts/fetch-drivers.sh --arch x86_64 --arch aarch64 --arch riscv64 ~/drivers-checkout /tmp/drv
+scripts/publish-drivers.sh --key /root/keys/rustux-archive-2026.key --add /tmp/drv /var/www/rustux.com/html/download/drivers
+scripts/publish-drivers.sh --key /root/keys/rustux-archive-2026.key --promote NAME=VERSION /var/www/rustux.com/html/download/drivers
+```
+
+(`docs/DRIVERS.md` "Driver packages": the checkout's layout, the checks,
+rollback.)
+
 ## Retiring a release: archive.rustux.com
 
 When a release is followed by the next (redfox, then another codename),

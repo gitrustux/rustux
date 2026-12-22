@@ -66,7 +66,11 @@ com.guacable.app/
   Chrome. On Rustica the app window **is** the browser, and the app has its
   own cookies, so sending sign-in to another window would leave the app
   signed out. So addresses under `Sign-In` load in the app window, and the
-  redirect back into the Scope stays there. The user agent stays the
+  redirect back into the Scope stays there. **Every step between** stays
+  too (0.2.62, G5): a sign-in that began at a `Sign-In` address keeps the
+  window's addresses, whatever their host, until it comes back into the
+  Scope (10 minutes at most); Google's comes back through
+  `accounts.youtube.com`, which, sent to the web browser, gave "Error 400". The user agent stays the
   browser's own, with only `User-Agent-Append` added at the end, so Google
   sees the same browser as in a normal tab. **Check this first**: if Google
   refuses Servo's user agent in a normal tab too, that is a browser problem

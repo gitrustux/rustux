@@ -109,6 +109,8 @@ cd "$(dirname "$0")/.."
 PROD=$PWD
 SERIES=0.2
 REPO_DIR="${RX_REPO:-/var/www/rustux.com/html/download/rustica}"
+# The driver packages' repository (FoxLabs AI9: publish-drivers.sh), beside it
+DRIVERS_DIR="${RX_DRIVERS_REPO:-$(dirname "$REPO_DIR")/drivers}"
 OUTPUT_DIR="${OUTPUT_DIR:-/var/www/rustux.com/html/rustica}"
 KEY="${RUSTUX_ARCHIVE_KEY:-/root/keys/rustux-archive-2026.key}"
 KEEP_TESTING=5
@@ -149,9 +151,10 @@ if [ -n "$TEST" ]; then
     # is made): under DIR, never under /var/www; else nothing is done
     TEST=$(realpath -m "$TEST")
     REPO_DIR="$TEST/html/download/rustica"
+    DRIVERS_DIR="$TEST/html/download/drivers"
     OUTPUT_DIR="$TEST/html/rustica"
     KEY="$TEST/key/test-archive.key"
-    for o in "$TEST" "$REPO_DIR" "$REPO_DIR/.staging" "$OUTPUT_DIR" "$OUTPUT_DIR/testing" "$OUTPUT_DIR/testing/amd64" "$OUTPUT_DIR/testing/arm64" "$OUTPUT_DIR/testing/riscv64" "$OUTPUT_DIR/stable" "$OUTPUT_DIR/stable/amd64" "$OUTPUT_DIR/stable/arm64" "$OUTPUT_DIR/stable/riscv64" "$OUTPUT_DIR/archive" "$OUTPUT_DIR/archive/amd64" "$TEST/key" "$KEY" "$TEST/sdk"; do
+    for o in "$TEST" "$REPO_DIR" "$REPO_DIR/.staging" "$DRIVERS_DIR" "$DRIVERS_DIR/.staging" "$OUTPUT_DIR" "$OUTPUT_DIR/testing" "$OUTPUT_DIR/testing/amd64" "$OUTPUT_DIR/testing/arm64" "$OUTPUT_DIR/testing/riscv64" "$OUTPUT_DIR/stable" "$OUTPUT_DIR/stable/amd64" "$OUTPUT_DIR/stable/arm64" "$OUTPUT_DIR/stable/riscv64" "$OUTPUT_DIR/archive" "$OUTPUT_DIR/archive/amd64" "$TEST/key" "$KEY" "$TEST/sdk"; do
         r=$(realpath -m "$o")
         case $r/ in /var/www/*) die "--test: $o is $r, under /var/www: refused, nothing done" ;; esac
         case $r/ in "$TEST"/*) ;; *) die "--test: $o is $r, outside $TEST (a symbolic link?): refused, nothing done" ;; esac
@@ -507,6 +510,10 @@ KR=target/release-kernels/$RV_T
 say "Publishing the system as $V (testing)"
 SYSTEM_KERNEL_AMD64="$KX/rustux.efi" SYSTEM_KERNEL_ARM64="$KA/rustux.efi" SYSTEM_KERNEL_RISCV64="$KR/rustux.efi" \
     scripts/publish-repo.sh --key "$KEY" "${PUB_ARGS[@]}" --suite testing --keep "$KEEP_TESTING" --version "$V" $([ $ARM -eq 1 ] && echo --arm64) $([ $RV -eq 1 ] && echo --riscv64) "$REPO_DIR" || die "publishing failed; the previous index is still in place"
+# The drivers' repository: its signed indexes made if there are none (the
+# image's sources.list.d/drivers.list reads it); driver packages are published
+# apart (scripts/publish-drivers.sh --add, docs/DRIVERS.md)
+scripts/publish-drivers.sh --key "$KEY" "${PUB_ARGS[@]}" "$DRIVERS_DIR" || die "the drivers repository's indexes were not made (the system is published as $V: run this again with --version $V)"
 
 # --- 4. the live image
 say "Building the live image $V"

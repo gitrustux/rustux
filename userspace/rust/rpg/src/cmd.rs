@@ -108,6 +108,10 @@ fn confirm(plan: &Plan, yes: bool) -> Result<bool, String> {
                 println!("    {}: {}", s.c.get("App-Name").unwrap_or(s.c.name()), s.c.get("App-Summary").unwrap_or(s.c.summary()));
                 println!("    asks for: {}", permissions_text(s.c.get("Permissions")));
             }
+            // A mod: what it changes (no program: nothing to ask for)
+            if s.c.is_mod() {
+                println!("    a mod: {} (data only)", s.c.get("Mod-Slots").unwrap_or("").split_whitespace().collect::<Vec<_>>().join(", "));
+            }
         }
     }
     if !up.is_empty() {
@@ -195,9 +199,9 @@ fn carry_out(ctx: &Ctx, plan: Plan, files: Vec<Package>) -> Result<(), String> {
                 // Apps come from app sources, with an apps key (FoxDen
                 // step FD3), and only apps do: never an app from a system
                 // repository, never a system package from an app source
-                match (a.source.kind, p.control.is_app()) {
+                match (a.source.kind, p.control.from_app_sources()) {
                     (Kind::System, true) => {
-                        return Err(format!("{}: an app in a system repository: refused (apps come from app sources)", a.url()));
+                        return Err(format!("{}: an app or mod in a system repository: refused (they come from app sources)", a.url()));
                     }
                     (Kind::App, false) => {
                         return Err(format!("{}: a system package from an app source: refused (system packages come from the system's sources)", a.url()));
@@ -330,8 +334,8 @@ pub fn install(ctx: &Ctx, args: &[String], yes: bool) -> Result<(), String> {
 /// line a package, for the installer service (FoxDen step FD4), which
 /// decides from it who may do it. Changes nothing; needs no root:
 ///   step OP NAME FROM TO KIND ORIGIN PERMISSIONS
-/// OP install, upgrade or remove; FROM and TO "-" when none; KIND app or
-/// system; ORIGIN foxden (an app source a store key signs, FD7c), apps
+/// OP install, upgrade or remove; FROM and TO "-" when none; KIND its
+/// Kind (app, webapp, mod, system, service, driver); ORIGIN foxden (an app source a store key signs, FD7c), apps
 /// (another app source), system (a system source), file (a package file)
 /// or installed (a removal); PERMISSIONS what an app asks
 /// for, joined by ",", or "-"
@@ -523,9 +527,9 @@ pub fn search(ctx: &Ctx, args: &[String]) -> Result<(), String> {
             Some(c) => format!("  [installed: {}]", c.version()),
             None => String::new(),
         };
-        if a.c.is_app() {
+        if a.c.from_app_sources() {
             let name = a.c.get("App-Name").unwrap_or(a.c.summary());
-            println!("{} {} - {name}: {} (app){mark}", a.name(), a.version(), a.c.get("App-Summary").unwrap_or(""));
+            println!("{} {} - {name}: {} ({}){mark}", a.name(), a.version(), a.c.get("App-Summary").unwrap_or(""), if a.c.is_mod() { "mod" } else { "app" });
         } else {
             println!("{} {} - {}{mark}", a.name(), a.version(), a.c.summary());
         }
@@ -962,7 +966,7 @@ pub fn list_apps_file(ctx: &Ctx, file: &str) -> Result<(), String> {
 pub fn list_apps_available(ctx: &Ctx) -> Result<(), String> {
     let av: Vec<Avail> = for_installed(ctx, repo::available(&ctx.db)?).into_iter().filter(|a| a.source.kind == Kind::App).collect();
     let installed = ctx.db.installed()?;
-    let mut names: Vec<&str> = av.iter().map(|a| a.name()).chain(installed.iter().filter(|c| c.is_app()).map(|c| c.name())).collect();
+    let mut names: Vec<&str> = av.iter().map(|a| a.name()).chain(installed.iter().filter(|c| c.from_app_sources()).map(|c| c.name())).collect();
     names.sort();
     names.dedup();
     let mut out = Vec::new();
@@ -979,8 +983,13 @@ pub fn list_apps_available(ctx: &Ctx) -> Result<(), String> {
             None => {
                 let i = inst.unwrap();
                 let mut c = i.clone();
-                for f in ["Status", "Auto", "Hold"] {
+                for f in ["Status", "Auto", "Hold", "Rolled-Back"] {
                     c.remove(f);
+                }
+                // A mod (0.2.62, P1): its name from its control file
+                if i.is_mod() {
+                    c.set("App-Name", i.get("Mod-Name").unwrap_or(n));
+                    c.set("App-Summary", i.summary());
                 }
                 if let Some(m) = std::fs::read_to_string(ctx.db.path(&format!("{}/manifest", crate::app::dir(n)))).ok().and_then(|t| crate::app::parse_manifest(&t).ok()) {
                     c.set("App-Name", &m.name);
@@ -1044,8 +1053,8 @@ pub fn pool_path(args: &[String]) -> Result<(), String> {
     let bytes = std::fs::read(f).map_err(|e| format!("{f}: {e}"))?;
     let p = Package::read(&bytes).map_err(|e| format!("{f}: {e}"))?;
     let base = std::path::Path::new(f).file_name().unwrap().to_string_lossy().to_string();
-    // An app's: pool/L/ID/FILE (an apps repository has no sections)
-    if p.control.is_app() {
+    // An app's or a mod's: pool/L/ID/FILE (an apps repository has no sections)
+    if p.control.from_app_sources() {
         println!("{}", repo::app_pool_path(p.control.name(), &base));
         return Ok(());
     }
@@ -1058,8 +1067,8 @@ pub fn pool_path(args: &[String]) -> Result<(), String> {
 /// --available what the sources have too, as control stanzas with Source,
 /// Installed and Upgradable (as list --apps --available)
 pub fn list_kind(ctx: &Ctx, kind: &str, available: bool, json: bool) -> Result<(), String> {
-    if !["system", "app", "webapp", "service", "driver"].contains(&kind) {
-        return Err(format!("{kind}: the kinds are system, app, webapp, service, driver"));
+    if !crate::control::KINDS.contains(&kind) {
+        return Err(format!("{kind}: the kinds are {}", crate::control::KINDS.join(", ")));
     }
     if kind == "app" && available {
         return list_apps_available(ctx);
@@ -1102,7 +1111,7 @@ pub fn list_kind(ctx: &Ctx, kind: &str, available: bool, json: bool) -> Result<(
             }
             None => {
                 let mut c = inst.unwrap().clone();
-                for f in ["Status", "Auto", "Hold"] {
+                for f in ["Status", "Auto", "Hold", "Rolled-Back"] {
                     c.remove(f);
                 }
                 c.set("Source", "-");

@@ -9,7 +9,8 @@
 // desktop's default, since 2026-12-02).
 //
 //   theme                     what the console and your desktop use
-//   theme list                the themes (the system's, then your own)
+//   theme list                the themes (the system's, the mods', then
+//                             your own)
 //   theme NAME                both: the console now (and, as root, at
 //                             every start: /etc/console-theme) and your
 //                             desktop (~/.config/rustica.conf)
@@ -104,6 +105,14 @@ static const char *user_theme(const char *name, int k) {
     return r;
 }
 
+// A mod's theme (0.2.62, P1): listed with its mod's ID
+static int list_mod_theme(const char *path, const char *name, void *arg) {
+    (void)arg;
+    const char *id = path + strlen(THEME_MODS) + 1;
+    printf("%s (from the mod %.*s)\n", name, (int)(strchr(id, '/') ? strchr(id, '/') - id : (long)strlen(id)), id);
+    return 0;
+}
+
 static int set_console(const char *name) {
     const theme_t *t = console_theme_find(name);
     console_theme_apply(stdout, t);
@@ -139,6 +148,7 @@ int main(int argc, char **argv) {
         char names[64][16];
         int n = console_theme_names(names, 64);
         for (int k = 0; k < n; k++) printf("%s\n", names[k]);
+        theme_each_mod(list_mod_theme, 0);
         for (int k = 0; user_theme(0, k); k++) printf("%s (yours)\n", user_theme(0, k));
         return 0;
     }

@@ -62,7 +62,23 @@ alternate screen, 16, 256 and true colours (kept as they are, not
 approximated), bold, dim, underline and reverse; cursor position and
 device attribute reports; OSC 0/2 titles. A scrollback of 5000 lines.
 
-The text is JetBrains Mono (OFL, `/usr/share/fonts/jetbrains-mono`); box
+Wide characters (0.2.62, S2: Chinese, Japanese and Korean, most emoji)
+take two cells, with the width table of the C library's `wcwidth`
+(`rustica-apps/src/wcwidth.rs`, generated from musl's); one that does not
+fit at the end of a line goes to the next, leaving the last cell empty;
+writing or erasing over half of one clears the other half; a resize never
+splits one; selection and copy take it once. Combining marks (width 0)
+stay with the character before them and are drawn over it. Colour emoji
+are not drawn (the toolkit has no colour glyphs): their two cells show
+the symbol fonts' outline where there is one, else an empty box.
+
+The text is JetBrains Mono (OFL, `/usr/share/fonts/jetbrains-mono`); a
+character it lacks is taken from Noto Sans Symbols 2, Noto Sans Symbols,
+Noto Sans Math (with the system) or Noto Sans CJK (the package
+`fonts-cjk`, `/opt/share/fonts/noto-cjk`), in that order, through the
+toolkit's font fallbacks (0.2.62, S3: `rustica-ui` `Face::add_fallback`,
+read when first needed; `ttf-parser` outlines the glyphs of a `.ttc`
+collection, which fontdue cannot read); box
 drawing and block characters are drawn as lines and rectangles so they
 join between cells. The window is 80 x 24 cells at first and any size
 after a resize (the programs are told). A resize wraps the text anew

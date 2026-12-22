@@ -1,0 +1,13 @@
+Package: tcc
+Version: 0.9.28~rc-1
+Architecture: x86_64
+Section: devel
+Maintainer: The Rustux Authors
+Homepage: https://repo.or.cz/tinycc.git
+Description: TinyCC, a small C compiler for Rustica itself
+ tcc, in /opt/bin: a C compiler, assembler and linker in one program
+ (LGPL 2.1), with the system's C library and its headers in
+ /opt/lib/tcc. Compiles C99 and most of C11 quickly into Rustica
+ programs (static, as all of Rustica's are); tcc -run FILE.c compiles
+ and runs a program at once, in tcc's own process. Not an optimizing
+ compiler: for that, programs are built on another computer.

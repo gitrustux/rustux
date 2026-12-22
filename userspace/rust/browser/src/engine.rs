@@ -275,6 +275,19 @@ impl Tab {
             Tab::N(_) => false,
         }
     }
+    /// Its sound off or on again (G2; Servo only, a no-op with NetSurf)
+    pub fn set_muted(self, on: bool) {
+        if let Tab::S(t) = self {
+            t.set_muted(on);
+        }
+    }
+    pub fn muted(self) -> bool {
+        matches!(self, Tab::S(t) if t.muted())
+    }
+    /// Its media playing (Servo only)
+    pub fn playing(self) -> bool {
+        matches!(self, Tab::S(t) if t.playing())
+    }
     /// Ads and trackers blocked on the page (Servo only)
     pub fn blocked(self) -> usize {
         match self {

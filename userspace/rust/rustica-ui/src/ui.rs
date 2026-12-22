@@ -348,13 +348,47 @@ impl Theme {
     }
 }
 
+/// Where mods are (0.2.62, P1, docs/MODS.md): /mods/ID/, a folder for each
+/// slot it fills (themes/, wallpapers/)
+pub const MODS_DIR: &str = "/mods";
+
+/// The files in every installed mod's folder for a slot (`themes`,
+/// `wallpapers`) whose names end in one of `exts`: (mod ID, file), by ID
+/// then name
+pub fn mod_files(slot_dir: &str, exts: &[&str]) -> Vec<(String, std::path::PathBuf)> {
+    let mut out = Vec::new();
+    let Ok(mods) = std::fs::read_dir(MODS_DIR) else { return out };
+    let mut ids: Vec<String> = mods.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).filter(|n| !n.starts_with('.')).collect();
+    ids.sort();
+    for id in ids {
+        let Ok(files) = std::fs::read_dir(std::path::Path::new(MODS_DIR).join(&id).join(slot_dir)) else { continue };
+        let mut f: Vec<std::path::PathBuf> = files
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| exts.iter().any(|x| n.to_ascii_lowercase().ends_with(x))))
+            .collect();
+        f.sort();
+        out.extend(f.into_iter().map(|p| (id.clone(), p)));
+    }
+    out
+}
+
+/// The themes installed mods bring: (theme name, file)
+fn mod_themes() -> Vec<(String, std::path::PathBuf)> {
+    mod_files("themes", &[".theme"])
+        .into_iter()
+        .filter_map(|(_, p)| Some((p.file_stem()?.to_str()?.to_string(), p.clone())))
+        .filter(|(n, _)| valid_theme_name(n))
+        .collect()
+}
+
 /// The user's own themes' folder
 pub fn user_theme_dir() -> Option<std::path::PathBuf> {
     std::env::var("HOME").ok().map(|h| std::path::Path::new(&h).join(".config/rustica/themes"))
 }
 
 /// The theme of that name: the user's own, then the system's, then a
-/// built-in one (Rustica for an unknown name)
+/// mod's, then a built-in one (BlackFox for an unknown name)
 pub fn theme_named(name: &str) -> Theme {
     let name = name.trim();
     if valid_theme_name(name) {
@@ -363,6 +397,7 @@ pub fn theme_named(name: &str) -> Theme {
             files.push(d.join(format!("{name}.theme")));
         }
         files.push(std::path::Path::new(THEME_DIR).join(format!("{name}.theme")));
+        files.extend(mod_themes().into_iter().filter(|(n, _)| n == name).map(|(_, p)| p));
         for f in files {
             if let Ok(text) = std::fs::read_to_string(&f) {
                 return Theme::parse(name, &text);
@@ -381,12 +416,19 @@ pub fn theme_from_event(name: &str, colors: &str) -> Theme {
     }
 }
 
-/// The themes there are: (id, label, the user's own), the system's first
+/// The themes there are: (id, label, the user's own), the system's first,
+/// then the mods' (0.2.62, P1)
 pub fn list_themes() -> Vec<(String, String, bool)> {
     let mut out = Vec::new();
     for n in SYSTEM_THEMES {
         let t = theme_named(n);
         out.push((n.to_string(), t.label.to_string(), false));
+    }
+    for (n, _) in mod_themes() {
+        if !out.iter().any(|o| o.0 == n) {
+            let t = theme_named(&n);
+            out.push((n, t.label.to_string(), false));
+        }
     }
     if let Some(d) = user_theme_dir() {
         let mut mine: Vec<String> = std::fs::read_dir(d)
@@ -946,7 +988,19 @@ impl Ui {
 
     fn draw_text(&mut self, bold: bool, x: f32, y: f32, text: &str, px: f32, c: Color) -> f32 {
         let f = if bold { &mut self.bold } else { &mut self.face };
-        self.canvas.text(f, x, y, text, px, c)
+        let tw = self.canvas.text(f, x, y, text, px, c);
+        // The overflow check (RX_UI_CHECK=overflow, G4 2026-12-22): text
+        // that starts inside the current layout's column or row and runs
+        // past its right edge, or past the window's; text cut on purpose
+        // (inside a clip: lists, editors, the browser's page) is not
+        if overflow_check() && !self.canvas.clipped() && !text.trim().is_empty() {
+            let edge = self.layouts.last().map(|l| l.start_x + l.width).unwrap_or(f32::MAX).min(self.canvas.width());
+            let start = self.layouts.last().map(|l| l.start_x).unwrap_or(0.0);
+            if x >= start - 0.5 && x < edge && x + tw > edge + 1.0 {
+                overflow(&format!("text \"{}\" at x {:.0}-{:.0} past its edge {:.0} by {:.0} px", text.chars().take(60).collect::<String>(), x, x + tw, edge, x + tw - edge));
+            }
+        }
+        tw
     }
 
     // ---- input helpers ----
@@ -2935,6 +2989,10 @@ impl Ui {
     /// Open a pop-up menu at x, y (its top left; kept inside the window):
     /// items, "-" for a separator. popup(name) says what is chosen.
     pub fn open_popup(&mut self, name: &str, x: f32, y: f32, items: &[String]) {
+        // The right press that opened it is spent (2026-12-22, the
+        // browser's tab menu): left in, the menu, opened below the pointer,
+        // took it for a press outside itself and closed in the same frame
+        self.input.right_pressed = false;
         let px = self.font_px();
         let mut w: f32 = 160.0 * self.scale;
         for it in items {
@@ -3189,30 +3247,76 @@ impl Ui {
             p[2] = (p[2] as u32 * 45 / 100) as u8;
         }
         let px = self.font_px();
-        let lines: Vec<&str> = message.split('\n').collect();
-        let widest = lines.iter().map(|l| self.face.width(l, px)).fold(0.0, f32::max);
-        let dw = (widest + 48.0 * s).max(320.0 * s).min(w - 40.0 * s);
+        // (2026-12-22, G4: the box was as wide as the message only, and a
+        // long row of buttons, right-aligned from its right edge, ran out
+        // of it on the left; FoxLabs' "Clear every report?") Now as wide
+        // as the title, the message and the buttons, within the window;
+        // where that does not fit, the message wraps by word and the
+        // buttons go on more rows
+        let gap = 10.0 * s;
+        let margin = 24.0 * s;
+        let bws: Vec<f32> = buttons.iter().map(|b| self.face.width(b, px) + 32.0 * s).collect();
+        let row_w = bws.iter().sum::<f32>() + gap * bws.len().saturating_sub(1) as f32;
+        let title_w = self.bold.width(title, px * 1.15);
+        let widest = message.split('\n').map(|l| self.face.width(l, px)).fold(0.0, f32::max);
+        let dw = (widest.max(title_w).max(row_w) + 2.0 * margin).max(320.0 * s).min(w - 40.0 * s).round();
+        let inner = dw - 2.0 * margin;
+        let mut lines: Vec<String> = Vec::new();
+        for l in message.split('\n') {
+            let mut line = String::new();
+            for word in l.split(' ') {
+                let t = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+                if !line.is_empty() && self.face.width(&t, px) > inner {
+                    lines.push(std::mem::replace(&mut line, word.to_string()));
+                } else {
+                    line = t;
+                }
+            }
+            lines.push(line);
+        }
+        // the buttons' rows, in order, each right-aligned
+        let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
+        let mut used = 0.0;
+        for (i, &bw) in bws.iter().enumerate() {
+            let need = if rows.last().unwrap().is_empty() { bw } else { used + gap + bw };
+            if !rows.last().unwrap().is_empty() && need > inner {
+                rows.push(Vec::new());
+                used = bw;
+            } else {
+                used = need;
+            }
+            rows.last_mut().unwrap().push(i);
+        }
         let lh = self.line_h() + 4.0 * s;
-        let dh = 126.0 * s + lines.len() as f32 * lh;
-        let d = Rect::new(((w - dw) / 2.0).round(), ((h - dh) / 2.0).round(), dw.round(), dh);
+        let bh = self.row_h();
+        let dh = 126.0 * s + lines.len() as f32 * lh + (rows.len() - 1) as f32 * (bh + gap);
+        let d = Rect::new(((w - dw) / 2.0).round(), ((h - dh) / 2.0).round(), dw, dh);
         self.canvas.fill_rounded(Rect::new(d.x + 4.0 * s, d.y + 6.0 * s, d.w, d.h), 10.0 * s, 0x101118);
         self.canvas.fill_rounded(d, 10.0 * s, th.surface);
         self.canvas.stroke_rounded(d, 10.0 * s, 1.0, th.accent);
-        self.draw_text(true, d.x + 24.0 * s, d.y + 20.0 * s, title, px * 1.15, th.text);
+        self.draw_text(true, d.x + margin, d.y + 20.0 * s, title, px * 1.15, th.text);
         for (i, l) in lines.iter().enumerate() {
-            self.draw_text(false, d.x + 24.0 * s, d.y + 56.0 * s + i as f32 * lh, l, px, th.dim);
+            self.draw_text(false, d.x + margin, d.y + 56.0 * s + i as f32 * lh, l, px, th.dim);
         }
-        // The buttons, right-aligned; the first has the focus
-        let bh = self.row_h();
-        let mut x = d.right() - 24.0 * s;
-        let mut rects = Vec::new();
-        for b in buttons.iter().rev() {
-            let bw = self.face.width(b, px) + 32.0 * s;
-            x -= bw;
-            rects.push(Rect::new(x, d.bottom() - bh - 20.0 * s, bw, bh));
-            x -= 10.0 * s;
+        // The buttons, right-aligned (the last row at the bottom); the
+        // first has the focus
+        let mut rects = vec![Rect::new(0.0, 0.0, 0.0, 0.0); buttons.len()];
+        for (k, row) in rows.iter().enumerate() {
+            let y = d.bottom() - bh - 20.0 * s - (rows.len() - 1 - k) as f32 * (bh + gap);
+            let mut x = d.right() - margin;
+            for &i in row.iter().rev() {
+                x -= bws[i];
+                rects[i] = Rect::new(x, y, bws[i], bh);
+                x -= gap;
+            }
         }
-        rects.reverse();
+        if overflow_check() {
+            for (i, r) in rects.iter().enumerate() {
+                if r.x < d.x || r.right() > d.right() {
+                    overflow(&format!("dialog \"{title}\": button \"{}\" outside the box", buttons[i]));
+                }
+            }
+        }
         let focus_id = hash(0xd1a1, title);
         let mut sel = self.texts.get(&focus_id).map(|t| t.cursor).unwrap_or(0).min(buttons.len() - 1);
         let mut chosen = None;
@@ -3272,6 +3376,8 @@ impl Ui {
         for l in items {
             widest = widest.max(self.face.width(l, px));
         }
+        // (and its title and two buttons: G4, 2026-12-22)
+        widest = widest.max(self.bold.width(title, px * 1.15)).max(self.face.width(ok, px) + self.face.width("Cancel", px) + 74.0 * s);
         let dw = (widest + 64.0 * s).max(360.0 * s).min(w - 40.0 * s);
         let rh = self.line_h() + 8.0 * s;
         let room = ((h - 40.0 * s - 170.0 * s) / rh).floor().max(3.0) as usize;
@@ -3378,4 +3484,27 @@ impl Ui {
     pub fn set_focus(&mut self, name: &str) {
         self.focus = Some(self.id(name));
     }
+}
+
+/// Whether the overflow check is on (RX_UI_CHECK=overflow in the
+/// environment: G4, 2026-12-22, `run-ui-overflow-test.sh`)
+pub fn overflow_check() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RX_UI_CHECK").is_ok_and(|v| v.split(',').any(|w| w == "overflow")))
+}
+
+/// One overflow found, said once per program on its standard error
+/// ("ui: overflow: PROGRAM: WHAT")
+fn overflow(what: &str) {
+    use std::sync::Mutex;
+    static SEEN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+    let h = hash(0x0f10, what);
+    let mut seen = SEEN.lock().unwrap();
+    if seen.contains(&h) || seen.len() > 200 {
+        return;
+    }
+    seen.push(h);
+    let prog = std::env::args().next().unwrap_or_default();
+    let prog = prog.rsplit('/').next().unwrap_or("?").to_string();
+    eprintln!("ui: overflow: {prog}: {what}");
 }

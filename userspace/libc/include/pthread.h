@@ -86,8 +86,8 @@ int pthread_mutexattr_init(pthread_mutexattr_t *a);
 int pthread_mutexattr_destroy(pthread_mutexattr_t *a);
 int pthread_mutexattr_settype(pthread_mutexattr_t *a, int type);
 
-// Reader-writer locks (2026-12-03, W3: libunwind, C++'s shared_mutex)
-#define PTHREAD_RWLOCK_INITIALIZER {{0}}
+// Reader-writer locks (2026-12-03, W3: libunwind, C++'s shared_mutex;
+// PTHREAD_RWLOCK_INITIALIZER above)
 int pthread_rwlock_init(pthread_rwlock_t *restrict l, const pthread_rwlockattr_t *restrict attr);
 int pthread_rwlock_destroy(pthread_rwlock_t *l);
 int pthread_rwlock_rdlock(pthread_rwlock_t *l);

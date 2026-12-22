@@ -517,7 +517,8 @@ impl Assistant {
         );
         ui.space(8.0);
         let busy = self.busy();
-        ui.row(|ui| {
+        // (on two lines where the window is narrow: G4's check)
+        ui.wrap_row(|ui| {
             ui.label("Your API key");
             let fw = ui.u(320.0);
             let (_, enter) = ui.password_field("labkey", &mut self.key, fw);

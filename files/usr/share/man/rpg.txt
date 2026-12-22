@@ -14,6 +14,8 @@ USAGE
     list [--installed|--upgradable|--held|--apps] [--json]
     depends NAME | rdepends NAME
     hold NAME... | unhold NAME...
+    rollback NAME                a driver package's version before this one,
+                                 again (and held)
     download NAME...             a package file into the current folder
     clean                        empty the download cache
     source list | add [apps] URL SUITE SECTION... | remove N
@@ -114,6 +116,14 @@ REPOSITORIES
     can; a held package (rpg hold) and an upgrade that does not fit are
     kept back.
 
+    Driver packages (Kind: driver: /drivers/NAME/ and its drivers.conf,
+    devmgr's lines) come from their own repository,
+    https://rustux.com/download/drivers (sources.list.d/drivers.list).
+    rpg keeps the file of the installed version and of the one before
+    it; rpg rollback NAME installs that one again and holds it there
+    (installing another version by name, or rpg unhold, ends that hold).
+    After a driver package's install rpg runs devctl rescan.
+
     Publishing: put the packages under REPO/pool (rpg pool-path FILE
     says where), run rpg index REPO (the suite redfox unless --suite
     says another), then sign:
@@ -213,6 +223,8 @@ FILES
     /etc/rpg/keys/apps/*.pub     the keys trusted to sign app sources
     /var/lib/rpg/lists/          the sources' package lists (rpg update)
     /var/cache/rpg/archives/     downloaded packages (rpg clean)
+    /var/lib/rpg/drivers/NAME/   a driver package's current.rpg and
+                                 previous.rpg (rpg rollback)
     /var/lib/rpg/status          the installed packages
     /var/lib/rpg/info/NAME.files what each one installed
     /var/lib/rpg/journal         an operation in progress

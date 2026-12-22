@@ -13,6 +13,8 @@
 #   jstest    /opt/bin/jstest: SpiderMonkey's checks (W4, 2026-12-07)
 #   fonts-cjk /opt/share/fonts/noto-cjk: Chinese, Japanese and Korean fonts
 #             for the browser (2026-12-07; no programs)
+#   tcc       /opt/bin/tcc, /opt/lib/tcc: TinyCC with the C library and its
+#             headers (0.2.62, P3, docs/TCC.md)
 #   web-server nginx, php and sqlite3 together (FoxDen step FD8: a bundle,
 #             FoxDen > Server; no files of its own)
 #
@@ -22,7 +24,7 @@
 # its program's, then -N for our changes: a changed package needs a new
 # -N, since publish-repo.sh refuses to publish a version twice.
 #
-#   scripts/make-server-packages.sh OUTDIR
+#   scripts/make-server-packages.sh OUTDIR [NAME...]   (NAMEs: those alone)
 #
 # Uses rpg built for this computer ($RPG, else built here with cargo).
 set -eu
@@ -30,7 +32,9 @@ set -eu
 # builder (root's 022, a development account's 002: 2026-12-18)
 umask 022
 cd "$(dirname "$0")/.."
-OUT=${1:?usage: scripts/make-server-packages.sh OUTDIR}
+OUT=${1:?usage: scripts/make-server-packages.sh OUTDIR [NAME...]}
+shift
+ONLY=" $* "
 S=userspace/server
 if [ -z "${RPG:-}" ]; then
     HOSTT=$(rustc -vV | sed -n 's/^host: //p')
@@ -46,6 +50,7 @@ trap 'rm -rf "$T"' EXIT
 make() {
     local name=$1 d=$T/$1 p v
     shift
+    [ "$ONLY" = "  " ] || [[ $ONLY == *" $name "* ]] || return 0
     cp -a "$S/$name" "$d"
     mkdir -p "$d/opt/bin"
     for p in "$@"; do
@@ -55,6 +60,7 @@ make() {
     case $name in
         php) mkdir -p "$d/etc/php/conf.d" ;;
         nginx) mkdir -p "$d/etc/nginx/conf.d" "$d/etc/nginx/default.d" ;;
+        mariadb) mkdir -p "$d/etc/mariadb/conf.d" ;;
     esac
     # rpg's files are root's: the tree's modes (git keeps 644 and 755)
     find "$d" -type d -exec chmod 755 {} +
@@ -75,3 +81,4 @@ make mariadb mariadbd mariadb mariadb-dump
 make web-server
 make jstest jstest
 make fonts-cjk
+make tcc tcc

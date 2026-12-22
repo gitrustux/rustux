@@ -561,6 +561,8 @@ struct App {
     confirm_send: Option<String>,
     /// Reports to take off this computer, asked first (2026-12-17)
     confirm_clear: Option<Vec<String>>,
+    /// --confirm-clear: "Clear all" asked at once (the overflow test, G4)
+    clear_at_start: bool,
     /// Deleting sent reports from rustux.com: what came of it
     clearing: Arc<Mutex<Option<Option<String>>>>,
     sending: Arc<Mutex<Option<Option<(String, Result<diag::Receipt, String>)>>>>,
@@ -1458,7 +1460,7 @@ impl App {
                         self.confirm_clear = Some(vec![n.clone()]);
                     }
                 }
-                if ui.button(&format!("Clear all ({})…", names.len())) {
+                if ui.button(&format!("Clear all ({})…", names.len())) || std::mem::take(&mut self.clear_at_start) {
                     self.confirm_clear = Some(names.clone());
                 }
             });
@@ -1802,6 +1804,7 @@ fn main() {
         saved_sel: None,
         confirm_send: None,
         confirm_clear: None,
+        clear_at_start: args.iter().any(|a| a == "--confirm-clear"),
         clearing: Arc::new(Mutex::new(None)),
         sending: Arc::new(Mutex::new(None)),
         send_status: String::new(),

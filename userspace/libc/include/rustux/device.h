@@ -154,6 +154,7 @@ typedef struct {
 #define RX_DRV_FLAG_DISPLAY   4u   // serves the screen
 #define RX_DRV_FLAG_KERNEL    8u   // the kernel's own device (left alone)
 #define RX_DRV_FLAG_PACKAGE  16u   // from /drivers/ID (a driver package)
+#define RX_DRV_FLAG_FALLBACK 32u   // a driver package's driver kept failing: the next one instead (FoxLabs AI9)
 
 typedef struct {
     char where[24];

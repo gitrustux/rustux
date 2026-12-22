@@ -962,6 +962,69 @@ brought forward when started again. It prints `browser: app ...` lines
 (`app ID "NAME" WxH`, `app: URL opened in the web browser`, `app: started
 again, the window brought forward`). `scripts/run-webapp-test.sh`.
 
+## 0.2.62 group 1: stacks, the tab menu, sign-in, a second browser (2026-12-22, Web Browser 4.1.0-18)
+
+From the PC's report of 0.2.61 (`~rxdev/incoming/20261222-5038bd8a632c048b`,
+`docs/design/plan-0.2.62.md`):
+
+- **Pages' errors keep their stacks (G1).** Gmail and Drive both stop on
+  `Error: int64` from Google's protobuf code (`if(!wca(a))throw
+  Error("int64")`: a 64-bit field got a value that is neither a BigInt,
+  a finite number nor a decimal string); which value, the log could not
+  say: Servo reports an uncaught error without its stack, and the 400
+  characters kept held less than one of Google's script addresses.
+  `errors.js`, put into every page and frame, sends each uncaught error
+  and unhandled rejection with its stack (`\u0001rxerr`, as the
+  passwords' messages); the log and `page-errors.txt` say `error: MESSAGE
+  at [1]:LINE:COL | stack: f@[1]:L:C < g@[2]:L:C | scripts: [1] ADDRESS
+  [2] ADDRESS`, each script's address once (queries still left out). The
+  log gets the first four frames, the file up to 40 (6000 characters).
+  The next report from the PC names the caller; Google's scripts are
+  public, so the code around it can then be read.
+- **The tab's menu (G2).** A right click on a tab: New tab, Reload,
+  Duplicate, Mute tab (Unmute tab), Bookmark tab (Remove bookmark),
+  Close tab, Close other tabs, Close tabs to the right, Reopen closed
+  tab (each only where it applies). Not in an app window. A tab whose
+  page plays shows a speaker before its close button (Servo's media
+  session: `PlaybackStateChange`), struck through when muted; a click on
+  it mutes or unmutes. Muting is `mute.js` in every page and frame: the
+  page's audio and video elements muted, those that start later too, and
+  passed on to its frames (directly when they are of the same origin, by
+  `postMessage` otherwise; a frame made later asks its parent); what the
+  page had muted itself stays muted. **Frames had no user scripts at all**
+  (found with the test): Servo's script thread makes a frame's first
+  document itself and gave it no `UserContentManager`, so `mute.js`,
+  `errors.js` and the passwords' script ran in top-level pages only.
+  `ports/servo/patch.py` (servo-script) now gives a frame its page's (the
+  manager whose scripts the parent window holds), so all three run in
+  frames too. **Not covered:
+  Web Audio** (it does not go through the elements). The toolkit's
+  `open_popup` now spends the right press that opened it: a menu opened
+  below the pointer took that press for one outside itself and closed in
+  the same frame.
+- **Sign-in through other addresses (G5).** Google's sign-in comes back
+  through `https://accounts.youtube.com/accounts/SetSID`; Guacable's
+  `Sign-In` had only accounts.google.com, so the app sent that step to the
+  web browser, where it arrived without what the sign-in had sent: Google
+  answered "Error 400 (Bad Request)", the window the owner closed (the app
+  was signed in already). An app window now keeps every address of a
+  sign-in that began at a `Sign-In` address until it is back in the
+  Scope (`webapp.rs` `route`; 10 minutes at most); Guacable 1.0.1 lists
+  accounts.youtube.com as well.
+- **No crash for a second browser (G6).** That step started a second
+  browser while the first was open; it found the first's session marked
+  `running`, took it for a crash, restored the first's tab and FoxLabs
+  sent a crash report. A browser that finds another one's mark on the
+  storage (its "in-use" file, fresh) now neither restores nor saves the
+  session ("session: another browser is open; this one keeps no
+  session"), as it already kept none of the storage.
+
+Seen in the same report, not changed: "SecurityError: The operation is
+insecure" from four scripts in the second a page was being left
+(Cloudflare's beacon at `window.location.origin`, Google's bar at
+`clearTimeout`); Alpine.js from unpkg failing to parse on Guacable's login
+page (`cdn.min.js:3:36 unexpected token ':'`).
+
 ## Not yet
 
 - **Modern JavaScript** in NetSurf: Duktape is ES5.1 (above); Servo
@@ -978,6 +1041,13 @@ again, the window brought forward`). `scripts/run-webapp-test.sh`.
 YouTube's pattern with it on and off (`browser.conf`), and with
 `YT_REPLAY=DIR` (or `YT_RECORD=DIR` to record first) a recorded YouTube
 watch page served offline: its related videos' thumbnails, on and off.
+
+`scripts/run-browser-tabs-test.sh` (0.2.62 group 1): an error thrown three
+calls deep and a rejection logged with their stacks and the script once; a
+second browser opened while one is (no tabs restored, no crash counted); a
+page and its frame playing a tone (the tab known to play); the tab's
+right-click menu, Mute and Unmute (the page and its frame), Duplicate,
+Close other tabs, Reopen closed tab.
 
 `scripts/run-browser-b2-test.sh` (B2): the textarea's rows as lines, a
 YouTube-like page's seeks while playing (it appends only on `waiting`)

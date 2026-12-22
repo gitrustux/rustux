@@ -65,6 +65,14 @@ fi
 if [ "$1" = db ]; then
     rpg install -y /mnt/pkgs/mariadb_*.rpg
     echo "DBPKG status=$?"
+    # Its settings' folder (G3, 2026-12-22): my.cnf names it with
+    # !includedir; without it MariaDB stops ("Fatal error in defaults
+    # handling", the PC's)
+    test -d /etc/mariadb/conf.d && echo "CONFD there"
+    mariadb --print-defaults > /dev/null 2>&1; echo "DEFAULTS status=$?"
+    mv /etc/mariadb/conf.d /tmp/confd-away
+    mariadb --print-defaults 2>&1 | head -2; echo "NOCONFD status=$?"
+    mv /tmp/confd-away /etc/mariadb/conf.d
     for i in $(seq 120); do grep -q "ready for connections" /var/log/mariadb/error.log 2>/dev/null && break; sleep 1; done
     svc status mariadb | head -4
     ls -l /etc/mariadb/root-password

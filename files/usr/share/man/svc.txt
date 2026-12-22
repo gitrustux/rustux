@@ -4,6 +4,7 @@ USAGE
     svc [list]
     svc status [UNIT...]
     svc start|stop|restart UNIT...
+    svc run UNIT                   a scheduled job's run now (as start, no wait)
     svc enable|disable [--now] UNIT...
     svc reload                     read /etc/svc again (systemctl daemon-reload);
                                    reload UNIT restarts it
@@ -44,10 +45,28 @@ UNIT FILES
     console=yes            holds the console (login, a shell)
     system_job=yes         gets the system job (to look at and end processes)
     keep_processes=yes     what it started stays when it ends (mounts)
+    schedule=WHEN          a scheduled job: run at these times, not at boot
+    persistent=yes         run once at boot if a time passed while off
+    random_delay=TIME      start up to TIME later (30s, 15m, 1h)
 
     The unit's stdout and stderr go to the system log under its name
     (logs -u NAME); a line starting <N> (0-7) has priority N. It runs in
     a job of its own: when its program ends, everything it started ends.
+
+SCHEDULED JOBS
+    A unit with schedule= is a job (cron, systemd's timers): enabled, it
+    starts at each time its schedule gives (the system's local time)
+    instead of at boot, runs as its user and logs like any unit. WHEN is
+      hourly                 at minute 0
+      daily [HH:MM]          every day (00:00)
+      weekly [DAY] [HH:MM]   DAY sun..sat (mon 00:00)
+      monthly [D] [HH:MM]    day D of the month (1 00:00)
+      every N[s|m|h|d]       every N from the last run (at least 10s)
+      M H DOM MON DOW        cron's five fields: *, lists, ranges, */N
+    A run still going when the next is due makes that one skipped (logged).
+    A clock put forward runs one missed run, not each. svc list shows the
+    next run; svc run NAME starts one now. persistent=yes keeps the last
+    run in /var/lib/svc/NAME.last. System units only (per-user jobs later).
 
 TARGETS
     multi-user (the default): every enabled unit, a login on the console.
@@ -62,9 +81,10 @@ EXAMPLES
     sudo svc restart authd
     sudo svc enable --now myservice  start it now and at every boot
     systemctl is-active logd
+    svc run backup                   the job backup, now
 
 FILES
-    /etc/svc/*.svc, /etc/svc/enabled/
+    /etc/svc/*.svc, /etc/svc/enabled/, /var/lib/svc/NAME.last
 
 SEE ALSO
     logs, logger, rustux (docs/SERVICES.md)

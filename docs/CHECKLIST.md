@@ -249,7 +249,7 @@ Server handoff: `prod/_step8/apply.sh`, then **rebuild the live image**. Details
 - [x] Stand-in commands until step 11: `ls [-l] [-a]`, `mkdir [-p]`, `rm [-r] [-f]`, `mv`, `cat FILE...`, `upper`
 - [x] QEMU: 1, 4 and 12 CPUs, PS/2 and USB, 128 MB; all tests pass, 1200 program starts in a row (no connection leaks)
 - [x] **Laptop test (2026-11-04)**: all passed
-- [ ] Later: symbolic links; `fsd` with more than one request at a time; built-ins inside pipelines
+- [ ] Later: symbolic links; `fsd` with more than one request at a time (built-ins inside pipelines: 0.2.62, S1)
 - **Done when:** `echo hi > /tmp/a`, `cat /tmp/a`, a two-stage pipe (`cat /tmp/a | upper`, a test filter), `cd /tmp` and `pwd` work, programs start from `/bin` through the userspace loader, and the kernel contains no filesystem code ✅ (QEMU and laptop)
 
 ### Step 9: Process and system information (rustux `884c611`, rustica `e015224`)
@@ -738,8 +738,15 @@ What is left after 0.2.58's group 1, in order (the plan for groups 2-4 is `docs/
 - [ ] Console keystrokes lost while the kernel is busy (found 2026-12-22 with the web app test: `sysinfod`'s TASK_STATS of every process every 2 s; 2 of 4 typed lines lost in a probe, none with it stopped). `Vmar::stats` was quadratic in the mappings under the address space's spin lock: made linear, the probe lost none. Not found: why a busy kernel loses keys at all, not only delays them (likely the keyboard's queue read too late); a test that types under load would show it
 
 **After them** (each its own handoff; planned 2026-12-22 in `docs/design/plan-0.2.62.md`, approved 2026-12-22: 0.2.62 = the owner's fixes (Gmail and Drive with evidence, the tab menu, MariaDB), the system items and the packages below; 0.2.63 = AI2b and Helix)
-- [ ] Scheduled jobs (cron-style); double-width characters in Terminal; shell built-ins in pipelines; USB hub port changes (the KVM case)
-- [ ] TCC (T1) and Helix (T2); M1 mod packages; AI9 driver packages; the build service (`docs/design/app-build-service.md`); MariaDB's start
+- [x] S1, shell built-ins in pipelines (2026-12-22, QEMU: all parts at the same time, the last in the shell; `USERSPACE.md` "The shell", `run-shell-pipe-test.sh`)
+- [x] S2 and S3, double-width characters and font fallbacks in Terminal (2026-12-22, QEMU: `APPS.md` "Terminal", `run-terminal-wide-test.sh`; the CJK font was already the package `fonts-cjk`)
+- [x] S4, USB hubs' port changes and endpoint recovery (2026-12-22, QEMU: `DRIVERS.md` "USB hubs", `run-usb-hub-test.sh`; the PC's KVM switch to try)
+- [x] S5, scheduled jobs (2026-12-22, QEMU: `SERVICES.md` "Scheduled jobs", `man svc`, `test-svc-schedule.sh`, `run-svc-schedule-test.sh`; system units only)
+- [x] P1, mod packages (2026-12-22, QEMU: `Kind: mod`, themes and wallpapers, `MODS.md`, `run-mod-test.sh`; fonts and icon packs later, M2-M5)
+- [x] P3, TinyCC as the package `tcc` (2026-12-22, QEMU: `TCC.md`, `run-tcc-test.sh`)
+- [x] MariaDB's start (G3, 2026-12-22, QEMU: the missing `conf.d`; `run-server-test.sh`)
+- [x] P2, driver packages (AI9) (2026-12-22: their own signed repository `download/drivers`, `fetch-drivers.sh`, `publish-drivers.sh`, `rpg rollback`, devmgr's fallback, FoxDen > Drivers, the `hwdb` package; `DRIVERS.md` "Driver packages", `rpg-driver-test.sh`, `run-drivers-publish-test.sh`, `run-drivers-test.sh`, the LB1 test; no real driver package published yet)
+- [ ] Helix (T2); the build service (`docs/design/app-build-service.md`)
 
 **FoxLabs (`LABS.md`)**
 - [ ] **AI2b, reference captures and the test rig** (added 2026-12-21): the Linux reference capture (`tools/rx-refcapture.sh`); `diagreport --registers` with each driver's `DUMP`; `diagcompare`; the persistent crash log; a serial console on the PC; network boot of test builds; a remote reset (optional); the site suite every night; reports grouped by signature on the server
@@ -751,6 +758,6 @@ What is left after 0.2.58's group 1, in order (the plan for groups 2-4 is `docs/
 - [ ] AI7, left: the model's hardware-test tool; interrupt and DMA counters for the watchdog; function-level reset before and after; the done-when on the PC's rtl8125
 - [ ] AI7b, left: Intel VT-d; interrupt remapping; PCI segments other than 0
 - [ ] AI8: pull requests to `gitrustux/drivers`, CI with the GPL similarity check, the rustux.com API (sending reports is done: AI8-lite, `_stepLB5`)
-- [ ] AI9: driver packages through the release pipeline, FoxDen > Drivers, rollback of a driver that fails
+- [x] AI9: driver packages through the release pipeline, FoxDen > Drivers, rollback of a driver that fails (0.2.62, P2; left: the first real driver package from `gitrustux/drivers`)
 - [ ] AI10: the hardware testing network
 - [ ] AI11: other providers, local models, Rustica Studio

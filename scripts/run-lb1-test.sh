@@ -13,7 +13,8 @@
 #   devctl unbind, bind (a copy of the driver), restore; a program others
 #     may change refused; a non-root user refused
 #   a driver package's drivers.conf (/drivers/ID) with "override": taken
-#     by devctl restore, given back when removed
+#     by devctl restore, given back when removed; one whose driver keeps
+#     failing: the image's instead, until its file changes (FoxLabs AI9)
 #   hwinfo: support levels from the hardware database, --unsupported,
 #     --device, --json parses
 # Exit status 0 if all is well.
@@ -194,6 +195,24 @@ check(re.search(r'edu2\s+running', out) is not None and '/drivers/test.edu/drive
       'devctl restore: the package\'s driver (override) takes the device')
 out = sh('rm -r /drivers/test.edu; devctl restore %s; sleep 2; devctl %s' % (EDU, EDU))
 check(re.search(r'edu\s+running', out) is not None and 'program: /bin/edu' in out, 'the package gone: back to /bin/edu')
+
+# 6b. A driver package's driver that keeps failing (FoxLabs AI9): the
+# image's line instead (an event, devctl says so); devctl rescan with its
+# file unchanged leaves the fallback; its file replaced (a new version,
+# rpg rollback): tried again
+out = sh('mkdir -p /drivers/test.bad; cp /bin/hello /drivers/test.bad/bad; chmod 755 /drivers/test.bad/bad; '
+         'echo "1234:11e8 /drivers/test.bad/bad override" > /drivers/test.bad/drivers.conf; devctl restore %s; sleep 5; devctl %s; devctl events -n 8' % (EDU, EDU), 40)
+check(re.search(r'edu\s+running', out) is not None and 'a fallback' in out and 'program: /bin/edu' in out,
+      'a package\'s driver ending 5 times in a row: the image\'s /bin/edu instead')
+check('falling back to /bin/edu' in out, 'an event says so')
+out = sh('devctl rescan; sleep 1; devctl %s' % EDU)
+check('a fallback' in out and 'program: /bin/edu' in out, 'devctl rescan, its file the same: still the fallback')
+out = sh('cp /bin/edu /drivers/test.bad/bad.new; chmod 755 /drivers/test.bad/bad.new; mv /drivers/test.bad/bad.new /drivers/test.bad/bad; '
+         'devctl rescan; sleep 2; devctl %s; devctl events -n 4' % EDU)
+check(re.search(r'bad\s+running', out) is not None and 'a fallback' not in out and 'changed: trying it again' in out,
+      'its file replaced, devctl rescan: the package\'s driver again')
+out = sh('rm -r /drivers/test.bad; devctl restore %s; sleep 2; devctl %s' % (EDU, EDU))
+check(re.search(r'edu\s+running', out) is not None and 'program: /bin/edu' in out, 'the package gone: /bin/edu')
 out = sh('svc status drivers')
 check(re.search(r'exited|inactive', out) is not None, 'the drivers unit ran at boot (devctl rescan)')
 

@@ -64,6 +64,9 @@ static int last_status;
 static int interactive;
 static const char *script_name = "shell";
 static int opt_errexit, opt_xtrace;
+// A part of a pipeline run by another shell (RX_SH_STAGE), whose $$ and
+// $? that shell gave (RX_SH_PID, RX_SH_STATUS); shell_pid 0: getpid()
+static int stage_mode, shell_pid;
 
 // Control flow out of loops and functions
 static int breaking, continuing, returning, exiting;
@@ -247,7 +250,7 @@ static int pos_argc;
 // ---- functions and aliases ----
 
 struct node;
-struct func { char *name; struct node *body; };
+struct func { char *name; struct node *body; char *src; /* its definition's text, for pipeline stages (S1) */ };
 static struct func funcs[128];
 static int nfuncs;
 
@@ -301,6 +304,7 @@ struct node {
     char *name;         // for variable, function name
     int has_in;         // for ... in
     struct case_item *cases;
+    char *src;          // a pipeline stage's or a function's text (S1)
 };
 
 static struct node *new_node(int type, int line) {
@@ -337,6 +341,7 @@ static void free_node(struct node *n) {
     free_node(n->b);
     free_node(n->c);
     free(n->name);
+    free(n->src);
     for (struct case_item *c = n->cases, *nx; c; c = nx) {
         nx = c->next;
         for (int i = 0; i < c->npats; i++) free(c->pats[i]);
@@ -361,6 +366,7 @@ struct lexer {
     char *text;         // T_WORD: raw text
     int rfd, rop;       // T_REDIR
     int tok_line;
+    size_t tok_start;   // where the current token begins in src (S1)
     struct redir *pending[16]; // here-documents waiting for the end of the line
     int npending;
     int incomplete;     // ran out of input inside something unfinished
@@ -507,6 +513,7 @@ static void next_token(struct lexer *l) {
         break;
     }
     l->tok_line = l->line;
+    l->tok_start = l->pos;
     if (l->pos >= l->len) {
         l->tok = T_EOF;
         return;
@@ -833,6 +840,16 @@ static struct node *parse_compound(struct lexer *l) {
     return 0;
 }
 
+// The source from START to where the current token begins, without the
+// blanks and newlines at its end (S1: a pipeline stage's text, run again
+// by a child shell; a function's definition, given to it)
+static char *span_text(struct lexer *l, size_t start) {
+    size_t end = l->tok_start < l->len ? l->tok_start : l->len;
+    if (start > end) start = end;
+    while (end > start && (l->src[end - 1] == ' ' || l->src[end - 1] == '\t' || l->src[end - 1] == '\n')) end--;
+    return xstrndup(l->src + start, end - start);
+}
+
 static struct node *parse_command(struct lexer *l) {
     if (l->error || l->incomplete) return 0;
     if (is_word(l, "!")) {
@@ -861,6 +878,7 @@ static struct node *parse_command(struct lexer *l) {
             while (q < l->len && (l->src[q] == ' ' || l->src[q] == '\t')) q++;
             if (q < l->len && l->src[q] == ')') {
                 struct node *f = new_node(N_FUNC, l->tok_line);
+                size_t fstart = l->tok_start;
                 f->name = l->text;
                 l->text = 0;
                 l->pos = q + 1;
@@ -869,6 +887,7 @@ static struct node *parse_command(struct lexer *l) {
                 f->a = parse_compound(l);
                 if (!f->a) unexpected(l);
                 else parse_trailing_redirs(l, f->a);
+                f->src = span_text(l, fstart);
                 free_node(n);
                 return f;
             }
@@ -886,15 +905,21 @@ static struct node *parse_command(struct lexer *l) {
 }
 
 static struct node *parse_pipeline(struct lexer *l) {
+    size_t s0 = l->tok_start;
     struct node *first = parse_command(l);
     if (!first || l->tok != T_PIPE) return first;
+    free(first->src);
+    first->src = span_text(l, s0);
     struct node *p = new_node(N_PIPE, first->line);
     add_kid(p, first);
     while (l->tok == T_PIPE && !l->error && !l->incomplete) {
         next_token(l);
         skip_newlines(l);
+        size_t s = l->tok_start;
         struct node *c = parse_command(l);
         if (!c) break;
+        free(c->src);
+        c->src = span_text(l, s);
         add_kid(p, c);
     }
     return p;
@@ -1033,7 +1058,7 @@ static const char *param_value(const char *name) {
         switch (name[0]) {
         case '?': snprintf(buf, sizeof buf, "%d", last_status); return buf;
         case '#': snprintf(buf, sizeof buf, "%d", pos_argc); return buf;
-        case '$': snprintf(buf, sizeof buf, "%d", (int)getpid()); return buf;
+        case '$': snprintf(buf, sizeof buf, "%d", shell_pid ? shell_pid : (int)getpid()); return buf;
         case '!': snprintf(buf, sizeof buf, "%ld", last_bg); return buf;
         case '-':
             snprintf(buf, sizeof buf, "%s%s%s", opt_errexit ? "e" : "", opt_xtrace ? "x" : "", interactive ? "i" : "");
@@ -2222,6 +2247,208 @@ static int pipe_sequential(struct node *p) {
     return status;
 }
 
+// ---- pipelines with built-ins, functions or compound commands (S1) ----
+
+// TEXT in single quotes for the shell to read back
+static void sq_append(char **buf, size_t *len, size_t *cap, const char *t) {
+    for (;;) {
+        size_t need = *len + strlen(t) * 4 + 8;
+        if (need <= *cap) break;
+        *cap = need * 2;
+        *buf = realloc(*buf, *cap);
+        if (!*buf) exit(2);
+    }
+    char *o = *buf + *len;
+    *o++ = '\'';
+    for (const char *c = t; *c; c++) {
+        if (*c == '\'') { memcpy(o, "'\\''", 4); o += 4; }
+        else *o++ = *c;
+    }
+    *o++ = '\'';
+    *o = 0;
+    *len = (size_t)(o - *buf);
+}
+
+static void raw_append(char **buf, size_t *len, size_t *cap, const char *t) {
+    size_t n = strlen(t);
+    if (*len + n + 1 > *cap) {
+        *cap = (*len + n + 1) * 2;
+        *buf = realloc(*buf, *cap);
+        if (!*buf) exit(2);
+    }
+    memcpy(*buf + *len, t, n + 1);
+    *len += n;
+}
+
+// What a child shell needs to run one part of a pipeline as this shell
+// would (a subshell's state, as POSIX gives one): the variables that are
+// not exported (those exported go in its environment), the functions,
+// the aliases, then -e and -x; the part itself goes in its environment
+// (RX_SH_PART), run once that is done and $? set again (the assignments
+// would have made it 0). Traps are not passed (POSIX resets them in a
+// subshell); the positional parameters go as its arguments, $? and $$ in
+// its environment (RX_SH_STATUS, RX_SH_PID)
+static char *stage_script(void) {
+    char *b = 0;
+    size_t len = 0, cap = 0;
+    raw_append(&b, &len, &cap, "");
+    for (int i = 0; i < nvars; i++) {
+        if (vars[i].exported) continue;
+        raw_append(&b, &len, &cap, vars[i].name);
+        raw_append(&b, &len, &cap, "=");
+        sq_append(&b, &len, &cap, vars[i].value);
+        raw_append(&b, &len, &cap, "\n");
+    }
+    for (int i = 0; i < nfuncs; i++) {
+        if (!funcs[i].src) continue;
+        raw_append(&b, &len, &cap, funcs[i].src);
+        raw_append(&b, &len, &cap, "\n");
+    }
+    for (int i = 0; i < naliases; i++) {
+        raw_append(&b, &len, &cap, "alias ");
+        raw_append(&b, &len, &cap, aliases[i].name);
+        raw_append(&b, &len, &cap, "=");
+        sq_append(&b, &len, &cap, aliases[i].value);
+        raw_append(&b, &len, &cap, "\n");
+    }
+    if (opt_errexit) raw_append(&b, &len, &cap, "set -e\n");
+    if (opt_xtrace) raw_append(&b, &len, &cap, "set -x\n");
+    return b;
+}
+
+// Whether a part of a pipeline is one program (no built-in, function,
+// alias, compound command or assignments alone): ARGV its words
+static int stage_is_program(struct node *st, char ***argv, int *argc) {
+    *argv = 0;
+    if (st->type != N_SIMPLE) return 0;
+    int nassign = count_assignments(st->words, st->nwords);
+    if (nassign == st->nwords || find_alias(st->words[nassign])) return 0;
+    *argv = expand_words(st->words + nassign, st->nwords - nassign, argc);
+    if (*argc == 0 || is_builtin((*argv)[0]) || find_func((*argv)[0])) {
+        free_argv(*argv);
+        *argv = 0;
+        return 0;
+    }
+    return 1;
+}
+
+static int pipe_mixed(struct node *p) {
+    rx_handle_t job = 0, procs[MAX_STAGES] = { 0 };
+    int status = 0, prev_read = -1, n = p->nkids;
+    struct node *last = p->kids[n - 1];
+    struct saved_fds outer = { { 0 }, 0 };
+    fflush(stdout);
+    save_fd(&outer, 0);
+    save_fd(&outer, 1);
+    save_fd(&outer, 2);
+    if (rx_job_create(rx_job_default, 0, &job) != RX_OK) job = 0;
+    char st_env[32], pid_env[32];
+    snprintf(st_env, sizeof st_env, "RX_SH_STATUS=%d", last_status);
+    snprintf(pid_env, sizeof pid_env, "RX_SH_PID=%d", shell_pid ? shell_pid : (int)getpid());
+    int last_here = 0;
+    for (int i = 0; i < n; i++) {
+        struct node *st = p->kids[i];
+        for (int k = 0; k < 3; k++) dup2(outer.fd[k], k);
+        if (prev_read >= 0) {
+            dup2(prev_read, 0);
+            close(prev_read);
+            prev_read = -1;
+        }
+        int pp[2] = { -1, -1 };
+        if (i + 1 < n && pipe(pp) == 0) {
+            dup2(pp[1], 1);
+            close(pp[1]);
+            prev_read = pp[0];
+        }
+        char **argv = 0;
+        int argc = 0;
+        int prog = stage_is_program(st, &argv, &argc);
+        if (!prog && i == n - 1) {
+            // The last part, not a program: in this shell, as before (so
+            // `... | read v` sets v), reading the others as they write
+            last_here = 1;
+            if (argv) free_argv(argv);
+            break;
+        }
+        struct saved_fds s = { { 0 }, 0 };
+        int st_status = apply_redirs(st->redirs, &s);
+        if (st_status == 0 && prog) {
+            char path[PATH_MAX];
+            xtrace(argc, argv);
+            st_status = find_program(argv[0], path, sizeof path, 0);
+            if (st_status == 0) {
+                int nassign = count_assignments(st->words, st->nwords);
+                char **assigns = expand_assignments(st->words, nassign);
+                char **env = child_env(assigns, nassign);
+                if (start_program(job ? job : rx_job_default, path, argv, env, &procs[i]) != RX_OK) {
+                    fprintf(stderr, "shell: cannot start %s: %s\n", argv[0], strerror(errno));
+                    st_status = 126;
+                    procs[i] = 0;
+                }
+                free(env);
+                free_argv(assigns);
+            }
+        } else if (st_status == 0) {
+            // A child shell for this part (its redirections are its own)
+            char *script = stage_script();
+            int na = 0;
+            char **v = xmalloc((size_t)(pos_argc + 6) * sizeof *v);
+            v[na++] = "/bin/shell";
+            v[na++] = "-c";
+            v[na++] = script;
+            v[na++] = (char *)script_name;
+            for (int k = 0; k < pos_argc; k++) v[na++] = pos_argv[k];
+            v[na] = 0;
+            char *part = xmalloc(strlen(st->src) + 16);
+            strcpy(part, "RX_SH_PART=");
+            strcat(part, st->src);
+            char *extra[] = { st_env, pid_env, "RX_SH_STAGE=1", part };
+            char **env = child_env(extra, 4);
+            if (start_program(job ? job : rx_job_default, "/bin/shell", v, env, &procs[i]) != RX_OK) {
+                fprintf(stderr, "shell: cannot start a shell for part %d of the pipeline: %s\n", i + 1, strerror(errno));
+                st_status = 126;
+                procs[i] = 0;
+            }
+            free(env);
+            free(v);
+            free(script);
+            free(part);
+        }
+        if (argv) free_argv(argv);
+        for (int k = 0; k < 10; k++) {
+            if (!(s.used & (1 << k))) continue;
+            if (k > 2 && s.fd[k] >= 0) dup2(s.fd[k], k);
+            if (s.fd[k] >= 0) close(s.fd[k]);
+        }
+        if (i == n - 1) status = st_status;
+    }
+    if (prev_read >= 0) close(prev_read);
+    if (last_here) {
+        // fds 0-2: the pipe in, the shell's out; then the pipe let go, so
+        // the others see it closed if they are still writing
+        status = exec_node(last);
+        fflush(stdout);
+        restore_fds(&outer);
+        int any = 0;
+        for (int i = 0; i < n - 1; i++) any |= procs[i] != 0;
+        if (any) {
+            int code = wait_foreground(job, procs, n - 1, n - 2);
+            if (code == 130) status = 130;
+        }
+    } else {
+        restore_fds(&outer);
+        int any = 0;
+        for (int i = 0; i < n; i++) any |= procs[i] != 0;
+        if (any) {
+            int last_ran = procs[n - 1] != 0;
+            int code = wait_foreground(job, procs, n, n - 1);
+            if (last_ran || code == 130) status = code;
+        }
+    }
+    if (job) rx_handle_close(job);
+    return status;
+}
+
 static int exec_pipe(struct node *p) {
     // Programs only? Expand each stage's words to find out.
     char **argvs[MAX_STAGES];
@@ -2240,10 +2467,19 @@ static int exec_pipe(struct node *p) {
             break;
         }
     }
-    int status = all ? pipe_concurrent(p, argvs, argcs) : pipe_sequential(p);
-    for (int i = 0; i < k && i < MAX_STAGES && all; i++) free_argv(argvs[i]);
-    if (!all)
+    // (S1, 2026-12-22) Built-ins, functions and compound commands run as
+    // child shells, all parts at once, the last in this shell; one after
+    // another through files only where a part's text is not known or has
+    // a here-document
+    int mixed = !all && p->nkids <= MAX_STAGES;
+    for (int i = 0; mixed && i < p->nkids; i++)
+        if (!p->kids[i]->src || strstr(p->kids[i]->src, "<<")) mixed = 0;
+    if (!all && k < MAX_STAGES)
         for (int i = 0; i < k; i++) free_argv(argvs[i]);
+    if (!all)
+        return mixed ? pipe_mixed(p) : pipe_sequential(p);
+    int status = pipe_concurrent(p, argvs, argcs);
+    for (int i = 0; i < k; i++) free_argv(argvs[i]);
     return status;
 }
 
@@ -2289,10 +2525,39 @@ static int exec_subshell(struct node *n) {
 static int exec_node(struct node *n) {
     if (!n || stopping()) return last_status;
     if (check_interrupt()) return 130;
+    // A loop, if or case with redirections of its own (`while read l; do
+    // ...; done < FILE`): around it (2026-12-22: they were ignored, and such
+    // a loop read the console). Simple commands, { } and ( ) do their own
+    if (n->redirs && n->type != N_SIMPLE && n->type != N_GROUP && n->type != N_SUBSHELL) {
+        struct saved_fds s = { { 0 }, 0 };
+        fflush(stdout);
+        if (apply_redirs(n->redirs, &s)) {
+            restore_fds(&s);
+            last_status = 1;
+            return 1;
+        }
+        struct redir *r = n->redirs;
+        n->redirs = 0;
+        int st = exec_node(n);
+        n->redirs = r;
+        fflush(stdout);
+        restore_fds(&s);
+        return st;
+    }
     int st = 0;
     switch (n->type) {
     case N_SIMPLE:
         st = exec_simple(n, 0);
+        // A part of a pipeline whose reader has gone (`... | head -1`):
+        // stop, as a writer killed by SIGPIPE would (128 + 13)
+        if (stage_mode) {
+            fflush(stdout);
+            if (ferror(stdout)) {
+                int e = errno;
+                clearerr(stdout);
+                if (e == EPIPE) exit(141);
+            }
+        }
         break;
     case N_PIPE:
         st = exec_pipe(n);
@@ -2438,6 +2703,9 @@ static int exec_node(struct node *n) {
         // The body is kept: taken out of the tree, which is freed
         funcs[i].body = n->a;
         n->a = 0;
+        free(funcs[i].src);
+        funcs[i].src = n->src;
+        n->src = 0;
         st = 0;
         break;
     }
@@ -3300,6 +3568,19 @@ int main(int argc, char **argv) {
     init_ctl = rx_take_startup_handle(RX_PA_USER0);
     sys_job = rx_take_startup_handle(RX_PA_JOB_SYSTEM);
     if (rx_fd_handle(0) && isatty(0)) rx_handle_duplicate(rx_fd_handle(0), RX_RIGHT_SAME_RIGHTS, &console);
+    // From a shell running a pipeline (pipe_mixed): not passed further
+    char *part = 0;
+    int part_status = 0;
+    if (getenv("RX_SH_STAGE")) {
+        stage_mode = 1;
+        if (getenv("RX_SH_PID")) shell_pid = atoi(getenv("RX_SH_PID"));
+        if (getenv("RX_SH_STATUS")) part_status = atoi(getenv("RX_SH_STATUS"));
+        if (getenv("RX_SH_PART")) part = xstrdup(getenv("RX_SH_PART"));
+    }
+    unsetenv("RX_SH_STAGE");
+    unsetenv("RX_SH_PID");
+    unsetenv("RX_SH_STATUS");
+    unsetenv("RX_SH_PART");
     import_environment();
     if (!get_var("PATH")) {
         set_var("PATH", "/bin");
@@ -3347,6 +3628,10 @@ int main(int argc, char **argv) {
         pos_argv = argv + i;
         pos_argc = argc - i;
         status = run_string(command, 0);
+        if (part && !stopping()) {
+            last_status = part_status;
+            status = run_string(part, 0);
+        }
     } else if (i < argc) {
         // A script file (its #! line is a comment to us)
         script_name = argv[i];

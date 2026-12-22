@@ -1,0 +1,248 @@
+#!/bin/bash
+# The Terminal's double-width characters and fallback fonts (0.2.62, S2
+# and S3: docs/TESTS.md): the desktop in QEMU, the CJK font of the package
+# fonts-cjk put where the package puts it, then a Terminal showing "中a",
+# "xxa", "e" with a combining acute and "⏻ 中文字". Checked on the screen:
+# "中a" ends where "xxa" does (the wide character takes two cells), the CJK
+# glyph has ink (the fallback font, not an empty box), the mark takes no
+# cell of its own, the symbol and the CJK line are drawn. SHOTS=DIR keeps
+# a screenshot.
+#
+#   scripts/run-terminal-wide-test.sh [KERNEL.efi]
+#
+# Needs qemu-system-x86_64, OVMF, mtools, dosfstools and python3.
+set -u
+cd "$(dirname "$0")/.."
+EFI=${1:-target/x86_64-unknown-uefi/release/rustux.efi}
+[ -f "$EFI" ] || { echo "no $EFI (build it first)"; exit 2; }
+OVMF=""
+for p in /usr/share/ovmf/OVMF.fd /usr/share/qemu/OVMF.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE.fd; do
+    [ -f "$p" ] && OVMF=$p && break
+done
+[ -n "$OVMF" ] || { echo "OVMF firmware not found"; exit 2; }
+for t in qemu-system-x86_64 mformat mmd mcopy python3; do
+    command -v $t >/dev/null || { echo "$t is needed"; exit 2; }
+done
+W=$(mktemp -d)
+trap 'kill $Q 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $W" || rm -rf "$W"' EXIT
+dd if=/dev/zero of="$W/boot.img" bs=1M count=256 status=none
+mformat -i "$W/boot.img" -F ::
+mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT
+mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
+echo desktop nowelcome > "$W/cmdline.txt"
+# The disk: the CJK font (the package fonts-cjk's) and the text to show
+mkdir -p "$W/d"
+cp userspace/server/fonts-cjk/opt/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc "$W/d/cjk.ttc"
+printf '\033[2J\033[H\344\270\255a\n\nxxa\n\ne\314\201x\n\n\342\217\273 \344\270\255\346\226\207\345\255\227\n' > "$W/d/text.txt"
+printf 'cat /mnt/text.txt\nsleep 600\n' > "$W/d/w.sh"
+truncate -s 64M "$W/data.img"
+mkfs.fat -F 32 -n WIDETEST "$W/data.img" >/dev/null
+mcopy -s -i "$W/data.img" "$W/d"/* ::
+mcopy -i "$W/boot.img" "$W/cmdline.txt" ::/EFI/BOOT/cmdline.txt
+boot() { # name, extra QEMU arguments
+    rm -f "$W/mon" "$W/qmp" "$W/console.log"
+    qemu-system-x86_64 -machine q35 -m "${MEM:-1G}" -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw \
+        -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
+        -qmp unix:"$W/qmp",server,nowait "${@:2}" >/dev/null 2>&1 &
+    Q=$!
+    python3 - "$W" "$1" <<'PY'
+import json, math, os, re, socket, sys, time
+W_DIR = sys.argv[1]
+LOG, MON = W_DIR + '/console.log', W_DIR + '/mon'
+fails = 0
+
+def check(ok, what):
+    global fails
+    print(('  ok   ' if ok else '  FAIL ') + what)
+    if not ok:
+        fails += 1
+
+def connect(path):
+    for _ in range(100):
+        try:
+            c = socket.socket(socket.AF_UNIX)
+            c.connect(path)
+            return c
+        except OSError:
+            time.sleep(0.1)
+    raise SystemExit('no QEMU socket ' + path)
+
+def mon(cmd):
+    c = connect(MON)
+    c.sendall((cmd + '\n').encode())
+    time.sleep(0.15)
+    c.close()
+
+qmp = connect(W_DIR + '/qmp').makefile('rw')
+qmp.readline()
+qmp.write(json.dumps({'execute': 'qmp_capabilities'}) + '\n')
+qmp.flush()
+qmp.readline()
+
+def qmp_events(events):
+    qmp.write(json.dumps({'execute': 'input-send-event', 'arguments': {'events': events}}) + '\n')
+    qmp.flush()
+    qmp.readline()
+    time.sleep(0.15)
+
+SW, SH = 1280, 800
+
+def to(x, y):
+    # The compositor maps 0..32767 onto 0..SW-1: the smallest value that lands on x
+    qmp_events([{'type': 'abs', 'data': {'axis': 'x', 'value': math.ceil(x * 32767 / (SW - 1))}},
+                {'type': 'abs', 'data': {'axis': 'y', 'value': math.ceil(y * 32767 / (SH - 1))}}])
+
+def button(down):
+    qmp_events([{'type': 'btn', 'data': {'down': down, 'button': 'left'}}])
+
+def click(x, y, hold=0.0):
+    to(x, y)
+    button(True)
+    time.sleep(hold)
+    button(False)
+    time.sleep(0.3)
+
+def drag(x0, y0, x1, y1):
+    to(x0, y0)
+    button(True)
+    for i in range(1, 5):
+        to(x0 + (x1 - x0) * i // 4, y0 + (y1 - y0) * i // 4)
+    button(False)
+    time.sleep(0.5)
+
+def log():
+    try:
+        return open(LOG, 'rb').read().decode('latin1')
+    except OSError:
+        return ''
+
+def wait(pat, t, start=0):
+    end = time.time() + t
+    while time.time() < end:
+        m = re.search(pat, log()[start:])
+        if m:
+            return m
+        time.sleep(0.2)
+    return None
+
+NAMES = {' ': 'spc', '\n': 'ret', '-': 'minus', '/': 'slash', '.': 'dot', ';': 'semicolon', "'": 'apostrophe',
+         '|': 'shift-backslash', '&': 'shift-7', '$': 'shift-4', '(': 'shift-9', ')': 'shift-0', ',': 'comma',
+         '"': 'shift-apostrophe', '@': 'shift-2', ':': 'shift-semicolon', '>': 'shift-dot', '*': 'shift-8',
+         '+': 'shift-equal', '=': 'equal', '_': 'shift-minus'}
+
+def type_(text):
+    for ch in text:
+        if ch.isupper():
+            mon('sendkey shift-' + ch.lower())
+        else:
+            mon('sendkey ' + (ch if ch.isalnum() else NAMES[ch]))
+
+shot = [0]
+def screen():
+    shot[0] += 1
+    f = '%s/s%d.ppm' % (W_DIR, shot[0])
+    mon('screendump ' + f)
+    for _ in range(50):
+        if os.path.exists(f) and os.path.getsize(f) > 0:
+            break
+        time.sleep(0.1)
+    time.sleep(0.5)
+    d = open(f, 'rb').read()
+    head = d.split(b'\n', 3)
+    w, h = map(int, head[1].split())
+    data = head[3]
+    return lambda x, y: int.from_bytes(data[3 * (y * w + x):3 * (y * w + x) + 3], 'big')
+
+def near(c, want, tol=40):
+    return all(abs(((c >> s) & 255) - ((want >> s) & 255)) <= tol for s in (0, 8, 16))
+
+def key(k):
+    mon('sendkey ' + k)
+
+ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x242428, 0x242428  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
+
+def wait_pixel(x, y, want, t, tol=8):
+    end = time.time() + t
+    while time.time() < end:
+        if near(screen()(x, y), want, tol):
+            return True
+        time.sleep(1)
+    return False
+
+if not wait(r'rustux.*:.*/root.* > ', 120):
+    print('no shell prompt')
+    print(log()[-3000:])
+    sys.exit(1)
+check(wait_pixel(25, 787, ACCENT, 90), 'the desktop starts at boot')
+time.sleep(3)
+
+def console(cmd, t=3):
+    """A command at the console (Ctrl+Alt+F1), then back to graphics; its output"""
+    key('ctrl-alt-f1')
+    time.sleep(1)
+    n = len(log())
+    type_(cmd + '\n')
+    time.sleep(t)
+    key('ctrl-alt-f7')
+    time.sleep(1.5)
+    return log()[n:]
+
+def keys(*ks, pause=0.6):
+    for k in ks:
+        key(k)
+        time.sleep(pause)
+
+# The Terminal with wide characters, a combining mark and a symbol
+console('mount LABEL=WIDETEST /mnt && mkdir -p /opt/share/fonts/noto-cjk && cp /mnt/cjk.ttc /opt/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc && echo CP-$((40+2))', 12)
+check(wait(r'CP-42', 30) is not None, 'the CJK font in place (as the package fonts-cjk puts it)')
+console('RUSTICA_WINDOW_AT=100,100 terminal -e /bin/shell /mnt/w.sh &', 10)
+BG = 0x1B1B1F
+def find_bands(px):
+    def ink(x, y):
+        c = px(x, y)
+        return sum((c >> s) & 255 for s in (0, 8, 16)) > 3 * 0x70
+    # rows with text in the window, grouped into lines (the window's border
+    # is at x 752, so the scan stops short of it)
+    bands, cur = [], None
+    for y in range(130, 560):
+        xs = [x for x in range(105, 740) if ink(x, y)]
+        if xs:
+            if cur is None:
+                cur = [y, y, min(xs), max(xs), len(xs)]
+            else:
+                cur[1] = y; cur[2] = min(cur[2], min(xs)); cur[3] = max(cur[3], max(xs)); cur[4] += len(xs)
+        elif cur is not None:
+            # a mark above its letter (é's accent) leaves a gap of a row or
+            # two: it belongs to the same line
+            if bands and cur[0] - bands[-1][1] <= 4:
+                b = bands[-1]
+                b[1] = cur[1]; b[2] = min(b[2], cur[2]); b[3] = max(b[3], cur[3]); b[4] += cur[4]
+            else:
+                bands.append(cur)
+            cur = None
+    return bands
+# the window takes a moment to open and draw: look until the lines are there
+for _ in range(20):
+    bands = find_bands(screen())
+    if len(bands) >= 4:
+        break
+    time.sleep(1)
+if os.environ.get('SHOTS'):
+    mon('screendump %s/terminal-wide.ppm' % os.environ['SHOTS'])
+    time.sleep(1)
+print('    lines (top, bottom, left, right, ink): %s' % bands[:8])
+check(len(bands) >= 4, 'the four lines are drawn')
+if len(bands) >= 4:
+    l1, l3, l5, l7 = bands[0], bands[1], bands[2], bands[3]
+    check(l1[3] == l3[3], 'a wide character takes two cells: "中a" ends where "xxa" does (%d, %d)' % (l1[3], l3[3]))
+    check(l1[4] > 60, 'the wide character is drawn from the CJK font (%d pixels of ink)' % l1[4])
+    check(l5[0] < l3[0] + 200 and l5[3] - l5[2] < (l3[3] - l3[2]), 'e with its combining mark is one cell: "e\u0301x" is narrower than "xxa"')
+    check(l7[4] > 80, 'the power sign and three wide characters are drawn (%d pixels)' % l7[4])
+key('ctrl-alt-f1')
+time.sleep(1)
+type_('poweroff\n')
+time.sleep(3)
+sys.exit(1 if fails else 0)
+PY
+}
+boot desktop -device qemu-xhci -device usb-tablet -drive file="$W/data.img",if=none,id=d,format=raw -device virtio-blk-pci,drive=d

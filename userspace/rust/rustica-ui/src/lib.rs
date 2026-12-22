@@ -31,4 +31,4 @@ pub mod ui;
 pub use app::{run, Control, PopupHost, Request};
 pub use rustica_window;
 pub use tiny_skia;
-pub use ui::{contrast, current_theme, list_themes, theme_from_event, theme_named, user_theme_dir, valid_theme_name, ButtonResponse, Column, Icon, Key, Row, TableResponse, Theme, TreeNode, Ui, BLACKFOX, DRACULA, RUSTICA, SYSTEM_THEMES, THEMES, TOKENS};
+pub use ui::{contrast, current_theme, list_themes, mod_files, MODS_DIR, theme_from_event, theme_named, user_theme_dir, valid_theme_name, ButtonResponse, Column, Icon, Key, Row, TableResponse, Theme, TreeNode, Ui, BLACKFOX, DRACULA, RUSTICA, SYSTEM_THEMES, THEMES, TOKENS};

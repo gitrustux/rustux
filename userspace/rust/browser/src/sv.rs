@@ -53,6 +53,8 @@ enum Ev {
     /// An address outside a web app's Scope (webapp.rs): for the user's
     /// web browser
     External(WebView, String),
+    /// Its media playing or not (the tab's speaker, G2)
+    Playing(WebView, bool),
 }
 
 struct Delegate {
@@ -102,6 +104,11 @@ impl WebViewDelegate for Delegate {
     fn notify_closed(&self, webview: WebView) {
         self.push(Ev::Closed(webview));
     }
+    fn notify_media_session_event(&self, webview: WebView, event: servo::MediaSessionEvent) {
+        if let servo::MediaSessionEvent::PlaybackStateChange(st) = event {
+            self.push(Ev::Playing(webview, matches!(st, servo::MediaSessionPlaybackState::Playing)));
+        }
+    }
     fn notify_crashed(&self, webview: WebView, reason: String, _backtrace: Option<String>) {
         self.push(Ev::Crashed(webview, reason));
     }
@@ -128,7 +135,7 @@ impl WebViewDelegate for Delegate {
         if let Some(app) = crate::webapp::app() {
             // An app window (WEBAPPS.md): another site goes to the web
             // browser, the page stays
-            if !app.stays(url.as_str()) {
+            if !app.route(url.as_str()) {
                 request.deny();
                 self.push(Ev::External(_webview, url.to_string()));
                 return;
@@ -164,6 +171,12 @@ impl WebViewDelegate for Delegate {
             if !reply.is_empty() {
                 webview.evaluate_javascript(reply, |_| {});
             }
+            return;
+        }
+        // (pages' errors with their stacks: errors.js)
+        if let Some(json) = message.strip_prefix("\u{1}rxerr ") {
+            let f = |k| crate::passwords::json_field(json, k).unwrap_or_default();
+            crate::store::page_error_stack(page.as_ref().and_then(|u| u.host_str()).unwrap_or("?"), &f("k"), &f("m"), &f("w"), &f("s"));
             return;
         }
         if std::env::var_os("BROWSER_CONSOLE").is_some() {
@@ -269,6 +282,10 @@ struct TabData {
     /// The last address outside an app window's Scope it was sent away
     /// from (once per address, whatever loads report it)
     sent_out: String,
+    /// Its sound off (the tab's menu, G2): asked of every page it loads
+    muted: bool,
+    /// Its media playing, as its pages' media session says
+    playing: bool,
 }
 
 enum Pending {
@@ -635,7 +652,7 @@ fn handle(e: Ev) {
             if let Some(app) = crate::webapp::app() {
                 let url = wv.url().map(|u| u.to_string()).unwrap_or_default();
                 let t = s.tabs.iter_mut().find(|t| t.id == id).unwrap();
-                if !app.stays(&url) && t.sent_out != url {
+                if !app.route(&url) && t.sent_out != url {
                     t.sent_out = url.clone();
                     s.external.push_back((id, url));
                     if wv.can_go_back() {
@@ -647,6 +664,16 @@ fn handle(e: Ev) {
                 }
             }
             let done = matches!(st, LoadStatus::Complete);
+            // (a muted tab's new page muted too, as soon as it can run
+            // script; mute.js mutes what starts later)
+            if !matches!(st, LoadStatus::Started) && s.tabs.iter().any(|t| t.id == id && t.muted) {
+                wv.evaluate_javascript("window.__rxSetMute && window.__rxSetMute(true)", |_| {});
+            }
+            if matches!(st, LoadStatus::Started) {
+                if let Some(t) = s.tabs.iter_mut().find(|t| t.id == id) {
+                    t.playing = false;
+                }
+            }
             // (the focus again once the page is there: given before, it went
             // to no document, and the pointer's shape followed only a click)
             if id == s.active && !matches!(st, LoadStatus::Started) {
@@ -692,13 +719,23 @@ fn handle(e: Ev) {
             s.next += 1;
             wv.resize(PhysicalSize::new(s.size.0 as u32, s.size.1 as u32));
             wv.hide();
-            s.tabs.push(TabData { id, wv, ctx, loading: true, pointer: 0, metrics: [0; 4], metrics_at: None, metrics_due: true, found: -1, recorded: String::new(), download_only: false, sent_out: String::new() });
+            s.tabs.push(TabData { id, wv, ctx, loading: true, pointer: 0, metrics: [0; 4], metrics_at: None, metrics_due: true, found: -1, recorded: String::new(), download_only: false, sent_out: String::new(), muted: false, playing: false });
             s.opened.push_back(id);
         }),
         Ev::Crashed(wv, why) => {
             crate::say(&format!("servo: a page crashed: {}", why.lines().next().unwrap_or("")));
             handle(Ev::Closed(wv));
         }
+        Ev::Playing(wv, on) => with(|s| {
+            let Some(id) = tab_of(s, &wv) else { return };
+            if let Some(t) = s.tabs.iter_mut().find(|t| t.id == id) {
+                if t.playing != on {
+                    t.playing = on;
+                    crate::say(&format!("tab {}: {}", id, if on { "playing" } else { "not playing" }));
+                }
+            }
+            s.paint = true;
+        }),
         Ev::Closed(wv) => {
             let crashed = with(|s| {
                 let id = tab_of(s, &wv);
@@ -1568,7 +1605,7 @@ impl Tab {
         let id = with(|s| {
             let id = s.next;
             s.next += 1;
-            s.tabs.push(TabData { id, wv, ctx, loading: !download, pointer: 0, metrics: [0; 4], metrics_at: None, metrics_due: true, found: -1, recorded: String::new(), download_only: download, sent_out: String::new() });
+            s.tabs.push(TabData { id, wv, ctx, loading: !download, pointer: 0, metrics: [0; 4], metrics_at: None, metrics_due: true, found: -1, recorded: String::new(), download_only: download, sent_out: String::new(), muted: false, playing: false });
             id
         });
         Some(Tab(id))
@@ -1614,6 +1651,29 @@ impl Tab {
                 with(|s| s.messages.push_back("Reader view: no article found on this page".into()));
             }
         });
+    }
+    /// Its sound off or on again (mute.js in each page and frame)
+    pub fn set_muted(self, on: bool) {
+        let Some(wv) = self.wv() else { return };
+        with(|s| {
+            if let Some(t) = s.tabs.iter_mut().find(|t| t.id == self.0) {
+                t.muted = on;
+            }
+        });
+        wv.evaluate_javascript(format!("window.__rxSetMute ? window.__rxSetMute({on}) : 'no script'"), |r| {
+            let how = match r {
+                Ok(JSValue::String(s)) => s,
+                Ok(_) => "?".into(),
+                Err(e) => format!("failed ({e:?})"),
+            };
+            crate::say(&format!("tab sound: {how}"));
+        });
+    }
+    pub fn muted(self) -> bool {
+        with(|s| s.tabs.iter().find(|t| t.id == self.0).is_some_and(|t| t.muted))
+    }
+    pub fn playing(self) -> bool {
+        with(|s| s.tabs.iter().find(|t| t.id == self.0).is_some_and(|t| t.playing))
     }
     /// Ads and trackers blocked on the page now (block.rs)
     pub fn blocked(self) -> usize {
@@ -1959,7 +2019,7 @@ pub fn set_font_size(tenths: i32) {
 }
 
 // What goes into every page: Media Source Extensions (media.rs), saved
-// passwords (passwords.rs), popovers (B1)
+// passwords (passwords.rs), pages' errors with stacks (errors.js), popovers (B1)
 thread_local!(static UCM: RefCell<Option<Rc<servo::UserContentManager>>> = const { RefCell::new(None) });
 
 fn user_content(servo: &Servo) -> Rc<servo::UserContentManager> {
@@ -1973,6 +2033,10 @@ fn user_content(servo: &Servo) -> Rc<servo::UserContentManager> {
                 }
                 m.add_script(Rc::new(servo::UserScript::new(crate::media::MSE_SHIM.to_string(), None)));
                 m.add_script(Rc::new(servo::UserScript::new(crate::passwords::SCRIPT.to_string(), None)));
+                // a tab's sound off (G2)
+                m.add_script(Rc::new(servo::UserScript::new(include_str!("mute.js").to_string(), None)));
+                // pages' errors with their stacks (G1)
+                m.add_script(Rc::new(servo::UserScript::new(include_str!("errors.js").to_string(), None)));
                 // popovers (B1): Servo has neither the API nor the rule
                 // that hides a closed one
                 m.add_script(Rc::new(servo::UserScript::new(include_str!("popover.js").to_string(), None)));

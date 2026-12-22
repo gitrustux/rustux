@@ -110,6 +110,42 @@ impl WebApp {
         !(url.starts_with("http://") || url.starts_with("https://")) || self.in_scope(url) || self.sign_in.iter().any(|p| url.starts_with(p.as_str()))
     }
 
+    /// Whether a page the window is going to stays in it (G5, 2026-12-22):
+    /// as `stays`, and also every address of a sign-in that began at a
+    /// `Sign-In` address, until it comes back into the Scope. Google's
+    /// sign-in passes through accounts.youtube.com (SetSID) on its way
+    /// back; sent to the web browser, that step arrived there without what
+    /// the sign-in sent with it and Google answered "400 Bad Request".
+    /// A sign-in left for 10 minutes is over
+    pub fn route(&self, url: &str) -> bool {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        static SIGNING: Mutex<Option<Instant>> = Mutex::new(None);
+        let mut s = SIGNING.lock().unwrap();
+        if self.in_scope(url) {
+            *s = None;
+            return true;
+        }
+        if self.sign_in.iter().any(|p| url.starts_with(p.as_str())) {
+            if s.is_none() {
+                crate::say("app: a sign-in began");
+            }
+            *s = Some(Instant::now());
+            return true;
+        }
+        if self.stays(url) {
+            return true;
+        }
+        if let Some(t) = *s {
+            if t.elapsed() < Duration::from_secs(600) {
+                crate::say(&format!("app: part of the sign-in, stays: {}", url.split(['?', '#']).next().unwrap_or(url)));
+                return true;
+            }
+            *s = None;
+        }
+        false
+    }
+
     /// The window's size: as it was last (kept between starts), else the
     /// webapp's Window-Size; never below Window-Min-Size
     pub fn window_size(&self) -> (i32, i32) {

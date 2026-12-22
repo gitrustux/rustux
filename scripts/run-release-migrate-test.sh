@@ -69,6 +69,7 @@ cp -r "$REPO" "$W/r/repo"; cp "$PEM" "$W/r/test.pem"
 cat > "$W/r/upgrade.sh" <<UP
 rpg key add /mnt/test.pem rpg-test
 rpg source remove 1
+rm -f /etc/rpg/sources.list.d/drivers.list
 rpg source add file:///mnt/repo $SUITE main
 rpg update
 rpg upgrade -y
@@ -83,6 +84,7 @@ UP
 cat > "$W/r/upgrade1.sh" <<UP
 rpg key add /mnt/test.pem rpg-test
 rpg source remove 1
+rm -f /etc/rpg/sources.list.d/drivers.list
 rpg source add file:///mnt/repo $SUITE main
 rpg update
 rpg upgrade -y

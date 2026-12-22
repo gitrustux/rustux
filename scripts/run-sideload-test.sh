@@ -239,7 +239,7 @@ def sh(cmd, mark, t=60):
 
 # Setup: the store stand-in's key in /etc/rpg/store-keys
 out = sh("mount LABEL=SIDEREPO /mnt && rpg key add --apps /mnt/store.pem store-test && rpg key add --apps /mnt/third.pem third-test; "
-         "rpg key list | grep store-test | cut -d' ' -f1 >> /etc/rpg/store-keys; rpg source remove 1; rpg source remove 1; "
+         "rpg key list | grep store-test | cut -d' ' -f1 >> /etc/rpg/store-keys; rpg source remove 1; rpg source remove 1; rm -f /etc/rpg/sources.list.d/drivers.list; "
          "rpg source add apps file:///mnt/store platform 1; rpg source add apps file:///mnt/third platform 1; "
          "useradd -m carol; echo carol:pwc | chpasswd; svc restart packagesd; sleep 2; rpg update", 'SETUP-DONE', 120)
 check(re.search(r'file:///mnt/third platform 1: 2 apps', out) is not None, 'setup: the two app sources')

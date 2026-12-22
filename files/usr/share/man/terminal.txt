@@ -9,6 +9,11 @@ USAGE
     scrollback of 5000 lines. A tab closes when its program ends, the
     window with the last tab.
 
+    Chinese, Japanese and Korean characters and most emoji take two cells;
+    accents written as combining marks stay on their letter. Characters
+    the text font lacks come from Noto's symbol fonts, and the CJK ones
+    from the package fonts-cjk (sudo rpg install fonts-cjk).
+
 KEYS
     Ctrl+Shift+T            a new tab (also the + button)
     Ctrl+Shift+W            close the tab (also its x)

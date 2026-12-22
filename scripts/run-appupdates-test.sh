@@ -227,10 +227,10 @@ def sh(cmd, mark, t=60):
     return log()[n:]
 
 # 1. Installed from one; the check with two
-out = sh('mount LABEL=UPREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test; rpg key list | grep apps-test | cut -d" " -f1 >> /etc/rpg/store-keys; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/one platform 1; rpg update; rpg install -y %s %s %s; mkdir -p /root/Documents; echo "a note for portaltest" > /root/Documents/note.txt' % (C, S, P), 'S0-DONE', 90)
+out = sh('mount LABEL=UPREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test; rpg key list | grep apps-test | cut -d" " -f1 >> /etc/rpg/store-keys; rpg source remove 1; rpg source remove 1; rm -f /etc/rpg/sources.list.d/drivers.list; rpg source add apps file:///mnt/one platform 1; rpg update; rpg install -y %s %s %s; mkdir -p /root/Documents; echo "a note for portaltest" > /root/Documents/note.txt' % (C, S, P), 'S0-DONE', 90)
 out = sh('rpg list --apps', 'S0B', 20)
 check(re.search(r'%s +%s ' % (re.escape(C), re.escape(V)), out) is not None and re.search(r'%s +%s ' % (re.escape(S), re.escape(VS)), out) is not None and re.search(r'%s +1\.0 ' % re.escape(P), out) is not None, 'the three apps installed')
-out = sh('rpg source remove 1; rpg source add apps file:///mnt/two platform 1; updates check; rpg list --apps', 'S1A-DONE', 120)
+out = sh('rpg source remove 1; rm -f /etc/rpg/sources.list.d/drivers.list; rpg source add apps file:///mnt/two platform 1; updates check; rpg list --apps', 'S1A-DONE', 120)
 check(re.search(r'%s +%s ' % (re.escape(C), re.escape(V)), out) is not None, 'install ask (the default): the check upgrades nothing by itself')
 out = sh('updates set install auto; grep ^install /etc/rpg/updates.conf; updates check; rpg list --apps; updates status --raw | grep "^app"', 'S1-DONE', 120)
 check('install auto' in out, 'updates set install auto: written')

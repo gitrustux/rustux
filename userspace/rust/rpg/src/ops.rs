@@ -49,6 +49,8 @@ const TMP: &str = ".rpg-tmp";
 /// and the kernel look at, and leftovers are in one place
 pub const STAGING: &str = "rustica/staging";
 const NEW: &str = ".rpg-new";
+/// Driver packages' files kept for rpg rollback (FoxLabs AI9)
+pub const DRIVERS_KEPT: &str = "/var/lib/rpg/drivers";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Act {
@@ -596,13 +598,21 @@ impl Ctx {
             true => control.set("Auto", "yes"),
             false => control.remove("Auto"),
         }
-        if was("Hold").as_deref() == Some("yes") {
+        // (a hold from rpg rollback, FoxLabs AI9, ends when another version
+        // is installed by name: rpg upgrade never picks a held one)
+        let rolled = was("Rolled-Back").filter(|_| old.as_deref() == Some(c.version()));
+        if was("Hold").as_deref() == Some("yes") && (was("Rolled-Back").is_none() || rolled.is_some()) {
             control.set("Hold", "yes");
+        }
+        if let Some(r) = rolled {
+            control.set("Rolled-Back", &r);
+        } else if was("Rolled-Back").is_some() {
+            println!("{name}: no longer held (it was held by rpg rollback)");
         }
         // Where an app came from (FoxDen step FD7c)
         control.remove("Origin");
         control.remove("Signed");
-        if c.is_app() {
+        if c.from_app_sources() {
             control.set("Origin", origin.unwrap_or("file"));
         } else if let Some(sig) = origin.and_then(|o| o.strip_prefix("signed ")) {
             // (2026-12-17) a system package: its source's suite, the key
@@ -661,6 +671,9 @@ impl Ctx {
                 println!("  {k}: changed here, so kept (no longer in the package)");
             }
         }
+        if c.kind() == "driver" {
+            self.keep_driver(p, origin)?;
+        }
         // A driver package (FoxLabs AI0): devmgr reads the drivers files
         // again and starts it for a device that has no driver running (one
         // that replaces a running driver, "override", takes over at the
@@ -671,6 +684,50 @@ impl Ctx {
                 _ => println!("  (devmgr did not read the drivers files again: devctl rescan, or restart)"),
             }
         }
+        Ok(())
+    }
+
+    /// A driver package's file kept (FoxLabs AI9), for rpg rollback:
+    /// DRIVERS/NAME/current.rpg is the installed version's, previous.rpg
+    /// the one before it (each with its origin beside it). Installing the
+    /// same version again changes neither
+    fn keep_driver(&self, p: &Package, origin: Option<&str>) -> Result<(), String> {
+        let Some(raw) = &p.raw else { return Ok(()) };
+        let d = self.db.path(&format!("{DRIVERS_KEPT}/{}", p.control.name()));
+        std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+        let cur = d.join("current.rpg");
+        let same = std::fs::read(&cur).ok().and_then(|b| Package::read(&b).ok()).is_some_and(|q| q.control.version() == p.control.version());
+        if !same && cur.exists() {
+            std::fs::rename(&cur, d.join("previous.rpg")).map_err(|e| format!("{}: {e}", cur.display()))?;
+            let _ = std::fs::rename(d.join("current.origin"), d.join("previous.origin"));
+        }
+        crate::db::write_atomic(&cur, raw, 0o644)?;
+        crate::db::write_atomic(&d.join("current.origin"), origin.unwrap_or("file").as_bytes(), 0o644)
+    }
+
+    /// rpg rollback NAME (FoxLabs AI9): the driver package's version
+    /// before this one installed again, and held, so that rpg upgrade does
+    /// not bring the new one back (rpg unhold NAME lets it)
+    pub fn rollback(&self, name: &str) -> Result<(), String> {
+        let d = self.db.path(&format!("{DRIVERS_KEPT}/{name}"));
+        let entry = self.db.entry(name)?.filter(|e| e.get("Status") == Some("installed"));
+        let Some(e) = entry else { return Err(format!("{name} is not installed")) };
+        if e.kind() != "driver" {
+            return Err(format!("{name}: rollback is for driver packages (Kind: driver); this one is {}", e.kind()));
+        }
+        let prev = d.join("previous.rpg");
+        let bytes = std::fs::read(&prev).map_err(|_| format!("{name} {}: no earlier version kept (one is kept from its next upgrade on)", e.version()))?;
+        let p = Package::read(&bytes).map_err(|e| format!("{}: {e}", prev.display()))?;
+        check_installable(&p).map_err(|e| format!("{}: {e}", prev.display()))?;
+        if p.control.name() != name {
+            return Err(format!("{}: the package inside is {}, not {name}", prev.display(), p.control.name()));
+        }
+        let origin = std::fs::read_to_string(d.join("previous.origin")).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        println!("{name}: back from {} to {}", e.version(), p.control.version());
+        self.install_packages(vec![(p, None, origin)])?;
+        self.set_field(name, "Hold", Some("yes"))?;
+        self.set_field(name, "Rolled-Back", Some(e.version()))?;
+        println!("{name}: held, so that rpg upgrade leaves it at this version (rpg install {name} or rpg unhold {name} takes new ones again)");
         Ok(())
     }
 
@@ -806,6 +863,8 @@ impl Ctx {
         }
         for n in names {
             self.remove_one(n, purge)?;
+            // (a driver's kept versions go with it)
+            let _ = std::fs::remove_dir_all(self.db.path(&format!("{DRIVERS_KEPT}/{n}")));
         }
         Ok(())
     }
@@ -925,8 +984,16 @@ pub fn check_installable(p: &Package) -> Result<(), String> {
     if p.control.is_app() {
         // FoxDen step FD1: everything in its own folder (app.rs)
         crate::app::check(p)?;
+    } else if p.control.is_mod() {
+        // 0.2.62, P1: the same for mods (modpkg.rs)
+        crate::modpkg::check(p)?;
+    } else if p.control.kind() == "driver" {
+        // FoxLabs AI9: /drivers/NAME/ only (drvpkg.rs)
+        crate::drvpkg::check(p)?;
     } else if let Some(f) = p.files.iter().find(|f| f.path == "/apps" && f.typ != FType::Dir || f.path.starts_with("/apps/")) {
         return Err(format!("{}: /apps is for apps (Kind: app); a system package has nothing there", f.path));
+    } else if let Some(f) = p.files.iter().find(|f| f.path == "/mods" && f.typ != FType::Dir || f.path.starts_with("/mods/")) {
+        return Err(format!("{}: /mods is for mods (Kind: mod); a system package has nothing there", f.path));
     }
     Ok(())
 }

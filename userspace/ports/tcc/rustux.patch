@@ -1,0 +1,89 @@
+diff -ru a/libtcc.c b/libtcc.c
+--- a/libtcc.c	2026-12-22 13:56:13.772523060 -0600
++++ b/libtcc.c	2026-12-22 13:56:13.807523343 -0600
+@@ -888,6 +888,10 @@
+     s->warn_discarded_qualifiers = 1;
+     s->ms_extensions = 1;
+     s->unwind_tables = 1;
++#ifdef CONFIG_RUSTUX
++    /* Rustux runs static programs only: no shared libraries */
++    s->static_link = 1;
++#endif
+ 
+ #ifdef CHAR_IS_UNSIGNED
+     s->char_is_unsigned = 1;
+diff -ru a/tccelf.c b/tccelf.c
+--- a/tccelf.c	2026-12-22 13:56:13.773523068 -0600
++++ b/tccelf.c	2026-12-22 13:56:13.810523367 -0600
+@@ -2112,6 +2112,11 @@
+ #endif
+         if (lpthread)
+             tcc_add_library(s1, "pthread");
++#ifdef CONFIG_RUSTUX
++        /* tcc -run: the code calls tcc's own C library (dlsym, tccrun.c),
++           not a second copy with its own heap and thread state */
++        if (s1->output_type != TCC_OUTPUT_MEMORY)
++#endif
+         tcc_add_library(s1, "c");
+ #ifdef TCC_LIBGCC
+         if (!s1->static_link) {
+@@ -2179,6 +2184,13 @@
+     set_linker_sym(s1, "_etext", text_section, 0);
+     set_linker_sym(s1, "_edata", data_section, 0);
+     set_linker_sym(s1, "_end", bss_section, 0);
++#ifdef CONFIG_RUSTUX
++    /* The C library finds its program headers (the thread-local storage
++       template) through __ehdr_start: the ELF header is loaded at the
++       start of the first segment */
++    if (!s1->has_text_addr)
++        set_global_sym(s1, "__ehdr_start", NULL, ELF_START_ADDR);
++#endif
+ #if TARGETOS_OpenBSD
+     set_global_sym(s1, "__executable_start", NULL, ELF_START_ADDR);
+ #endif
+diff -ru a/tccrun.c b/tccrun.c
+--- a/tccrun.c	2026-12-22 13:56:13.773523068 -0600
++++ b/tccrun.c	2026-12-22 14:00:40.985699344 -0600
+@@ -139,6 +139,12 @@
+     ptr = VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+     if (!ptr)
+         return tcc_error_noabort("tccrun: could not allocate memory");
++#elif defined CONFIG_RUSTUX
++    /* Rustux: only memory from mmap can be made executable (malloc's
++       cannot); page-aligned, so no extra page */
++    ptr = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    if (ptr == MAP_FAILED)
++        return tcc_error_noabort("tccrun: could not map memory");
+ #else
+     ptr = tcc_malloc(size += PAGESIZE); /* one extra page to align malloc memory */
+ #endif
+@@ -198,7 +204,7 @@
+     win64_del_function_table(s1->run_function_table);
+ #endif
+     size = s1->run_size;
+-#ifdef CONFIG_SELINUX
++#if defined CONFIG_SELINUX || defined CONFIG_RUSTUX
+     munmap(ptr, size);
+ #elif CONFIG_RUNMEM_VIRTUALALLOC
+     VirtualFree(ptr, size, MEM_RELEASE);
+@@ -1559,6 +1565,12 @@
+ 
+ 
+ /* add the symbol you want here if no dynamic linking is done */
++#ifdef CONFIG_RUSTUX
++/* every global of the C library tcc is linked with (rx-syms.c, made by
++   the port's recipe from libc.a) */
++extern TCCSyms rx_syms[];
++#define tcc_syms rx_syms
++#else
+ static TCCSyms tcc_syms[] = {
+ #if !defined(CONFIG_TCCBOOT)
+ #define TCCSYM(a) { #a, &a, },
+@@ -1570,6 +1582,7 @@
+ #endif
+     { NULL, NULL },
+ };
++#endif
+ 
+ ST_FUNC void *dlsym(void *handle, const char *symbol)
+ {

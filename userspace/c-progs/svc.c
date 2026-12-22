@@ -39,7 +39,8 @@ static int json;
 typedef struct {
     char *f[RX_SVC_LIST_FIELDS];
 } row_t;
-enum { F_NAME, F_STATE, F_ENABLED, F_PID, F_SINCE, F_STARTS, F_CODE, F_TARGETS, F_USER, F_TYPE, F_RESTART, F_EXEC, F_DESC, F_REASON };
+enum { F_NAME, F_STATE, F_ENABLED, F_PID, F_SINCE, F_STARTS, F_CODE, F_TARGETS, F_USER, F_TYPE, F_RESTART, F_EXEC, F_DESC, F_REASON,
+       F_SCHEDULE, F_NEXT };
 
 static char reply[65536];
 static row_t rows[80];
@@ -129,6 +130,15 @@ static void when(const char *ms_s, char *out, size_t cap, int with_ago) {
     else snprintf(out, cap, "%s (%ld days ago)", a, d / 86400);
 }
 
+// A time to come (a scheduled run): the time, and the day if not today
+static void when_ahead(const char *ms_s, char *out, size_t cap) {
+    time_t t = (time_t)(atoll(ms_s) / 1000), now = time(0);
+    struct tm tm, tn;
+    localtime_r(&t, &tm);
+    localtime_r(&now, &tn);
+    strftime(out, cap, tm.tm_yday == tn.tm_yday && tm.tm_year == tn.tm_year ? "%H:%M" : "%a %Y-%m-%d %H:%M", &tm);
+}
+
 static void json_str(const char *s) {
     putchar('"');
     for (; *s; s++) {
@@ -142,15 +152,16 @@ static void json_str(const char *s) {
 
 static void json_row(const row_t *r) {
     static const char *const keys[RX_SVC_LIST_FIELDS] = { "unit", "state", "enabled", "pid", "since", "starts", "last_exit",
-                                                          "targets", "user", "type", "restart", "exec", "description", "reason" };
+                                                          "targets", "user", "type", "restart", "exec", "description", "reason",
+                                                          "schedule", "next" };
     printf("{");
     for (int k = 0; k < RX_SVC_LIST_FIELDS; k++) {
         printf("%s\"%s\":", k ? "," : "", keys[k]);
         const char *v = r->f[k];
-        int num = k == F_PID || k == F_STARTS || k == F_SINCE;
+        int num = k == F_PID || k == F_STARTS || k == F_SINCE || k == F_NEXT;
         if (k == F_CODE && strcmp(v, "-")) num = 1;
         if (num) printf("%s", v);
-        else if (!strcmp(v, "-") && (k == F_CODE || k == F_REASON || k == F_DESC)) printf("null");
+        else if (!strcmp(v, "-") && (k == F_CODE || k == F_REASON || k == F_DESC || k == F_SCHEDULE)) printf("null");
         else json_str(v);
     }
     printf("}");
@@ -185,8 +196,14 @@ static int cmd_list(void) {
         char since[40];
         when(r->f[F_SINCE], since, sizeof since, 0);
         const char *c = color_of(r->f[F_STATE]);
-        printf("%-14s %s%-10s%s %-9s %6s %-9s %s\n", r->f[F_NAME], c, r->f[F_STATE], *c ? "\033[0m" : "", r->f[F_ENABLED],
-               strcmp(r->f[F_PID], "0") ? r->f[F_PID] : "-", since, strcmp(r->f[F_DESC], "-") ? r->f[F_DESC] : "");
+        char next[48] = "";
+        if (atoll(r->f[F_NEXT]) > 0) {
+            char w[40];
+            when_ahead(r->f[F_NEXT], w, sizeof w);
+            snprintf(next, sizeof next, " (next run %s)", w);
+        }
+        printf("%-14s %s%-10s%s %-9s %6s %-9s %s%s\n", r->f[F_NAME], c, r->f[F_STATE], *c ? "\033[0m" : "", r->f[F_ENABLED],
+               strcmp(r->f[F_PID], "0") ? r->f[F_PID] : "-", since, strcmp(r->f[F_DESC], "-") ? r->f[F_DESC] : "", next);
         if (!strcmp(r->f[F_STATE], "failed")) failed++;
     }
     printf("\nTarget %s; %d units%s", target, nrows, failed ? "" : ".\n");
@@ -273,6 +290,11 @@ static int cmd_status(const char *name) {
         printf("      Exec: %s\n", r->f[F_EXEC]);
         printf("      User: %s   Type: %s   Restart: %s\n", r->f[F_USER], r->f[F_TYPE], r->f[F_RESTART]);
         printf("    Starts: %s   Last exit: %s\n", r->f[F_STARTS], r->f[F_CODE]);
+        if (strcmp(r->f[F_SCHEDULE], "-")) {
+            char w[40] = "-";
+            if (atoll(r->f[F_NEXT]) > 0) when_ahead(r->f[F_NEXT], w, sizeof w);
+            printf("  Schedule: %s   Next run: %s\n", r->f[F_SCHEDULE], atoll(r->f[F_NEXT]) > 0 ? w : "none (not enabled)");
+        }
         char unit[64];
         snprintf(unit, sizeof unit, "%s", r->f[F_NAME]);
         log_tail(unit, 10);
@@ -346,14 +368,15 @@ static int cmd_show(const char *name) {
     if (!nrows) return 1;
     row_t *r = &rows[0];
     static const char *const keys[RX_SVC_LIST_FIELDS] = { "Id", "State", "Enabled", "MainPID", "Since", "Starts", "LastExit",
-                                                          "Targets", "User", "Type", "Restart", "Exec", "Description", "Reason" };
+                                                          "Targets", "User", "Type", "Restart", "Exec", "Description", "Reason",
+                                                          "Schedule", "NextRunMs" };
     for (int k = 0; k < RX_SVC_LIST_FIELDS; k++) printf("%s=%s\n", keys[k], r->f[k]);
     return 0;
 }
 
 static int usage(int code) {
     fprintf(code ? stderr : stdout,
-            "usage: %s [list | status [UNIT] | start|stop|restart UNIT... | enable|disable [--now] UNIT...\n"
+            "usage: %s [list | status [UNIT] | start|stop|restart|run UNIT... | enable|disable [--now] UNIT...\n"
             "            | reload | reset-failed [UNIT] | isolate rescue|multi-user\n"
             "            | is-active|is-enabled|is-failed UNIT | cat UNIT | show UNIT | get-default\n"
             "            | poweroff | reboot] [--json]\n"
@@ -421,6 +444,8 @@ int main(int argc, char **argv) {
     for (int i = 0; i < nn; i++) {
         const char *n = names[i];
         if (!strcmp(cmd, "start")) rc |= simple(RX_SVC_START, n) || wait_up(n);
+        // (a scheduled unit's run now, S5: as start, without waiting)
+        else if (!strcmp(cmd, "run")) rc |= simple(RX_SVC_START, n);
         else if (!strcmp(cmd, "stop")) rc |= simple(RX_SVC_STOP, n);
         else if (!strcmp(cmd, "reload")) rc |= simple(RX_SVC_RELOAD_UNIT, n);
         else if (!strcmp(cmd, "restart") || !strcmp(cmd, "try-restart") || !strcmp(cmd, "reload-or-restart"))

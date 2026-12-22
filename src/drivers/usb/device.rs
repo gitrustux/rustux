@@ -59,7 +59,11 @@ const FEATURE_ENDPOINT_HALT: u16 = 0;
 const HUB_PORT_RESET: u16 = 4;
 const HUB_PORT_POWER: u16 = 8;
 const HUB_C_PORT_CONNECTION: u16 = 16;
+const HUB_C_PORT_ENABLE: u16 = 17;
+const HUB_C_PORT_SUSPEND: u16 = 18;
+const HUB_C_PORT_OVER_CURRENT: u16 = 19;
 const HUB_C_PORT_RESET: u16 = 20;
+const HUB_CHANGE_CONNECTION: u16 = 0x0001;
 const HUB_STAT_CONNECTION: u16 = 0x0001;
 const HUB_STAT_ENABLE: u16 = 0x0002;
 const HUB_STAT_LOW_SPEED: u16 = 0x0200;
@@ -113,6 +117,58 @@ unsafe fn kept() -> &'static mut [u8; MAX_SLOTS + 1] {
     &mut KEPT_ROOT_PORT.get()[xhci::current()]
 }
 
+/// Where each kept slot is below its root port: its route string, and its
+/// depth << 24 (S4: what is behind a hub's port)
+static KEPT_ROUTE: super::UsbGlobal<[[u32; MAX_SLOTS + 1]; MAX_CONTROLLERS]> =
+    super::UsbGlobal::new([[0; MAX_SLOTS + 1]; MAX_CONTROLLERS]);
+
+unsafe fn kept_route() -> &'static mut [u32; MAX_SLOTS + 1] {
+    &mut KEPT_ROUTE.get()[xhci::current()]
+}
+
+/// An interrupt endpoint that stopped (a halt, a transaction error) is
+/// reset and armed again up to this many times in a row, RETRY_MS apart;
+/// a report that arrives starts the count again (S4, 2026-12-22: a
+/// keyboard behind a KVM switch stopped for good after one error)
+const RETRIES: u8 = 5;
+const RETRY_MS: u64 = 200;
+
+fn now_ms() -> u64 {
+    crate::arch::cpu::now_ns() / 1_000_000
+}
+
+// ============================================================
+// Hubs' port changes (S4, 2026-12-22): each hub's status-change endpoint
+// (interrupt IN) kept armed like a keyboard's, so the controller's
+// interrupt brings a port's change; what was behind that port is released
+// and a new device enumerated. Before, only root ports were followed: a
+// device plugged into a hub after boot was never seen, one taken out
+// stayed listed
+// ============================================================
+
+const MAX_HUBS: usize = 8;
+
+struct Hub {
+    ctrl: u8,
+    slot: u8,
+    dci: u8,
+    ports: u32,
+    loc: Location,
+    ring: Ring,
+    buf: DmaBuffer,
+    active: bool,
+    dead: bool,
+    tries: u8,
+    retry_at: u64,
+}
+
+const NO_HUB: Option<Hub> = None;
+static HUBS: super::UsbGlobal<[Option<Hub>; MAX_HUBS]> = super::UsbGlobal::new([NO_HUB; MAX_HUBS]);
+
+fn hubs() -> &'static mut [Option<Hub>; MAX_HUBS] {
+    unsafe { HUBS.get() }
+}
+
 unsafe fn slot_mem(slot: u8) -> Result<&'static mut SlotMem> {
     let entry = &mut slots()[slot as usize];
     match entry {
@@ -148,6 +204,9 @@ struct Keyboard {
     report: DmaBuffer,
     active: bool,
     dead: bool,
+    /// Resets of its endpoint since its last report, and when to try next
+    tries: u8,
+    retry_at: u64,
     prev: [u8; 7],
 }
 
@@ -209,6 +268,24 @@ unsafe fn seen_forget_port(port: u8) {
     let ctrl = xhci::current() as u8;
     for e in SEEN.get().iter_mut() {
         if e.map_or(false, |d| d.ctrl == ctrl && d.root_port == port) {
+            *e = None;
+        }
+    }
+}
+
+/// Whether a device at (route, depth) is behind the hub port whose
+/// devices have route `prefix` at depth `depth` (the port's own device and
+/// all below it)
+fn behind(route: u32, rdepth: u8, prefix: u32, depth: u8) -> bool {
+    let mask = if depth >= 8 { u32::MAX } else { (1u32 << (4 * depth as u32)) - 1 };
+    rdepth >= depth && route & mask == prefix
+}
+
+/// Forget the listed devices behind a hub's port (see `behind`)
+unsafe fn seen_forget_under(port: u8, prefix: u32, depth: u8) {
+    let ctrl = xhci::current() as u8;
+    for e in SEEN.get().iter_mut() {
+        if e.map_or(false, |d| d.ctrl == ctrl && d.root_port == port && behind(d.route, d.depth, prefix, depth)) {
             *e = None;
         }
     }
@@ -626,10 +703,31 @@ pub unsafe fn poll() {
 }
 
 unsafe fn poll_controller(ctrl: u8) {
-    let c = match xhci::controller() {
-        Some(c) if !c.is_dead() => c,
+    match xhci::controller() {
+        Some(c) if !c.is_dead() => {}
         _ => return,
-    };
+    }
+    // Stopped endpoints brought back (S4), at most RETRIES times in a row
+    let now = now_ms();
+    for kb in keyboards().iter_mut().flatten() {
+        if kb.ctrl == ctrl && kb.dead && kb.tries < RETRIES && now >= kb.retry_at {
+            kb.tries += 1;
+            kb.retry_at = now + RETRY_MS * kb.tries as u64;
+            if recover_interrupt_in(kb.slot, kb.dci, &mut kb.ring) {
+                kb.dead = false;
+            }
+        }
+    }
+    for h in hubs().iter_mut().flatten() {
+        if h.ctrl == ctrl && h.dead && h.tries < RETRIES && now >= h.retry_at {
+            h.tries += 1;
+            h.retry_at = now + RETRY_MS * h.tries as u64;
+            if recover_interrupt_in(h.slot, h.dci, &mut h.ring) {
+                h.dead = false;
+            }
+        }
+    }
+    let Some(c) = xhci::controller() else { return };
     for kb in keyboards().iter_mut().flatten() {
         if kb.ctrl == ctrl && !kb.active && !kb.dead {
             // Normal TRB, IOC + ISP
@@ -638,6 +736,15 @@ unsafe fn poll_controller(ctrl: u8) {
             kb.active = true;
         }
     }
+    for h in hubs().iter_mut().flatten() {
+        if h.ctrl == ctrl && !h.active && !h.dead {
+            // (one bit a port, bit 0 the hub itself)
+            h.ring.push(h.buf.phys, (h.ports + 8) / 8, TRB_NORMAL << 10 | 1 << 5 | 1 << 2);
+            c.ring_doorbell(h.slot, h.dci);
+            h.active = true;
+        }
+    }
+    let mut hub_changes: [(u8, u64); MAX_HUBS] = [(0, 0); MAX_HUBS];
 
     let mut changed: u64 = 0;
     for _ in 0..64 {
@@ -657,12 +764,38 @@ unsafe fn poll_controller(ctrl: u8) {
                 let ep = ((ev.control >> 16) & 0x1F) as u8;
                 let cc = (ev.status >> 24) as u8;
                 let residual = (ev.status & 0xFF_FFFF) as usize;
+                for (i, h) in hubs().iter_mut().enumerate() {
+                    let Some(h) = h.as_mut() else { continue };
+                    if h.ctrl != ctrl || h.slot != slot || h.dci != ep {
+                        continue;
+                    }
+                    h.active = false;
+                    if cc == CC_SUCCESS || cc == CC_SHORT_PACKET {
+                        h.tries = 0;
+                        let len = (((h.ports + 8) / 8) as usize).saturating_sub(residual).min(8);
+                        let mut bits = 0u64;
+                        for k in 0..len {
+                            bits |= (*h.buf.virt.add(k) as u64) << (8 * k);
+                        }
+                        hub_changes[i] = (slot, hub_changes[i].1 | bits);
+                    } else {
+                        // (CC=4: as a keyboard's, what its going looks like)
+                        h.dead = true;
+                        h.retry_at = now_ms() + RETRY_MS;
+                        if cc != 4 {
+                            log("\n[USB] hub's status endpoint stopped, CC=");
+                            log_dec(cc as u64);
+                            log("\n");
+                        }
+                    }
+                }
                 for kb in keyboards().iter_mut().flatten() {
                     if kb.ctrl != ctrl || kb.slot != slot || kb.dci != ep {
                         continue;
                     }
                     kb.active = false;
                     if cc == CC_SUCCESS || cc == CC_SHORT_PACKET {
+                        kb.tries = 0;
                         let len = (kb.report_len as usize).saturating_sub(residual);
                         let report = core::slice::from_raw_parts(kb.report.virt as *const u8, len);
                         match kb.pointer.as_ref() {
@@ -672,8 +805,11 @@ unsafe fn poll_controller(ctrl: u8) {
                     } else {
                         // The endpoint halts on errors. CC=4 (transaction
                         // error) is what a disconnect looks like; the port
-                        // change that follows removes the keyboard.
+                        // change that follows removes the keyboard. Until
+                        // then (or if none comes: a glitch of a KVM
+                        // switch) it is reset and armed again (S4)
                         kb.dead = true;
+                        kb.retry_at = now_ms() + RETRY_MS;
                         if cc != 4 {
                             log("\n[USB] keyboard ");
                             log_hex(kb.vid as u64, 4);
@@ -695,6 +831,95 @@ unsafe fn poll_controller(ctrl: u8) {
             root_port_changed(port);
         }
     }
+    // (after the root ports: a hub behind one that went is gone with it)
+    for (i, &(slot, bits)) in hub_changes.iter().enumerate() {
+        if bits != 0 && hubs()[i].as_ref().map_or(false, |h| h.ctrl == ctrl && h.slot == slot) {
+            hub_changed(i, bits);
+        }
+    }
+}
+
+/// Ports of hub i whose status changed (bit p for port p)
+unsafe fn hub_changed(i: usize, bits: u64) {
+    let Some(h) = hubs()[i].as_ref() else { return };
+    let (slot, loc, ports) = (h.slot, h.loc, h.ports);
+    for p in 1..=core::cmp::min(ports, 63) {
+        if bits & (1 << p) == 0 {
+            continue;
+        }
+        let Some(m) = slots()[slot as usize].as_mut() else { return };
+        let Ok((status, change)) = hub_port_status(slot, m, p) else { continue };
+        for (bit, feature) in [(0x01, HUB_C_PORT_CONNECTION), (0x02, HUB_C_PORT_ENABLE), (0x04, HUB_C_PORT_SUSPEND), (0x08, HUB_C_PORT_OVER_CURRENT), (0x10, HUB_C_PORT_RESET)] {
+            if change & bit != 0 {
+                let _ = ctrl(slot, m, hub_feature(REQ_CLEAR_FEATURE, feature, p));
+            }
+        }
+        if change & HUB_CHANGE_CONNECTION == 0 {
+            continue;
+        }
+        let released = release_hub_port(&loc, p);
+        if status & HUB_STAT_CONNECTION == 0 {
+            log("\n[USB] hub on port ");
+            log_dec(loc.root_port as u64);
+            log(", its port ");
+            log_dec(p as u64);
+            log(": disconnected (");
+            log_dec(released as u64);
+            log(" devices; ");
+            log_dec(keyboard_count() as u64);
+            log(" USB keyboards)\n");
+            continue;
+        }
+        delay_ms(100); // connect debounce
+        let Some(m) = slots()[slot as usize].as_mut() else { return };
+        match hub_port_status(slot, m, p) {
+            Ok((s, _)) if s & HUB_STAT_CONNECTION != 0 => {}
+            _ => continue,
+        }
+        log("\n[USB] hub on port ");
+        log_dec(loc.root_port as u64);
+        log(", its port ");
+        log_dec(p as u64);
+        log(": connected\n");
+        let before = keyboard_count();
+        if !hub_port_attach(slot, m, &loc, p) {
+            return;
+        }
+        if keyboard_count() != before {
+            log("[USB] ");
+            log_dec(keyboard_count() as u64);
+            log(" USB keyboards\n");
+        }
+    }
+}
+
+/// An interrupt IN endpoint that stopped, ready again: Reset Endpoint if
+/// halted, its ring emptied (Set TR Dequeue), the device's halt cleared
+/// (both data toggles back to DATA0); false if the controller refused
+unsafe fn recover_interrupt_in(slot: u8, dci: u8, ring: &mut Ring) -> bool {
+    let Some(c) = xhci::controller() else { return false };
+    match ep_state(slot, dci) {
+        1 => return true, // running: nothing to do
+        2 | 4 => {
+            if c.reset_endpoint(slot, dci).is_err() {
+                return false;
+            }
+        }
+        3 => {}
+        _ => return false, // disabled: the slot is going
+    }
+    ring.reset();
+    let Some(c) = xhci::controller() else { return false };
+    if c.set_tr_dequeue(slot, dci, ring.phys()).is_err() {
+        return false;
+    }
+    let Some(m) = slots()[slot as usize].as_mut() else { return false };
+    let addr = 0x80 | (dci - 1) / 2;
+    let _ = ctrl(slot, m, Setup { request_type: 0x02, request: REQ_CLEAR_FEATURE, value: FEATURE_ENDPOINT_HALT, index: addr as u16, length: 0 });
+    log("\n[USB] slot ");
+    log_dec(slot as u64);
+    log(": a stopped endpoint reset and armed again\n");
+    true
 }
 
 unsafe fn root_port_changed(port: usize) {
@@ -744,27 +969,57 @@ unsafe fn root_port_changed(port: usize) {
 unsafe fn release_root_port(port: u8) -> usize {
     seen_forget_port(port);
     let mut n = 0;
-    let ctrl = xhci::current() as u8;
     for slot in 1..=MAX_SLOTS {
         if kept()[slot] != port {
             continue;
         }
-        for k in keyboards().iter_mut() {
-            if k.as_ref().map_or(false, |k| k.ctrl == ctrl && k.slot as usize == slot) {
-                *k = None;
-            }
-        }
-        for s in storage().iter_mut() {
-            if s.as_ref().map_or(false, |s| s.ctrl == ctrl && s.slot as usize == slot) {
-                if let Some(old) = s.take() {
-                    crate::mm::dma::dma_free(old.buf);
-                }
-            }
-        }
-        release_slot(slot as u8);
+        release_kept_slot(slot as u8);
         n += 1;
     }
     n
+}
+
+/// Disable every kept slot behind port `p` of a hub (its device and all
+/// below it); returns how many
+unsafe fn release_hub_port(hub: &Location, p: u32) -> usize {
+    let prefix = hub.route | core::cmp::min(p, 15) << (4 * hub.depth as u32);
+    let depth = hub.depth + 1;
+    seen_forget_under(hub.root_port, prefix, depth);
+    let mut n = 0;
+    for slot in 1..=MAX_SLOTS {
+        let r = kept_route()[slot];
+        if kept()[slot] != hub.root_port || !behind(r & 0xFF_FFFF, (r >> 24) as u8, prefix, depth) {
+            continue;
+        }
+        release_kept_slot(slot as u8);
+        n += 1;
+    }
+    n
+}
+
+/// A kept slot's keyboards, storage and hub forgotten, the slot disabled
+unsafe fn release_kept_slot(slot: u8) {
+    let ctrl = xhci::current() as u8;
+    for k in keyboards().iter_mut() {
+        if k.as_ref().map_or(false, |k| k.ctrl == ctrl && k.slot == slot) {
+            *k = None;
+        }
+    }
+    for s in storage().iter_mut() {
+        if s.as_ref().map_or(false, |s| s.ctrl == ctrl && s.slot == slot) {
+            if let Some(old) = s.take() {
+                crate::mm::dma::dma_free(old.buf);
+            }
+        }
+    }
+    for h in hubs().iter_mut() {
+        if h.as_ref().map_or(false, |h| h.ctrl == ctrl && h.slot == slot) {
+            if let Some(old) = h.take() {
+                crate::mm::dma::dma_free(old.buf);
+            }
+        }
+    }
+    release_slot(slot);
 }
 
 unsafe fn release_slot(slot: u8) {
@@ -773,6 +1028,7 @@ unsafe fn release_slot(slot: u8) {
         c.set_dcbaa(slot, 0);
     }
     kept()[slot as usize] = 0;
+    kept_route()[slot as usize] = 0;
 }
 
 // ============================================================
@@ -928,6 +1184,7 @@ unsafe fn attach(loc: Location) -> Result<Kind> {
         }
         Ok(kind) => {
             kept()[slot as usize] = loc.root_port;
+            kept_route()[slot as usize] = loc.route | (loc.depth as u32) << 24;
             Ok(kind)
         }
         Err(e) => {
@@ -1107,7 +1364,7 @@ unsafe fn setup_device(slot: u8, loc: &Location) -> Result<Kind> {
         }
         // (its children's setup notes their own descriptors: keep the hub's)
         let mine = *LAST_DESC.get();
-        let r = setup_hub(slot, m, loc, config_value, protocol);
+        let r = setup_hub(slot, m, loc, config_value, protocol, find_int_in(cfg));
         *LAST_DESC.get() = mine;
         r?;
         return Ok(Kind::Hub);
@@ -1211,7 +1468,7 @@ unsafe fn setup_device(slot: u8, loc: &Location) -> Result<Kind> {
         } else {
             REPORT_SIZE as u16
         };
-        keyboards()[free] = Some(Keyboard { ctrl: xhci::current() as u8, pointer, report_len, slot, dci, vid, pid, ring, report, active: false, dead: false, prev: [0; 7] });
+        keyboards()[free] = Some(Keyboard { ctrl: xhci::current() as u8, pointer, report_len, slot, dci, vid, pid, ring, report, active: false, dead: false, tries: 0, retry_at: 0, prev: [0; 7] });
         indent(loc.depth);
         log(match pointer {
             None => "keyboard ",
@@ -1227,7 +1484,24 @@ unsafe fn setup_device(slot: u8, loc: &Location) -> Result<Kind> {
     Ok(if any_keyboard { Kind::Keyboard } else { Kind::Pointer })
 }
 
-unsafe fn setup_hub(slot: u8, m: &mut SlotMem, loc: &Location, config_value: u8, protocol: u8) -> Result<()> {
+/// The first interrupt IN endpoint: (address, max packet, bInterval)
+fn find_int_in(desc: &[u8]) -> Option<(u8, u16, u8)> {
+    let mut i = 0;
+    while i + 2 <= desc.len() {
+        let len = desc[i] as usize;
+        if len < 2 || i + len > desc.len() {
+            break;
+        }
+        if desc[i + 1] == DT_ENDPOINT && len >= 7 && desc[i + 2] & 0x80 != 0 && desc[i + 3] & 3 == 3 {
+            let mps = ((desc[i + 5] as u16) << 8 | desc[i + 4] as u16) & 0x7FF;
+            return Some((desc[i + 2], mps, desc[i + 6]));
+        }
+        i += len;
+    }
+    None
+}
+
+unsafe fn setup_hub(slot: u8, m: &mut SlotMem, loc: &Location, config_value: u8, protocol: u8, status_ep: Option<(u8, u16, u8)>) -> Result<()> {
     ctrl(slot, m, Setup { request_type: 0, request: REQ_SET_CONFIGURATION, value: config_value as u16, index: 0, length: 0 })?;
     let n = ctrl(slot, m, Setup { request_type: 0xA0, request: REQ_GET_DESCRIPTOR, value: (DT_HUB as u16) << 8, index: 0, length: 16 })?;
     if n < 7 {
@@ -1242,15 +1516,45 @@ unsafe fn setup_hub(slot: u8, m: &mut SlotMem, loc: &Location, config_value: u8,
     log_dec(ports as u64);
     log(if protocol == 2 { " ports (multi-TT, using one TT)\n" } else { " ports\n" });
 
-    // Tell the controller this slot is a hub
+    // Tell the controller this slot is a hub, with its status-change
+    // endpoint (S4)
     let cs = xhci::controller().ok_or(UsbError::NoController)?.ctx_size;
+    let mut status: Option<(Ring, DmaBuffer, u8)> = None;
     m.clear_input();
-    *m.input_dw(cs, 0, 1) = 1; // slot context only
-    write_slot_ctx(m, cs, loc, 1, Some((ports, think_time)));
+    let mut add = 1u32;
+    let mut entries = 1u32;
+    if let Some((addr, mps, b_interval)) = status_ep {
+        let ring = Ring::new()?;
+        let buf = dma_page()?;
+        let dci = (addr & 0x0F) as u32 * 2 + 1;
+        add |= 1 << dci;
+        entries = dci;
+        let ctx = 1 + dci as usize;
+        *m.input_dw(cs, ctx, 0) = interval(loc.speed, b_interval) << 16;
+        *m.input_dw(cs, ctx, 1) = 3 << 1 | 7 << 3 | (mps as u32) << 16; // CErr=3, Interrupt IN
+        *m.input_dw(cs, ctx, 2) = ring.phys() as u32 | 1;
+        *m.input_dw(cs, ctx, 3) = (ring.phys() >> 32) as u32;
+        *m.input_dw(cs, ctx, 4) = (mps as u32) << 16 | 1;
+        status = Some((ring, buf, dci as u8));
+    }
+    *m.input_dw(cs, 0, 1) = add;
+    write_slot_ctx(m, cs, loc, entries, Some((ports, think_time)));
     let c = xhci::controller().ok_or(UsbError::NoController)?;
     if c.configure_endpoint(slot, m.input.phys).is_err() {
+        // (as before S4: the slot as a hub, without the endpoint)
+        if let Some((_, buf, _)) = status.take() {
+            crate::mm::dma::dma_free(buf);
+        }
+        m.clear_input();
+        *m.input_dw(cs, 0, 1) = 1;
+        write_slot_ctx(m, cs, loc, 1, Some((ports, think_time)));
         let c = xhci::controller().ok_or(UsbError::NoController)?;
-        c.evaluate_context(slot, m.input.phys)?;
+        if c.configure_endpoint(slot, m.input.phys).is_err() {
+            let c = xhci::controller().ok_or(UsbError::NoController)?;
+            c.evaluate_context(slot, m.input.phys)?;
+        }
+        indent(loc.depth);
+        log("its status endpoint could not be set up: devices plugged in later are not seen\n");
     }
 
     for p in 1..=ports {
@@ -1267,69 +1571,87 @@ unsafe fn setup_hub(slot: u8, m: &mut SlotMem, loc: &Location, config_value: u8,
             continue;
         }
         let _ = ctrl(slot, m, hub_feature(REQ_CLEAR_FEATURE, HUB_C_PORT_CONNECTION, p));
-        indent(loc.depth);
-        log("hub port ");
-        log_dec(p as u64);
-        log(": ");
-        if ctrl(slot, m, hub_feature(REQ_SET_FEATURE, HUB_PORT_RESET, p)).is_err() {
-            log("reset request failed\n");
-            continue;
-        }
-        let mut reset_done = false;
-        for _ in 0..50 {
-            delay_ms(10);
-            if let Ok((_, change)) = hub_port_status(slot, m, p) {
-                if change & HUB_CHANGE_RESET != 0 {
-                    reset_done = true;
-                    break;
-                }
-            }
-        }
-        let _ = ctrl(slot, m, hub_feature(REQ_CLEAR_FEATURE, HUB_C_PORT_RESET, p));
-        if !reset_done {
-            log("reset timed out\n");
-            continue;
-        }
-        delay_ms(10);
-        let status = match hub_port_status(slot, m, p) {
-            Ok((s, _)) => s,
-            Err(_) => continue,
-        };
-        if status & HUB_STAT_ENABLE == 0 {
-            log("not enabled after reset\n");
-            continue;
-        }
-        let speed = if status & HUB_STAT_LOW_SPEED != 0 {
-            SPEED_LOW
-        } else if status & HUB_STAT_HIGH_SPEED != 0 {
-            SPEED_HIGH
-        } else {
-            SPEED_FULL
-        };
-        log(speed_name(speed));
-        log("-speed device\n");
-        let (tt_slot, tt_port) = if speed == SPEED_HIGH {
-            (0, 0)
-        } else if loc.speed == SPEED_HIGH {
-            (slot, p as u8)
-        } else {
-            (loc.tt_slot, loc.tt_port)
-        };
-        let child = Location {
-            root_port: loc.root_port,
-            route: loc.route | core::cmp::min(p, 15) << (4 * loc.depth as u32),
-            depth: loc.depth + 1,
-            speed,
-            tt_slot,
-            tt_port,
-            two_step: false,
-        };
-        let _ = attach(child);
-        if xhci::controller().map_or(true, |c| c.is_dead()) {
+        if !hub_port_attach(slot, m, loc, p) {
             break;
         }
     }
+    if let Some((ring, buf, dci)) = status {
+        match hubs().iter().position(|h| h.is_none()) {
+            Some(free) => {
+                hubs()[free] = Some(Hub { ctrl: xhci::current() as u8, slot, dci, ports, loc: *loc, ring, buf, active: false, dead: false, tries: 0, retry_at: 0 });
+            }
+            None => {
+                crate::mm::dma::dma_free(buf);
+                indent(loc.depth);
+                log("hub limit reached: devices plugged into this one later are not seen\n");
+            }
+        }
+    }
     Ok(())
+}
+
+/// Reset port p of a hub and set up the device on it; false if the
+/// controller has died
+unsafe fn hub_port_attach(slot: u8, m: &mut SlotMem, loc: &Location, p: u32) -> bool {
+    indent(loc.depth);
+    log("hub port ");
+    log_dec(p as u64);
+    log(": ");
+    if ctrl(slot, m, hub_feature(REQ_SET_FEATURE, HUB_PORT_RESET, p)).is_err() {
+        log("reset request failed\n");
+        return true;
+    }
+    let mut reset_done = false;
+    for _ in 0..50 {
+        delay_ms(10);
+        if let Ok((_, change)) = hub_port_status(slot, m, p) {
+            if change & HUB_CHANGE_RESET != 0 {
+                reset_done = true;
+                break;
+            }
+        }
+    }
+    let _ = ctrl(slot, m, hub_feature(REQ_CLEAR_FEATURE, HUB_C_PORT_RESET, p));
+    if !reset_done {
+        log("reset timed out\n");
+        return true;
+    }
+    delay_ms(10);
+    let status = match hub_port_status(slot, m, p) {
+        Ok((s, _)) => s,
+        Err(_) => return true,
+    };
+    if status & HUB_STAT_ENABLE == 0 {
+        log("not enabled after reset\n");
+        return true;
+    }
+    let speed = if status & HUB_STAT_LOW_SPEED != 0 {
+        SPEED_LOW
+    } else if status & HUB_STAT_HIGH_SPEED != 0 {
+        SPEED_HIGH
+    } else {
+        SPEED_FULL
+    };
+    log(speed_name(speed));
+    log("-speed device\n");
+    let (tt_slot, tt_port) = if speed == SPEED_HIGH {
+        (0, 0)
+    } else if loc.speed == SPEED_HIGH {
+        (slot, p as u8)
+    } else {
+        (loc.tt_slot, loc.tt_port)
+    };
+    let child = Location {
+        root_port: loc.root_port,
+        route: loc.route | core::cmp::min(p, 15) << (4 * loc.depth as u32),
+        depth: loc.depth + 1,
+        speed,
+        tt_slot,
+        tt_port,
+        two_step: false,
+    };
+    let _ = attach(child);
+    !xhci::controller().map_or(true, |c| c.is_dead())
 }
 
 fn hub_feature(request: u8, feature: u16, port: u32) -> Setup {

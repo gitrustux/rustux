@@ -6,7 +6,9 @@
 
 // Theme files (2026-11-25): /usr/share/rustica/themes/NAME.theme and a
 // user's own ~/.config/rustica/themes/NAME.theme, key=#RRGGBB lines with
-// the semantic tokens below and ansi0-ansi15 (docs/SESSION.md "Themes").
+// the semantic tokens below and ansi0-ansi15 (docs/SESSION.md "Themes");
+// and those of installed mods, /mods/ID/themes/NAME.theme (0.2.62, P1,
+// docs/MODS.md), after the system's.
 // The compositor, `theme` and login read them here; rustica-ui reads the
 // same files (ui.rs).
 
@@ -14,6 +16,7 @@
 #define THEMEFILE_H
 
 #include <ctype.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -126,12 +129,65 @@ __attribute__((unused)) static int theme_read_fd(theme_t *t, const char *name, i
     return 0;
 }
 
-// The system's theme of that name; -1 if there is none
+#define THEME_MODS "/mods"
+
+// The mods' themes, in the order of their IDs: f(path, name, arg) for
+// each; stops when it returns non-zero, which it returns
+__attribute__((unused)) static int theme_each_mod(int (*f)(const char *, const char *, void *), void *arg) {
+    DIR *d = opendir(THEME_MODS);
+    if (!d) return 0;
+    char ids[64][128];
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) && n < 64)
+        if (e->d_name[0] != '.' && strlen(e->d_name) < sizeof ids[0]) snprintf(ids[n++], sizeof ids[0], "%s", e->d_name);
+    closedir(d);
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0 && strcmp(ids[j - 1], ids[j]) > 0; j--) {
+            char tmp[128];
+            memcpy(tmp, ids[j], sizeof tmp);
+            memcpy(ids[j], ids[j - 1], sizeof tmp);
+            memcpy(ids[j - 1], tmp, sizeof tmp);
+        }
+    for (int i = 0; i < n; i++) {
+        char dir[200];
+        snprintf(dir, sizeof dir, THEME_MODS "/%s/themes", ids[i]);
+        DIR *t = opendir(dir);
+        if (!t) continue;
+        int r = 0;
+        while (!r && (e = readdir(t))) {
+            size_t l = strlen(e->d_name);
+            if (l <= 6 || l - 6 >= 32 || strcmp(e->d_name + l - 6, ".theme")) continue;
+            char name[32], path[300];
+            snprintf(name, sizeof name, "%.*s", (int)(l - 6), e->d_name);
+            if (!theme_name_ok(name)) continue;
+            snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+            r = f(path, name, arg);
+        }
+        closedir(t);
+        if (r) return r;
+    }
+    return 0;
+}
+
+struct theme_mod_find { const char *name; char path[300]; };
+static int theme_mod_match(const char *path, const char *name, void *arg) {
+    struct theme_mod_find *w = arg;
+    if (strcmp(name, w->name)) return 0;
+    snprintf(w->path, sizeof w->path, "%s", path);
+    return 1;
+}
+
+// The system's theme of that name, else an installed mod's; -1 if there
+// is none
 __attribute__((unused)) static int theme_load_system(theme_t *t, const char *name) {
     if (!theme_name_ok(name)) return -1;
     char path[128];
     snprintf(path, sizeof path, THEME_DIR "/%s.theme", name);
-    return theme_read_fd(t, name, open(path, O_RDONLY));
+    if (theme_read_fd(t, name, open(path, O_RDONLY)) == 0) return 0;
+    struct theme_mod_find w = { name, "" };
+    if (!theme_each_mod(theme_mod_match, &w)) return -1;
+    return theme_read_fd(t, name, open(w.path, O_RDONLY));
 }
 
 // t as a file's text into out; its length

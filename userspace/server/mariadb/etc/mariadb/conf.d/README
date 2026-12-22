@@ -1,0 +1,8 @@
+MariaDB reads every *.cnf file in this folder after /etc/mariadb/my.cnf
+(its last line: !includedir /etc/mariadb/conf.d); svc restart mariadb
+reads them again. This file is not one of them.
+
+The folder must exist: MariaDB stops with "Fatal error in defaults
+handling. Program aborted" when a folder named by !includedir is missing
+(mysys/my_default.c), and git keeps no empty folder, so this file keeps
+it (2026-12-22).

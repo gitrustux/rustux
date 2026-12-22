@@ -77,6 +77,8 @@ pid_t getsid(pid_t p);
 int getdtablesize(void);
 pid_t fork(void);
 pid_t vfork(void);
+// The environment (env.c; declared here as glibc does with _GNU_SOURCE)
+extern char **environ;
 int execve(const char *path, char *const argv[], char *const envp[]);
 int execv(const char *path, char *const argv[]);
 int execvp(const char *file, char *const argv[]);

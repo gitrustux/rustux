@@ -81,6 +81,22 @@ At scale 1 (the toolkit's `u()` multiplies them by the scale):
 - `compositor.c`: the window frame (`draw_window`, `draw_shadow`,
   `corners_cut`), the title bar's buttons (`hot_win`, `disc`).
 
+## Dialogs and the overflow check (0.2.62, G4)
+
+The toolkit's `dialog` (every app's confirmations) makes its box wide
+enough for the title, the message and the row of buttons (it made it as
+wide as the message only, so FoxLabs' "Clear every report?" ran its three
+buttons out of the box on the left); in a window too narrow for that the
+message wraps by word and the buttons go on two rows.
+
+`RX_UI_CHECK=overflow` in a program's environment turns on a check in the
+toolkit: text that starts inside its layout's column or row and runs past
+its right edge (or the window's), and a dialog's button outside its box,
+each said once on stderr as `ui: overflow: PROGRAM: WHAT`. Text drawn in a
+clip (lists, editors, the browser's page) is cut on purpose and not
+counted. `scripts/run-ui-overflow-test.sh` starts the apps that come with
+the system with it on, tiled to half the screen and maximized (`TESTS.md`).
+
 ## Tests
 
 The tests that look for the theme's colours on the screen use the

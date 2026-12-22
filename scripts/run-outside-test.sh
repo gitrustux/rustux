@@ -254,7 +254,7 @@ def sh(cmd, mark, t=60):
     return log()[n:]
 
 # 3. From the test repository
-out = sh('mount LABEL=APPSREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/good platform 1; rpg update; rpg show %s; rpg install -y %s; rpg list --apps' % (X, X), 'S3-DONE', 60)
+out = sh('mount LABEL=APPSREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test; rpg source remove 1; rpg source remove 1; rm -f /etc/rpg/sources.list.d/drivers.list; rpg source add apps file:///mnt/good platform 1; rpg update; rpg show %s; rpg install -y %s; rpg list --apps' % (X, X), 'S3-DONE', 60)
 check(re.search(r'file:///mnt/good platform 1: \d+ apps', out) is not None, 'rpg update reads the repository with the outside app')
 check('App-Developer: io.github.alice' in out and 'App-Developer-Name: Alice' in out and 'App-Source: https://github.com/gitrustux/foxden-apps/tree/main/apps/io.github.alice.dice' in out, 'rpg show: its developer and source')
 check(re.search(r'%s +1\.0\.0 +Alice Dice' % re.escape(X), out) is not None, 'it installs (rpg list --apps)')
@@ -269,7 +269,7 @@ key('esc')
 time.sleep(1)
 
 # 4. Another developer's version of the same ID
-out = sh('rpg source remove 1; rpg source add apps file:///mnt/evil platform 1; rpg update; rpg upgrade -y; echo CODE-$?; rpg list --apps', 'S4-DONE', 60)
+out = sh('rpg source remove 1; rm -f /etc/rpg/sources.list.d/drivers.list; rpg source add apps file:///mnt/evil platform 1; rpg update; rpg upgrade -y; echo CODE-$?; rpg list --apps', 'S4-DONE', 60)
 check('does not pass to another developer' in out, 'rpg upgrade refuses a version from another developer')
 check(re.search(r'%s +1\.0\.0 +Alice Dice' % re.escape(X), out) is not None, 'it stays at 1.0.0')
 

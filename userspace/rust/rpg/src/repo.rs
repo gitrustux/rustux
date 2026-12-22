@@ -409,7 +409,7 @@ fn index_entry(c: &Control, s: &Source) -> Result<Avail, String> {
     if s.kind == Kind::App {
         // An app source has apps only: a system package there is refused
         // (with the whole source), whoever signed it
-        if !c.is_app() {
+        if !c.from_app_sources() {
             return Err(format!("{}: a system package in an app source: refused (system packages come from the system's sources only)", c.name()));
         }
         if !crate::app::valid_id(c.name()) {
@@ -525,13 +525,18 @@ pub fn index(repo: &Path, o: &IndexOpts) -> Result<(), String> {
     let mut files = Vec::new();
     walk_rpg(&pool, &mut files)?;
     files.sort();
-    if files.is_empty() {
+    // (empty only with --arch: a repository with nothing in it yet, as
+    // the drivers' starts, FoxLabs AI9)
+    if files.is_empty() && o.archs.is_empty() {
         return Err(format!("{}: no .rpg files under it", pool.display()));
     }
     let mut entries: Vec<Control> = Vec::new();
     for f in &files {
         let bytes = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
         let p = Package::read(&bytes).map_err(|e| format!("{}: {e}", f.display()))?;
+        if p.control.kind() == "driver" {
+            crate::drvpkg::check(&p).map_err(|e| format!("{}: {e}", f.display()))?;
+        }
         let mut c = p.control.clone();
         if entries.iter().any(|e| e.name() == c.name() && e.version() == c.version() && e.arch() == c.arch()) {
             return Err(format!("{} {} ({}) is in the pool twice", c.name(), c.version(), c.arch()));
@@ -612,8 +617,26 @@ pub fn index_apps(repo: &Path, level: u32, origin: &str) -> Result<(), String> {
     for f in &files {
         let bytes = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
         let p = Package::read(&bytes).map_err(|e| format!("{}: {e}", f.display()))?;
-        if !p.control.is_app() {
-            return Err(format!("{}: {} is a system package: an apps repository has apps only", f.display(), p.control.name()));
+        if !p.control.from_app_sources() {
+            return Err(format!("{}: {} is a system package: an apps repository has apps and mods only", f.display(), p.control.name()));
+        }
+        // A mod (0.2.62, P1): data for any platform; its name and summary
+        // from its control file (no manifest)
+        if p.control.is_mod() {
+            crate::modpkg::check(&p).map_err(|e| format!("{}: {e}", f.display()))?;
+            let mut c = p.control.clone();
+            if entries.iter().any(|e| e.name() == c.name() && e.version() == c.version() && e.arch() == c.arch()) {
+                return Err(format!("{} {} ({}) is in the pool twice", c.name(), c.version(), c.arch()));
+            }
+            c.set("Filename", &f.strip_prefix(repo).unwrap().to_string_lossy());
+            c.set("Size", &bytes.len().to_string());
+            c.set("SHA256", &sha256_hex(&bytes));
+            let name = c.get("Mod-Name").map(str::to_string).unwrap_or_else(|| c.name().to_string());
+            c.set("App-Name", &name);
+            c.set("App-Summary", &c.summary().to_string());
+            c.set("Platform", "1");
+            entries.push(c);
+            continue;
         }
         let m = crate::app::check(&p).map_err(|e| format!("{}: {e}", f.display()))?;
         if m.platform > level {

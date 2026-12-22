@@ -1,10 +1,10 @@
 Id: com.guacable.app
 Name: Guacable
 Summary: Local marketplace: buy and sell near you
-Version: 1.0.0
+Version: 1.0.1
 Start-URL: https://guacable.com/
 Scope: https://guacable.com/ https://www.guacable.com/
-Sign-In: https://accounts.google.com/ https://www.facebook.com/ https://m.facebook.com/
+Sign-In: https://accounts.google.com/ https://accounts.youtube.com/ https://www.facebook.com/ https://m.facebook.com/
 Theme-Color: #1B4D1F
 Icon: icon.png
 Categories: Shopping

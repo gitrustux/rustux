@@ -73,7 +73,9 @@ pub fn resolve(installed: &[Control], av: &[Avail], targets: Vec<Step>) -> Resul
     let mut queue: Vec<String> = Vec::new();
     for t in targets {
         let n = t.c.name().to_string();
-        if held(installed, &n) && world.get(&n).is_some_and(|c| c.version() != t.c.version()) {
+        // (a hold from rpg rollback, FoxLabs AI9: an install by name ends it)
+        let rolled = installed.iter().any(|c| c.name() == n && c.get("Rolled-Back").is_some());
+        if held(installed, &n) && !rolled && world.get(&n).is_some_and(|c| c.version() != t.c.version()) {
             return Err(format!("{n} is held at {} (rpg unhold {n})", world[&n].version()));
         }
         world.insert(n.clone(), t.c.clone());

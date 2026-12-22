@@ -262,7 +262,8 @@ impl App {
             }
             self.level = l;
         });
-        ui.row(|ui| {
+        // (on two lines where the window is narrow: G4's check)
+        ui.wrap_row(|ui| {
             ui.label("Search:");
             let w = ui.u(200.0);
             ui.text_field("search", &mut self.search, w);

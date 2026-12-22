@@ -39,8 +39,10 @@ mod cmd;
 mod control;
 mod db;
 mod dev;
+mod drvpkg;
 mod fetch;
 mod keys;
+mod modpkg;
 mod ops;
 mod pkg;
 mod repo;
@@ -72,6 +74,7 @@ const USAGE: &str = "usage: rpg [--root DIR] COMMAND ...
   permissions ID [grant|revoke PERMISSION...]   an app's permissions, for you
   depends NAME | rdepends NAME what a package needs, what needs it
   hold NAME... | unhold NAME...  keep a package at its version
+  rollback NAME                a driver package's version before this one, again (and held)
   download NAME...             a package file into the current folder
   clean                        empty the download cache
   source list|add URL SUITE SECTION...|edit N URL SUITE SECTION...|remove N
@@ -153,6 +156,8 @@ fn main() {
             "update" => Some("update".to_string()),
             // (FoxDen step FD8: an administrator's; status is anyone's)
             "service" if rest.len() == 2 && rest[0] != "status" => Some(format!("service {} {}", rest[0], rest[1])),
+            // (FoxLabs AI9: an administrator's)
+            "rollback" if rest.len() == 1 => Some(format!("rollback {}", rest[0])),
             "config" if !rest.is_empty() => Some(format!("config {}", rest.join(" "))),
             "upgrade" | "full-upgrade" | "dist-upgrade" if !rest.iter().any(|a| a == "--plan") => Some("upgrade".to_string()),
             _ => None,
@@ -208,11 +213,18 @@ fn main() {
             ctx.begin().and_then(|_lock| {
                 for n in rest {
                     ctx.set_field(n, "Hold", if cmd == "hold" { Some("yes") } else { None })?;
+                    if cmd == "unhold" && ctx.db.entry(n)?.is_some_and(|e| e.get("Rolled-Back").is_some()) {
+                        ctx.set_field(n, "Rolled-Back", None)?;
+                    }
                     println!("{n}: {}", if cmd == "hold" { "held: rpg upgrade leaves it at its version" } else { "no longer held" });
                 }
                 Ok(())
             })
         }
+        "rollback" => match rest {
+            [n] => ctx.begin().and_then(|_lock| ctx.rollback(n)),
+            _ => die("rollback which driver package? (rpg rollback NAME)"),
+        },
         "search" => cmd::search(&ctx, rest),
         "service" => cmd::service(&ctx, rest),
         "plan" => cmd::plan(&ctx, rest),

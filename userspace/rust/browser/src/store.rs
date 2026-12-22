@@ -193,26 +193,121 @@ pub fn save_site_zoom(z: &[(String, i32)]) {
 /// the browser's log too ("page error SITE: MESSAGE", B3 2026-12-22), so
 /// FoxLabs' site suite and `logs` show why a site stops
 pub fn page_error(site: &str, message: &str) {
-    use std::io::Write;
-    use std::sync::Mutex;
-    static LAST: Mutex<(String, u32)> = Mutex::new((String::new(), 0));
-    let mut m: String = message
+    let m = cut(&no_queries(message), 400);
+    record(site, &m, &m);
+}
+
+/// An uncaught error or unhandled rejection with its stack, from
+/// errors.js (G1, 2026-12-22: Servo's own line has no stack, and 400
+/// characters held less than one of Google's script addresses). Each
+/// script's address is written once at the end and the stack refers to
+/// it by number, so the stack fits: the log gets the first frames, the
+/// file all of them
+pub fn page_error_stack(site: &str, kind: &str, message: &str, at: &str, stack: &str) {
+    let mut scripts: Vec<String> = Vec::new();
+    let at = cut(&numbered(&no_queries(at), &mut scripts), 300);
+    let frames: Vec<String> = stack.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).map(|l| cut(&numbered(&no_queries(l), &mut scripts), 200)).collect();
+    let message = cut(&no_queries(message), 400);
+    let head = format!("{kind}: {message}{}", if at.is_empty() { String::new() } else { format!(" at {at}") });
+    let list = |n: usize| {
+        let mut t = head.clone();
+        if !frames.is_empty() {
+            t.push_str(" | stack: ");
+            t.push_str(&frames.iter().take(n).cloned().collect::<Vec<_>>().join(" < "));
+            if frames.len() > n {
+                t.push_str(&format!(" < ({} more)", frames.len() - n));
+            }
+        }
+        // only the scripts the frames shown refer to
+        let used: Vec<String> = scripts.iter().enumerate().filter(|(i, _)| t.contains(&format!("[{}]", i + 1))).map(|(i, u)| format!("[{}] {u}", i + 1)).collect();
+        if !used.is_empty() {
+            t.push_str(" | scripts: ");
+            t.push_str(&used.join(" "));
+        }
+        t
+    };
+    record(site, &cut(&list(4), 1500), &cut(&list(40), 6000));
+}
+
+/// Addresses without their query string and fragment
+fn no_queries(message: &str) -> String {
+    message
         .split_whitespace()
         .map(|w| match w.find(|c| c == '?' || c == '#') {
             Some(i) if w.contains("://") => &w[..i],
             _ => w,
         })
         .collect::<Vec<_>>()
-        .join(" ");
-    if m.len() > 400 {
-        let mut i = 400;
+        .join(" ")
+}
+
+/// Each address in TEXT (up to its ":LINE:COLUMN") replaced by "[N]",
+/// N its place in SCRIPTS (added there the first time)
+fn numbered(text: &str, scripts: &mut Vec<String>) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("://") {
+        // the scheme's start: the letters before "://"
+        let b = rest[..i].rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')).map(|k| k + 1).unwrap_or(0);
+        if b == i {
+            out.push_str(&rest[..i + 3]);
+            rest = &rest[i + 3..];
+            continue;
+        }
+        let e = rest[i..].find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | ')' | '<' | '>' | ',')).map(|k| i + k).unwrap_or(rest.len());
+        let mut url = &rest[b..e];
+        let mut pos = "";
+        // ":LINE:COLUMN" or ":LINE" after the path is the position
+        let mut tail = url.len();
+        for _ in 0..2 {
+            if let Some(k) = url[..tail].rfind(':') {
+                if k > i - b + 3 && k + 1 < tail && url[k + 1..tail].bytes().all(|c| c.is_ascii_digit()) {
+                    tail = k;
+                    continue;
+                }
+            }
+            break;
+        }
+        if tail < url.len() {
+            pos = &url[tail..];
+            url = &url[..tail];
+        }
+        let n = match scripts.iter().position(|s| s == url) {
+            Some(n) => n,
+            None => {
+                scripts.push(url.to_string());
+                scripts.len() - 1
+            }
+        };
+        out.push_str(&rest[..b]);
+        out.push_str(&format!("[{}]{pos}", n + 1));
+        rest = &rest[e..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// TEXT cut to at most MAX bytes (at a character), "..." added
+fn cut(text: &str, max: usize) -> String {
+    let mut m = text.to_string();
+    if m.len() > max {
+        let mut i = max;
         while !m.is_char_boundary(i) {
             i -= 1;
         }
         m.truncate(i);
         m.push_str("...");
     }
-    let key = format!("{site}: {m}");
+    m
+}
+
+/// One page error: SHORT to the log (and the repeat count), FULL to
+/// page-errors.txt
+fn record(site: &str, short: &str, full: &str) {
+    use std::io::Write;
+    use std::sync::Mutex;
+    static LAST: Mutex<(String, u32)> = Mutex::new((String::new(), 0));
+    let key = format!("{site}: {short}");
     let mut last = LAST.lock().unwrap();
     if last.0 == key {
         last.1 += 1;
@@ -238,7 +333,7 @@ pub fn page_error(site: &str, message: &str) {
         }
     }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
-        let _ = writeln!(f, "{} {key}{times}", crate::store::clock_text(secs));
+        let _ = writeln!(f, "{} {site}: {full}{times}", crate::store::clock_text(secs));
     }
 }
 
@@ -307,7 +402,34 @@ pub fn load_session() -> Option<Session> {
     Some(Session { crashed, restarted, cur, urls })
 }
 
+/// Whether another browser (of this data folder) was running when this
+/// one started: its mark in the storage's "in-use" file, written again
+/// every 3 s (sv.rs, storage_in_use). Such a second browser neither
+/// restores nor saves the session: the session is the first one's, and
+/// its "running" was taken for a crash (G6, 2026-12-22: a second window
+/// opened from a web app's sign-in counted a crash FoxLabs reported, and
+/// brought back the first's tabs). Decided once: either the other's mark
+/// is there (and this browser keeps none of its own), or this one's is
+pub fn another_browser() -> bool {
+    static SEEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SEEN.get_or_init(|| {
+        let f = data_dir().join("servo").join("in-use");
+        let me = std::process::id().to_string();
+        let theirs = std::fs::read_to_string(&f).map(|s| s.split_whitespace().next().is_some_and(|p| p != me)).unwrap_or(false);
+        let fresh = std::fs::metadata(&f).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok()).is_some_and(|e| e.as_secs() < 8);
+        let closing = std::fs::read_to_string(&f).map(|s| s.trim().ends_with(" closing")).unwrap_or(false);
+        let other = theirs && fresh && !closing;
+        if other {
+            crate::say("session: another browser is open; this one keeps no session");
+        }
+        other
+    })
+}
+
 pub fn save_session(running: bool, cur: usize, urls: &[String]) {
+    if another_browser() {
+        return;
+    }
     let mut text = if running { format!("running {}\n{cur}\n", boot_started()) } else { format!("ended\n{cur}\n") };
     for u in urls {
         text.push_str(u);
@@ -578,6 +700,19 @@ p.hint {{ color: {dim}; font-size: 0.85em; margin-top: 2.5em; }}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stacks_number_their_scripts() {
+        let mut v = Vec::new();
+        let g = "https://drive.google.com/_/drive_fe/_/js/k=drive_fe.main.en.x/d=1/m=b";
+        assert_eq!(numbered(&format!("PEb@{g}:1795:22 Qx@{g}:12:3 f@https://a.org/x.js:5"), &mut v), "PEb@[1]:1795:22 Qx@[1]:12:3 f@[2]:5");
+        assert_eq!(v, vec![g.to_string(), "https://a.org/x.js".to_string()]);
+        let mut v = Vec::new();
+        assert_eq!(numbered("see https://a.org:8443/p/q.js:2:4, then", &mut v), "see [1]:2:4, then");
+        assert_eq!(v, vec!["https://a.org:8443/p/q.js".to_string()]);
+        assert_eq!(numbered("no address :// here", &mut Vec::new()), "no address :// here");
+        assert_eq!(no_queries("x https://a.org/s.js?k=1#f y"), "x https://a.org/s.js y");
+        assert_eq!(cut("abcdef", 3), "abc...");
+    }
     #[test]
     fn sites() {
         assert_eq!(site("https://www.Example.com:8080/a?b"), Some("example.com".into()));

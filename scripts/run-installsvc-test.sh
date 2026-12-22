@@ -211,7 +211,7 @@ V = re.search(r'^Version: *(\S+)', open('userspace/apps/org.rustica.calculator/R
 # The Calculator and the System Monitor come with the system since
 # 2026-12-03: taken away first, so the users install them as from FoxDen
 sh('for i in $(seq 240); do grep -q org.rustica.sysmon /var/lib/rpg/preinstalled 2>/dev/null && break; sleep 1; done; rpg remove org.rustica.calculator org.rustica.sysmon', 'S0P', 280)
-out = sh('mount LABEL=SVCREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test && rpg key add /mnt/archive.pem archive-test; rpg source remove 1; rpg source remove 1; rpg source add apps file:///mnt/good platform 1; rpg source add file:///mnt/sys redfox main; useradd -m carol; echo carol:pwc | chpasswd; useradd -m -G sudo erin; echo erin:pwe | chpasswd; svc restart packagesd; sleep 2; rpg update', 'SETUP-DONE', 150)
+out = sh('mount LABEL=SVCREPO /mnt && rpg key add --apps /mnt/apps.pem apps-test && rpg key add /mnt/archive.pem archive-test; rpg source remove 1; rpg source remove 1; rm -f /etc/rpg/sources.list.d/drivers.list; rpg source add apps file:///mnt/good platform 1; rpg source add file:///mnt/sys redfox main; useradd -m carol; echo carol:pwc | chpasswd; useradd -m -G sudo erin; echo erin:pwe | chpasswd; svc restart packagesd; sleep 2; rpg update', 'SETUP-DONE', 150)
 check('file:///mnt/good platform 1: 3 apps' in out and 'file:///mnt/sys redfox: 1 packages' in out, 'the sources are read (3 apps, 1 system package)')
 
 # 1. carol, an app from the apps source: no password
@@ -237,7 +237,7 @@ check('hello 1.0: installed' in out and 'hello from a system package' in out, 'e
 # 3. update and upgrade, an app only: no password
 # (apps ask: the check upgrades no app by itself, FoxDen step FD6, so
 # carol's own rpg upgrade does)
-out = sh("echo 'apps ask' >> /etc/rpg/updates.conf; rpg source remove 1; rpg source add apps file:///mnt/good2 platform 1; su carol -c 'rpg update'; su carol -c 'rpg upgrade'; rpg list --apps", 'S3-DONE')
+out = sh("echo 'apps ask' >> /etc/rpg/updates.conf; rpg source remove 1; rm -f /etc/rpg/sources.list.d/drivers.list; rpg source add apps file:///mnt/good2 platform 1; su carol -c 'rpg update'; su carol -c 'rpg upgrade'; rpg list --apps", 'S3-DONE')
 check('file:///mnt/good2 platform 1: 3 apps' in out, 'carol: rpg update (through the service)')
 check('%s %s -> 1.1.0' % (C, V) in out and re.search(r'org\.rustica\.calculator +1\.1\.0', out) is not None and 'password' not in out, 'carol: rpg upgrade brings the Calculator 1.1.0, no password')
 

@@ -19,6 +19,11 @@
 // - Each unit runs as its user in a job of its own (ended with it); its
 //   stdout and stderr go to logd (log=console: to the screen). When it
 //   ends, `restart` decides; more than `start_limit` starts in 30 s fail it.
+// - A unit with `schedule=` (S5, 0.2.62) is a scheduled job: not started
+//   with its target but at the times its schedule gives (local time), as
+//   the same unit would be started by svc start; `persistent=yes` runs one
+//   at boot that was missed while the computer was off; `random_delay=`
+//   spreads them. svc list shows the next run; svc run NAME runs one now.
 // - One unit holds the console (console=yes): login, or the rescue shell.
 //   If none can, init starts the emergency unit, a root shell.
 // - svc (systemctl) asks over /svc/system (RX_SYSTEM_OP_SVC).
@@ -73,6 +78,10 @@ typedef struct {
     // shuts down cleanly), the job killed after stop_timeout; 0: killed at
     // once. reload_signal: what svc reload UNIT sends (0: it restarts)
     int stop_sig, stop_ms, reload_sig;
+    // (S5) schedule=: when it runs (sched_parse); persistent=yes: the last
+    // run kept in /var/lib/svc; random_delay=: up to so many ms later
+    char schedule[64];
+    int persistent, random_delay_ms;
 } ucfg_t;
 
 typedef struct {
@@ -88,6 +97,7 @@ typedef struct {
     int64_t recent[8];     // monotonic ns of the last starts
     int nrecent;
     char reason[96];
+    int64_t next_ms;       // (S5) a scheduled unit's next run, UTC ms; 0: none
 } unit_t;
 
 static void unit_system_user(unit_t *u, const char *name);
@@ -206,6 +216,196 @@ static int signal_number(const char *v) {
 }
 
 // key=value lines; problems are logged (prefixed with where they are)
+// ---- schedules (S5, 0.2.62) ----
+//
+// schedule= is one of
+//   hourly | daily [HH:MM] | weekly [DAY] [HH:MM] | monthly [D] [HH:MM]
+//   every N{s,m,h,d}     (from the last start; the first N after boot)
+//   M H DOM MON DOW      (cron's five fields: *, lists, ranges, */N)
+// in the system's time zone. The next run is always after the last one:
+// a clock put back (NTP, the end of summer time) does not run one twice;
+// one put forward past a run starts it at once.
+
+typedef struct {
+    uint64_t min;          // bits 0-59
+    uint32_t hour;         // bits 0-23
+    uint32_t dom;          // bits 1-31
+    uint32_t mon;          // bits 1-12
+    uint32_t dow;          // bits 0-6 (Sunday 0)
+    int dom_any, dow_any;
+    int64_t every_ms;      // > 0: every so long instead
+} sched_t;
+
+// "90", "90s", "15m", "2h", "1d": ms; -1 if not that
+static int64_t sched_duration_ms(const char *v) {
+    char *end;
+    long long n = strtoll(v, &end, 10);
+    if (end == v || n < 0) return -1;
+    int64_t unit = 1000;
+    if (*end == 'm' && (!end[1] || !strcmp(end, "min"))) unit = 60000;
+    else if (*end == 'h' && !end[1]) unit = 3600000;
+    else if (*end == 'd' && !end[1]) unit = 86400000;
+    else if (*end == 's' && !end[1]) unit = 1000;
+    else if (*end) return -1;
+    return n * unit;
+}
+
+static int sched_day(const char *w) {
+    static const char *const d[] = { "sun", "mon", "tue", "wed", "thu", "fri", "sat" };
+    for (int i = 0; i < 7; i++)
+        if (!strncasecmp(w, d[i], 3)) return i;
+    return -1;
+}
+
+// One cron field into bits lo..hi; names for days of the week (dow)
+static int sched_field(const char *f, int lo, int hi, int dow, uint64_t *bits, int *any) {
+    *bits = 0;
+    *any = !strcmp(f, "*");
+    char buf[64];
+    snprintf(buf, sizeof buf, "%s", f);
+    char *save = 0;
+    for (char *item = strtok_r(buf, ",", &save); item; item = strtok_r(0, ",", &save)) {
+        int step = 1, a, b;
+        char *slash = strchr(item, '/');
+        if (slash) {
+            *slash = 0;
+            step = atoi(slash + 1);
+            if (step <= 0) return -1;
+        }
+        if (!strcmp(item, "*")) {
+            a = lo;
+            b = hi;
+        } else {
+            char *dash = strchr(item, '-');
+            if (dash) *dash = 0;
+            a = dow && sched_day(item) >= 0 ? sched_day(item) : (int)strtol(item, 0, 10);
+            if (!dow || sched_day(item) < 0)
+                for (const char *t = item; *t; t++) if (*t < '0' || *t > '9') return -1;
+            b = a;
+            if (dash) {
+                b = dow && sched_day(dash + 1) >= 0 ? sched_day(dash + 1) : (int)strtol(dash + 1, 0, 10);
+            } else if (slash) {
+                b = hi;
+            }
+        }
+        if (a < lo || b > (dow ? 7 : hi) || a > b) return -1;
+        for (int v = a; v <= b; v += step) *bits |= 1ull << (dow && v == 7 ? 0 : v);
+    }
+    return *bits ? 0 : -1;
+}
+
+static int sched_hhmm(const char *t, sched_t *s) {
+    int h, m;
+    char extra;
+    if (sscanf(t, "%d:%d%c", &h, &m, &extra) != 2 || h < 0 || h > 23 || m < 0 || m > 59) return -1;
+    s->hour = 1u << h;
+    s->min = 1ull << m;
+    return 0;
+}
+
+static int sched_parse(const char *spec, sched_t *s) {
+    memset(s, 0, sizeof *s);
+    char buf[64], *w[6];
+    snprintf(buf, sizeof buf, "%s", spec);
+    int n = 0;
+    char *save = 0;
+    for (char *t = strtok_r(buf, " \t", &save); t && n < 6; t = strtok_r(0, " \t", &save)) w[n++] = t;
+    if (n == 0) return -1;
+    s->dom = 0xFFFFFFFE;
+    s->mon = 0x1FFE;
+    s->dow = 0x7F;
+    s->dom_any = s->dow_any = 1;
+    s->hour = 1;
+    s->min = 1;
+    if (!strcmp(w[0], "every")) {
+        if (n != 2) return -1;
+        s->every_ms = sched_duration_ms(w[1]);
+        return s->every_ms >= 10000 ? 0 : -1;  // (at least 10 s)
+    }
+    if (!strcmp(w[0], "hourly")) {
+        s->hour = 0xFFFFFF;
+        return n == 1 ? 0 : -1;
+    }
+    if (!strcmp(w[0], "daily")) return n == 1 ? 0 : n == 2 ? sched_hhmm(w[1], s) : -1;
+    if (!strcmp(w[0], "weekly")) {
+        s->dow_any = 0;
+        s->dow = 1u << 1; // Monday
+        int k = 1;
+        if (k < n && sched_day(w[k]) >= 0) s->dow = 1u << sched_day(w[k++]);
+        if (k < n && sched_hhmm(w[k++], s) < 0) return -1;
+        return k == n ? 0 : -1;
+    }
+    if (!strcmp(w[0], "monthly")) {
+        s->dom_any = 0;
+        s->dom = 1u << 1;
+        int k = 1;
+        if (k < n && !strchr(w[k], ':')) {
+            int d = atoi(w[k++]);
+            if (d < 1 || d > 31) return -1;
+            s->dom = 1u << d;
+        }
+        if (k < n && sched_hhmm(w[k++], s) < 0) return -1;
+        return k == n ? 0 : -1;
+    }
+    if (n != 5) return -1;
+    uint64_t b;
+    int any;
+    if (sched_field(w[0], 0, 59, 0, &b, &any) < 0) return -1;
+    s->min = b;
+    if (sched_field(w[1], 0, 23, 0, &b, &any) < 0) return -1;
+    s->hour = (uint32_t)b;
+    if (sched_field(w[2], 1, 31, 0, &b, &s->dom_any) < 0) return -1;
+    s->dom = (uint32_t)b;
+    if (sched_field(w[3], 1, 12, 0, &b, &any) < 0) return -1;
+    s->mon = (uint32_t)b;
+    if (sched_field(w[4], 0, 6, 1, &b, &s->dow_any) < 0) return -1;
+    s->dow = (uint32_t)b;
+    return 0;
+}
+
+// The first time after `after` (UTC ms) that the schedule gives, UTC ms;
+// -1 if none in the next four years
+static int64_t sched_next(const sched_t *s, int64_t after) {
+    if (s->every_ms > 0) return after + s->every_ms;
+    time_t t = (time_t)(after / 1000) + 60;
+    t -= t % 60;
+    struct tm day;
+    localtime_r(&t, &day);
+    int first = 1;
+    for (int d = 0; d < 4 * 366 + 1; d++) {
+        if (!first) {
+            // the next day (at noon, so a change of summer time does not
+            // skip one or count one twice)
+            day.tm_mday++;
+            day.tm_hour = 12;
+            day.tm_min = day.tm_sec = 0;
+            day.tm_isdst = -1;
+            time_t noon = mktime(&day);
+            localtime_r(&noon, &day);
+        }
+        int dom_ok = (s->dom >> day.tm_mday) & 1, dow_ok = (s->dow >> day.tm_wday) & 1;
+        // (cron: with both restricted, either will do)
+        int day_ok = s->dom_any || s->dow_any ? dom_ok && dow_ok : dom_ok || dow_ok;
+        if (((s->mon >> (day.tm_mon + 1)) & 1) && day_ok) {
+            for (int h = first ? day.tm_hour : 0; h < 24; h++) {
+                if (!((s->hour >> h) & 1)) continue;
+                for (int m = first && h == day.tm_hour ? day.tm_min : 0; m < 60; m++) {
+                    if (!((s->min >> m) & 1)) continue;
+                    struct tm c = day;
+                    c.tm_hour = h;
+                    c.tm_min = m;
+                    c.tm_sec = 0;
+                    c.tm_isdst = -1;
+                    time_t when = mktime(&c);
+                    if ((int64_t)when * 1000 > after) return (int64_t)when * 1000;
+                }
+            }
+        }
+        first = 0;
+    }
+    return -1;
+}
+
 static void unit_parse(ucfg_t *c, const char *name, const char *text, const char *where) {
     memset(c, 0, sizeof *c);
     cfg_set(c->name, sizeof c->name, name);
@@ -288,6 +488,12 @@ static void unit_parse(ucfg_t *c, const char *name, const char *text, const char
         else if (!strcmp(k, "keep_processes")) c->keep_processes = yes;
         else if (!strcmp(k, "log")) c->log_console = !strcmp(v, "console");
         else if (!strcmp(k, "enabled")) c->enabled_default = yes;
+        else if (!strcmp(k, "schedule") || !strcmp(k, "oncalendar")) {
+            sched_t sc;
+            if (sched_parse(v, &sc) < 0) ulog(LOG_WARNING, "%s:%d: schedule: not understood: %s (see man svc)", where, lineno, v);
+            else cfg_set(c->schedule, sizeof c->schedule, v);
+        } else if (!strcmp(k, "persistent")) c->persistent = yes;
+        else if (!strcmp(k, "random_delay") || !strcmp(k, "randomizeddelaysec")) c->random_delay_ms = sched_duration_ms(v) > 0 ? (int)sched_duration_ms(v) : 0;
         else ulog(LOG_WARNING, "%s:%d: unknown key %s", where, lineno, k);
     }
     if (c->console) c->log_console = 1;
@@ -863,8 +1069,113 @@ static void unit_ended(unit_t *u) {
     u->deadline = mono_ns() + (int64_t)u->c.restart_ms * 1000000;
 }
 
+// ---- scheduled units (S5) ----
+
+#define SCHED_DIR "/var/lib/svc"
+
+static int64_t sched_last_run(const unit_t *u) {
+    char path[96], b[32] = "";
+    snprintf(path, sizeof path, "%s/%s.last", SCHED_DIR, u->c.name);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    ssize_t n = read(fd, b, sizeof b - 1);
+    close(fd);
+    b[n > 0 ? n : 0] = 0;
+    return atoll(b);
+}
+
+static void sched_note_run(const unit_t *u, int64_t when) {
+    if (!u->c.persistent) return;
+    mkdir("/var/lib", 0755);
+    mkdir(SCHED_DIR, 0755);
+    char path[96], tmp[100], b[32];
+    snprintf(path, sizeof path, "%s/%s.last", SCHED_DIR, u->c.name);
+    snprintf(tmp, sizeof tmp, "%s.new", path);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+    int n = snprintf(b, sizeof b, "%lld\n", (long long)when);
+    if (write(fd, b, (size_t)n) == n) {
+        close(fd);
+        rename(tmp, path);
+    } else {
+        close(fd);
+    }
+}
+
+static int64_t sched_jitter(const unit_t *u) {
+    if (u->c.random_delay_ms <= 0) return 0;
+    uint64_t x = (uint64_t)mono_ns() ^ (uint64_t)(uintptr_t)u;
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdull;
+    x ^= x >> 33;
+    return (int64_t)(x % (uint64_t)u->c.random_delay_ms);
+}
+
+static void sched_log_next(unit_t *u) {
+    if (!u->next_ms) return;
+    time_t t = (time_t)(u->next_ms / 1000);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    char a[32];
+    strftime(a, sizeof a, "%Y-%m-%d %H:%M:%S", &tm);
+    ulog(LOG_INFO, "%s: next run %s (%s)", u->c.name, a, u->c.schedule);
+}
+
+// When a scheduled unit runs next, from `after` (UTC ms); 0 if it is not
+// enabled or not in the target
+static void sched_arm(unit_t *u, int64_t after, int at_boot) {
+    sched_t sc;
+    if (!u->c.schedule[0] || !u->enabled || !in_target(u->c.targets, svc_target) || sched_parse(u->c.schedule, &sc) < 0) {
+        u->next_ms = 0;
+        return;
+    }
+    int64_t now = ms_now();
+    if (at_boot && u->c.persistent) {
+        // a run missed while the computer was off: one now
+        int64_t last = sched_last_run(u);
+        int64_t due = last ? sched_next(&sc, last) : -1;
+        if (last && due > 0 && due <= now) {
+            u->next_ms = now;
+            ulog(LOG_INFO, "%s: a run was missed while the computer was off (last %lld s ago): running it now", u->c.name,
+                 (long long)((now - last) / 1000));
+            return;
+        }
+    }
+    int64_t next = sched_next(&sc, after);
+    u->next_ms = next > 0 ? next + sched_jitter(u) : 0;
+    sched_log_next(u);
+}
+
+static void sched_arm_all(int at_boot) {
+    int64_t now = ms_now();
+    for (int i = 0; i < nunits; i++)
+        if (units[i].c.schedule[0] || units[i].next_ms) sched_arm(&units[i], now, at_boot);
+}
+
+// Scheduled units whose time has come
+static void sched_tick(void) {
+    int64_t now = ms_now();
+    for (int i = 0; i < nunits; i++) {
+        unit_t *u = &units[i];
+        if (!u->next_ms || now < u->next_ms) continue;
+        if (unit_active(u) && u->state != U_EXITED) {
+            ulog(LOG_WARNING, "%s: still running from its last run; this one is skipped", u->c.name);
+        } else {
+            ulog(LOG_INFO, "%s: scheduled run", u->c.name);
+            if (u->state == U_FAILED) u->nrecent = 0;
+            u->state = U_INACTIVE;
+            unit_start(u);
+            sched_note_run(u, now);
+        }
+        // (from now, not from the time it was due: a clock put forward
+        // runs one, not every one it passed)
+        sched_arm(u, now, 0);
+    }
+}
+
 // Timers: restarts that are due, services that have become ready
 static void svc_tick(void) {
+    sched_tick();
     int64_t now = mono_ns();
     for (int i = 0; i < nunits; i++) {
         unit_t *u = &units[i];
@@ -896,6 +1207,14 @@ static uint64_t svc_deadline(void) {
         if (units[i].state == U_STARTING) {
             int64_t poll = mono_ns() + 50000000; // look again in 50 ms
             if (poll < d) d = poll;
+        }
+        if (units[i].next_ms) {
+            // (the wall clock may change meanwhile: looked at again within
+            // a minute)
+            int64_t left = units[i].next_ms - ms_now();
+            if (left > 60000) left = 60000;
+            int64_t at = mono_ns() + (left > 0 ? left : 0) * 1000000;
+            if (at < d) d = at;
         }
     }
     return d == INT64_MAX ? RX_TIME_INFINITE : (uint64_t)(d < 0 ? 0 : d);
@@ -930,7 +1249,8 @@ static void svc_boot(int argc, char **argv) {
     if (svc_target == TGT_LAB)
         printf("init: the lab target: FoxLabs' hardware test on the console; every disk is write-locked\n");
     for (int i = 0; i < nunits; i++)
-        if (units[i].enabled && in_target(units[i].c.targets, svc_target)) units[i].state = U_WAITING;
+        if (units[i].enabled && in_target(units[i].c.targets, svc_target) && !units[i].c.schedule[0]) units[i].state = U_WAITING;
+    sched_arm_all(1);
     svc_schedule();
 }
 
@@ -996,11 +1316,12 @@ static void unit_line(const unit_t *u) {
     const char *en = !strcmp(u->c.name, "emergency") || !strcmp(u->c.name, "boot-complete") ? "static" : u->builtin ? "builtin" : u->enabled ? "enabled" : "disabled";
     char code[24] = "-";
     if (u->have_code) snprintf(code, sizeof code, "%lld", (long long)u->last_code);
-    reply_add("%s\t%s\t%s\t%llu\t%lld\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", u->c.name, ustate_names[u->state], en,
+    reply_add("%s\t%s\t%s\t%llu\t%lld\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%lld\n", u->c.name, ustate_names[u->state], en,
               (unsigned long long)u->pid, (long long)u->since_ms, u->starts, code, tg[0] ? tg : "-",
               u->c.user[0] ? u->c.user : "root", u->c.type == T_ONESHOT ? "oneshot" : "simple",
               u->c.restart == R_ALWAYS ? "always" : u->c.restart == R_ON_FAILURE ? "on-failure" : "no", u->c.exec,
-              u->c.desc[0] ? u->c.desc : "-", u->reason[0] ? u->reason : "-");
+              u->c.desc[0] ? u->c.desc : "-", u->reason[0] ? u->reason : "-", u->c.schedule[0] ? u->c.schedule : "-",
+              (long long)u->next_ms);
 }
 
 static int set_enabled(unit_t *u, int on) {
@@ -1048,9 +1369,10 @@ static void svc_isolate(int t) {
     for (int i = 0; i < nunits; i++) {
         unit_t *u = &units[i];
         int in = u->enabled && in_target(u->c.targets, t);
-        if (in) unit_start(u);
-        else if (unit_active(u)) unit_stop(u);
+        if (in && !u->c.schedule[0]) unit_start(u);
+        else if (!in && unit_active(u)) unit_stop(u);
     }
+    sched_arm_all(0);
 }
 
 // One request; the reply goes in svc_reply (status first)
@@ -1068,6 +1390,7 @@ static void svc_request(const rx_svc_req_t *rq, uint32_t len, const rx_sender_t 
         for (int i = 0; i < nunits; i++) unit_line(&units[i]);
     } else if (cmd == RX_SVC_RELOAD) {
         svc_load();
+        sched_arm_all(0);
         reply_add("Read %s: %d units\n", svc_from_files ? SVC_DIR : "the built-in units", nunits);
         ulog(LOG_INFO, "read %s again (%d units)", SVC_DIR, nunits);
     } else if (cmd == RX_SVC_ISOLATE) {
@@ -1117,6 +1440,7 @@ static void svc_request(const rx_svc_req_t *rq, uint32_t len, const rx_sender_t 
         }
     } else if (cmd == RX_SVC_ENABLE || cmd == RX_SVC_DISABLE) {
         st = set_enabled(u, cmd == RX_SVC_ENABLE);
+        if (u->c.schedule[0]) sched_arm(u, ms_now(), 0);
     } else if (cmd == RX_SVC_RESET_FAILED) {
         if (u->state == U_FAILED) u->state = U_INACTIVE;
         u->nrecent = 0;

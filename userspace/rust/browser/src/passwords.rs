@@ -207,7 +207,7 @@ fn js_str(s: &str) -> String {
 }
 
 /// A string field of the flat JSON object passwords.js sends
-fn json_field(json: &str, key: &str) -> Option<String> {
+pub(crate) fn json_field(json: &str, key: &str) -> Option<String> {
     let k = format!("\"{key}\":\"");
     let i = json.find(&k)? + k.len();
     let mut out = String::new();

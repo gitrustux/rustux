@@ -29,6 +29,18 @@ use std::sync::{Arc, Mutex};
 
 const FONT: &str = "/usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf";
 const FONT_BOLD: &str = "/usr/share/fonts/jetbrains-mono/JetBrainsMono-Bold.ttf";
+/// For the characters JetBrains Mono lacks (S3, 2026-12-22), in this
+/// order: symbols and arrows, mathematics, then Chinese, Japanese and
+/// Korean from the package fonts-cjk (not in the image: `sudo rpg install
+/// fonts-cjk`; without it those are boxes). Each read when first needed
+const FALLBACKS: [(&str, u32); 4] = [
+    ("/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf", 0),
+    ("/usr/share/fonts/noto/NotoSansSymbols-Regular.ttf", 0),
+    ("/usr/share/fonts/noto/NotoSansMath-Regular.ttf", 0),
+    // (the collection's first face: Noto Sans CJK JP, which has the
+    // Chinese and Korean characters as well, in Japanese forms)
+    ("/opt/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 0),
+];
 
 // The colours: the desktop's theme (rustica-ui's), changed while running
 // when the compositor says so (Event::Appearance)
@@ -648,14 +660,14 @@ impl App {
             Some((a, b)) => (l, c) >= a && (l, c) <= b,
             None => false,
         };
-        let mut glyphs: Vec<(f32, f32, char, u32, u32, bool, bool)> = Vec::new();
+        let mut glyphs: Vec<(f32, f32, char, char, u32, u32, bool, bool)> = Vec::new();
         for row in 0..tab.term.rows {
             let l = first + row;
             let Some(line) = tab.term.line(l) else { break };
             let y = y0 + row as f32 * ch;
             for (col, cell) in line.iter().enumerate().take(tab.term.cols) {
                 let x = x0 + col as f32 * cw;
-                let Cell { ch: c, fg, bg, attr } = *cell;
+                let Cell { ch: c, mark, fg, bg, attr } = *cell;
                 let (mut fgc, mut bgc) = (Self::color(fg, true), Self::color(bg, false));
                 if attr & vt::BOLD != 0 {
                     if let Color::Index(i) = fg {
@@ -690,19 +702,29 @@ impl App {
                     self.canvas.fill_rect(Rect::new(x, y, t, ch), FG());
                     self.canvas.fill_rect(Rect::new(x + cw - t, y, t, ch), FG());
                 }
-                if c != ' ' {
-                    glyphs.push((x, y, c, fgc, bgc, attr & vt::BOLD != 0, attr & vt::UNDERLINE != 0));
+                // (a wide character's second cell: its glyph drawn from the
+                // first, which runs over it)
+                if c != ' ' && c != vt::CONT {
+                    glyphs.push((x, y, c, mark, fgc, bgc, attr & vt::BOLD != 0, attr & vt::UNDERLINE != 0));
                 } else if attr & vt::UNDERLINE != 0 {
-                    glyphs.push((x, y, ' ', fgc, bgc, false, true));
+                    glyphs.push((x, y, ' ', '\0', fgc, bgc, false, true));
                 }
             }
         }
         let mut buf = [0u8; 4];
         let scale = self.scale;
-        for (x, y, c, color, bg, bold, underline) in glyphs {
-            if c != ' ' && !draw_box(&mut self.canvas, c, x, y, cw, ch, color, bg, scale) {
+        for (x, y, c, mark, color, bg, bold, underline) in glyphs {
+            let mut adv = if c != ' ' && c != vt::CONT && draw_box(&mut self.canvas, c, x, y, cw, ch, color, bg, scale) { cw } else { 0.0 };
+            if c != ' ' && adv == 0.0 {
                 let f = if bold { &mut self.bold } else { &mut self.face };
-                self.canvas.text(f, x, y, c.encode_utf8(&mut buf), px, color);
+                adv = self.canvas.text(f, x, y, c.encode_utf8(&mut buf), px, color);
+            }
+            if mark != '\0' {
+                // (a combining mark: a font gives one no advance and draws
+                // it back over the character before, so it goes where that
+                // character ends)
+                let f = if bold { &mut self.bold } else { &mut self.face };
+                self.canvas.text(f, x + adv.max(cw), y, mark.encode_utf8(&mut buf), px, color);
             }
             if underline {
                 let t = self.u(1.0).max(1.0);
@@ -834,7 +856,13 @@ fn main() {
     };
     let scale = rustica_ui::app::scale_from_env();
     let (face, bold) = match (Face::load(FONT), Face::load(FONT_BOLD)) {
-        (Ok(a), Ok(b)) => (a, b),
+        (Ok(mut a), Ok(mut b)) => {
+            for (path, index) in FALLBACKS {
+                a.add_fallback(path, index);
+                b.add_fallback(path, index);
+            }
+            (a, b)
+        }
         (Err(e), _) | (_, Err(e)) => {
             eprintln!("terminal: {e}");
             std::process::exit(1);

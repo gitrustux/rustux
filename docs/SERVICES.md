@@ -54,11 +54,16 @@ The first is `packagesd`, the installer service.
 | `system_user` | (LB9) a user's name: made when missing, as a system user (uid and gid from 900, its own group, no home, `/bin/false`), for a service that starts as root and then becomes it (labd publishes `/svc/lab` first: only root may publish under `/svc`) (none) |
 | `groups` | (LB9) groups the `system_user` is put in at each start, separated by spaces or commas (none) |
 | `state_dir` | (LB9) a name: `/var/lib/NAME` is made at each start and given to `system_user` (or the unit's user), mode 0700 (its settings, its keys) (none) |
+| `schedule` | (S5, 0.2.62) a scheduled job: started at these times instead of with its target (below) (none) |
+| `persistent` | (S5) `yes`: a run missed while the computer was off is made once at boot (no) |
+| `random_delay` | (S5) a time (`90s`, `15m`, `1h`): each run starts up to that much later, at random (none) |
 | `keep_processes` | `yes`: what it started stays when its program ends (`mounts`: the filesystem servers, which end when the filesystems are shut down); not ended by `svc stop` or at power-off either (step 19) |
 
 systemd's spellings `ExecStart`, `Requires`, `WantedBy`, `RestartSec`,
-`Environment`, `WorkingDirectory`, `KillSignal`, `TimeoutStopSec` are
-accepted too. Unknown keys are logged
+`Environment`, `WorkingDirectory`, `KillSignal`, `TimeoutStopSec`,
+`OnCalendar` (the schedule; systemd's calendar syntax only where it is the
+same as ours: `daily`, `weekly`, `hourly`), `Persistent` and
+`RandomizedDelaySec` are accepted too. Unknown keys are logged
 and ignored.
 
 A unit is **enabled** when `/etc/svc/enabled/NAME` exists (`svc enable`
@@ -92,6 +97,45 @@ Without `/etc/svc` init uses the same units built in (`svc list` says
 image at its first boot: fsd copies a directory of the image's `/etc` that
 the disk has none of (files of `/etc` itself only on a fresh disk, as in
 step 17).
+
+### Scheduled jobs (0.2.62, S5)
+
+A unit with `schedule=` is a job, as cron's lines and systemd's timers
+are: when enabled, init does not start it with its target but at each time
+the schedule gives, in the system's time zone, as `svc start` would (its
+user, its job, its log). The schedule is one of:
+
+| `schedule=` | When |
+|-------------|------|
+| `hourly` | each hour at minute 0 |
+| `daily [HH:MM]` | each day (00:00) |
+| `weekly [DAY] [HH:MM]` | DAY is `sun`..`sat` or the full name (mon 00:00) |
+| `monthly [D] [HH:MM]` | day D (1); a month without it is skipped |
+| `every N[s\|m\|h\|d]` | every N from the last run (at least 10 s) |
+| `M H DOM MON DOW` | cron's five fields: `*`, numbers, lists, ranges, `*/N`, day names; DOM and DOW both given means either, as cron |
+
+The next run is reckoned from the time of the last (not from when it was
+due), so a clock put forward (NTP's first answer, daylight saving) makes
+one run, never every one it passed, and a clock put back makes none twice.
+A run that is still going when the next comes makes that one skipped, with
+a warning in the log. init wakes at least once a minute while a job is
+waiting. `persistent=yes` keeps the time of each run in
+`/var/lib/svc/NAME.last`; at boot, if a run fell due since then, it runs
+once. `random_delay=` adds up to that much to each run, so many computers
+do not all start at once.
+
+`svc list` shows the next run (`svc list --json`: `schedule` and `next`),
+`svc status NAME` its schedule and next run, `svc run NAME` runs it now
+(as `svc start`, without waiting). Disabling a job stops its runs; `svc
+reload` and enabling arm them again. A schedule not understood is logged
+(`logs -u init`) and the unit never runs on its own.
+
+System units only in 0.2.62; per-user jobs later. Tests:
+`scripts/test-svc-schedule.sh` (the times, on the build machine, in
+America/New_York across daylight saving) and `scripts/run-svc-schedule-test.sh`
+(QEMU: `every 10s` runs ten seconds apart, a cron minute, `svc run`,
+disable). Not tested: `persistent=yes` across a real restart, a clock
+changed while a job waits.
 
 ### System information (0.2.61, A3)
 
@@ -229,7 +273,7 @@ RESTART, ENABLE, DISABLE, RELOAD, RESET_FAILED and ISOLATE are root's
 
 ## Not done (yet)
 
-- No scheduled jobs (`cron`, timers); no socket activation; no readiness
+- No per-user scheduled jobs (system units only, S5); no socket activation; no readiness
   notification other than `ready=` (a service path).
 - Units have no resource limits, no sandboxing beyond their user; a unit's
   user is not checked for being a system account.

@@ -24,6 +24,7 @@ grep '^channel' /etc/rpg/updates.conf
 echo "== the test repository"
 rpg source remove 1
 rpg source remove 1
+rm -f /etc/rpg/sources.list.d/drivers.list
 cp /tmp/p/ca.pem /etc/rpg/ca-certificates.pem
 rpg key add /tmp/p/test.pub.pem rpg-test
 sw repo1

@@ -1108,8 +1108,22 @@ impl Settings {
                 }
             });
         }
-        ui.dim_label("Or a picture of yours (PNG, JPEG or QOI), from any folder:");
         let mut use_path: Option<std::path::PathBuf> = None;
+        // Installed mods' wallpapers (0.2.62, P1, docs/MODS.md): made into
+        // the wallpaper as a picture of yours is
+        let mods = rustica_ui::mod_files("wallpapers", &[".png", ".jpg", ".jpeg", ".qoi"]);
+        if !mods.is_empty() {
+            ui.dim_label("From mods:");
+            ui.wrap_row(|ui| {
+                for (_, p) in &mods {
+                    let label = p.file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default();
+                    if ui.button(&label) {
+                        use_path = Some(p.clone());
+                    }
+                }
+            });
+        }
+        ui.dim_label("Or a picture of yours (PNG, JPEG or QOI), from any folder:");
         ui.row(|ui| {
             let (_, enter) = ui.text_field("picture-path", &mut self.picture_path, 360.0);
             if (ui.button("Use") || enter) && !self.picture_path.trim().is_empty() {

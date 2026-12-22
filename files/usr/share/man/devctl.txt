@@ -12,7 +12,12 @@ USAGE
     devmgr starts a driver for each device the drivers files name
     (/etc/drivers, /etc/drivers.d/*.conf, /drivers/ID/drivers.conf of
     driver packages) and restarts one that ends, giving up after five
-    quick endings in a row. devctl shows and changes what it does.
+    quick endings in a row. A driver package's driver that does so is
+    replaced by the device's next line from another file (the image's
+    /etc/drivers, or another package's): an event says so, and status
+    shows "a fallback", until the failing program's file changes (a new
+    version, rpg rollback: rescan tries it again) or restore. devctl
+    shows and changes what it does.
 
     WHERE is a PCI address (00:1f.3, as lspci shows), usb:ID for a USB
     storage device (lsusb), or display (the firmware's framebuffer).
@@ -29,10 +34,13 @@ USAGE
                 no DMA) until bind or restore
     bind        run PROGRAM as the device's driver instead (a test build);
                 it must be root's and not writable by others
-    restore     back to the configured driver, also after it gave up
+    restore     back to the configured driver, also after it gave up or
+                fell back
     rescan      read the drivers files again and start drivers for
                 devices that have none (after a driver package is
-                installed; the drivers unit does it at boot)
+                installed; the drivers unit does it at boot); a device
+                on a fallback whose package's driver was replaced gets
+                that one again
 
     The display's driver and the kernel's own devices (the screen, xHCI)
     cannot be unbound. Unbinding a disk's controller takes its disks

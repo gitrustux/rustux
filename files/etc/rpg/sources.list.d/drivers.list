@@ -1,0 +1,5 @@
+# Driver packages (FoxLabs AI9, docs/DRIVERS.md "Driver packages"): a
+# repository of their own, signed by the archive key. Its suite follows
+# the update channel as sources.list's Rustica line does (blackfox, the
+# stable channel's, or testing).
+https://rustux.com/download/drivers  blackfox  main

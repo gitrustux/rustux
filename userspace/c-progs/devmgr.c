@@ -176,6 +176,9 @@ struct pci {
     int override, package;  // from a later file with "override"; from /drivers/ID
     int by_hand, unbound;   // devctl bind; devctl unbind
     int pending;            // when its process ends: 1 stay idle, 2 start prog (bind, restore)
+    char failed[128];       // a driver package's program that kept failing (FoxLabs AI9): the
+    struct stat failed_st;  //   next line's driver runs instead, until that file changes
+
     struct drvout out;
 };
 
@@ -563,6 +566,23 @@ static const struct conf_line *conf_for(const rx_pci_info_t *i) {
     return best;
 }
 
+// The line that comes next for the device when a driver package's driver
+// keeps failing (FoxLabs AI9): the same rule, without the lines of that
+// package's file or for that program (the image's /etc/drivers line, or
+// another package's)
+static const struct conf_line *conf_fallback(const rx_pci_info_t *i, const char *src, const char *prog) {
+    const struct conf_line *best = 0;
+    for (int k = 0; k < nconf; k++) {
+        const struct conf_line *c = &conf[k];
+        if (!matches(c->pat, i) || !strcmp(c->src, src) || !strcmp(c->prog, prog)) continue;
+        if (!best) best = c;
+        else if (c->override && strcmp(c->src, best->src)) best = c;
+    }
+    return best;
+}
+
+static void use_line(struct pci *p, const struct conf_line *c);
+
 // The device's configured driver (none if nothing names it)
 static void apply_conf(struct pci *p) {
     p->prog[0] = 0;
@@ -572,6 +592,19 @@ static void apply_conf(struct pci *p) {
     if (p->info.flags & RX_PCI_FLAG_KERNEL) return;
     const struct conf_line *c = conf_for(&p->info);
     if (!c) return;
+    // (a fallback stays while the failing program's file is the same one)
+    struct stat st;
+    if (p->failed[0] && !strcmp(c->prog, p->failed) && stat(p->failed, &st) == 0 && st.st_ino == p->failed_st.st_ino &&
+        st.st_mtime == p->failed_st.st_mtime && st.st_size == p->failed_st.st_size) {
+        const struct conf_line *f = conf_fallback(&p->info, c->src, c->prog);
+        if (f) c = f;
+    } else {
+        p->failed[0] = 0;
+    }
+    use_line(p, c);
+}
+
+static void use_line(struct pci *p, const struct conf_line *c) {
     snprintf(p->prog, sizeof p->prog, "%s", c->prog);
     snprintf(p->source, sizeof p->source, "%s", c->src);
     p->display = c->display;
@@ -718,6 +751,22 @@ static void driver_ended(struct pci *p) {
     }
     if (now_ns() - p->started < 5000000000ull) p->quick_fails++;
     else p->quick_fails = 0;
+    if (p->quick_fails >= 5 && p->package && !p->by_hand) {
+        // A driver package's: the next line's driver instead (FoxLabs AI9)
+        const struct conf_line *f = conf_fallback(&p->info, p->source, p->prog);
+        if (f && p->failed[0] && !strcmp(f->prog, p->failed)) f = 0;   // (no going round)
+        if (f) {
+            printf("devmgr: %s for %s keeps failing (code %lld); %s instead\n", p->info.driver, bdf, (long long)code, f->prog);
+            event(bdf, p->info.driver, "gave up: ended 5 times in a row (code %lld); falling back to %s (%s)", (long long)code, f->prog, f->src);
+            snprintf(p->failed, sizeof p->failed, "%s", p->prog);
+            if (stat(p->failed, &p->failed_st) < 0) memset(&p->failed_st, 0, sizeof p->failed_st);
+            use_line(p, f);
+            p->quick_fails = 0;
+            p->info.restarts = 0;
+            start_driver(p);
+            return;
+        }
+    }
     if (p->quick_fails >= 5) {
         printf("devmgr: %s for %s keeps failing (code %lld); not restarting it\n", p->info.driver, bdf, (long long)code);
         event(bdf, p->info.driver, "gave up: ended 5 times in a row (code %lld)", (long long)code);
@@ -1168,6 +1217,7 @@ static void state_pci(struct pci *p, rx_drv_state_t *d) {
              : p->prog[0] ? RX_DRV_STOPPED : RX_DRV_NONE;
     d->flags = (p->by_hand ? RX_DRV_FLAG_BY_HAND : 0) | (p->override ? RX_DRV_FLAG_OVERRIDE : 0) |
                (p->display ? RX_DRV_FLAG_DISPLAY : 0) | (p->package ? RX_DRV_FLAG_PACKAGE : 0) |
+               (p->failed[0] ? RX_DRV_FLAG_FALLBACK : 0) |
                ((p->info.flags & RX_PCI_FLAG_KERNEL) ? RX_DRV_FLAG_KERNEL : 0);
     d->restarts = p->info.restarts;
     d->vendor = p->info.vendor;
@@ -1243,6 +1293,7 @@ static int bind_op(uint32_t op, const char *where, const char *prog) {
         p->by_hand = 1;
         event(where, p->info.driver, "bound by hand to %s", prog);
     } else if (op == RX_DM_OP_RESTORE) {
+        p->failed[0] = 0;   // (the package's driver tried again)
         conf_read();
         apply_conf(p);
         p->by_hand = 0;
@@ -1279,6 +1330,24 @@ static int rescan(void) {
     int started = 0;
     for (int k = 0; k < ndevs; k++) {
         struct pci *p = &devs[k];
+        if (p->failed[0] && p->proc && !p->pending && !p->unbound && !p->by_hand) {
+            // On a fallback: the failing driver's file changed (a new
+            // version, rpg rollback, removed): the configured one again
+            char was[128];
+            snprintf(was, sizeof was, "%s", p->prog);
+            apply_conf(p);
+            if (!p->failed[0] && strcmp(was, p->prog)) {
+                char where[16];
+                bdf_name(&p->info, where, sizeof where);
+                event(where, p->info.driver, "%s changed: trying it again", p->prog);
+                p->quick_fails = 0;
+                p->pending = 2;     // driver_ended starts it
+                quiesce(p);
+                rx_task_kill(p->proc);
+                started++;
+            }
+            continue;
+        }
         if (p->proc || p->unbound || p->by_hand || p->pending || (p->info.flags & RX_PCI_FLAG_KERNEL)) continue;
         char before[128];
         snprintf(before, sizeof before, "%s", p->prog);

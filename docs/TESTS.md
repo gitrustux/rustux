@@ -541,8 +541,10 @@ make it give up (devctl, `lspci -k`, `hwinfo --unsupported`, an event);
 `devctl restore` brings it back; e1000e unbound, bound to a copy (a copy
 others may change refused), restored; a non-root user refused; a driver
 package's `drivers.conf` with `override` taken by `devctl restore` and
-given back; the `drivers` unit ran; `hwinfo` with support levels from
-the hardware database, `--device`, `--json`. 31 checks.
+given back; one whose driver keeps failing falls back to the image's
+until its file changes (0.2.62, AI9: 5 checks); the `drivers` unit ran;
+`hwinfo` with support levels from the hardware database, `--device`,
+`--json`. 36 checks.
 
 `scripts/run-lb2-test.sh` (2026-12-10, `docs/LAB.md`): FoxLabs' app and
 the beaker, on the desktop (nowelcome) with virtio-net, the edu device and
@@ -919,6 +921,149 @@ tiles it right; the menu finds Terminal for "term" and Enter starts it;
 the wheel scrolls Settings > Panel; `panel.conf` puts the panel on the
 left, then at the top with auto-hide, hidden until the pointer reaches
 the top edge.
+
+## Shell pipeline test (2026-12-22)
+
+`scripts/run-shell-pipe-test.sh` (0.2.62, S1, `docs/USERSPACE.md` "The
+shell"): `scripts/shell-pipe-test.sh` run at the console in QEMU. Built-ins,
+functions, aliases and compound commands in each place of a pipeline (a
+function in the middle; three built-ins; `echo x | read v` setting v); a
+loop writing for ever stopped by `head -1` (EPIPE, 141); a part sees the
+shell's variables not exported, its folder, `$$`, `$?` and arguments; the
+pipeline's status is its last part's; a part's own redirections; a
+here-document (still one part after another); `tail -f` feeding a
+`while read` line by line, tail stopped by the next line once the loop
+has ended. Each check is a line, `PT ok` or `PT FAIL`.
+
+(Also: a redirection after a loop, `done < FILE`, `done > FILE`, `fi >
+FILE`.)
+
+## Scheduled jobs tests (2026-12-22)
+
+`scripts/test-svc-schedule.sh` (0.2.62, S5, `docs/SERVICES.md` "Scheduled
+jobs"): on the build machine, the schedule code of `svcmgr.h` compiled
+with `scripts/svc-schedule-test.c`; 18 cases of `sched_parse` and
+`sched_next` in America/New_York (each form, cron's lists, ranges, steps
+and day names, the either-day rule, 29 February (the next leap year),
+the nights daylight saving starts and ends, bad schedules refused).
+`scripts/run-svc-schedule-test.sh`: `scripts/svc-schedule-test.sh` at the
+console in QEMU: a unit with `every 10s` runs ten seconds apart, one
+with a cron line for the next minute runs in it, `svc list` and `svc
+status` show the next run, `svc run` runs one now, a disabled job runs no
+more, the runs are in `logs -u`. Not tested: `persistent=yes` across a
+restart, a clock changed while a job waits.
+
+## USB hub test (2026-12-22)
+
+`scripts/run-usb-hub-test.sh` (0.2.62, S4, `docs/DRIVERS.md` "USB hubs"):
+QEMU with `qemu-xhci`, a `usb-hub` and the display bound keyboards
+(`-vga none -device VGA,id=video0`, so QMP's `input-send-event` can name
+a keyboard). A `usb-kbd` added behind the hub through the monitor
+(`device_add usb-kbd,bus=...,port=1.2`), the kernel's line for it, typing
+on it (`expr 41 + 1` gives 42), `lsusb`, removed (`device_del`: the
+disconnect line, the device gone), added on another of the hub's ports
+and typed on again. QEMU's own errors and QMP's answers are printed when
+a step fails.
+
+## Terminal wide characters test (2026-12-22)
+
+`scripts/run-terminal-wide-test.sh` (0.2.62, S2 and S3, `docs/APPS.md`
+"Terminal"): the desktop with a data disk holding Noto Sans CJK (copied
+from the build machine to where the package `fonts-cjk` puts it) and a
+text of four lines (`中a`, `xxa`, `e` with a combining acute and `x`, the
+power sign and three CJK characters); Terminal shows it and the test
+reads the screen: `中a` ends where `xxa` does (two cells), the CJK
+character has ink (the fallback font, not an empty box), `éx` is
+narrower than `xxa` (the mark takes no cell), the symbols are drawn.
+`SHOTS=DIR` keeps the screenshot. The unit tests of `vt.rs` and
+`wcwidth.rs` run on the build machine (rustica-apps builds for Rustica by
+default: compile the two files with `rustc --test`); the toolkit's
+fallback test is `cargo test --target x86_64-unknown-linux-gnu --lib` in
+`rustica-ui`.
+
+## Driver packages tests (2026-12-22)
+
+`scripts/rpg-driver-test.sh` (0.2.62, P2, `docs/DRIVERS.md` "Driver
+packages"; on the build machine, `rpg --root`, a few seconds): `rpg build`
+refuses a driver package with a file outside `/drivers/NAME`, a program
+others may change, a drivers.conf naming a program it lacks, a script; 1.0
+then 1.1 installed, 1.0's file kept; `rpg rollback`: 1.0 again and held,
+again: 1.1 (the two swap); installing 1.1 by name ends the rollback's hold
+but not one of `rpg hold`'s; rollback refused with nothing kept, for a
+package not installed, for one that is not a driver; removal takes the
+kept files; the `hwdb` package holds `/var/lib/hwdb/rustica.tsv` and
+nothing else; `rpg index` refuses a bad driver package.
+
+`scripts/run-drivers-publish-test.sh` (the same, a throwaway key):
+`fetch-drivers.sh` from a sample checkout (a driver `build.sh` makes for
+three architectures, one for x86_64 alone, the hwdb); `publish-drivers.sh`
+with nothing given makes empty signed indexes for both suites and every
+architecture (a client reads them), again: nothing to do; `--add` into
+testing only, a client installs from it its architecture's; the same
+version with other contents refused, a package that is not a driver
+refused; `--promote` into blackfox, one not in testing refused; `--keep 2`
+drops the oldest from testing, the pool keeping what blackfox lists; the
+client upgrades with 1.0 kept and rolls back to it.
+
+`scripts/run-drivers-test.sh` (QEMU, the console, an edu device): the
+two repositories made so (test-edu 1.0, a copy of `/bin/edu`, and the
+hwdb; then 1.1, whose driver ends at once) on a FAT disk; the image's
+`drivers.list` line pointed at the first: `rpg update`, `rpg list --kind
+driver --available`, `rpg install test-edu hwdb` (rpg's rescan), `devctl
+restore` gives the device to the package's driver, hwinfo reads the hwdb
+package's line; the second: `rpg upgrade` to 1.1, whose driver ends 5
+times, and devmgr falls back to `/bin/edu`; `rpg rollback` refused to carol
+with a wrong password, done for erin (group sudo) with hers through the
+installer service: 1.0 back, held, devmgr giving the device to it again;
+`rpg upgrade` leaves it, `rpg install` ends the hold; the service's log
+says who. 16 checks.
+
+devmgr's fallback is in the LB1 test (section 6b, QEMU): a package's
+driver that ends 5 times in a row gives the device back to the image's
+`/bin/edu` (`devctl` and an event say so), `devctl rescan` leaves it while
+the program's file is the same, and tries the package's again once the
+file is replaced.
+
+## Mod test (2026-12-22)
+
+`scripts/run-mod-test.sh` (0.2.62, P1, `docs/MODS.md`): a mod (a theme,
+BlackFox with a blue panel, and a green wallpaper) made with `rpg build`
+on the build machine, on a data disk; the desktop in QEMU: `rpg install`
+puts it in `/mods/ID`, `theme list` lists its theme "from the mod",
+`theme --desktop` turns the panel blue on the screen, `settings
+--wallpaper` with its picture turns the desktop green, `rpg remove` takes
+it and its theme away. The checks of a mod's files (`modpkg.rs`) have a
+unit test in rpg (`cargo test`).
+
+## TinyCC test (2026-12-22)
+
+`scripts/run-tcc-test.sh` (0.2.62, P3, `docs/TCC.md`): the package `tcc`
+on a data disk, installed in QEMU; hello compiled and run; a program of
+the C library's common parts (a constructor, the heap and qsort, floating
+point and the maths functions, files, errno, four threads with a mutex
+and thread-local variables, arguments, the environment, its exit status)
+compiled with `-Wall -O2 -lm -lpthread` and run; two objects linked; the
+same program with `tcc -run` (without thread-local variables); a compile
+error with its file and line.
+
+## UI overflow test (2026-12-22)
+
+`scripts/run-ui-overflow-test.sh` (0.2.62, G4, `docs/DESIGN.md` "Dialogs
+and the overflow check"): the desktop in QEMU; FoxLabs with 24 reports
+sent and its "Clear every report?" dialog (`foxlabs --tab reports
+--confirm-clear`) maximized and tiled: every button inside the box. Then
+each section of Settings, each tab of FoxLabs, FoxDen's Home, Updates and
+Drivers, Files, Terminal and the Log viewer started with
+`RX_UI_CHECK=overflow`, tiled to half the screen and maximized: no
+`ui: overflow` line. Slow (about 25 minutes: everything is typed at the
+console).
+
+## Browser tabs test (2026-12-22)
+
+`scripts/run-browser-tabs-test.sh` (0.2.62, G1, G2, G6, `docs/BROWSER.md`
+"0.2.62 group 1"): page errors with their stacks, a second browser (no
+crash counted), the tab's menu, and Mute on a page and its frame (the
+screen's colours say which of the two plays).
 
 ## Workspaces, tiling and overview test (2026-12-22)
 

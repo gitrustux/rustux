@@ -58,10 +58,11 @@ static int status(const char *where, int json) {
             printf(", \"source\": ");
             hw_json_str(stdout, d->source);
             printf(", \"state\": \"%s\", \"pid\": %llu, \"started\": %lld, \"restarts\": %u, \"endings\": %u, \"last_code\": %lld, "
-                   "\"by_hand\": %s, \"override\": %s, \"package\": %s, \"status\": ",
+                   "\"by_hand\": %s, \"override\": %s, \"package\": %s, \"fallback\": %s, \"status\": ",
                    hw_state_name(d->state), (unsigned long long)d->koid, (long long)(d->started / 1000000000), d->restarts,
                    d->endings, (long long)d->last_code, d->flags & RX_DRV_FLAG_BY_HAND ? "true" : "false",
-                   d->flags & RX_DRV_FLAG_OVERRIDE ? "true" : "false", d->flags & RX_DRV_FLAG_PACKAGE ? "true" : "false");
+                   d->flags & RX_DRV_FLAG_OVERRIDE ? "true" : "false", d->flags & RX_DRV_FLAG_PACKAGE ? "true" : "false",
+                   d->flags & RX_DRV_FLAG_FALLBACK ? "true" : "false");
             hw_json_str(stdout, d->status);
             printf("}");
         } else {
@@ -69,9 +70,10 @@ static int status(const char *where, int json) {
             printf("%-10s %-14s %-9s %5u %-19s %s\n", d->where, d->driver[0] ? d->driver : "-", hw_state_name(d->state),
                    d->restarts, t, d->status[0] ? d->status : "");
             if (where) {
-                printf("  program: %s\n  from:    %s%s%s\n  pid:     %llu\n  ended:   %u times, last with code %lld\n",
+                printf("  program: %s\n  from:    %s%s%s%s\n  pid:     %llu\n  ended:   %u times, last with code %lld\n",
                        d->program[0] ? d->program : "-", d->source[0] ? d->source : "-",
                        d->flags & RX_DRV_FLAG_OVERRIDE ? " (override)" : "", d->flags & RX_DRV_FLAG_PACKAGE ? " (a driver package)" : "",
+                       d->flags & RX_DRV_FLAG_FALLBACK ? " (a fallback: the driver package's kept failing; devctl events)" : "",
                        (unsigned long long)d->koid, d->endings, (long long)d->last_code);
             }
         }
