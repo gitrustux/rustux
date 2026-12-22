@@ -46,7 +46,7 @@ Guacable's Google sign-in. What it shows:
 - **Gmail and Drive fail on the same error**: `Error: int64` from
   Google's protobuf code (Gmail at 09:48:19 as an unhandled
   `goog.Promise` rejection; Drive at 09:49:00), and in Drive two coded
-  errors after it (`id\`pVbxBc`, `hd\`n7wSQ\`Tmjjhc`, Google's obfuscated
+  errors after it (``id`pVbxBc``, ``hd`n7wSQ`Tmjjhc``, Google's obfuscated
   messages). In Drive's script (fetched 2026-12-22, the same address) the
   check is `if(!wca(a))throw Error("int64")`: a 64-bit field got a value
   that is neither a BigInt, a finite number, nor a decimal string. So
