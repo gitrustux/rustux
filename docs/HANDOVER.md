@@ -198,8 +198,10 @@ or a new stable system cannot update.
 
 Groups 2-4 of the plan (2026-12-22, the owner: "continue with everything,
 do not stop to do a handoff for a build to me until you are done with
-0.2.61"): one release, **0.2.61** on all three architectures; 0.2.58-0.2.60
-were never built for the owner or published. The browser fixes (group 2),
+0.2.61"): one release, **0.2.61** on all three architectures, after 0.2.58
+(`_step58` applied and 0.2.58 published on testing, 2026-12-21);
+0.2.59 and 0.2.60 were never built. Prepared as `_step61`.
+The browser fixes (group 2),
 the look (group 3: `docs/DESIGN.md`, the compositor's V2-V6, the dock and
 workspaces in Settings), and the apps (group 4: FoxDen's Home and cards,
 Settings' cards, System Monitor 1.1.0 on the new `sysinfod`, FoxLabs' dots

@@ -159,6 +159,6 @@ while IFS= read -r f; do
     gone=$((gone + 1))
 done < <(find "$REPO/pool" -name '*.rpg')
 find "$REPO/pool" -mindepth 1 -type d -empty -delete
-msg="publish-apps: published in $REPO: $n packages (${#NEW[@]} new): $(find "$REPO/pool" -name '*.rpg' -printf '%f\n' | sed 's/_x86_64\.rpg$//; s/_/ /' | sort | paste -sd, - | sed 's/,/, /g')"
+msg="publish-apps: published in $REPO: $n packages (${#NEW[@]} new): $(find "$REPO/pool" -name '*.rpg' -printf '%f\n' | sed 's/_\(x86_64\|aarch64\|riscv64\|all\)\.rpg$//; s/_/ /' | sort | paste -sd, - | sed 's/,/, /g')"
 [ "$gone" -gt 0 ] && msg="$msg; $gone files of older versions removed"
 echo "$msg"

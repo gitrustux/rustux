@@ -45,7 +45,7 @@ cp "$W/archive-key" "$W/test.pub"
 scripts/make-server-packages.sh "$W/srv" > /dev/null || { echo "make-server-packages.sh failed"; exit 2; }
 SRV=$(ls "$W"/srv/*.rpg | wc -l)
 P1=$((5 + SRV)) P3=$((15 + SRV))
-NA=$(ls -d userspace/apps/org.*/ | wc -l)
+NA=$(ls -d userspace/apps/*.*/ | wc -l)   # (org.rustica and com.guacable.app, a web app)
 # (the public key's file name need not end in .pub)
 pub() { scripts/publish-repo.sh --key "$1" --pub "$W/archive-key" --version "$2" "$R" > "$W/out" 2>&1; }
 

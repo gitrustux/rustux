@@ -2,12 +2,6 @@
 
 ## 0.2.61
 
-- The desktop no longer loses its files after a FoxLabs report: the file service ended when /boot was opened and closed again. Should a system service end, the kernel log says so, and the panel says when a program cannot start.
-- Text boxes wrap at the edge; rows of buttons wrap instead of running off; a window bigger than the screen is made to fit.
-- Desktop icons: Open within... (the folder it is in), Compress to .tar.gz or .zip. Dragging with Ctrl copies, with Ctrl+Shift makes a link (desktop and Files).
-- Web Browser: a right click reaches the page, so sites with menus of their own (Google Drive) show them; the browser's menu shows elsewhere. After the system restarts with the browser open, its tabs come back without a crash report.
-- New wallpapers: BlackFox (the default) and Cosmic; the old one is Fox lines.
-- The system's package source is now the blackfox suite.
 - Web Browser: files dragged onto a page are sent to it (after you confirm the file); sites' storage (IndexedDB) is on; ads and trackers are blocked (Settings > Privacy, and "allow ads here" in the site menu); reader view (Ctrl+Alt+R); pages that need your sign-in show their pictures after a restart; a page's errors are in the system log.
 - A new look: off-black windows with rounded corners and soft shadows, title bars in the window's colour, buttons that light up under the pointer.
 - Windows can tile automatically (Super+T, or Settings > Appearance > Windows); four workspaces (Super+1 to 4, the panel's buttons); every window at once with Super+W.
@@ -17,6 +11,15 @@
 - System Monitor: each processor's graph, the processes (sortable), the disks and the network links.
 - FoxLabs: each site's outcome as a coloured dot; double-click a site for its details, screenshot and log.
 - Web apps: a site in a window of its own, with its own icon and its own sign-in. Guacable, the local marketplace, comes with the system.
+
+## 0.2.58
+
+- The desktop no longer loses its files after a FoxLabs report: the file service ended when /boot was opened and closed again. Should a system service end, the kernel log says so, and the panel says when a program cannot start.
+- Text boxes wrap at the edge; rows of buttons wrap instead of running off; a window bigger than the screen is made to fit.
+- Desktop icons: Open within... (the folder it is in), Compress to .tar.gz or .zip. Dragging with Ctrl copies, with Ctrl+Shift makes a link (desktop and Files).
+- Web Browser: a right click reaches the page, so sites with menus of their own (Google Drive) show them; the browser's menu shows elsewhere. After the system restarts with the browser open, its tabs come back without a crash report.
+- New wallpapers: BlackFox (the default) and Cosmic; the old one is Fox lines.
+- The system's package source is now the blackfox suite.
 
 ## 0.2.57
 

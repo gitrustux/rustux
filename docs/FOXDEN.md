@@ -165,7 +165,8 @@ with their programs in `userspace/rust/foxden-apps`:
 The Text Editor and the Image Viewer were system programs until step
 FD6b ("Opening files" below); they come with the system.
 
-**Publishing:** `scripts/build-apps.sh` makes the packages;
+**Publishing:** `scripts/build-apps.sh` makes the packages (a web app's
+folder, Guacable's, as it is: `WEBAPPS.md`);
 `scripts/publish-apps.sh --key APPSKEY DIR` indexes (`rpg index --apps`),
 signs, checks and publishes them, keeping each app's two newest versions
 (`RELEASES.md`). The handoffs run it after the system's publish.

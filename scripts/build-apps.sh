@@ -29,6 +29,15 @@ trap 'rm -rf "$T"' EXIT
 for id in "${IDS[@]}"; do
     src=$SRC/$id
     [ -f "$src/RPG/control" ] || { echo "build-apps: $id: no $src/RPG/control"; exit 1; }
+    v=$(sed -n 's/^Version: *//p' "$src/RPG/control")
+    a=$(sed -n 's/^Architecture: *//p' "$src/RPG/control")
+    f=$OUT/${id}_${v}_${a}.rpg
+    # A web app (docs/WEBAPPS.md): no program; rpg build makes its manifest
+    if [ -f "$src/webapp" ]; then
+        "$RPG" build "$src" -o "$f" > /dev/null
+        echo "$f"
+        continue
+    fi
     prog=$(sed -n 's/^Exec: *//p' "$src/manifest" | awk '{ print $1 }')
     bin=$SRC/bin/$(basename "$prog")
     [ -x "$bin" ] || { echo "build-apps: $id: no program $bin (userspace/build-rust.sh makes it)"; exit 1; }
@@ -37,9 +46,6 @@ for id in "${IDS[@]}"; do
     cp -r "$src" "$d"
     mkdir -p "$d/$(dirname "$prog")"
     install -m 755 "$bin" "$d/$prog"
-    v=$(sed -n 's/^Version: *//p' "$src/RPG/control")
-    a=$(sed -n 's/^Architecture: *//p' "$src/RPG/control")
-    f=$OUT/${id}_${v}_${a}.rpg
     "$RPG" build "$d" -o "$f" > /dev/null
     echo "$f"
 done

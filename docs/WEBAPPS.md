@@ -182,9 +182,13 @@ What Rustica does now, and where it differs from the spec above.
 - **Comes with the system:** `userspace/apps/preinstalled` lists
   `com.guacable.app` (x86_64 images only, as the browser); build.rs and
   packagesd take a folder with a `webapp` file and no program.
-- **FoxDen:** not yet (the review checks for web apps, FD7a). Guacable
-  comes with the system; FoxDen would list a web app package published in
-  an app source, but none is.
+- **The apps repository:** `scripts/build-apps.sh` builds a web app's
+  folder as it is, so `publish-apps.sh` publishes Guacable with Rustica's
+  own apps (signed with the apps key, as they are): an installed system
+  gets a new Guacable version as an app update, and FoxDen lists it.
+  `run-publish-test.sh` publishes all twelve.
+- **Outside developers' web apps (foxden-apps):** not yet (the review
+  checks for web apps, FD7a).
 - **Tests:** `scripts/run-webapp-test.sh` (docs/TESTS.md), the eight
   checks above with a test site on the host; rpg's unit tests check the
   package rules. Guacable itself, Google's sign-in and checkout: on the PC.
