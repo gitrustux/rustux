@@ -658,7 +658,7 @@ stream a page feeds (YouTube's, MSE) **Open video page in new tab** and
 `#t=123` elsewhere). Links: Open link in new tab, Open link behind this
 tab; pictures: Open image in new tab (as before, now found on YouTube).
 
-Since 0.2.58 (B1, 2026-12-21) a right click goes to the page first, as
+Since 0.2.58 (Web Browser 4.1.0-16; B1, 2026-12-21) a right click goes to the page first, as
 in other browsers: Servo fires the page's `contextmenu` event, and the
 browser's menu shows only when the page does not cancel it. Sites with
 menus of their own (Google Drive's files, Gmail's messages) show theirs.

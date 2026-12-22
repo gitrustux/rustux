@@ -63,7 +63,11 @@ Server paths that matter:
    `cd /var/www/rustux.com/prod && scripts/release.sh` (`--arm64`, `--riscv64`: those images too; the next 0.2.N in
    the testing channel; `--promote` later makes it stable).
 4. Versions stay `0.2.N` until the public 0.3.0. The last handoff is
-   `_step57` (prepared 2026-12-21, for release 0.2.57: the riscv64 port,
+   `_step58` (prepared 2026-12-21, for release 0.2.58: the lockup's fix,
+   the desktop fixes, the wallpapers, the sources on blackfox, Web
+   Browser 4.1.0-16, the ten apps' patch versions; one `release.sh
+   --version 0.2.58 --arm64 --riscv64` run). Before it `_step57`
+   (prepared 2026-12-21, for release 0.2.57: the riscv64 port,
    the blackfox rename, 0.2.57's items; 0.2.56 was a test build only, so
    production's `release.sh` takes `--version 0.2.57`). Before it
    `_stepBP3` (the image folders) and `_stepBP2` (2026-12-20, for release
@@ -137,8 +141,8 @@ libclang (mozjs's bindings); `rustux-build` defaults to
 on PATH. rxdev (no root) has the LLVM 19.1.7 release in `~/opt/llvm-19`,
 its `clang-19`, `clang++-19`, `ld.lld-19`, `llvm-ar-19` in `~/opt/bin`:
 `PATH=$HOME/opt/bin:$PATH LIBCLANG_PATH=$HOME/opt/llvm-19/lib
-./build-rust.sh browser`. **The shipped browser (Web Browser 4.1.0-15, `prebuilt`
-SHA-256 `8c7662c2…`) was built with that LLVM, 19.1.7** (the official
+./build-rust.sh browser`. **The shipped browser (Web Browser 4.1.0-16, `prebuilt`
+SHA-256 `e0a055b6…`) was built with that LLVM, 19.1.7** (the official
 release, `LLVM-19.1.7-Linux-X64.tar.xz`, sha256
 `4a5ec53951a584ed36f80240f6fbf8fdd46b4cf6c7ee87cc2d5018dc37caf679`). Ubuntu 24.04's `clang-19` is
 19.1.1, so a build with the system's packages would likely come out different (not tried). Future
@@ -183,8 +187,8 @@ device). Tests make sparse disk images; a full install test needs about
 the M items in one order. Approved 2026-12-21 (the look after the browser
 fixes; "Open within..."; blackFox and cosmic wallpapers; the dock an
 option in Settings). Every architecture carries the same version number
-(0.2.58 on amd64, arm64 and riscv64). In progress on `riscv64-r1`, not
-handed off: the lockup found and fixed (a double free in `fsd`, the
+(0.2.58 on amd64, arm64 and riscv64). Group 1 prepared as `_step58`
+(2026-12-21, at the owner's word): the lockup found and fixed (a double free in `fsd`, the
 plan's "Found"), L2 (without the watchdog), L3 (`run-fsd-test.sh`),
 D1-D5, the sources on blackfox. **Before 0.2.58 is published:** the
 server's `dists/blackfox` is an empty folder (no signed Release, checked
