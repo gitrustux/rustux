@@ -31,6 +31,7 @@
 //! 1); the summary lines start with `[pstore]` (diagreport's crash scan
 //! reads them). `nopstore` on the command line turns it all off.
 
+use crate::arch::cpu::clean_cache_line as flush;
 use crate::klog::RING;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
@@ -96,34 +97,13 @@ fn hdr_sum(h: &Header) -> u32 {
     fnv(&b)
 }
 
-/// Write the cache line holding `p` back to memory (a reset may drop what
-/// is only in the cache)
-#[inline(always)]
-fn flush(p: *const u8) {
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        core::arch::asm!("clflush [{}]", in(reg) p, options(nostack, preserves_flags))
-    };
-    #[cfg(target_arch = "aarch64")]
-    unsafe {
-        core::arch::asm!("dc cvac, {}", in(reg) p, options(nostack, preserves_flags))
-    };
-    // (riscv64: no standard instruction; Zicbom's cbo.clean where the hart
-    // has it. Not used yet: QEMU keeps memory either way.)
-    #[cfg(target_arch = "riscv64")]
-    let _ = p;
-}
-
 fn flush_range(p: *const u8, len: usize) {
     let mut a = (p as usize) & !63;
     while a < p as usize + len {
         flush(a as *const u8);
         a += 64;
     }
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        core::arch::asm!("sfence", options(nostack, preserves_flags))
-    };
+    crate::arch::cpu::store_fence();
 }
 
 /// Before ExitBootServices: reserve the region (LOADER_DATA: the page

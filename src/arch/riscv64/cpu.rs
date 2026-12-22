@@ -215,3 +215,17 @@ impl Deadline {
         now_ns() >= self.0
     }
 }
+
+/// Write the cache line holding `p` back to memory: no standard
+/// instruction (Zicbom's cbo.clean where the hart has it; not used yet:
+/// QEMU keeps memory either way)
+#[inline(always)]
+pub fn clean_cache_line(p: *const u8) {
+    let _ = p;
+}
+
+/// Order the cache-line writes before what follows
+#[inline(always)]
+pub fn store_fence() {
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+}

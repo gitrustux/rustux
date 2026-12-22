@@ -222,3 +222,16 @@ impl Deadline {
         now_ns() >= self.0
     }
 }
+
+/// Write the cache line holding `p` back to memory (the crash log: a reset
+/// may drop what is only in the cache)
+#[inline(always)]
+pub fn clean_cache_line(p: *const u8) {
+    unsafe { core::arch::asm!("dc cvac, {}", in(reg) p, options(nostack, preserves_flags)) };
+}
+
+/// Order the cache-line writes before what follows
+#[inline(always)]
+pub fn store_fence() {
+    unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)) };
+}
