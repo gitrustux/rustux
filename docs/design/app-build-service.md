@@ -109,7 +109,25 @@ build time), refused with a clear message when reached.
    the compiler's messages; a changed package is refused by the check.
 3. **B3, Rustica Studio's Build button** (with T3), through B2.
 
-## Questions for the owner
+## Decided (the owner, 2026-12-22)
+
+1. **One service, two job types**: the `app` kind inside `labbuildd`, with
+   result folders and build caches separate per type. The driver
+   builder's tests must pass unchanged.
+2. **Tokens tied to developer keys from the start**; a token allows
+   building only (no publishing, no reading other builds).
+3. **No signing key on the server**: the service returns the unsigned
+   package and its SHA-256; the developer checks the hash and signs
+   locally (`rpg dev build --remote` does both, refusing a package whose
+   hash differs).
+4. **Retention**: results 1 day; one log line kept 90 days (developer,
+   app, version, the source's and the package's hashes, time). No source
+   is kept.
+5. **Quotas from the start**: one build at a time per developer;
+   per-build CPU, memory and time limits; the daily count a setting of
+   the service, set high for now.
+
+The questions these answer, as they were asked:
 
 1. **One daemon or two?** The `app` kind inside `labbuildd` (one user,
    one Docker, one token list) is the least to run; a twin `appbuildd`

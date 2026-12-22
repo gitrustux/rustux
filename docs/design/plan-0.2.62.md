@@ -258,25 +258,30 @@ in 0.2.62: I suggest against it. Groups 1-3 are already the size of
 at the PC, and Helix alone is a week; putting them in one release means
 the fixes the owner sees (G1-G3) wait for all of it.
 
-## Questions for the owner
+## Questions for the owner: all answered (2026-12-22)
 
-Answered 2026-12-22: the report is in `~/incoming` (a crash report: its
-system log had the page errors; G1 needs their stacks, which only a build
-with G1(a) gives); the 400 is in Google's own sign-in pop-up (found:
-G5); the split is approved. Open:
-
-1. **Driver packages** (P2): the `gitrustux/drivers` repository (the
-   owner makes it, empty and private until AI8; P2's handoff fills it).
-   Signed with the archive key (as AI0 planned) or a key of their own?
-2. **The build service**: the five questions in
-   `docs/design/app-build-service.md`.
-3. **The rig** (group 4): the PC is an AMD Ryzen 7 9800X3D on an MSI
-   board (its USB lists "MSI USB HID device (on the board)"); the board's
-   model decides whether it has a COM header (`JCOM1`) and whether its
-   firmware offers UEFI HTTP Boot. On Windows: System Information,
-   "BaseBoard Product", or in PowerShell `Get-CimInstance
-   Win32_BaseBoard | Select Manufacturer,Product`. A remote reset: wanted,
-   and which hardware? (Optional.)
+- The report is in `~/incoming` (read above); the 400 is in Google's own
+  sign-in pop-up (found: G5); the split is approved.
+- **Driver packages (P2)**: `gitrustux/drivers` is made (empty, private
+  until AI8). Signed with the **archive key**, as AI0 planned (a key of
+  their own would add work without adding protection yet).
+- **The build service**: decided, `docs/design/app-build-service.md`
+  "Decided": one service with two job types, tokens tied to developer
+  keys, no signing key on the server (unsigned package and its hash),
+  results 1 day and a log line 90 days, quotas from the start. B1 can be
+  scheduled; it stays in group 5 unless the owner moves it.
+- **The rig**: the PC's board is an **MSI PRO X870E-P WIFI (MS-7E70)**
+  (AMI UEFI). Its manual (MSI's English user guide, 39 pages) lists **no
+  serial header** (no `JCOM1`), but two free PCIe x1 slots (PCI_E2 and
+  PCI_E4, from the chipset) and the front panel's reset pins (`JFP1`).
+  So R4 is **a PCIe serial card** with a 16550-compatible port (the
+  kernel finds it on PCI and uses its 8250 code at the card's I/O or MMIO
+  address; to buy: one whose chip is documented, e.g. WCH CH382L or
+  OXPCIe952), a null-modem cable, and a USB-to-serial adapter on the
+  receiving computer. R6 (HTTP Boot): the manual does not say; the
+  firmware's Settings > Advanced > Network Stack Configuration does
+  (IPv4 HTTP Support), checked on the PC. R7, optional: a relay on
+  `JFP1`'s reset pins.
 
 ## Not tested, not yet known
 
