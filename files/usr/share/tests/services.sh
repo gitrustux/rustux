@@ -3,6 +3,9 @@
 # unit run as nobody), logs, logger, who may do what. Leaves /etc/svc as
 # it was.
 cd /root
+# The boot's oneshots (mounts, then those after it) may still be running
+# right after the prompt: wait up to 60 s for boot-complete
+i=0; while [ "$(svc is-active boot-complete)" != exited ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
 svc is-active logd authd console mounts
 svc is-enabled authd emergency
 svc get-default
