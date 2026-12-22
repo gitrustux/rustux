@@ -60,7 +60,7 @@ pub fn sys_system_get_version(args: SyscallArgs) -> SyscallRet {
 }
 
 /// system_get_stats(*buf, len) — `rx_system_stats_t`: memory, CPUs,
-/// uptime, idle time
+/// uptime, idle time; then the number of CPUs and each one's idle time
 pub fn sys_system_get_stats(args: SyscallArgs) -> SyscallRet {
     let (buf, len) = (args.arg(0), args.arg(1));
     ret((|| -> R<usize> {
@@ -87,7 +87,15 @@ pub fn sys_system_get_stats(args: SyscallArgs) -> SyscallRet {
             crate::mm::allocator::heap_size() as u64,
             crate::mm::allocator::heap_usage() as u64,
         ];
-        let bytes: alloc::vec::Vec<u8> = fields.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut bytes: alloc::vec::Vec<u8> = fields.iter().flat_map(|v| v.to_le_bytes()).collect();
+        // Then (0.2.61, System Monitor's per-core graphs) how many CPUs
+        // follow and each one's idle time, in the order they started (at
+        // most 64); a shorter buffer gets the fields above as before
+        let cpus: alloc::vec::Vec<u64> = percpu::all().iter().filter(|c| c.is_online()).take(64).map(|c| c.idle_ns.load(Ordering::Relaxed)).collect();
+        bytes.extend_from_slice(&(cpus.len() as u64).to_le_bytes());
+        for v in &cpus {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
         // Programs built before the console size was added pass 7 fields
         if len < 7 * 8 {
             return Err(RxStatus::ERR_BUFFER_TOO_SMALL);

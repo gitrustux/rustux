@@ -168,7 +168,7 @@ def near(c, want, tol=40):
 def key(k):
     mon('sendkey ' + k)
 
-ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x16141E, 0x16141E  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
+ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x242428, 0x242428  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
 
 def wait_pixel(x, y, want, t, tol=8):
     end = time.time() + t
@@ -318,7 +318,9 @@ check(wait(r'foxlabs: browser suite: 2 sites into', 20, n) is not None, 'the sui
 check(wait(r'foxlabs: site 1 \S+a\.html: loaded \d+ ms', 90, n) is not None, 'page A loaded (timed)')
 time.sleep(1)
 keep('suite')
-check(wait(r'foxlabs: site 2 \S+b\.html: loaded \d+ ms', 90, n) is not None, 'page B loaded (timed)')
+m2 = wait(r'foxlabs: site 2 \S+b\.html: loaded \d+ ms, \d+ warnings, \d+ errors, (\d+) page errors', 90, n)
+check(m2 is not None, 'page B loaded (timed)')
+check(m2 is not None and int(m2.group(1)) >= 1, "page B's uncaught exception counted as a page error (B3)")
 m = wait(r'foxlabs: browser suite done: (\S+)', 30, n)
 check(m is not None, 'the suite writes its report')
 time.sleep(2)
@@ -326,6 +328,7 @@ keep('suite-done')
 out = console('d=$(ls -d /root/Diagnostics/browser-suite-* | tail -1); cat $d/report.txt; ls -l $d', 4)
 print(out[-1800:])
 check(len(re.findall(r'\bloaded\s+\d+\.\d s', out)) == 2, 'the report: both loaded, with their times')
+check(re.search(r'browser: page error 10\.0\.2\.2: Error at \S*b\.html.*undefinedFunctionForTheSuite', out) is not None, "the report lists page B's error, its file and line")
 check(re.search(r'01\.png', out) is not None and re.search(r'02\.png', out) is not None, 'a screenshot of each page')
 key('ctrl-q')
 time.sleep(1)

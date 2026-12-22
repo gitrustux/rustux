@@ -285,6 +285,16 @@ fn main() {
             continue;
         }
         let dir = std::path::Path::new("userspace/apps").join(id);
+        // A web app (docs/WEBAPPS.md): its folder alone (webapp, icon,
+        // bridge; rpg build writes its manifest), no program
+        if dir.join("webapp").is_file() {
+            let mut own = Vec::new();
+            walk(&dir, &dir, &mut own);
+            for (src, rel) in own {
+                files.push((src, format!("usr/share/rpg/apps/{}/{}", id, rel)));
+            }
+            continue;
+        }
         let manifest = fs::read_to_string(dir.join("manifest")).unwrap_or_else(|e| panic!("userspace/apps/preinstalled: {}: {}", id, e));
         let exec = manifest
             .lines()

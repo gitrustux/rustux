@@ -461,9 +461,16 @@ impl Aspace {
     pub fn stats(&self) -> (u64, u64, u64) {
         let inner = self.inner.lock();
         let mapped = inner.maps.values().map(|m| m.size).sum();
+        // (each VMO's maps counted once, first: the list is walked twice,
+        // not once for every map, so a large address space costs little
+        // time under the lock)
+        let mut held: BTreeMap<usize, usize> = BTreeMap::new();
+        for m in inner.maps.values() {
+            *held.entry(Arc::as_ptr(&m.vmo) as *const u8 as usize).or_insert(0) += 1;
+        }
         let (mut private, mut shared) = (0u64, 0u64);
         for m in inner.maps.values() {
-            let here = inner.maps.values().filter(|o| Arc::ptr_eq(&o.vmo, &m.vmo)).count();
+            let here = held.get(&(Arc::as_ptr(&m.vmo) as *const u8 as usize)).copied().unwrap_or(1);
             let bytes = m.vmo.committed_in(m.vmo_offset, m.size) as u64 * PAGE;
             if Arc::strong_count(&m.vmo) > here {
                 shared += bytes;

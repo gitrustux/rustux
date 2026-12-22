@@ -301,6 +301,17 @@ impl Browser {
         ui.dim_label(&format!("{n} cookie{} kept now. A site's own: the icon left of the address.", if n == 1 { "" } else { "s" }));
         ui.space(10.0);
 
+        ui.heading("Ads and trackers");
+        let mut ba = self.settings.block_ads;
+        if ui.checkbox(&mut ba, "Block ads and trackers (requests to known ad and tracking hosts)") {
+            self.settings.block_ads = ba;
+            crate::block::set_on(ba);
+            self.settings_changed();
+            say(&format!("setting block_ads {}", ba as u8));
+        }
+        ui.dim_label("A site's ads can be let through in its menu, the icon left of the address. Your own hosts: blocklist.txt in the browser's settings folder.");
+        ui.space(10.0);
+
         ui.heading("Content");
         let mut js = self.settings.javascript;
         if ui.checkbox(&mut js, "Run JavaScript") {
@@ -465,6 +476,14 @@ impl Browser {
                 items.push((format!("Delete this site's cookies ({n})"), Some(Act::ClearSiteCookies(s.clone()))));
             } else {
                 items.push(("No cookies from this site".into(), None));
+            }
+            if crate::block::is_on() {
+                if crate::block::site_allowed(s) {
+                    items.push(("Ads are allowed on this site: block them".into(), Some(Act::AllowAds(s.clone(), false))));
+                } else {
+                    let n = t.blocked();
+                    items.push((format!("{n} ad{} and tracker{} blocked: allow ads here", if n == 1 { "" } else { "s" }, if n == 1 { "" } else { "s" }), Some(Act::AllowAds(s.clone(), true))));
+                }
             }
             if let Some((_, z)) = self.site_zoom.iter().find(|(h, _)| h == s) {
                 items.push((format!("Forget this site's zoom ({z}%)"), Some(Act::ForgetSiteZoom(s.clone()))));

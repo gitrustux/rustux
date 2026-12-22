@@ -104,6 +104,53 @@ be woken when, for example, a terminal's program prints.
   went down in. The wheel scrolls the window under the pointer, focused
   or not (step F13).
 
+## Tiling, workspaces and the overview (0.2.60, V2-V6)
+
+- **The frame** (V2, `docs/DESIGN.md`): the title bar in the window's own
+  colour, rounded corners, a soft shadow, flat buttons that light under
+  the pointer, the accent's outline on the focused window
+  (`active_hint=0` in the appearance file turns it off). Maximised, tiled
+  edge to edge and full-screen windows have neither corners nor shadow.
+- **Automatic tiling** (V3): `tiling=auto` in `~/.config/rustica.conf`
+  (Settings > Appearance > Windows, the panel's menu "Tile windows
+  automatically") or Super+T for now. One window fills the work area;
+  with more, the first takes the left half and the others share the
+  right, one above another, `gaps=` pixels (8; 0-40) between them and
+  around. Not tiled: windows the app placed itself (menus, `-p`),
+  maximised, full-screen, minimised or always-on-top ones. A tiled window
+  dragged by its title bar floats from then on (until tiling is turned
+  off). Turned off, every window gets its own size and place back. The
+  manual tiling of F13 (edges, Super+arrows) is unchanged and makes a
+  window float.
+- **Workspaces** (V6): four. Super+1 to 4 shows one; Super+Shift+1 to 4
+  moves the focused window there; Ctrl+Alt+Left and Right go to the
+  previous and next. Activating a window of another workspace (the panel,
+  Alt+Tab) goes there. The panel's Workspaces applet (in the default
+  panel since 0.2.60; Settings > Panel > Add for an older `end=` list)
+  shows the four, the one shown pressed and a line under those with
+  windows, and lists only the shown workspace's windows.
+- **The overview** (V4): Super+W, the applet's four squares or the panel's
+  menu "Show all windows" show every window of the workspace at once,
+  scaled, with their titles, and the workspaces down the left; a click on
+  a window brings it forward, on a workspace shows it; Esc or Super+W
+  closes it.
+- **The top bar and the dock** (V5): `style=topbar` in
+  `~/.config/rustica/panel.conf` (Settings > Panel > Style) puts the menu,
+  the workspaces, the clock (in the middle) and the status icons in a bar
+  at the top, and the pinned apps and the windows in a dock at the bottom
+  (`panel --dock`, started and stopped by the first panel; `dock=no` keeps
+  them on the bar; `dock_size=`, `dock_autohide=yes`). The dock shows
+  icons only unless `labels=yes`; `labels=no` makes the one panel's
+  window buttons icons only too. The compositor docks any number of
+  panels; the work area leaves room for each.
+- **The protocol**: `RX_WINDOW_WORKSPACE` (20; `flags` the workspace, `x`
+  1 to move the focused window there instead), `RX_WINDOW_OVERVIEW` (21;
+  `flags` 0 close, 1 open, 2 toggle), and to panels
+  `RX_WINDOW_EV_WORKSPACE` (114: `flags` the shown one, `x` how many, `y`
+  a bit for each with windows, `w` automatic tiling, `h` the overview
+  open) before each window list; `RX_WINDOW_EV_WINDOW_INFO`'s `flags`
+  bits 8-11 carry the window's workspace.
+
 ## The desktop session (step F6)
 
 `desktop --run` starts the compositor with a control channel on which it
@@ -146,6 +193,12 @@ to focus, keys to the focused window only, move, resize, maximise and
 restore, minimise and Alt+Tab, F11, the clipboard, a killed client, a
 client ignoring a close request, an animating client paced by frames,
 Alt+F4, and the compositor killed (the console comes back).
+
+`scripts/run-workspace-test.sh`: the panel's workspace buttons, Super+T
+(one window fills the area, two share it, back to their sizes), the
+overview (Super+W, Esc), a window moved to workspace 2 and the panel's
+"2", Ctrl+Alt+Left, `tiling=auto` and `tiling=off` read from the
+appearance file, and `style=topbar` with the dock started and stopped.
 
 ## The display's size and heads (step F8)
 

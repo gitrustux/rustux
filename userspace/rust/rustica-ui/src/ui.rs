@@ -138,31 +138,31 @@ pub const DRACULA: Theme = Theme {
 };
 
 /// BlackFox, the default since 2026-12-02 (also built in): Dracula's text
-/// and accents on near-black, as the black fox wallpaper; its fox from
-/// magenta to cyan as the wallpaper's
+/// and purple accent on off-black windows (neutral greys since 2026-12-22,
+/// docs/DESIGN.md); its fox from magenta to cyan as the wallpaper's
 pub const BLACKFOX: Theme = Theme {
     name: "blackfox",
     label: "BlackFox",
-    background: 0x0B0A10,
-    surface: 0x16141E,
-    surface_hi: 0x201D2B,
-    surface_hover: 0x2A2638,
+    background: 0x1B1B1F,
+    surface: 0x242428,
+    surface_hi: 0x2D2D32,
+    surface_hover: 0x37373D,
     text: 0xF8F8F2,
-    dim: 0xA09CB3,
+    dim: 0xA3A3AD,
     accent: 0xBD93F9,
     accent_hover: 0xD0ADFF,
-    accent_text: 0x0B0A10,
+    accent_text: 0x1B1B1F,
     selection: 0x3D2C63,
-    border: 0x2E2A3D,
+    border: 0x3A3A41,
     danger: 0xFF5555,
     good: 0x50FA7B,
     warning: 0xF1FA8C,
     info: 0x8BE9FD,
-    taskbar: 0x0F0D16,
+    taskbar: 0x131316,
     highlight: 0xD0ADFF,
     secondary: 0xFF79C6,
     ansi: [
-        0x16141E, 0xFF5555, 0x50FA7B, 0xF1FA8C, 0xBD93F9, 0xFF79C6, 0x8BE9FD, 0xF8F8F2, //
+        0x242428, 0xFF5555, 0x50FA7B, 0xF1FA8C, 0xBD93F9, 0xFF79C6, 0x8BE9FD, 0xF8F8F2, //
         0x6E6A86, 0xFF6E6E, 0x69FF94, 0xFFFFA5, 0xD6ACFF, 0xFF92DF, 0xA4FFFF, 0xFFFFFF,
     ],
     fox: 0xE040FB,
@@ -486,6 +486,9 @@ pub enum Icon {
     Wireless(u8),
     /// A speaker with 0-3 waves for the volume; muted: a cross instead
     Speaker(u8, bool),
+    /// A dot of this colour (0.2.61: FoxLabs' outcomes); in a table, the
+    /// row's first cell is written in it too
+    Dot(Color),
 }
 
 /// The fox's outline and eyes, in a 261x254 box
@@ -547,6 +550,8 @@ pub struct TableResponse {
     /// The pointer is over the table's rows; the row under it, if any
     pub over: bool,
     pub hover: Option<usize>,
+    /// A column's title was clicked (0.2.61: System Monitor sorts by it)
+    pub header: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -1142,6 +1147,64 @@ impl Ui {
     pub fn space(&mut self, h: f32) {
         let h = self.u(h);
         self.alloc(1.0, h);
+    }
+
+    /// A card (0.2.61, A2; `docs/DESIGN.md`): the controls `f` adds, with
+    /// a title (bold; "" none), on a rounded panel a little lighter than
+    /// the window, the width of the column. Its height is the one its
+    /// contents took the frame before (one more frame when it changes)
+    pub fn group<R>(&mut self, name: &str, title: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
+        let id = self.id(name);
+        let width = self.available_width();
+        let (x, y, bottom) = {
+            let l = self.layouts.last().unwrap();
+            (l.x, l.y, l.bottom)
+        };
+        let prev = self.heights.get(&id).copied().unwrap_or(0.0);
+        let th = self.theme;
+        if prev > 0.0 {
+            let r = Rect::new(x, y, width, prev);
+            self.canvas.fill_rounded(r, self.u(10.0), mix(th.background, th.surface, 0.6));
+            self.canvas.stroke_rounded(r.shrink(0.5), self.u(10.0), 1.0, mix(th.background, th.border, 0.5));
+        }
+        let pad = self.u(14.0);
+        self.layouts.push(Layout { dir: Dir::Column, x: x + pad, y: y + pad, width: (width - 2.0 * pad).max(0.0), start_x: x + pad, start_y: y + pad, max: 0.0, bottom });
+        if !title.is_empty() {
+            let px = self.font_px() * 1.05;
+            let h = (self.bold.line(px).2).ceil();
+            let w = self.bold.width(title, px);
+            let r = self.alloc(w, h);
+            self.draw_text(true, r.x, r.y, title, px, th.text);
+        }
+        let out = f(self);
+        let l = self.layouts.pop().unwrap();
+        let total = (l.y - y - self.u(8.0) + pad).max(2.0 * pad);
+        if (total - prev).abs() > 0.5 {
+            self.heights.insert(id, total);
+            self.redraw = true;
+        }
+        self.alloc(width, total);
+        out
+    }
+
+    /// Secondary text under a setting (A2): muted and a little smaller,
+    /// wrapped to the column
+    pub fn note(&mut self, text: &str) {
+        let px = self.font_px() * 0.9;
+        let w = self.available_width().max(self.u(80.0));
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            let t = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if !line.is_empty() && self.face.width(&t, px) > w {
+                let done = std::mem::replace(&mut line, word.to_string());
+                self.dim_label(&done);
+            } else {
+                line = t;
+            }
+        }
+        if !line.is_empty() {
+            self.dim_label(&line);
+        }
     }
 
     // ---- widgets ----
@@ -2106,6 +2169,11 @@ impl Ui {
         let (folder, folder_hi) = (th.accent, th.accent_hover);
         match icon {
             Icon::None => {}
+            Icon::Dot(c) => {
+                let d = (sz * 0.55).round();
+                let o = ((sz - d) / 2.0).round();
+                self.canvas.fill_rounded(Rect::new((x + o).round(), (y + o).round(), d, d), d / 2.0, c);
+            }
             Icon::Folder => {
                 self.canvas.fill_rounded(r(1.0, 2.0, 6.0, 3.0), s, folder);
                 self.canvas.fill_rounded(r(1.0, 4.0, 14.0, 10.0), 1.5 * s, folder);
@@ -2436,7 +2504,12 @@ impl Ui {
         }
         let px = self.font_px();
         let ty_h = self.u(4.0);
-        for (c, &(x, w)) in columns.iter().zip(xs.iter()) {
+        let head = Rect::new(r.x, r.y, r.w, hh);
+        let head_click = self.input.pressed && self.hover(head);
+        for (k, (c, &(x, w))) in columns.iter().zip(xs.iter()).enumerate() {
+            if head_click && self.input.mouse.0 >= x && self.input.mouse.0 < x + w {
+                out.header = Some(k);
+            }
             let tx = if c.right { x + w - self.u(12.0) - self.face.width(c.title, px * 0.9) } else { x };
             self.canvas.push_clip(Rect::new(x, r.y, w - self.u(8.0), hh));
             self.draw_text(true, tx, r.y + ty_h, c.title, px * 0.9, th.dim);
@@ -2465,7 +2538,11 @@ impl Ui {
                     tx = x + w - self.u(12.0) - self.face.width(cell, px);
                 }
                 self.canvas.push_clip(Rect::new(x, y, w - self.u(8.0), rh));
-                let c = if ci == 0 { th.text } else { th.dim };
+                let c = match (ci, rows[i].icon) {
+                    (0, Icon::Dot(k)) => k,
+                    (0, _) => th.text,
+                    _ => th.dim,
+                };
                 self.draw_text(false, tx, y + self.u(4.0), cell, px, c);
                 self.canvas.pop_clip();
             }

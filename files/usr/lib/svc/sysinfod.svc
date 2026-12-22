@@ -1,0 +1,12 @@
+# What System Monitor shows, for a sandboxed app (0.2.61, A3): processes,
+# disks and network links written into /run/sysinfo every 2 s
+# (docs/SERVICES.md "System information"); the apps /usr/lib/sandbox/monitor
+# lists read it. With the image (/usr/lib/svc), so installations made
+# before it get it too.
+description=System information for System Monitor (/run/sysinfo)
+exec=/bin/sysinfod
+after=logd mounts netd
+restart=always
+restart_delay=5
+target=multi-user
+enabled=yes

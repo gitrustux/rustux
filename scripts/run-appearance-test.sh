@@ -165,7 +165,7 @@ def key(k):
 
 FOX = 0x6E89F8                          # BlackFox's fox at its middle (magenta to cyan)
 ORANGE = 0xFF6500                       # Rustica's fox
-SURFACE, TASKBAR = 0x16141E, 0x0F0D16   # BlackFox's
+SURFACE, TASKBAR = 0x242428, 0x131316   # BlackFox's
 
 def wait_pixel(x, y, want, t, tol=8):
     end = time.time() + t
@@ -230,20 +230,21 @@ time.sleep(6)
 CARDS = {'blackfox': (323, 197), 'rustica': (511, 197), 'dracula': (699, 197), 'forest': (323, 317), 'arctic': (511, 317), 'sakura': (699, 317)}
 px = screen()
 P6 = [(246, 153), (434, 153), (622, 153), (246, 273), (434, 273), (622, 273)]
-check(all(near(px(*p), c, 3) for p, c in zip(P6, (0x0B0A10, 0x101010, 0x282A36, 0x101B17, 0x101923, 0x1D1520))),
+check(all(near(px(*p), c, 3) for p, c in zip(P6, (0x1B1B1F, 0x101010, 0x282A36, 0x101B17, 0x101923, 0x1D1520))),
       'Settings > Appearance: the six themes\' previews (%s)' % ' '.join('%06x' % px(*p) for p in P6))
 
 # 3. Dracula, Forest, a theme of our own, a wallpaper, a picture of ours
 click(*CARDS['dracula'])
 check(wait_panel(0x21232E, 10), 'Dracula: the panel changes at once')
 px = screen()
-check(any(near(px(x, y), 0x343746, 2) for x in range(60, 700, 4) for y in range(42, 62, 2)), 'Dracula: the Settings window\'s title bar')
+# (the title bar is the theme's background since 0.2.60's frame, V2)
+check(any(near(px(x, y), 0x282A36, 2) for x in range(60, 700, 4) for y in range(42, 62, 2)), 'Dracula: the Settings window\'s title bar')
 f = px(25, 787)
 check((f >> 16) > 0xB0 and (f & 255) > 0xC0 and not near(f, FOX, 12), 'Dracula: the fox in Dracula\'s violet and pink (%06x)' % f)
 click(*CARDS['forest'])
 check(wait_panel(0x0C1511, 10), 'Forest: the panel changes at once')
 px = screen()
-check(any(near(px(x, y), 0x192720, 2) for x in range(60, 700, 4) for y in range(42, 62, 2)), 'Forest: the Settings window\'s title bar')
+check(any(near(px(x, y), 0x101B17, 2) for x in range(60, 700, 4) for y in range(42, 62, 2)), 'Forest: the Settings window\'s title bar')
 # Make your own from this one: a name, the panel's colour by hex code, saved
 click(360, 423)
 time.sleep(2)
@@ -299,7 +300,7 @@ check(violets < 50, 'the wallpaper is the picture now, not the fox (%d violet po
 click(1252, 782)
 time.sleep(3)
 click(1145, 525)
-check(wait_pixel(SW // 2, 20, 0x0B0A10, 15, 2), 'Log out: the login (in the system\'s theme, BlackFox)')
+check(wait_pixel(SW // 2, 20, 0x1B1B1F, 15, 2), 'Log out: the login (in the system\'s theme, BlackFox)')
 time.sleep(2)
 key('shift-tab')
 key('ret')

@@ -50,6 +50,9 @@ enum Ev {
     Go(WebView, url::Url),
     Metrics(u32, [i32; 4]),
     Found(u32, i32),
+    /// An address outside a web app's Scope (webapp.rs): for the user's
+    /// web browser
+    External(WebView, String),
 }
 
 struct Delegate {
@@ -66,7 +69,27 @@ impl Delegate {
     }
 }
 
+/// A webview's number for the blocker's counts
+fn wv_key(wv: &WebView) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    wv.id().hash(&mut h);
+    h.finish()
+}
+
 impl WebViewDelegate for Delegate {
+    /// Every request of a page: one to an ad or tracking host fails
+    /// (block.rs); the rest go on as Servo would
+    fn load_web_resource(&self, webview: WebView, load: servo::WebResourceLoad) {
+        if load.request.is_for_main_frame {
+            return;
+        }
+        let page = webview.url();
+        if crate::block::blocked(wv_key(&webview), load.request.url.as_url(), page.as_ref()) {
+            let url = load.request.url.as_url().clone();
+            load.intercept(servo::WebResourceResponse::new(url)).cancel();
+        }
+    }
     fn notify_new_frame_ready(&self, webview: WebView) {
         self.push(Ev::Frame(webview));
     }
@@ -99,6 +122,15 @@ impl WebViewDelegate for Delegate {
             "http" | "https" | "file" | "data" | "about" | "blob" => {}
             _ => {
                 request.deny();
+                return;
+            }
+        }
+        if let Some(app) = crate::webapp::app() {
+            // An app window (WEBAPPS.md): another site goes to the web
+            // browser, the page stays
+            if !app.stays(url.as_str()) {
+                request.deny();
+                self.push(Ev::External(_webview, url.to_string()));
                 return;
             }
         }
@@ -234,6 +266,9 @@ struct TabData {
     recorded: String,
     /// Its only page was a file downloaded
     download_only: bool,
+    /// The last address outside an app window's Scope it was sent away
+    /// from (once per address, whatever loads report it)
+    sent_out: String,
 }
 
 enum Pending {
@@ -264,6 +299,9 @@ struct Sv {
     /// The page let a right click through (its contextmenu event not
     /// cancelled): the browser's menu shows (B1, 2026-12-21)
     context_asked: bool,
+    /// Addresses for the user's web browser (an app window's pages going
+    /// outside its Scope), with the tab that went
+    external: VecDeque<(u32, String)>,
 }
 
 thread_local! {
@@ -271,6 +309,7 @@ thread_local! {
     static SV: RefCell<Option<Sv>> = const { RefCell::new(None) };
     static PRIVATE: Cell<bool> = const { Cell::new(false) };
     static INTERSECTION_OBSERVER: Cell<bool> = const { Cell::new(true) };
+    static INDEXEDDB: Cell<bool> = const { Cell::new(true) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Sv) -> R) -> R {
@@ -307,6 +346,11 @@ pub fn set_intersection_observer(on: bool) {
     INTERSECTION_OBSERVER.with(|p| p.set(on));
 }
 
+/// IndexedDB on or off (browser.conf's indexeddb; before init)
+pub fn set_indexeddb(on: bool) {
+    INDEXEDDB.with(|p| p.set(on));
+}
+
 pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
     let private = PRIVATE.with(|p| p.get());
     let mut prefs = servo::Preferences::default();
@@ -331,6 +375,22 @@ pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
     let io = INTERSECTION_OBSERVER.with(|p| p.get());
     prefs.dom_intersection_observer_enabled = io;
     crate::say(&format!("IntersectionObserver {}", if io { "on" } else { "off (browser.conf)" }));
+    // IndexedDB (B6, 2026-12-22): Rumble's video page calls indexedDB.open
+    // before its player starts, and without it rejects a promise and shows
+    // none. Off by Servo's default (experimental); its databases are
+    // SQLite in the storage folder (none on disk in a private window)
+    let idb = INDEXEDDB.with(|p| p.get());
+    prefs.dom_indexeddb_enabled = idb;
+    if !idb {
+        crate::say("IndexedDB off (browser.conf)");
+    }
+    // An app window's user agent: the browser's, with the web app's words
+    // at the end (WEBAPPS.md: a sign-in provider sees the same browser as
+    // in a tab)
+    if let Some(a) = crate::webapp::app().and_then(|a| a.ua_append.as_ref()) {
+        prefs.user_agent = format!("{} {a}", prefs.user_agent);
+        crate::say(&format!("user agent {}", prefs.user_agent));
+    }
     let mut opts = servo::Opts::default();
     opts.certificate_path = Some("/etc/ssl/certs/ca-certificates.crt".into());
     if !private {
@@ -376,6 +436,7 @@ pub fn init(width: i32, height: i32, scale: f32) -> Result<(), ()> {
             pending: None,
             menu: None,
             context_asked: false,
+            external: VecDeque::new(),
         })
     });
     Ok(())
@@ -411,10 +472,25 @@ fn stale_locks(dir: &std::path::Path) {
 fn storage_in_use(dir: &std::path::Path) -> bool {
     let f = dir.join("in-use");
     let me = std::process::id().to_string();
+    // (2026-12-22, B8) A browser that is closing says so ("PID closing",
+    // finish()): wait for it to let the storage go, up to 30 s, rather
+    // than keep nothing on disk (a browser closed and opened again at once
+    // had lost its cookies, the sign-ins with them)
+    let closing = || std::fs::read_to_string(&f).map(|s| s.trim().ends_with(" closing")).unwrap_or(false);
+    if closing() {
+        crate::say("storage: the last browser is closing; waiting for it");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        // (its mark is written again every 3 s while it lives: one 8 s old
+        // was left by a browser that ended)
+        let old = || std::fs::metadata(&f).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok()).map(|e| e.as_secs() >= 8).unwrap_or(true);
+        while closing() && !old() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
     // (2026-12-17) Another browser's mark: alive if it is written again
     // (every 3 s); stale once 8 s old. A browser killed and started again
     // at once had kept none of its storage, cookies included, for 30 s.
-    let theirs = std::fs::read_to_string(&f).map(|s| s.trim() != me).unwrap_or(false);
+    let theirs = std::fs::read_to_string(&f).map(|s| s.split_whitespace().next() != Some(me.as_str())).unwrap_or(false);
     if theirs {
         let modified = || std::fs::metadata(&f).and_then(|m| m.modified()).ok();
         if let Some(m0) = modified() {
@@ -437,14 +513,31 @@ fn storage_in_use(dir: &std::path::Path) -> bool {
     let _ = std::fs::write(&f, &me);
     let _ = std::thread::Builder::new().name("storage-in-use".into()).spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(3));
+        // (closing: finish() keeps the mark, then removes it)
+        if STORAGE_CLOSING.load(std::sync::atomic::Ordering::SeqCst) {
+            if std::fs::read_to_string(&f).map(|s| s.split_whitespace().next() == Some(me.as_str())).unwrap_or(false) {
+                let _ = std::fs::write(&f, format!("{me} closing"));
+            }
+            continue;
+        }
         let _ = std::fs::write(&f, &me);
     });
     false
 }
 
+/// The browser is shutting down: the storage's mark says "closing" until
+/// it is let go (storage_in_use)
+static STORAGE_CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Servo shut down as it should be: the cookies and the sites' storage
 /// written to the profile (its Drop does it, once nothing else holds it)
 pub fn finish() {
+    let mark = store::data_dir().join("servo").join("in-use");
+    let mine = |f: &std::path::Path| std::fs::read_to_string(f).map(|s| s.split_whitespace().next() == Some(std::process::id().to_string().as_str())).unwrap_or(false);
+    if mine(&mark) {
+        STORAGE_CLOSING.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = std::fs::write(&mark, format!("{} closing", std::process::id()));
+    }
     save_history();
     let tabs: Vec<TabData> = with(|s| s.tabs.drain(..).collect());
     drop(tabs);
@@ -463,9 +556,8 @@ pub fn finish() {
     drop(servo);
     crate::say(&format!("Servo shut down ({} ms)", t.elapsed().as_millis()));
     // (the storage free for the next browser: storage_in_use)
-    let f = store::data_dir().join("servo").join("in-use");
-    if std::fs::read_to_string(&f).map(|s| s.trim() == std::process::id().to_string()).unwrap_or(false) {
-        let _ = std::fs::remove_file(f);
+    if mine(&mark) {
+        let _ = std::fs::remove_file(&mark);
     }
 }
 
@@ -538,6 +630,22 @@ fn handle(e: Ev) {
         }),
         Ev::Load(wv, st) => with(|s| {
             let Some(id) = tab_of(s, &wv) else { return };
+            // An app window's page that ended up outside the Scope (a
+            // redirect): to the web browser, and the window back where it was
+            if let Some(app) = crate::webapp::app() {
+                let url = wv.url().map(|u| u.to_string()).unwrap_or_default();
+                let t = s.tabs.iter_mut().find(|t| t.id == id).unwrap();
+                if !app.stays(&url) && t.sent_out != url {
+                    t.sent_out = url.clone();
+                    s.external.push_back((id, url));
+                    if wv.can_go_back() {
+                        wv.go_back(1);
+                    } else if let Some(u) = parse(&app.start) {
+                        wv.load(u);
+                    }
+                    return;
+                }
+            }
             let done = matches!(st, LoadStatus::Complete);
             // (the focus again once the page is there: given before, it went
             // to no document, and the pointer's shape followed only a click)
@@ -584,7 +692,7 @@ fn handle(e: Ev) {
             s.next += 1;
             wv.resize(PhysicalSize::new(s.size.0 as u32, s.size.1 as u32));
             wv.hide();
-            s.tabs.push(TabData { id, wv, ctx, loading: true, pointer: 0, metrics: [0; 4], metrics_at: None, metrics_due: true, found: -1, recorded: String::new(), download_only: false });
+            s.tabs.push(TabData { id, wv, ctx, loading: true, pointer: 0, metrics: [0; 4], metrics_at: None, metrics_due: true, found: -1, recorded: String::new(), download_only: false, sent_out: String::new() });
             s.opened.push_back(id);
         }),
         Ev::Crashed(wv, why) => {
@@ -606,6 +714,11 @@ fn handle(e: Ev) {
         }
         Ev::Control(wv, c) => control(wv, c),
         Ev::Go(wv, url) => wv.load(url),
+        Ev::External(wv, url) => with(|s| {
+            if let Some(id) = tab_of(s, &wv) {
+                s.external.push_back((id, url));
+            }
+        }),
         Ev::Download(url) => {
             let _ = start_download(&url);
         }
@@ -791,6 +904,12 @@ pub fn clipboard_offer(t: &str) {
 
 pub fn clipboard_take() -> Option<String> {
     with(|s| s.delegate.clip_out.borrow_mut().take())
+}
+
+/// An address an app window's page went to outside its Scope, and the
+/// tab (webapp.rs), each once
+pub fn external() -> Option<(Tab, String)> {
+    with(|s| s.external.pop_front()).map(|(id, u)| (Tab(id), u))
 }
 
 pub fn message() -> Option<String> {
@@ -1202,6 +1321,135 @@ fn eval_wait(wv: &WebView, script: &str, limit: Duration) -> Option<JSValue> {
     r
 }
 
+/// Files dropped on a page (B7, 2026-12-22): Servo 0.8 has no drag and
+/// drop from the system, so the page is given them as a browser would: a
+/// file field under the pointer gets them (its change event), anything
+/// else the dragenter, dragover and drop events with a DataTransfer of
+/// Files (what upload scripts read). "input", "drop", or "ignored" when
+/// nothing on the page took them.
+const DROP_JS: &str = r#"(function (x, y, files) {
+  var list = files.map(function (f) {
+    var bin = atob(f[2]), u = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return new File([u], f[0], { type: f[1], lastModified: Date.now() });
+  });
+  var dt = null;
+  try { dt = new DataTransfer(); list.forEach(function (f) { dt.items.add(f); }); } catch (e) { dt = null; }
+  var el = document.elementFromPoint(x, y) || document.body || document.documentElement;
+  if (el && el.tagName === 'INPUT' && el.type === 'file' && dt) {
+    try { el.files = dt.files; } catch (e) { return 'ignored'; }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return 'input';
+  }
+  var data = dt || { files: list, types: ['Files'], items: [], getData: function () { return ''; }, setData: function () {}, dropEffect: 'copy', effectAllowed: 'all' };
+  function fire(t) {
+    var e = new MouseEvent(t, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+    try { Object.defineProperty(e, 'dataTransfer', { value: data }); } catch (err) {}
+    el.dispatchEvent(e);
+    return e.defaultPrevented;
+  }
+  fire('dragenter');
+  fire('dragover');
+  return fire('drop') ? 'drop' : 'ignored';
+})"#;
+
+/// Reader view (2026-12-22): the element with the most paragraph text (an
+/// article, the page's main part, or the div that holds most <p>s), kept
+/// alone in a page of the browser's own style: no scripts' parts, ads,
+/// menus or forms; pictures kept. "on", "none" (no article found) or
+/// "off" (the page loaded again, as it was).
+const READER_JS: &str = r#"(function () {
+  var root = document.documentElement;
+  if (root.getAttribute('data-rx-reader')) { location.reload(); return 'off'; }
+  function text(p) { return (p.textContent || '').replace(/\s+/g, ' ').trim().length; }
+  function score(el) {
+    var t = 0;
+    for (var i = 0; i < el.children.length; i++) {
+      var c = el.children[i];
+      if (c.tagName === 'P' || c.tagName === 'PRE' || c.tagName === 'BLOCKQUOTE') t += text(c);
+      else if (c.tagName === 'DIV' || c.tagName === 'SECTION') {
+        for (var j = 0; j < c.children.length; j++) if (c.children[j].tagName === 'P') t += text(c.children[j]) * 0.7;
+      }
+    }
+    return t;
+  }
+  var best = null, bs = 0, all = document.querySelectorAll('article, main, [role=main], div, section, td');
+  for (var i = 0; i < all.length; i++) {
+    var s = score(all[i]);
+    if (all[i].tagName === 'ARTICLE' || all[i].getAttribute('role') === 'main') s *= 1.3;
+    if (/comment|sidebar|footer|related|promo|share|newsletter/i.test((all[i].className || '') + ' ' + (all[i].id || ''))) s *= 0.3;
+    if (s > bs) { bs = s; best = all[i]; }
+  }
+  if (!best || bs < 400) return 'none';
+  var h1 = document.querySelector('h1');
+  var title = (h1 && h1.textContent.trim()) || document.title || '';
+  var keep = best.cloneNode(true);
+  var drop = keep.querySelectorAll('script, style, link, iframe, form, nav, aside, footer, header, button, input, select, textarea, noscript, svg, object, embed, [aria-hidden=true], [hidden]');
+  for (var i = 0; i < drop.length; i++) drop[i].parentNode && drop[i].parentNode.removeChild(drop[i]);
+  var imgs = keep.querySelectorAll('img');
+  for (var i = 0; i < imgs.length; i++) {
+    var src = imgs[i].getAttribute('data-src') || imgs[i].getAttribute('src') || '';
+    try { imgs[i].setAttribute('src', new URL(src, location.href).href); } catch (e) {}
+    imgs[i].removeAttribute('srcset');
+  }
+  var links = keep.querySelectorAll('a[href]');
+  for (var i = 0; i < links.length; i++) { try { links[i].setAttribute('href', new URL(links[i].getAttribute('href'), location.href).href); } catch (e) {} }
+  var els = keep.querySelectorAll('*');
+  for (var i = 0; i < els.length; i++) { els[i].removeAttribute('style'); els[i].removeAttribute('class'); els[i].removeAttribute('width'); els[i].removeAttribute('height'); }
+  var heads = keep.querySelectorAll('h1');
+  if (heads.length && heads[0].textContent.trim() === title) heads[0].parentNode.removeChild(heads[0]);
+  var style = 'body{margin:0;background:#f7f4ee;color:#222}' +
+    'article{max-width:40em;margin:0 auto;padding:2em 1.5em 4em;font:19px/1.65 serif}' +
+    'h1{font:bold 1.7em/1.25 sans-serif;margin:0 0 .3em}.rx-site{font:14px sans-serif;color:#777;margin:0 0 2em}' +
+    'img{max-width:100%;height:auto}pre{white-space:pre-wrap;font-size:15px}a{color:#2a5db0}' +
+    '@media (prefers-color-scheme: dark){body{background:#1c1c1c;color:#ddd}a{color:#8ab4f8}}';
+  var esc = function (s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;'); };
+  root.innerHTML = '<head><meta charset="utf-8"><title>' + esc(document.title) + '</title><style>' + style + '</style></head>' +
+    '<body><article><h1>' + esc(title) + '</h1><p class="rx-site">' + esc(location.hostname) + '</p>' + keep.innerHTML + '</article></body>';
+  root.setAttribute('data-rx-reader', '1');
+  scrollTo(0, 0);
+  return 'on';
+})()"#;
+
+/// A file's type for the page, from its name
+fn mime_of(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|x| x.1.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "txt" | "md" | "log" => "text/plain",
+        "html" | "htm" => "text/html",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "gz" => "application/gzip",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        _ => "application/octet-stream",
+    }
+}
+
+fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        o.push(T[(n >> 18) as usize & 63] as char);
+        o.push(T[(n >> 12) as usize & 63] as char);
+        o.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        o.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    o
+}
+
 fn js_string(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {
@@ -1320,7 +1568,7 @@ impl Tab {
         let id = with(|s| {
             let id = s.next;
             s.next += 1;
-            s.tabs.push(TabData { id, wv, ctx, loading: !download, pointer: 0, metrics: [0; 4], metrics_at: None, metrics_due: true, found: -1, recorded: String::new(), download_only: download });
+            s.tabs.push(TabData { id, wv, ctx, loading: !download, pointer: 0, metrics: [0; 4], metrics_at: None, metrics_due: true, found: -1, recorded: String::new(), download_only: download, sent_out: String::new() });
             id
         });
         Some(Tab(id))
@@ -1351,6 +1599,27 @@ impl Tab {
     }
     fn wv(self) -> Option<WebView> {
         webview(self.0)
+    }
+    /// Reader view on or off (READER_JS)
+    pub fn reader(self) {
+        let Some(wv) = self.wv() else { return };
+        wv.evaluate_javascript(READER_JS, move |r| {
+            let how = match r {
+                Ok(JSValue::String(s)) => s,
+                Ok(_) => "none".into(),
+                Err(e) => format!("failed ({e:?})"),
+            };
+            crate::say(&format!("reader view {how}"));
+            if how != "on" && how != "off" {
+                with(|s| s.messages.push_back("Reader view: no article found on this page".into()));
+            }
+        });
+    }
+    /// Ads and trackers blocked on the page now (block.rs)
+    pub fn blocked(self) -> usize {
+        let Some(wv) = self.wv() else { return 0 };
+        let url = wv.url().map(|u| u.as_str().to_string()).unwrap_or_default();
+        crate::block::count(wv_key(&wv), &url)
     }
     pub fn navigate(self, url: &str) -> bool {
         let Some(wv) = self.wv() else { return false };
@@ -1537,6 +1806,26 @@ impl Tab {
         });
         true
     }
+    /// Files dropped at x, y (device pixels): given to the page (DROP_JS);
+    /// what it did said in the log, and a note when it took nothing
+    pub fn drop_files(self, x: i32, y: i32, files: &[(String, Vec<u8>)]) {
+        let Some(wv) = self.wv() else { return };
+        let dppx = wv.device_pixels_per_css_pixel().get();
+        let list: Vec<String> = files.iter().map(|(n, d)| format!("[{}, {}, \"{}\"]", js_string(n), js_string(mime_of(n)), base64(d))).collect();
+        let js = format!("{DROP_JS}({}, {}, [{}])", x as f32 / dppx, y as f32 / dppx, list.join(","));
+        let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
+        wv.evaluate_javascript(js, move |r| {
+            let how = match r {
+                Ok(JSValue::String(s)) => s,
+                Ok(_) => "ignored".into(),
+                Err(e) => format!("failed ({e:?})"),
+            };
+            crate::say(&format!("dropped on the page: {} ({how})", names.join(", ")));
+            if how != "input" && how != "drop" {
+                with(|s| s.messages.push_back("This page does not take dropped files: use its upload button".into()));
+            }
+        });
+    }
     /// Scroll by x, y device pixels, or to them
     pub fn scroll(self, x: i32, y: i32, absolute: bool) {
         let Some(wv) = self.wv() else { return };
@@ -1678,6 +1967,10 @@ fn user_content(servo: &Servo) -> Rc<servo::UserContentManager> {
         u.borrow_mut()
             .get_or_insert_with(|| {
                 let m = Rc::new(servo::UserContentManager::new(servo));
+                // An app window's: its bridge on its own pages (webapp.rs)
+                if let Some(app) = crate::webapp::app() {
+                    m.add_script(Rc::new(servo::UserScript::new(app.script(), None)));
+                }
                 m.add_script(Rc::new(servo::UserScript::new(crate::media::MSE_SHIM.to_string(), None)));
                 m.add_script(Rc::new(servo::UserScript::new(crate::passwords::SCRIPT.to_string(), None)));
                 // popovers (B1): Servo has neither the API nor the rule

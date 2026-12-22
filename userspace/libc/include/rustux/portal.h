@@ -31,6 +31,10 @@ extern "C" {
 
 // patterns: "*.txt *.md" (what the chooser shows first), or 0 for any file
 int rx_portal_open(const char *title, const char *patterns, char *name, size_t cap);
+// A file dropped on the app's window (its path from the drop, 2026-12-22):
+// the chooser opens on that file, so the user says Open to give it (the
+// app's word for what was dropped is not enough); read only, as open
+int rx_portal_drop(const char *title, const char *path, char *name, size_t cap);
 // suggested: the name the chooser offers ("note.txt"), or 0
 int rx_portal_save(const char *title, const char *suggested, char *name, size_t cap);
 // A file in one of the folders the app was given (its files: permissions)
@@ -46,6 +50,10 @@ int rx_portal_settings(const char *section);
 // Another window of this app, started as any start (its own sandbox) with
 // one argument (NULL or "": none): 0, or a negative errno
 int rx_portal_again(const char *arg);
+// An http:// or https:// address opened in the user's web browser (the
+// default one), as a link clicked there (docs/WEBAPPS.md: a web app's link
+// to another site): 0, or a negative errno (-EINVAL for another address)
+int rx_portal_url(const char *url);
 
 #ifdef __cplusplus
 }

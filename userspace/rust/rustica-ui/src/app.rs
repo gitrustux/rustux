@@ -91,6 +91,10 @@ pub enum Request {
     Activate(i32),
     /// (The panel) ask a window to close
     Close(i32),
+    /// (The panel) show a workspace, or (true) move the focused window there
+    Workspace(u32, bool),
+    /// (The panel) the overview opened (1), closed (0) or toggled (2)
+    Overview(u32),
     Lock,
     Notify(String),
     Fullscreen(bool),
@@ -179,6 +183,8 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
                 Request::SetPanel { edge, size, autohide } => w.set_panel(edge, size, autohide),
                 Request::StartDrag(t) => w.drag_start(&t),
                 Request::Activate(id) => w.activate(id),
+                Request::Workspace(n, mv) => w.workspace(n, mv),
+                Request::Overview(how) => w.overview(how),
                 Request::Close(id) => w.close_other(id),
                 Request::Lock => w.lock(),
                 Request::Notify(t) => w.notify(&t),
@@ -282,7 +288,7 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
                     ctl.events.push(e);
                     dirty = true;
                 }
-                Event::WindowInfo { .. } => {
+                Event::WindowInfo { .. } | Event::Workspace { .. } => {
                     ctl.events.push(e);
                     dirty = true;
                 }

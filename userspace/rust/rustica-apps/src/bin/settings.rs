@@ -101,7 +101,7 @@ const S_DEFAULTS: usize = 14;
 const S_ABOUT: usize = 15;
 
 /// The panel's applets (DESKTOP.md step F10), with what Settings calls them
-const APPLETS: [(&str, &str); 12] = [
+const APPLETS: [(&str, &str); 13] = [
     ("power", "Power menu"),
     ("menu", "Menu (the fox)"),
     ("foxlabs", "FoxLabs (the beaker)"),
@@ -114,6 +114,7 @@ const APPLETS: [(&str, &str); 12] = [
     ("clock", "Clock"),
     ("lock", "Lock"),
     ("logout", "Log out"),
+    ("workspaces", "Workspaces and overview"),
 ];
 
 /// ~/.config/rustica/panel.conf as the panel reads it (the same defaults)
@@ -125,6 +126,12 @@ struct PanelConf {
     autohide: bool,
     zones: [Vec<String>; 3],
     launchers: Vec<String>,
+    /// classic or topbar (V5: a bar at the top and a dock at the bottom)
+    style: String,
+    dock: bool,
+    dock_size: i32,
+    dock_autohide: bool,
+    labels: bool,
 }
 
 impl PanelConf {
@@ -143,9 +150,14 @@ impl PanelConf {
                 vec![],
                 // Lock and Log out are in the power menu (as the panel's own
                 // default, 2026-11-26)
-                vec!["updates".into(), "keyboard".into(), "volume".into(), "network".into(), "clock".into(), "power".into()],
+                vec!["workspaces".into(), "updates".into(), "keyboard".into(), "volume".into(), "network".into(), "clock".into(), "power".into()],
             ],
             launchers: vec!["foxden".into(), "files".into(), "terminal".into()],
+            style: "classic".into(),
+            dock: true,
+            dock_size: 52,
+            dock_autohide: false,
+            labels: true,
         };
         let text = std::fs::read_to_string(Self::path()).or_else(|_| std::fs::read_to_string("/etc/rustica/panel.conf")).unwrap_or_default();
         let words = |v: &str| v.split(|ch: char| ch == ',' || ch.is_whitespace()).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
@@ -175,6 +187,11 @@ impl PanelConf {
                     }
                 }
                 "launchers" => c.launchers = words(v),
+                "style" => c.style = if v == "topbar" { "topbar".into() } else { "classic".into() },
+                "dock" => c.dock = !(v == "no" || v == "false" || v == "0"),
+                "dock_size" => c.dock_size = v.parse().unwrap_or(52),
+                "dock_autohide" => c.dock_autohide = v == "yes" || v == "true" || v == "1",
+                "labels" => c.labels = !(v == "no" || v == "false" || v == "0"),
                 _ => {}
             }
         }
@@ -185,7 +202,7 @@ impl PanelConf {
         let p = Self::path();
         std::fs::create_dir_all(p.parent().unwrap())?;
         let text = format!(
-            "# The panel (Settings > Panel; DESKTOP.md step F10)\nposition={}\nsize={}\nwidth={}\nautohide={}\nstart={}\ncenter={}\nend={}\nlaunchers={}\n",
+            "# The panel (Settings > Panel; DESKTOP.md step F10)\nposition={}\nsize={}\nwidth={}\nautohide={}\nstart={}\ncenter={}\nend={}\nlaunchers={}\nstyle={}\ndock={}\ndock_size={}\ndock_autohide={}\nlabels={}\n",
             self.position,
             self.size,
             self.width,
@@ -193,7 +210,12 @@ impl PanelConf {
             self.zones[0].join(" "),
             self.zones[1].join(" "),
             self.zones[2].join(" "),
-            self.launchers.join(" ")
+            self.launchers.join(" "),
+            self.style,
+            if self.dock { "yes" } else { "no" },
+            self.dock_size,
+            if self.dock_autohide { "yes" } else { "no" },
+            if self.labels { "yes" } else { "no" }
         );
         let tmp = p.with_extension("tmp");
         std::fs::write(&tmp, text)?;
@@ -317,6 +339,8 @@ struct SetApp {
     /// Where it came from (rpg's Origin: foxden, system, file, "source
     /// URL"; "" before rpg kept it), FoxDen step FD7c
     origin: String,
+    /// A web app (Kind: webapp, WEBAPPS.md): the browser shows it
+    webapp: bool,
 }
 
 /// Each installed app's Origin, from rpg's database (anyone may read it)
@@ -373,6 +397,7 @@ fn load_apps() -> Vec<SetApp> {
             folder: tree_size(&std::path::Path::new("/apps").join(&id)),
             data,
             origin: origins.get(&id).cloned().unwrap_or_default(),
+            webapp: field("Kind:") == "webapp",
             id,
         });
     }
@@ -1139,6 +1164,36 @@ impl Settings {
             self.set_appearance("wallpaper", &w);
             self.status = "Wallpaper changed".into();
         }
+        // The windows (V2, V3): tiling, the gaps between tiled windows,
+        // the outline of the window in focus
+        ui.space(6.0);
+        ui.group("appearance-windows", "Windows", |ui| {
+            let key = |k: &str| -> Option<String> {
+                let find = |p: &std::path::Path| -> Option<String> {
+                    let text = std::fs::read_to_string(p).ok()?;
+                    text.lines().find_map(|l| l.trim().strip_prefix(&format!("{k}=")).map(|v| v.trim().to_string()))
+                };
+                find(&sys::config_dir().join("rustica.conf")).or_else(|| find(std::path::Path::new("/etc/rustica/appearance")))
+            };
+            let mut tile = key("tiling").as_deref() == Some("auto");
+            if ui.checkbox(&mut tile, "Tile windows automatically (Super+T turns it on or off for now)") {
+                self.set_appearance("tiling", if tile { "auto" } else { "off" });
+            }
+            let gaps: i32 = key("gaps").and_then(|v| v.parse().ok()).unwrap_or(8);
+            ui.row(|ui| {
+                ui.dim_label("Gaps between tiled windows");
+                for n in [0, 4, 8, 12, 16] {
+                    if ui.button_ex(&format!("gaps-{n}"), &n.to_string(), 0.0, false, gaps == n).clicked && gaps != n {
+                        self.set_appearance("gaps", &n.to_string());
+                    }
+                }
+            });
+            let mut hint = !matches!(key("active_hint").as_deref(), Some("0" | "no" | "false"));
+            if ui.checkbox(&mut hint, "Outline the window in focus") {
+                self.set_appearance("active_hint", if hint { "1" } else { "0" });
+            }
+            ui.note("Super+W shows every window; Super+1 to 4 the workspaces; Super+Shift+1 to 4 moves the window.");
+        });
     }
 
     /// Making or changing a theme of the user's own: its name, each token
@@ -1255,6 +1310,30 @@ impl Settings {
     fn panel_section(&mut self, ui: &mut Ui) {
         ui.heading("Panel");
         let mut changed = false;
+        // The style (V5): one panel, or a bar at the top with the apps and
+        // the windows in a dock at the bottom
+        ui.group("panel-style", "Style", |ui| {
+            ui.row(|ui| {
+                for (p, l) in [("classic", "One panel"), ("topbar", "Top bar and dock")] {
+                    if ui.button_ex(&format!("style-{p}"), l, 0.0, false, self.panel.style == p).clicked && self.panel.style != p {
+                        self.panel.style = p.into();
+                        changed = true;
+                    }
+                }
+            });
+            if self.panel.style == "topbar" {
+                ui.note("The bar: the menu, the workspaces, the clock and the status icons. Position and applets below are for one panel.");
+                if ui.checkbox(&mut self.panel.dock, "Show the dock (the pinned apps and the windows, at the bottom)") {
+                    changed = true;
+                }
+                if self.panel.dock && ui.checkbox(&mut self.panel.dock_autohide, "Hide the dock until the pointer reaches the bottom") {
+                    changed = true;
+                }
+            }
+            if ui.checkbox(&mut self.panel.labels, "The windows' titles on their buttons (the dock shows icons only)") {
+                changed = true;
+            }
+        });
         ui.label("Position");
         ui.row(|ui| {
             for (p, l) in [("bottom", "Bottom"), ("top", "Top"), ("left", "Left"), ("right", "Right")] {
@@ -1410,6 +1489,7 @@ impl Settings {
                         self.panel.zones[2].join(","),
                         self.panel.launchers.join(",")
                     ));
+                    say(&format!("panel style {}{}", self.panel.style, if self.panel.style == "topbar" && self.panel.dock { " with the dock" } else { "" }));
                     self.status = "Panel changed".into();
                 }
                 Err(e) => self.message = Some(("Could not save".into(), format!("{}: {e}", PanelConf::path().display()))),
@@ -1608,8 +1688,24 @@ impl Settings {
         if self.iface_sel.map_or(true, |k| k >= ifaces.len()) {
             self.iface_sel = Some(0);
         }
-        ui.table("ifaces", &cols, &rows, &mut self.iface_sel, (ui.line_h() * 1.6 * (ifaces.len() as f32 + 1.5)) / ui.scale);
-        let Some(i) = self.iface_sel.and_then(|k| ifaces.get(k)).cloned() else { return };
+        // In cards (0.2.61, A2): the connection, its IPv4 settings, DNS
+        let mut picked = None;
+        ui.group("net-conn", "Connection", |ui| {
+            ui.table("ifaces", &cols, &rows, &mut self.iface_sel, (ui.line_h() * 1.6 * (ifaces.len() as f32 + 1.5)) / ui.scale);
+            picked = self.iface_sel.and_then(|k| ifaces.get(k)).cloned();
+            if let Some(i) = &picked {
+                ui.dim_label(&format!("{} \u{b7} {} \u{b7} received {}, sent {}", i.driver, i.mac, sys::human_size(i.rx_bytes), sys::human_size(i.tx_bytes)));
+                for (a, left) in &i.v4 {
+                    if let Some(s) = left {
+                        ui.dim_label(&format!("{a}: from DHCP, {} min left on the lease", s / 60));
+                    }
+                }
+                for a in i.v6.iter().filter(|a| !a.starts_with("fe80:")) {
+                    ui.dim_label(&format!("IPv6 {a}"));
+                }
+            }
+        });
+        let Some(i) = picked else { return };
         // The editor follows the selection, from /etc/network.conf (a
         // fixed address starts as the one DHCP gave)
         if self.net_for != i.name {
@@ -1619,78 +1715,71 @@ impl Settings {
             self.gw_text = if g.is_empty() && m != 1 { i.gateway.clone().unwrap_or_default() } else { g };
             self.net_for = i.name.clone();
         }
-        ui.dim_label(&format!("{} \u{b7} {} \u{b7} received {}, sent {}", i.driver, i.mac, sys::human_size(i.rx_bytes), sys::human_size(i.tx_bytes)));
-        for (a, left) in &i.v4 {
-            if let Some(s) = left {
-                ui.dim_label(&format!("{a}: from DHCP, {} min left on the lease", s / 60));
-            }
-        }
-        for a in i.v6.iter().filter(|a| !a.starts_with("fe80:")) {
-            ui.dim_label(&format!("IPv6 {a}"));
-        }
-        ui.space(4.0);
-        let mut chosen = None;
-        ui.row(|ui| {
-            for (k, m) in METHODS.iter().enumerate() {
-                if if self.method == k { ui.primary_button(m) } else { ui.button(m) } {
-                    chosen = Some(k);
-                }
-            }
-        });
-        if let Some(k) = chosen {
-            self.method = k;
-        }
-        let mut enter = false;
-        if self.method == 1 {
-            let (_, e1) = ui.row(|ui| {
-                ui.column(ui.u(90.0), |ui| ui.label("Address"));
-                ui.text_field("addr", &mut self.addr_text, 180.0)
-            });
-            let (_, e2) = ui.row(|ui| {
-                ui.column(ui.u(90.0), |ui| ui.label("Gateway"));
-                ui.text_field("gw", &mut self.gw_text, 180.0)
-            });
-            ui.dim_label("The address with its prefix: 192.168.1.20/24. The gateway may be left empty.");
-            enter = e1 || e2;
-        }
-        if ui.primary_button(&format!("Apply to {}", i.name)) || enter {
-            let mut argv: Vec<String> = vec!["/bin/netcfg".into(), i.name.clone()];
-            match self.method {
-                0 => argv.push("dhcp".into()),
-                1 => {
-                    let a = self.addr_text.trim().to_string();
-                    if !a.contains('/') {
-                        self.message = Some(("Not an address".into(), "Give the address with its prefix, such as 192.168.1.20/24".into()));
-                        return;
-                    }
-                    argv.push("static".into());
-                    argv.push(a);
-                    let g = self.gw_text.trim().to_string();
-                    if !g.is_empty() {
-                        argv.push(g);
+        ui.group("net-ipv4", "IPv4", |ui| {
+            ui.note("How this connection gets its address: from the network's DHCP server, one you give, or none (off).");
+            let mut chosen = None;
+            ui.row(|ui| {
+                for (k, m) in METHODS.iter().enumerate() {
+                    if if self.method == k { ui.primary_button(m) } else { ui.button(m) } {
+                        chosen = Some(k);
                     }
                 }
-                _ => argv.push("off".into()),
+            });
+            if let Some(k) = chosen {
+                self.method = k;
             }
-            let what = format!("network {}", argv[1..].join(" "));
-            self.admin(&what, vec![(argv, String::new())]);
-        }
-        ui.space(8.0);
-        ui.label("DNS servers");
-        let now = rustica_ui::net::dns_servers();
-        ui.dim_label(&format!("In use: {}", if now.is_empty() { "none".to_string() } else { now.join(", ") }));
-        let (set, enter) = ui.row(|ui| {
-            ui.column(ui.u(90.0), |ui| ui.label("Your own"));
-            let (_, e) = ui.text_field("dns", &mut self.dns_text, 220.0);
-            (ui.button("Use these servers"), e)
+            let mut enter = false;
+            if self.method == 1 {
+                let (_, e1) = ui.row(|ui| {
+                    ui.column(ui.u(90.0), |ui| ui.label("Address"));
+                    ui.text_field("addr", &mut self.addr_text, 180.0)
+                });
+                let (_, e2) = ui.row(|ui| {
+                    ui.column(ui.u(90.0), |ui| ui.label("Gateway"));
+                    ui.text_field("gw", &mut self.gw_text, 180.0)
+                });
+                ui.dim_label("The address with its prefix: 192.168.1.20/24. The gateway may be left empty.");
+                enter = e1 || e2;
+            }
+            if ui.primary_button(&format!("Apply to {}", i.name)) || enter {
+                let mut argv: Vec<String> = vec!["/bin/netcfg".into(), i.name.clone()];
+                match self.method {
+                    0 => argv.push("dhcp".into()),
+                    1 => {
+                        let a = self.addr_text.trim().to_string();
+                        if !a.contains('/') {
+                            self.message = Some(("Not an address".into(), "Give the address with its prefix, such as 192.168.1.20/24".into()));
+                            return;
+                        }
+                        argv.push("static".into());
+                        argv.push(a);
+                        let g = self.gw_text.trim().to_string();
+                        if !g.is_empty() {
+                            argv.push(g);
+                        }
+                    }
+                    _ => argv.push("off".into()),
+                }
+                let what = format!("network {}", argv[1..].join(" "));
+                self.admin(&what, vec![(argv, String::new())]);
+            }
         });
-        ui.dim_label("Tried before the ones DHCP gives; empty: DHCP's only. Addresses apart with spaces.");
-        if set || enter {
-            let mut argv: Vec<String> = vec!["/bin/netcfg".into(), "dns".into()];
-            argv.extend(self.dns_text.split(|c: char| c == ' ' || c == ',').filter(|s| !s.is_empty()).map(str::to_string));
-            let what = format!("dns {}", argv[2..].join(" "));
-            self.admin(what.trim(), vec![(argv, String::new())]);
-        }
+        ui.group("net-dns", "DNS servers", |ui| {
+            let now = rustica_ui::net::dns_servers();
+            ui.dim_label(&format!("In use: {}", if now.is_empty() { "none".to_string() } else { now.join(", ") }));
+            let (set, enter) = ui.row(|ui| {
+                ui.column(ui.u(90.0), |ui| ui.label("Your own"));
+                let (_, e) = ui.text_field("dns", &mut self.dns_text, 220.0);
+                (ui.button("Use these servers"), e)
+            });
+            ui.dim_label("Tried before the ones DHCP gives; empty: DHCP's only. Addresses apart with spaces.");
+            if set || enter {
+                let mut argv: Vec<String> = vec!["/bin/netcfg".into(), "dns".into()];
+                argv.extend(self.dns_text.split(|c: char| c == ' ' || c == ',').filter(|s| !s.is_empty()).map(str::to_string));
+                let what = format!("dns {}", argv[2..].join(" "));
+                self.admin(what.trim(), vec![(argv, String::new())]);
+            }
+        });
     }
 
     fn time(&mut self, ui: &mut Ui, ctl: &mut Control) {
@@ -2280,7 +2369,10 @@ impl Settings {
                 }
                 let mut g = app_granted(&a.id).unwrap_or_else(|| a.perms.clone());
                 let mut changed = false;
-                if a.perms.is_empty() {
+                if a.webapp {
+                    ui.dim_label("    A web app: its site in a window of its own, shown by the Web Browser with the");
+                    ui.dim_label("    browser's permissions; signed in apart from the browser");
+                } else if a.perms.is_empty() {
                     ui.dim_label("    Asks for no permissions");
                 }
                 for p in &a.perms {
@@ -2308,6 +2400,22 @@ impl Settings {
                     }
                     if ui.button("In FoxDen") {
                         let _ = Command::new("/bin/foxden").arg(&a.id).spawn();
+                    }
+                    // A web app's profile: its cookies (signed in), its
+                    // sites' storage and cache (WEBAPPS.md)
+                    if a.webapp && ui.button("Clear the app's data") {
+                        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+                        let base = |d: &str| Path::new(&home).join(d).join(&a.id);
+                        if base(".cache/apps").join("webapp.running").exists() {
+                            self.status = format!("Close {} first: its window is open.", a.name);
+                        } else {
+                            for d in [".local/share/apps", ".config/apps", ".cache/apps"] {
+                                let _ = std::fs::remove_dir_all(base(d));
+                            }
+                            say(&format!("app data cleared {}", a.id));
+                            self.status = format!("{}'s data is cleared: it is signed out of its site.", a.name);
+                            reload = true;
+                        }
                     }
                     if ui.button("Remove") {
                         say(&format!("remove app {}", a.id));
@@ -2540,7 +2648,7 @@ impl Settings {
             b
         };
         ui.row(|ui| {
-            ui.column(ui.u(170.0).min(w * 0.3), |ui| {
+            ui.column(ui.u(150.0).min(w * 0.3), |ui| {
                 let h = (ui.remaining_height() - ui.line_h() * 2.0) / ui.scale - below;
                 ui.list("sections", &names, &mut self.section, h.max(60.0));
             });

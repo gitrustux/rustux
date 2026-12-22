@@ -1323,6 +1323,12 @@ chunk is as long as the VMO), and running out of heap for one gives the
 caller `ERR_NO_MEMORY` (a page fault: the process is killed) instead of a
 kernel panic.
 
+Since 0.2.61 (A3, System Monitor's graph of each CPU) it has, after those
+eleven fields, the number of CPUs online (at most 64) and each one's ns
+halted (`idle_ns`), in their order: a caller whose buffer is larger than
+the eleven fields gets as many as fit; one built before passes its own
+size and gets what it had.
+
 USB polling (keyboards, port changes) runs in the timer tick; events
 that arrive while a transfer or command waits for its own completion are
 kept and handed to it afterwards, so typing during disk transfers is not

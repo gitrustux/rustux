@@ -13,9 +13,11 @@
 //! bookmarks bar, a start page, find in page, zoom and full screen.
 //!
 //!   netsurf [--private] [--netsurf | --servo] [ADDRESS | FILE]
+//!   netsurf --app ID [ADDRESS]    a web app's window (webapp.rs)
 //!
 //! Prints "browser: ..." lines for the tests.
 
+mod block;
 mod engine;
 mod library;
 mod media;
@@ -26,6 +28,7 @@ mod prefs;
 mod store;
 mod sv;
 mod swgl_context;
+mod webapp;
 
 // (the window speaks to the engine as it spoke to NetSurf)
 use engine as ns;
@@ -203,6 +206,9 @@ enum Act {
     Key(u32),
     Paste,
     ViewSource,
+    /// Reader view (2026-12-22, M-rv): the page's article alone, or the page
+    /// again
+    Reader,
     Library(usize),
     CloseLibrary,
     CancelDownload(usize),
@@ -223,6 +229,11 @@ enum Act {
     DefaultBrowser,
     ClearSiteCookies(String),
     ForgetSiteZoom(String),
+    /// Let a site's ads through (true) or block them again
+    AllowAds(String, bool),
+    /// An address opened in the user's web browser (an app window's
+    /// "Open in web browser", a link outside its Scope)
+    OpenExternal(String),
 }
 
 struct TabUi {
@@ -270,6 +281,8 @@ struct Browser {
     /// the window, for the browser's menu if the page lets it through;
     /// and whether the button is still down there
     right_at: Option<(i32, i32, f32, f32)>,
+    /// Where the page was drawn last (files dropped on it: B7)
+    page_rect: Option<Rect>,
     right_down: bool,
     content_focus: bool,
     scroll_drag: Option<f32>,
@@ -302,6 +315,12 @@ struct Browser {
     /// The session as last written (the current tab, the addresses)
     session: (usize, Vec<String>),
     scale: f32,
+    /// An app window's web app (WEBAPPS.md): no tabs or address bar
+    app: Option<&'static webapp::WebApp>,
+    /// When appctl's request to come forward was last looked for
+    raise_at: Instant,
+    /// The window's size (logical), kept for an app window
+    win: (i32, i32),
 }
 
 /// A small picture in a toolbar button
@@ -537,6 +556,9 @@ impl Browser {
     }
 
     fn home_url(&self) -> String {
+        if let Some(a) = self.app {
+            return a.start.clone();
+        }
         if self.settings.home == "start" || self.settings.home.is_empty() {
             self.start_url.clone()
         } else if self.settings.home == "blank" {
@@ -677,9 +699,65 @@ impl Browser {
         (self.tab().state().zoom / ui.scale * 100.0).round() as i32
     }
 
+    /// What an app window does of the browser's (no tabs of its own, no
+    /// address bar, bookmarks, history or settings)
+    fn app_allows(&self, a: &Act) -> bool {
+        self.app.is_none()
+            || matches!(
+                a,
+                Act::Back
+                    | Act::Forward
+                    | Act::Reload(_)
+                    | Act::Stop
+                    | Act::Home
+                    | Act::Find
+                    | Act::FindNext(_)
+                    | Act::ZoomIn
+                    | Act::ZoomOut
+                    | Act::ZoomReset
+                    | Act::Fullscreen
+                    | Act::Open(_)
+                    | Act::About
+                    | Act::Quit
+                    | Act::OpenTab(..)
+                    | Act::CopyText(_)
+                    | Act::Save(_)
+                    | Act::Key(_)
+                    | Act::Paste
+                    | Act::Library(library::DOWNLOADS)
+                    | Act::CloseLibrary
+                    | Act::CancelDownload(_)
+                    | Act::PauseDownload(_)
+                    | Act::ResumeDownload(_)
+                    | Act::Launch(_)
+                    | Act::Reveal(_)
+                    | Act::CloseTab
+                    | Act::OpenExternal(_)
+            )
+    }
+
+    fn open_external(&mut self, url: &str) {
+        let e = ns::portal_url(url);
+        if e == 0 {
+            say(&format!("app: {url} opened in the web browser"));
+        } else {
+            say(&format!("app: {url} not opened in the web browser (error {e})"));
+            self.note = Some((format!("Could not open {url} in the web browser"), Instant::now()));
+        }
+    }
+
     fn act(&mut self, a: Act, ui: &mut Ui, ctl: &mut Control) {
+        if !self.app_allows(&a) {
+            return;
+        }
         let t = self.tab();
         match a {
+            Act::OpenExternal(url) => self.open_external(&url),
+            Act::About if self.app.is_some() => {
+                let a = self.app.unwrap();
+                self.note = Some((format!("{} {}: a web app, shown by the Web Browser (Servo)", a.name, a.version), Instant::now()));
+            }
+            Act::OpenTab(url, _) if self.app.is_some_and(|a| !a.stays(&url)) => self.open_external(&url),
             Act::Back => t.back(),
             Act::Forward => t.forward(),
             Act::Reload(all) => t.reload(all),
@@ -805,6 +883,11 @@ impl Browser {
                 ns::clipboard_offer(&ui.clipboard_get());
                 t.key(ns::key::PASTE);
             }
+            Act::Reader => {
+                if !self.tab().reader() {
+                    self.note = Some(("Reader view needs the Servo engine".into(), Instant::now()));
+                }
+            }
             Act::ViewSource => {
                 let url = t.url();
                 self.sources += 1;
@@ -855,6 +938,12 @@ impl Browser {
                 say(&format!("site cookies deleted {site} {n}"));
             }
             Act::ForgetSiteZoom(site) => self.forget_site_zoom(&site),
+            Act::AllowAds(site, allow) => {
+                block::allow_site(&site, allow);
+                say(&format!("blocker: {site} {}", if allow { "allowed" } else { "blocked again" }));
+                self.note = Some((format!("{} on {site}: reloading", if allow { "Ads allowed" } else { "Ads blocked" }), Instant::now()));
+                self.tab().reload(false);
+            }
         }
     }
 
@@ -889,7 +978,7 @@ impl Browser {
     /// The open tabs written down (not in a private window), when they
     /// changed
     fn keep_session(&mut self, running: bool) {
-        if self.private {
+        if self.private || self.app.is_some() {
             return;
         }
         let urls: Vec<String> = self
@@ -947,6 +1036,25 @@ impl Browser {
         if let Some(m) = ns::message() {
             self.note = Some((m, Instant::now()));
         }
+        // An app window's page that went outside its Scope: the address
+        // to the web browser; a page the site opened for it (window.open),
+        // with nothing else, closed
+        while let Some((t, url)) = ns::external() {
+            say(&format!("app: outside the scope: {url}"));
+            self.open_external(&url);
+            let u = t.url();
+            if self.tabs.len() > 1 && (u.is_empty() || u == "about:blank") {
+                if let Some(i) = self.tabs.iter().position(|tu| tu.tab == t) {
+                    let tu = self.tabs.remove(i);
+                    tu.tab.close();
+                    if self.cur > i || self.cur >= self.tabs.len() {
+                        self.cur = self.cur.saturating_sub(1);
+                    }
+                    self.tab().activate();
+                    say(&format!("app: the page it opened closed, {} left", self.tabs.len()));
+                }
+            }
+        }
         if let Some(ui) = ui {
             if let Some(c) = ns::clipboard_take() {
                 ui.clipboard_set(&c);
@@ -998,11 +1106,16 @@ impl Browser {
         if let Some((_, at)) = &self.note {
             take((*at + Duration::from_secs(4)).saturating_duration_since(Instant::now()) + Duration::from_millis(10));
         }
+        // (an app window looks for appctl's request to come forward)
+        if self.app.is_some() {
+            take(Duration::from_millis(300));
+        }
         w
     }
 
     /// Between frames: NetSurf's timers; whether a frame is needed
     fn tick(&mut self, ctl: &mut Control) -> bool {
+        let raised = self.app_raise(ctl);
         let poll = ns::poll();
         self.pump(None);
         let (_, _, _, _, changed) = ns::pixels();
@@ -1010,7 +1123,22 @@ impl Browser {
         let busy = self.tabs.iter().any(|t| t.was_loading) && self.last_frame.elapsed() >= Duration::from_millis(60);
         let note_ended = self.note.as_ref().is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(4));
         ctl.wake_after = self.wake(poll);
-        changed || busy || note_ended || now != self.shown
+        changed || busy || note_ended || raised || now != self.shown
+    }
+
+    /// An app window started again (appctl's request): it comes forward
+    fn app_raise(&mut self, ctl: &mut Control) -> bool {
+        let Some(a) = self.app else { return false };
+        if self.raise_at.elapsed() < Duration::from_millis(250) {
+            return false;
+        }
+        self.raise_at = Instant::now();
+        if a.raise_asked() {
+            say("app: started again, the window brought forward");
+            ctl.requests.push(Request::Activate(-1));
+            return true;
+        }
+        false
     }
 
     // ---- the frame ----
@@ -1035,6 +1163,7 @@ impl Browser {
                         }
                     }
                 }
+                Event::Drop { x, y, same: false, text, .. } => self.dropped(x, y, &text),
                 Event::State { fullscreen, .. } => {
                     // (F11 may be the compositor's, which then tells us)
                     if fullscreen != self.fullscreen {
@@ -1053,6 +1182,7 @@ impl Browser {
         if self.note.as_ref().is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(4)) {
             self.note = None;
         }
+        self.app_raise(ctl);
         self.shortcuts(ui, ctl);
         if self.quit {
             ctl.quit = true;
@@ -1060,9 +1190,20 @@ impl Browser {
         }
 
         let (w, h) = (ui.canvas.width(), ui.canvas.height());
+        self.win = ((w / ui.scale).round() as i32, (h / ui.scale).round() as i32);
         let bar_h = ui.row_h() + ui.u(12.0);
         let mut y = 0.0;
-        if !self.fullscreen {
+        if !self.fullscreen && self.app.is_some() {
+            // An app window: its toolbar; the pages the site opened (a
+            // sign-in's window) as a strip only while there are some
+            if self.tabs.len() > 1 {
+                self.tab_strip(ui, ctl, Rect::new(0.0, 0.0, w, ui.row_h() + ui.u(4.0)));
+                y += ui.row_h() + ui.u(4.0);
+            }
+            let ah = ui.row_h() + ui.u(8.0);
+            self.app_toolbar(ui, ctl, Rect::new(0.0, y, w, ah));
+            y += ah;
+        } else if !self.fullscreen {
             self.tab_strip(ui, ctl, Rect::new(0.0, 0.0, w, ui.row_h() + ui.u(4.0)));
             y += ui.row_h() + ui.u(4.0);
             self.toolbar(ui, ctl, Rect::new(0.0, y, w, bar_h));
@@ -1096,6 +1237,7 @@ impl Browser {
         }
         self.suggestions(ui);
         if self.library.is_none() && self.prefs.is_none() {
+            self.page_rect = Some(content);
             self.page_input(ui, content);
             if let Some((x, y, lines)) = ns::menu() {
                 say(&format!("page list of {}", lines.len()));
@@ -1120,7 +1262,14 @@ impl Browser {
         let t = self.tab();
         let title = t.title();
         let title = self.title_of(t, title);
-        ctl.requests.push(Request::Title(format!("{title} \u{2014} {}{}", if ns::is_servo() { "Browser" } else { "NetSurf" }, if self.private { " (private)" } else { "" })));
+        if let Some(a) = self.app {
+            // (the page's title; the app's name while it has none)
+            let u = t.url();
+            let shown = t.title();
+            ctl.requests.push(Request::Title(if shown.trim().is_empty() || u.is_empty() || u == "about:blank" { a.name.clone() } else { shown }));
+        } else {
+            ctl.requests.push(Request::Title(format!("{title} \u{2014} {}{}", if ns::is_servo() { "Browser" } else { "NetSurf" }, if self.private { " (private)" } else { "" })));
+        }
         let (mx, my) = ui.input.mouse;
         let over_page = self.library.is_none() && self.prefs.is_none() && content.contains(mx, my) && ui.input_free() && self.scroll_drag.is_none() && mx < content.right() - ui.u(12.0);
         ctl.requests.push(Request::Cursor(if over_page { cursor_of(t.state().pointer) } else { Cursor::Arrow }));
@@ -1145,6 +1294,7 @@ impl Browser {
                 K_L if c => Act::FocusAddress,
                 K_D if al => Act::FocusAddress,
                 K_F6 => Act::FocusAddress,
+                K_R if c && al => Act::Reader,
                 K_R if c => Act::Reload(sh),
                 K_F5 => Act::Reload(c),
                 keys::LEFT if al => Act::Back,
@@ -1213,6 +1363,9 @@ impl Browser {
                 }
                 _ => continue,
             };
+            if !self.app_allows(&act) {
+                continue;
+            }
             ui.consume_key(i);
             self.act(act, ui, ctl);
         }
@@ -1303,11 +1456,12 @@ impl Browser {
                 self.tab_drag = Some((i, x0, moved));
             }
         }
-        let new = ui.place(Rect::new(r.x + pad + n as f32 * tw + ui.u(4.0), r.y + ui.u(5.0), plus, plus), |ui| {
-            let b = ui.tool_button("newtab", plus, plus, true);
-            glyph(ui, Glyph::Plus, b.rect, ui.theme.text);
-            b.clicked
-        });
+        let new = self.app.is_none()
+            && ui.place(Rect::new(r.x + pad + n as f32 * tw + ui.u(4.0), r.y + ui.u(5.0), plus, plus), |ui| {
+                let b = ui.tool_button("newtab", plus, plus, true);
+                glyph(ui, Glyph::Plus, b.rect, ui.theme.text);
+                b.clicked
+            });
         if new {
             self.act(Act::NewTab, ui, ctl);
         }
@@ -1477,6 +1631,114 @@ impl Browser {
         }
     }
 
+    /// An app window's toolbar (WEBAPPS.md): Back, Forward, Reload, Home,
+    /// the site's padlock, the page's title, the menu; in the web app's
+    /// Theme-Color
+    fn app_toolbar(&mut self, ui: &mut Ui, ctl: &mut Control, r: Rect) {
+        let th = ui.theme;
+        let bg = self.app.and_then(|a| a.theme).unwrap_or(th.surface);
+        // light text on a dark colour, dark on a light one
+        let lum = |c: u32| 0.299 * ((c >> 16) & 255) as f32 + 0.587 * ((c >> 8) & 255) as f32 + 0.114 * (c & 255) as f32;
+        let fg = if self.app.and_then(|a| a.theme).is_some() { if lum(bg) < 140.0 { 0xF4F4F4 } else { 0x141414 } } else { th.text };
+        let off = mix(fg, bg, 0.55);
+        ui.canvas.fill_rect(r, bg);
+        let b = ui.row_h() - ui.u(4.0);
+        let gap = ui.u(4.0);
+        let pad = ui.u(6.0);
+        let t = self.tab();
+        let st = t.state();
+        let y = r.y + (r.h - b) / 2.0;
+        let mut acts = Vec::new();
+        let mut menu_at = None;
+        let mut site_at = None;
+        let page_state = t.page_state();
+        // (the menu button at the right edge, the title between it and the
+        // site button, from where the buttons really are)
+        let menu_x = r.x + r.w - pad - b;
+        let mut title_x = r.x + pad;
+        ui.place(Rect::new(r.x + pad, y, menu_x - gap - r.x - pad, b), |ui| {
+            let bk = ui.tool_button("back", b, b, st.can_back != 0);
+            glyph(ui, Glyph::Back, bk.rect, if st.can_back != 0 { fg } else { off });
+            if bk.clicked {
+                acts.push(Act::Back);
+            }
+            let fw = ui.tool_button("forward", b, b, st.can_forward != 0);
+            glyph(ui, Glyph::Forward, fw.rect, if st.can_forward != 0 { fg } else { off });
+            if fw.clicked {
+                acts.push(Act::Forward);
+            }
+            let rl = ui.tool_button("reload", b, b, true);
+            glyph(ui, if st.loading != 0 { Glyph::Stop } else { Glyph::Reload }, rl.rect, fg);
+            if rl.clicked {
+                acts.push(if st.loading != 0 { Act::Stop } else { Act::Reload(ui.input.mods & MOD_SHIFT != 0) });
+            }
+            let hm = ui.tool_button("home", b, b, true);
+            glyph(ui, Glyph::Home, hm.rect, fg);
+            if hm.clicked {
+                acts.push(Act::Home);
+            }
+            let sb = ui.tool_button("site", b, b, true);
+            let secure = page_state == ns::PAGE_SECURE || page_state == ns::PAGE_MIXED;
+            glyph(ui, if secure { Glyph::Lock } else { Glyph::Info }, sb.rect, fg);
+            if sb.clicked {
+                site_at = Some(sb.rect);
+            }
+            title_x = sb.rect.x + sb.rect.w + ui.u(6.0);
+        });
+        let title_w = (menu_x - gap - title_x).max(0.0);
+        ui.place(Rect::new(menu_x, y, b, b), |ui| {
+            let mn = ui.tool_button("menu", b, b, true);
+            glyph(ui, Glyph::Menu, mn.rect, fg);
+            if mn.clicked {
+                menu_at = Some(mn.rect);
+            }
+        });
+        // The page's title (or, away from the app's own site, its address)
+        let url = t.url();
+        let label = if self.app.is_some_and(|a| !a.in_scope(&url)) && !url.is_empty() { bare(&url).to_string() } else { t.title() };
+        let label = ui.elide(&label, title_w, false);
+        ui.text_at(title_x, r.y + (r.h - ui.line_h()) / 2.0, &label, fg, false);
+        if st.loading != 0 {
+            let ms = Instant::now().duration_since(START.with(|s| *s)).as_millis() as f32;
+            let lw = r.w * 0.25;
+            let x = ((ms / 1400.0).fract() * (r.w + lw)) - lw;
+            ui.canvas.fill_rect(Rect::new(x.max(0.0).round(), r.bottom() - ui.u(2.0), (lw + x.min(0.0)).round().max(1.0), ui.u(2.0)), mix(fg, bg, 0.3));
+        }
+        if let Some(r) = menu_at {
+            self.app_menu(ui, r);
+        }
+        if let Some(r) = site_at {
+            self.site_menu(ui, r);
+        }
+        for a in acts {
+            self.act(a, ui, ctl);
+        }
+    }
+
+    fn app_menu(&mut self, ui: &mut Ui, at: Rect) {
+        let zoom = self.zoom_pct(ui);
+        let url = self.tab().url();
+        let name = self.app.map(|a| a.name.clone()).unwrap_or_default();
+        let web = url.starts_with("http://") || url.starts_with("https://");
+        let items: Vec<(String, Option<Act>)> = vec![
+            ("Copy page address".into(), if url.is_empty() { None } else { Some(Act::CopyText(url.clone())) }),
+            ("Open in web browser".into(), if web { Some(Act::OpenExternal(url.clone())) } else { None }),
+            ("-".into(), None),
+            ("Find in page\u{2026}        Ctrl+F".into(), Some(Act::Find)),
+            ("Zoom in        Ctrl++".into(), Some(Act::ZoomIn)),
+            (format!("Zoom {zoom}% (reset)        Ctrl+0"), Some(Act::ZoomReset)),
+            ("Zoom out        Ctrl+\u{2212}".into(), Some(Act::ZoomOut)),
+            ("Downloads        Ctrl+J".into(), Some(Act::Library(library::DOWNLOADS))),
+            ("-".into(), None),
+            (format!("About {name}"), Some(Act::About)),
+            ("Quit        Ctrl+Q".into(), Some(Act::Quit)),
+        ];
+        let labels = menu_labels(&items);
+        self.menu_acts = items.into_iter().map(|i| i.1).collect();
+        say("app: menu");
+        ui.open_popup("menu", at.right() - ui.u(260.0), at.bottom() + ui.u(4.0), &labels);
+    }
+
     fn open_menu(&mut self, ui: &mut Ui, at: Rect) {
         let zoom = self.zoom_pct(ui);
         let t = self.tab();
@@ -1497,6 +1759,7 @@ impl Browser {
             ),
             (format!("{} Bookmarks bar        Ctrl+Shift+B", if self.settings.bookmarks_bar { "\u{2713}" } else { "   " }), Some(Act::ToggleBar)),
             ("Find in page\u{2026}        Ctrl+F".into(), Some(Act::Find)),
+            ("Reader view        Ctrl+Alt+R".into(), Some(Act::Reader)),
             ("View page source        Ctrl+U".into(), Some(Act::ViewSource)),
             ("Save page\u{2026}".into(), Some(Act::Save(url.clone()))),
             ("-".into(), None),
@@ -1962,6 +2225,43 @@ impl Browser {
         ui.open_popup("menu", at.0, at.1, &labels);
     }
 
+    /// Files dropped on the window (B7, 2026-12-22): on the page, the
+    /// first file asked of the system (the chooser opens on it: the user's
+    /// Open gives it, appctl's "drop"), then given to the page
+    fn dropped(&mut self, x: i32, y: i32, text: &str) {
+        let Some(r) = self.page_rect else { return };
+        if !r.contains(x as f32, y as f32) {
+            return;
+        }
+        let paths: Vec<&str> = text.lines().map(str::trim).filter(|l| l.starts_with('/')).collect();
+        let Some(first) = paths.first() else { return };
+        if !ns::is_servo() {
+            self.note = Some(("Dropping files on a page needs the Servo engine".into(), Instant::now()));
+            return;
+        }
+        let base = first.rsplit('/').next().unwrap_or(first);
+        say(&format!("drop: {} file{} on the page, asking for {base}", paths.len(), if paths.len() == 1 { "" } else { "s" }));
+        match ns::portal_drop(&format!("Send {base}, dropped on the page, to the site"), first) {
+            Ok((name, data)) => {
+                const MAX: usize = 32 << 20;
+                if data.len() > MAX {
+                    self.note = Some((format!("{name} is too large to drop (32 MB at most): use the page's upload button"), Instant::now()));
+                    return;
+                }
+                let (px, py) = ((x as f32 - r.x) as i32, (y as f32 - r.y) as i32);
+                self.tab().drop_files(px, py, &[(name, data)]);
+                if paths.len() > 1 {
+                    self.note = Some(("Only the first file was sent: drop the others one at a time".into(), Instant::now()));
+                }
+            }
+            Err(125) => say("drop: the user said no"), // ECANCELED
+            Err(e) => {
+                say(&format!("drop: {base}: error {e}"));
+                self.note = Some((format!("{base} could not be read (error {e})"), Instant::now()));
+            }
+        }
+    }
+
     fn page_input(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.tab();
         let (mx, my) = ui.input.mouse;
@@ -2151,6 +2451,23 @@ fn main() {
     let private = args.iter().any(|a| a == "--private");
     let force = args.iter().find(|a| *a == "--netsurf" || *a == "--servo").cloned();
     args.retain(|a| a != "--private" && a != "--netsurf" && a != "--servo");
+    // An app window (WEBAPPS.md): --app ID, before the engine starts (its
+    // folders are the web app's, its user agent and scripts its own)
+    let mut app = None;
+    if let Some(i) = args.iter().position(|a| a == "--app") {
+        let Some(id) = args.get(i + 1).cloned() else {
+            eprintln!("browser: --app ID");
+            std::process::exit(2);
+        };
+        args.drain(i..i + 2);
+        match webapp::init(&id) {
+            Ok(a) => app = Some(a),
+            Err(e) => {
+                eprintln!("browser: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     let arg = args.into_iter().next();
     let scale = rustica_ui::app::scale_from_env();
     START.with(|_| ());
@@ -2158,12 +2475,17 @@ fn main() {
     let settings = Settings::load();
     ns::set_private(private, settings.cookies == "session");
     sv::set_intersection_observer(settings.intersection_observer);
+    sv::set_indexeddb(settings.indexeddb);
+    block::init(settings.block_ads);
+    // (an app window is Servo's: NetSurf has no scripts for the bridge)
     let want_servo = match force.as_deref() {
+        _ if app.is_some() => true,
         Some("--netsurf") => false,
         Some(_) => true,
         None => settings.renderer == "servo",
     };
-    if ns::init(1100, 600, scale, want_servo).is_err() {
+    let (win_w, win_h) = app.map(|a| a.window_size()).unwrap_or((1100, 640));
+    if ns::init(win_w, (win_h - 40).max(100), scale, want_servo).is_err() {
         eprintln!("browser: the engine did not start");
         std::process::exit(1);
     }
@@ -2185,6 +2507,7 @@ fn main() {
         mouse: (-1, -1),
         pressed: false,
         right_at: None,
+        page_rect: None,
         right_down: false,
         content_focus: true,
         scroll_drag: None,
@@ -2208,11 +2531,14 @@ fn main() {
         site_zoom: if private { Vec::new() } else { store::load_site_zoom() },
         session: (usize::MAX, Vec::new()),
         scale,
+        app,
+        raise_at: Instant::now(),
+        win: (win_w, win_h),
     };
     b.apply_options();
     // The tabs from last time: after a crash, or when the settings say so
     // (WF3); never in a private window
-    let restore = if private { None } else { store::load_session() }.filter(|s| s.crashed || b.settings.startup == "last");
+    let restore = if private || app.is_some() { None } else { store::load_session() }.filter(|s| s.crashed || b.settings.startup == "last");
     let mut firsts: Vec<String> = Vec::new();
     let mut cur = 0;
     if let Some(s) = &restore {
@@ -2228,6 +2554,8 @@ fn main() {
         say(&format!("restored {} tabs{}", firsts.len(), if s.restarted { " after the system restarted" } else if s.crashed { " after a crash" } else { "" }));
     }
     match &arg {
+        // (an app window: an address of its own only, else its start)
+        Some(a) if app.is_some_and(|w| !w.stays(a) || a.starts_with('/')) => firsts.push(b.home_url()),
         Some(a) => {
             firsts.push(if a.starts_with('/') { a.clone() } else { store::as_address(a).unwrap_or_else(|| b.settings.search_url(a)) });
             cur = firsts.len() - 1;
@@ -2251,11 +2579,16 @@ fn main() {
     let first = firsts.get(b.cur).cloned().unwrap_or_default();
     let on_start = first == b.start_url;
     say(&format!("start {first}{}", if private { " (private)" } else { "" }));
+    if let Some(a) = app {
+        a.running(true);
+        say(&format!("app {} \"{}\" {}x{}{}", a.id, a.name, win_w, win_h, if a.bridge.is_some() { ", its bridge" } else { "" }));
+    }
+    let title = app.map(|a| a.name.clone()).unwrap_or_else(|| "Web Browser".into());
     let b = Rc::new(RefCell::new(b));
     let ticker = b.clone();
     let fin = b.clone();
     let mut first_frame = true;
-    let r = rustica_ui::run("Web Browser", 1100, 640, None, move |ui, ctl| {
+    let r = rustica_ui::run(&title, win_w as u32, win_h as u32, None, move |ui, ctl| {
         if ctl.tick.is_none() {
             let t = ticker.clone();
             ctl.tick = Some(Box::new(move |ctl| t.borrow_mut().tick(ctl)));
@@ -2275,6 +2608,12 @@ fn main() {
     });
     say("window closed");
     fin.borrow_mut().keep_session(false);
+    if let Some(a) = app {
+        let (w, h) = fin.borrow().win;
+        a.keep_size(w, h);
+        a.running(false);
+        say(&format!("app: the window's size {w}x{h} kept"));
+    }
     ns::finish();
     if let Err(e) = r {
         eprintln!("browser: {e}");

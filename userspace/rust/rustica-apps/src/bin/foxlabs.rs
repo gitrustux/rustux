@@ -237,6 +237,9 @@ struct SiteResult {
     load_ms: Option<u64>,
     warnings: usize,
     errors: usize,
+    /// The page's own errors (console.error, uncaught exceptions: the
+    /// browser's "page error" lines, B3)
+    page_errors: usize,
     panics: usize,
     media: usize,
     title: String,
@@ -349,6 +352,7 @@ fn run_site(url: &str, secs: u64, folder: &str, n: usize, stop: &dyn Fn() -> boo
     let text = std::fs::read_to_string(&logf).unwrap_or_default();
     r.warnings = text.lines().filter(|l| l.contains("servo WARN")).count();
     r.errors = text.lines().filter(|l| l.contains("servo ERROR") || l.contains(" error:")).count();
+    r.page_errors = text.lines().filter(|l| l.contains("browser: page error ")).count();
     r.panics = text.lines().filter(|l| l.contains("panicked") || l.contains("page crashed") || l.contains("FAULT")).count();
     r.media = text.lines().filter(|l| l.contains("media:") || l.contains("media ")).count();
     r.outcome = if r.panics > 0 {
@@ -366,34 +370,59 @@ fn run_site(url: &str, secs: u64, folder: &str, n: usize, stop: &dyn Fn() -> boo
     r
 }
 
+/// A line of a site's log worth showing: Servo's errors, the page's own,
+/// crashes
+/// A site's outcome as a colour (0.2.61, A4): loaded cleanly green,
+/// loaded with warnings amber, errors (Servo's or the page's) or not
+/// loaded red, crashed a stronger red; and the word for it
+fn outcome_colour(r: &SiteResult, th: &rustica_ui::Theme) -> (u32, &'static str) {
+    if r.panics > 0 {
+        (0xFF1F3D, "crashed")
+    } else if r.load_ms.is_none() {
+        (th.danger, "not loaded")
+    } else if r.errors > 0 || r.page_errors > 0 {
+        (th.danger, "errors")
+    } else if r.warnings > 0 {
+        (th.warning, "warnings")
+    } else {
+        (th.good, "clean")
+    }
+}
+
+fn problem_line(l: &str) -> bool {
+    l.contains("ERROR") || l.contains("panicked") || l.contains("crashed") || l.contains(" error:") || l.contains("browser: page error ")
+}
+
 fn suite_report(st: &Suite) -> String {
     let mut out = String::new();
     out += &format!("FoxLabs browser suite, {}\n", when(rustica_ui::clock::now()));
     out += &format!("{}\n", std::fs::read_to_string("/etc/os-release").unwrap_or_default().lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("Rustica").trim_matches('"'));
     let browser = run("/bin/rpg", &["list"]).lines().find(|l| l.contains("org.rustica.browser")).unwrap_or("").to_string();
     out += &format!("{}\n\n", browser.trim());
-    out += &format!("{:<4} {:<11} {:>8} {:>5} {:>5} {:>5} {:>5}  {}\n", "#", "OUTCOME", "LOAD", "WARN", "ERR", "CRASH", "MEDIA", "SITE");
+    out += &format!("{:<4} {:<11} {:>8} {:>5} {:>5} {:>5} {:>5} {:>5}  {}\n", "#", "OUTCOME", "LOAD", "WARN", "ERR", "PAGE", "CRASH", "MEDIA", "SITE");
     for (i, r) in st.results.iter().enumerate() {
         out += &format!(
-            "{:<4} {:<11} {:>8} {:>5} {:>5} {:>5} {:>5}  {}\n",
+            "{:<4} {:<11} {:>8} {:>5} {:>5} {:>5} {:>5} {:>5}  {}\n",
             i + 1,
             r.outcome,
             r.load_ms.map(|m| format!("{:.1} s", m as f64 / 1000.0)).unwrap_or_else(|| "-".into()),
             r.warnings,
             r.errors,
+            r.page_errors,
             r.panics,
             r.media,
             r.url
         );
     }
-    out += "\nEach site's browser log is NN.log beside this file, its screenshot NN.png.\n";
+    out += "\nPAGE: the page's own errors (console.error, uncaught exceptions).\n";
+    out += "Each site's browser log is NN.log beside this file, its screenshot NN.png.\n";
     for (i, r) in st.results.iter().enumerate() {
-        if r.errors + r.panics == 0 {
+        if r.errors + r.page_errors + r.panics == 0 {
             continue;
         }
         out += &format!("\n== {} {} ==\n", i + 1, r.url);
         let text = std::fs::read_to_string(&r.log).unwrap_or_default();
-        for l in text.lines().filter(|l| l.contains("ERROR") || l.contains("panicked") || l.contains("crashed") || l.contains(" error:")).take(30) {
+        for l in text.lines().filter(|l| problem_line(l)).take(40) {
             out += l;
             out.push('\n');
         }
@@ -516,6 +545,8 @@ struct App {
     secs: i32,
     suite: Arc<Mutex<Suite>>,
     suite_sel: Option<usize>,
+    /// A site's details, opened from its row (A4)
+    site_detail: Option<usize>,
     // Reports
     report_saved: String,
     topic: usize,
@@ -932,7 +963,7 @@ impl App {
                 }
                 let s2 = suite.clone();
                 let r = run_site(url, secs, &folder, i + 1, &move || s2.lock().map(|s| s.stop).unwrap_or(true));
-                println!("foxlabs: site {} {}: {} {} ms, {} warnings, {} errors, {} crashes", i + 1, url, r.outcome, r.load_ms.unwrap_or(0), r.warnings, r.errors, r.panics);
+                println!("foxlabs: site {} {}: {} {} ms, {} warnings, {} errors, {} page errors, {} crashes", i + 1, url, r.outcome, r.load_ms.unwrap_or(0), r.warnings, r.errors, r.page_errors, r.panics);
                 suite.lock().unwrap().results.push(r);
                 if let Some(w) = &waker {
                     w.wake();
@@ -951,7 +982,59 @@ impl App {
         });
     }
 
+    /// One site's details (A4): its outcome, times and counts, its
+    /// screenshot and log to open, the lines that went wrong
+    fn site_details(&mut self, ui: &mut Ui, i: usize) {
+        let w = ui.available_width() - ui.u(8.0);
+        let Some(r) = self.suite.lock().unwrap().results.get(i).cloned() else {
+            self.site_detail = None;
+            return;
+        };
+        let th = ui.theme;
+        let (c, word) = outcome_colour(&r, &th);
+        ui.row(|ui| {
+            if ui.button("\u{2190} All sites") {
+                self.site_detail = None;
+            }
+            ui.label(&r.url);
+        });
+        if !r.title.is_empty() {
+            ui.heading(&r.title);
+        }
+        ui.row(|ui| {
+            let rr = ui.alloc(ui.u(14.0), ui.row_h());
+            ui.icon(Icon::Dot(c), rr.x, rr.y + (rr.h - ui.u(14.0)) / 2.0, ui.u(14.0));
+            ui.label(&format!("{} ({word})", r.outcome));
+            if let Some(ms) = r.load_ms {
+                ui.dim_label(&format!("in {:.1} s", ms as f64 / 1000.0));
+            }
+        });
+        ui.dim_label(&format!("{} warnings \u{b7} {} errors \u{b7} {} page errors \u{b7} {} crashes \u{b7} {} media lines", r.warnings, r.errors, r.page_errors, r.panics, r.media));
+        ui.row(|ui| {
+            if !r.shot.is_empty() && ui.button("Open the screenshot") {
+                println!("foxlabs: open {}", r.shot);
+                let _ = std::process::Command::new("/bin/appctl").args(["open", "org.rustica.imageviewer", &r.shot]).spawn();
+            }
+            if ui.button("Open the log") {
+                println!("foxlabs: open {}", r.log);
+                let _ = std::process::Command::new("/bin/appctl").args(["open", "org.rustica.texteditor", &r.log]).spawn();
+            }
+        });
+        let text = std::fs::read_to_string(&r.log).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().filter(|l| problem_line(l)).collect();
+        ui.label(if lines.is_empty() { "Nothing went wrong in the log." } else { "What went wrong" });
+        let h = ui.remaining_height() - ui.u(4.0);
+        ui.scroll_area("sitedetail", h.max(ui.u(60.0)), |ui| {
+            for l in lines.iter().take(200) {
+                wrapped(ui, l, w, true);
+            }
+        });
+    }
+
     fn browser_tab(&mut self, ui: &mut Ui, ctl: &mut Control) {
+        if let Some(i) = self.site_detail {
+            return self.site_details(ui, i);
+        }
         let w = ui.available_width() - ui.u(8.0);
         let (running, done, total, now, folder) = {
             let st = self.suite.lock().unwrap();
@@ -984,18 +1067,20 @@ impl App {
                 }
             });
         }
+        let th = ui.theme;
         let rows: Vec<Row> = {
             let st = self.suite.lock().unwrap();
             st.results
                 .iter()
                 .map(|r| {
                     Row {
-                        icon: Icon::None,
+                        icon: Icon::Dot(outcome_colour(r, &th).0),
                         cells: vec![
                             r.outcome.clone(),
                             r.load_ms.map(|m| format!("{:.1} s", m as f64 / 1000.0)).unwrap_or_else(|| "-".into()),
                             r.warnings.to_string(),
                             r.errors.to_string(),
+                            r.page_errors.to_string(),
                             r.panics.to_string(),
                             r.url.clone(),
                         ],
@@ -1012,11 +1097,16 @@ impl App {
                 Column { title: "Load", width: 60.0, right: true },
                 Column { title: "Warn", width: 50.0, right: true },
                 Column { title: "Errors", width: 55.0, right: true },
+                Column { title: "Page", width: 50.0, right: true },
                 Column { title: "Crash", width: 50.0, right: true },
                 Column { title: "Site", width: 0.0, right: false },
             ];
             let h = (ui.remaining_height() * 0.55).max(ui.u(120.0));
-            ui.table("results", &cols, &rows, &mut self.suite_sel, h);
+            let t = ui.table("results", &cols, &rows, &mut self.suite_sel, h);
+            if let Some(i) = t.activated {
+                println!("foxlabs: site {} details", i + 1);
+                self.site_detail = Some(i);
+            }
             if !running {
                 ui.dim_label(&format!("Report: {}/report.txt", folder.replacen(&home(), "~", 1)));
                 if ui.button("Edit the sites again") {
@@ -1027,7 +1117,7 @@ impl App {
                 let r = self.suite.lock().unwrap().results.get(i).cloned();
                 if let Some(r) = r {
                     let text = std::fs::read_to_string(&r.log).unwrap_or_default();
-                    let lines: Vec<&str> = text.lines().filter(|l| l.contains("ERROR") || l.contains("panicked") || l.contains("crashed") || l.contains("loaded") || l.contains("media")).collect();
+                    let lines: Vec<&str> = text.lines().filter(|l| problem_line(l) || l.contains("loaded") || l.contains("media")).collect();
                     let h = ui.remaining_height() - ui.u(4.0);
                     let title = r.title.clone();
                     ui.scroll_area("sitelog", h.max(ui.u(60.0)), |ui| {
@@ -1700,6 +1790,7 @@ fn main() {
         secs: opt("--secs").and_then(|n| n.parse().ok()).unwrap_or(40),
         suite: Arc::new(Mutex::new(Suite::default())),
         suite_sel: None,
+        site_detail: None,
         report_saved: String::new(),
         topic: 0,
         rep_device: String::new(),

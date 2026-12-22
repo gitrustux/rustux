@@ -264,7 +264,7 @@ def rclick_menu(x, y, t=10):
         time.sleep(0.5)
     return False
 
-ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x16141E, 0x16141E  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
+ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x242428, 0x242428  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
 
 def wait_pixel(x, y, want, t, tol=8):
     end = time.time() + t * SCALE
@@ -282,20 +282,20 @@ if not wait(r'rustux.*:.*/root.* > ', 120):
 # 1. The desktop at boot
 check(wait_pixel(25, B(787), ACCENT, 90), 'the desktop starts at boot: the panel (Applications)')
 px = screen()
-check(not near(px(SW // 2, 300), 0x0B0A10, 2), 'the wallpaper (%06x)' % px(SW // 2, 300))
+check(not near(px(SW // 2, 300), 0x1B1B1F, 2), 'the wallpaper (%06x)' % px(SW // 2, 300))
 
 # 2. The launcher
 click(25, B(782))
-check(wait_pixel(160, 90, 0x16141E, 20), 'Apps opens the menu (its Files favorite; %06x)' % screen()(160, 90))
+check(wait_pixel(160, 90, 0x242428, 20), 'Apps opens the menu (its Files favorite; %06x)' % screen()(160, 90))
 click(25, B(782))
 pause(3)
-check(not near(screen()(160, 90), 0x16141E, 2), 'Apps again closes the menu (%06x)' % screen()(160, 90))
+check(not near(screen()(160, 90), 0x242428, 2), 'Apps again closes the menu (%06x)' % screen()(160, 90))
 key('meta_l')
-check(wait_pixel(160, 90, 0x16141E, 20), 'the Super key alone opens the menu (%06x)' % screen()(160, 90))
+check(wait_pixel(160, 90, 0x242428, 20), 'the Super key alone opens the menu (%06x)' % screen()(160, 90))
 key('ret')
 pause(4)
 px = screen()
-check(not near(px(160, 90), 0x16141E, 2) or not near(px(160, 140), 0x0B0A10, 30), 'Enter starts an application and closes the launcher')
+check(not near(px(160, 90), 0x242428, 2) or not near(px(160, 140), 0x1B1B1F, 30), 'Enter starts an application and closes the launcher')
 
 # 2b. The panel's icons and pinning (2026-11-27): Files and Terminal
 # pinned with their icons (FoxDen by its name); Settings started from the
@@ -374,7 +374,9 @@ pause(1)
 click(R(1252), B(782))
 pause(3)
 click(R(1145), B(525))
-check(wait_pixel(SW // 2, 20, 0x0B0A10, 15, 2), 'Log out: the graphical login, full screen')
+# (waited for long: on a loaded host, with other tests running, the
+# session's end took more than 15 s)
+check(wait_pixel(SW // 2, 20, 0x1B1B1F, 45, 2), 'Log out: the graphical login, full screen')
 pause(2)
 type_('alice')
 key('tab')
@@ -394,9 +396,7 @@ pause(3)
 click(R(1252), B(782))    # the power button, its menu's Lock screen
 pause(3)
 click(R(1145), B(487))
-pause(2)
-px = screen()
-check(px(SW // 2, SH // 2 - 30) == LOCKBOX, 'Lock: the lock screen')
+check(wait_pixel(SW // 2, SH // 2 - 30, LOCKBOX, 30, 0), 'Lock: the lock screen')
 type_('nope')
 key('ret')
 pause(3)
@@ -406,7 +406,10 @@ type_('secret')
 key('ret')
 pause(2)
 px = screen()
-check(px(SW // 2, SH // 2 - 30) != LOCKBOX and near(px(25, B(787)), ACCENT, 8), 'her password unlocks')
+# (the panel's fox shows again: the lock screen covers it; since 0.2.60 the
+# box's colour is the theme's surface, which a window's controls at the
+# middle of the screen can have too)
+check(near(px(25, B(787)), ACCENT, 8), 'her password unlocks (the fox %06x, the middle %06x)' % (px(25, B(787)), px(SW // 2, SH // 2 - 30)))
 
 # Log out again: her programs go
 click(R(1252), B(782))

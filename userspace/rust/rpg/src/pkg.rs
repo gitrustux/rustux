@@ -223,7 +223,8 @@ impl Package {
 /// the modes are the files' own. Returns the package and its file name.
 /// An app (Kind: app, FoxDen step FD1): the rest of DIR is the app's
 /// folder, /apps/ID, with its manifest (app.rs), checked as rpg install
-/// would.
+/// would. A web app (Kind: webapp) the same, its manifest written from
+/// its webapp file.
 pub fn build(dir: &Path) -> Result<(Vec<u8>, String), String> {
     let rpgdir = dir.join("RPG");
     let ctext = std::fs::read_to_string(rpgdir.join("control")).map_err(|e| format!("{}: {e}", rpgdir.join("control").display()))?;
@@ -238,7 +239,7 @@ pub fn build(dir: &Path) -> Result<(Vec<u8>, String), String> {
     let mut files = Vec::new();
     let mut data = Vec::new();
     let mut size: u64 = 0;
-    let app = control.kind() == "app";
+    let app = control.is_app();
     let prefix = if app { format!("apps/{}/", control.name()) } else { String::new() };
     if app {
         let mode = std::fs::metadata(dir).map(|m| m.permissions().mode() & 0o7777).unwrap_or(0o755);
@@ -248,6 +249,19 @@ pub fn build(dir: &Path) -> Result<(Vec<u8>, String), String> {
         }
     }
     walk(dir, dir, &prefix, &mut files, &mut data, &mut size)?;
+    // A web app (WEBAPPS.md): its manifest made here from its webapp
+    // file, so the launcher and FoxDen read it as any app's
+    if control.kind() == "webapp" {
+        let id = control.name().to_string();
+        if dir.join("manifest").exists() {
+            return Err(format!("{}/manifest: a web app has none of its own (rpg build writes it from webapp)", dir.display()));
+        }
+        let text = std::fs::read_to_string(dir.join("webapp")).map_err(|e| format!("{}: {e}", dir.join("webapp").display()))?;
+        let m = crate::app::webapp_manifest(&crate::app::parse_webapp(&text)?).into_bytes();
+        size += m.len() as u64;
+        files.push(FileEntry { typ: FType::File, mode: 0o644, uid: 0, gid: 0, hash: sha256_hex(&m), conf: false, path: format!("/apps/{id}/manifest") });
+        data.push(Entry { path: format!("data/apps/{id}/manifest"), mode: 0o644, kind: Kind::File(m) });
+    }
     if files.iter().all(|f| f.typ == FType::Dir) && control.get("Depends").is_none() {
         return Err(format!("{}: no files (and no Depends: an empty package)", dir.display()));
     }

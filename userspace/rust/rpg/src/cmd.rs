@@ -104,7 +104,7 @@ fn confirm(plan: &Plan, yes: bool) -> Result<bool, String> {
             let why = s.why.as_ref().map(|w| format!(", for {w}")).unwrap_or_default();
             println!("  {} {}{why}", s.c.name(), s.c.version());
             // An app: what it is, and what it asks for (FoxDen step FD3)
-            if s.c.kind() == "app" {
+            if s.c.is_app() {
                 println!("    {}: {}", s.c.get("App-Name").unwrap_or(s.c.name()), s.c.get("App-Summary").unwrap_or(s.c.summary()));
                 println!("    asks for: {}", permissions_text(s.c.get("Permissions")));
             }
@@ -114,7 +114,7 @@ fn confirm(plan: &Plan, yes: bool) -> Result<bool, String> {
         println!("To upgrade:");
         for s in &up {
             println!("  {} {} -> {}", s.c.name(), s.old.as_deref().unwrap_or("?"), s.c.version());
-            if s.c.kind() == "app" {
+            if s.c.is_app() {
                 println!("    asks for: {}", permissions_text(s.c.get("Permissions")));
             }
         }
@@ -195,7 +195,7 @@ fn carry_out(ctx: &Ctx, plan: Plan, files: Vec<Package>) -> Result<(), String> {
                 // Apps come from app sources, with an apps key (FoxDen
                 // step FD3), and only apps do: never an app from a system
                 // repository, never a system package from an app source
-                match (a.source.kind, p.control.kind() == "app") {
+                match (a.source.kind, p.control.is_app()) {
                     (Kind::System, true) => {
                         return Err(format!("{}: an app in a system repository: refused (apps come from app sources)", a.url()));
                     }
@@ -210,7 +210,7 @@ fn carry_out(ctx: &Ctx, plan: Plan, files: Vec<Package>) -> Result<(), String> {
         };
         // Not from FoxDen (FoxDen step FD7c): said before it is installed
         if let Some(o) = origin.as_deref().filter(|o| !ops::from_foxden(o)) {
-            if p.control.kind() == "app" {
+            if p.control.is_app() {
                 let perms = crate::app::check(&p).map(|m| m.permissions).unwrap_or_default();
                 println!(
                     "rpg: {} {} is not from FoxDen ({}): nobody has checked it. It runs in its sandbox with {}.",
@@ -337,7 +337,7 @@ pub fn install(ctx: &Ctx, args: &[String], yes: bool) -> Result<(), String> {
 /// for, joined by ",", or "-"
 pub fn plan(ctx: &Ctx, args: &[String]) -> Result<(), String> {
     let perms_of = |c: &Control, file: Option<&Package>| -> String {
-        if c.kind() != "app" {
+        if !c.is_app() {
             return "-".into();
         }
         let p: Vec<String> = match file {
@@ -523,7 +523,7 @@ pub fn search(ctx: &Ctx, args: &[String]) -> Result<(), String> {
             Some(c) => format!("  [installed: {}]", c.version()),
             None => String::new(),
         };
-        if a.c.kind() == "app" {
+        if a.c.is_app() {
             let name = a.c.get("App-Name").unwrap_or(a.c.summary());
             println!("{} {} - {name}: {} (app){mark}", a.name(), a.version(), a.c.get("App-Summary").unwrap_or(""));
         } else {
@@ -962,7 +962,7 @@ pub fn list_apps_file(ctx: &Ctx, file: &str) -> Result<(), String> {
 pub fn list_apps_available(ctx: &Ctx) -> Result<(), String> {
     let av: Vec<Avail> = for_installed(ctx, repo::available(&ctx.db)?).into_iter().filter(|a| a.source.kind == Kind::App).collect();
     let installed = ctx.db.installed()?;
-    let mut names: Vec<&str> = av.iter().map(|a| a.name()).chain(installed.iter().filter(|c| c.kind() == "app").map(|c| c.name())).collect();
+    let mut names: Vec<&str> = av.iter().map(|a| a.name()).chain(installed.iter().filter(|c| c.is_app()).map(|c| c.name())).collect();
     names.sort();
     names.dedup();
     let mut out = Vec::new();
@@ -1045,7 +1045,7 @@ pub fn pool_path(args: &[String]) -> Result<(), String> {
     let p = Package::read(&bytes).map_err(|e| format!("{f}: {e}"))?;
     let base = std::path::Path::new(f).file_name().unwrap().to_string_lossy().to_string();
     // An app's: pool/L/ID/FILE (an apps repository has no sections)
-    if p.control.kind() == "app" {
+    if p.control.is_app() {
         println!("{}", repo::app_pool_path(p.control.name(), &base));
         return Ok(());
     }
@@ -1058,8 +1058,8 @@ pub fn pool_path(args: &[String]) -> Result<(), String> {
 /// --available what the sources have too, as control stanzas with Source,
 /// Installed and Upgradable (as list --apps --available)
 pub fn list_kind(ctx: &Ctx, kind: &str, available: bool, json: bool) -> Result<(), String> {
-    if !["system", "app", "service", "driver"].contains(&kind) {
-        return Err(format!("{kind}: the kinds are system, app, service, driver"));
+    if !["system", "app", "webapp", "service", "driver"].contains(&kind) {
+        return Err(format!("{kind}: the kinds are system, app, webapp, service, driver"));
     }
     if kind == "app" && available {
         return list_apps_available(ctx);

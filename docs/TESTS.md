@@ -376,6 +376,9 @@ computes; Ctrl+Alt+F1 (the console), Ctrl+Alt+F7 (the pattern again), `q`
 (passed to fbtest, which ends: the console is back as it was); `fbtest -n
 200` (200 frames, all shown, with the frame times); and the display service
 killed (the console shows, devmgr restarts it, `fbtest --check` passes).
+(2026-12-22: the code of a service ended by `kill` is -2063 since SV2b,
+`kill` sending SIGTERM, -2048 - 15; the test looked for -1024, killed, and
+failed since then. Either is taken now; the same in the input test.)
 
 ## Input test (step F3)
 
@@ -555,6 +558,8 @@ on two pages served from the host: both load (timed), a screenshot of
 each, the report. `LB2_SHOTS=DIR` keeps screendumps. 17 checks. (edu's
 own start-up checks may fail their DMA when it is killed in the middle of
 one: devmgr does not reset a device between drivers yet, AI7.)
+Since 0.2.59 (B3) the second page throws an uncaught error, which the
+suite counts (`N page errors`) and lists in the report.
 
 `scripts/run-lb3-test.sh` (2026-12-10, `docs/LAB.md`, `docs/BOOT.md`): the
 screen's mode and FoxLabs' finer names, in three console boots (OVMF's
@@ -915,6 +920,40 @@ the wheel scrolls Settings > Panel; `panel.conf` puts the panel on the
 left, then at the top with auto-hide, hidden until the pointer reaches
 the top edge.
 
+## Workspaces, tiling and overview test (2026-12-22)
+
+`scripts/run-workspace-test.sh` (0.2.60, V3-V6, `docs/WINDOWS.md`): the
+desktop with a USB tablet. The default panel's workspace buttons (the
+first pressed); Super+T with one `wintest` window (it fills the work
+area), a second (each takes half), Super+T again (both back to their
+places, the compositor's `untiled to` lines); Super+W (the overview's
+workspace strip) and Esc; Super+Shift+2 moves the focused window, the
+panel's "2" shows workspace 2, Ctrl+Alt+Left goes back; `tiling=auto`
+then `tiling=off` written into `~/.config/rustica.conf` (read again
+within a second); `style=topbar` in `panel.conf` (the fox in the top
+bar, the dock started) and `style=classic` (the dock stopped). About 4
+minutes.
+
+## Web apps test (2026-12-22)
+
+`scripts/run-webapp-test.sh` (`WEBAPPS.md`): a test web app built on the
+host with rpg (`cargo build` for the host first), its Scope, Sign-In and
+an outside site served over HTTPS from the host (a test CA), its icon one
+colour and its bridge a line. First, that Guacable (`com.guacable.app`,
+preinstalled) was installed as the system started. The eight checks of WEBAPPS.md: installed
+from the file, `launcher --list` lists it with `appctl run`; started with
+`appctl webapp`: the start page, the toolbar in its Theme-Color and no
+tab strip or address bar, the bridge ran (with `navigator.standalone`
+and display-mode: standalone), its icon on the panel; a link inside the
+Scope stays, one outside opens a browser window (closed again, the app's
+page unchanged); a Sign-In page loads in the window without the bridge,
+its redirect back stays; cookies apart (a page colour says which cookies
+came); started again: appctl says its window was brought forward and the
+compositor logs it; quit after Super+T filled the screen and started
+again: still signed in, the size kept (900x600 the first time, wider the
+second); the user agent, appctl's `url` lines, the profile's folder.
+`SHOTS=DIR` keeps screendumps. About 8 minutes.
+
 ## Filesystem service test (2026-12-21)
 
 `scripts/run-fsd-test.sh` (plan 0.2.58 L1-L3, the PC's lockup): the
@@ -945,7 +984,8 @@ the fox wallpaper and the panel's fox button by default; a right click on
 the wallpaper opens the desktop's menu, whose Change background... opens
 Settings > Appearance with a preview card for each of the five themes;
 there Dracula and then Forest change the panel and the title bars at once
-(the fox stays orange); a theme of our own ("Night Moss", its background
+(the title bar in the theme's `bg` since 0.2.60's frame, V2; the test
+looked for `surface` before); a theme of our own ("Night Moss", its background
 typed as a hex code, the preview following) is saved in
 `~/.config/rustica/themes/night-moss.theme` and used; the Arctic wallpaper
 goes with it; a picture of the user's (a screenshot in `~/Pictures`), its
@@ -1410,9 +1450,23 @@ right click, and the browser's menu does not open over it. The BlackFox
 wallpaper has pixels of a link's blue and of the theme's violet, so the
 link is looked for under the page's green box, and `find` with a row
 length needs the whole row inside the screen (also in the other browser
-tests). Known failure, older than 0.2.58: "the browser closed and started
-again sends it back", a lasting cookie not sent after a restart (failed
-on the 0.2.57 tree as well).
+tests). The "known failure" before 0.2.59 ("the browser closed and
+started again sends it back", a lasting cookie) was the test's own: the
+heavy page's browser was never closed (its Alt+F4 went to the console),
+so the next browser found the profile in use. Section 7 now goes back to
+the desktop first and checks that it closed.
+
+Since 2026-12-22 (0.2.59, group 2): `js.html` also stores a value in
+IndexedDB and reads it back (B6), and has a `console.error` and an
+uncaught error, which must both be in the log as `browser: page error`
+(B3); section 9b: `article.html` (a navigation bar, an article, a
+picture from another host listed in `blocklist.txt`) in reader view
+(Ctrl+Alt+R: only the article's colour; again: the page back) and the
+blocker's line for the picture; section 11b: `dropped.txt` dragged from
+a desktop icon onto `dropzone.html`, confirmed in the chooser (Enter),
+and the page colours its box when its `drop` handler got the file's text
+(B7); after the restart, `memberimg.html`'s picture, answered 403 without
+the `rx=kept` cookie, is shown (B8).
 
 ## Sound test (2026-11-26)
 

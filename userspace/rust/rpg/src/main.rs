@@ -372,7 +372,7 @@ fn list(ctx: &Ctx, args: &[String]) -> Result<(), String> {
     if args.iter().any(|a| a == "--apps") {
         // The apps (FoxDen step FD1): their manifests' names
         let mut apps: Vec<(String, String, String, String)> = Vec::new();
-        for c in ctx.db.installed()?.iter().filter(|c| c.kind() == "app") {
+        for c in ctx.db.installed()?.iter().filter(|c| c.is_app()) {
             let m = std::fs::read_to_string(ctx.db.path(&format!("{}/manifest", app::dir(c.name())))).ok().and_then(|t| app::parse_manifest(&t).ok());
             let (n, s) = m.map(|m| (m.name, m.summary)).unwrap_or_else(|| ("?".into(), "(its manifest is missing: rpg verify)".into()));
             apps.push((c.name().to_string(), c.version().to_string(), n, s));

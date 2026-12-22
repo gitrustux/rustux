@@ -90,10 +90,12 @@ extern "C" {
     // The C library's portal (appctl: the file chooser, opening files)
     fn rx_portal_open(title: *const c_char, patterns: *const c_char, name: *mut c_char, cap: usize) -> c_int;
     fn rx_portal_save(title: *const c_char, suggested: *const c_char, name: *mut c_char, cap: usize) -> c_int;
+    fn rx_portal_drop(title: *const c_char, path: *const c_char, name: *mut c_char, cap: usize) -> c_int;
     fn rx_portal_launch(path: *const c_char) -> c_int;
     fn rx_portal_reveal(path: *const c_char) -> c_int;
     fn rx_portal_settings(section: *const c_char) -> c_int;
     fn rx_portal_again(arg: *const c_char) -> c_int;
+    fn rx_portal_url(url: *const c_char) -> c_int;
 }
 
 #[repr(C)]
@@ -212,6 +214,13 @@ pub fn portal_again(arg: &str) -> i32 {
     -unsafe { rx_portal_again(c.as_ptr()) }.min(0)
 }
 
+/// An http(s) address opened in the user's web browser (appctl's "url"
+/// request, WEBAPPS.md): 0 or an errno
+pub fn portal_url(url: &str) -> i32 {
+    let c = cstr(url);
+    -unsafe { rx_portal_url(c.as_ptr()) }.min(0)
+}
+
 pub fn download_cancel(i: usize) -> bool {
     unsafe { rxns_download_cancel(i as c_int) != 0 }
 }
@@ -223,6 +232,23 @@ pub fn portal_open(title: &str, patterns: &str) -> Result<(String, Vec<u8>), i32
     let (t, p) = (cstr(title), cstr(patterns));
     let mut name = vec![0 as c_char; 256];
     let fd = unsafe { rx_portal_open(t.as_ptr(), p.as_ptr(), name.as_mut_ptr(), name.len()) };
+    if fd < 0 {
+        return Err(-fd);
+    }
+    let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
+    let mut data = Vec::new();
+    f.read_to_end(&mut data).map_err(|e| e.raw_os_error().unwrap_or(5))?;
+    Ok((text(name.as_ptr()), data))
+}
+
+/// A file dropped on the window: the chooser opens on it, the user's Open
+/// gives it (B7): its name and bytes, or an errno (ECANCELED: said no)
+pub fn portal_drop(title: &str, path: &str) -> Result<(String, Vec<u8>), i32> {
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+    let (t, p) = (cstr(title), cstr(path));
+    let mut name = vec![0 as c_char; 256];
+    let fd = unsafe { rx_portal_drop(t.as_ptr(), p.as_ptr(), name.as_mut_ptr(), name.len()) };
     if fd < 0 {
         return Err(-fd);
     }

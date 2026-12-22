@@ -93,6 +93,11 @@ int rx_portal_open(const char *title, const char *patterns, char *name, size_t c
     return ask("open", title, patterns, O_RDONLY, name, cap);
 }
 
+int rx_portal_drop(const char *title, const char *path, char *name, size_t cap) {
+    if (!path || path[0] != '/') return -EINVAL;
+    return ask("drop", title, path, O_RDONLY, name, cap);
+}
+
 int rx_portal_save(const char *title, const char *suggested, char *name, size_t cap) {
     return ask("save", title, suggested, O_WRONLY, name, cap);
 }
@@ -107,6 +112,10 @@ int rx_portal_reveal(const char *path) {
 
 int rx_portal_again(const char *arg) {
     return ask("again", "", arg ? arg : "", -1, 0, 0);
+}
+
+int rx_portal_url(const char *url) {
+    return ask("url", "", url ? url : "", -1, 0, 0);
 }
 
 int rx_portal_settings(const char *section) {

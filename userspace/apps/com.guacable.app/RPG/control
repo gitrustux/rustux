@@ -1,0 +1,11 @@
+Package: com.guacable.app
+Version: 1.0.0-1
+Architecture: all
+Kind: webapp
+License: LicenseRef-Guacable
+Maintainer: Guacable, 262 Chapman Rd STE 240, Newark 19702
+Description: Guacable, the local marketplace, in its own window
+ Buys and sells on guacable.com in a window of its own, signed in
+ separately from the web browser, with its own icon in Applications and on
+ the panel. Links to other sites open in the web browser. No program of
+ its own: Rustica's browser engine shows the site.

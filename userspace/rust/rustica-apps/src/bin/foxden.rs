@@ -740,39 +740,79 @@ impl FoxDen {
 
     // ---- pieces ----
 
-    /// An app's card: icon, name, summary, a badge. True when clicked
+    /// An app's card (0.2.61, A1): icon, name, two lines of summary, a
+    /// badge; lit and outlined under the pointer. True when clicked
     fn card(&mut self, ui: &mut Ui, a: &App, w: f32) -> bool {
-        let h = ui.u(76.0);
+        let h = ui.u(92.0);
         let r = ui.alloc(w, h);
         let (mx, my) = ui.input.mouse;
         let hot = r.contains(mx, my);
         let th = ui.theme;
-        ui.canvas.fill_rounded(r, ui.u(8.0), if hot { th.surface_hi } else { th.surface });
-        let isz = ui.u(48.0) as u32;
-        let ix = r.x + ui.u(14.0);
+        ui.canvas.fill_rounded(r, ui.u(10.0), if hot { th.surface_hover } else { th.surface });
+        if hot {
+            ui.canvas.stroke_rounded(r.shrink(0.5), ui.u(10.0), 1.0, th.accent);
+        }
+        let isz = ui.u(52.0) as u32;
+        let ix = r.x + ui.u(16.0);
         let iy = r.y + (h - isz as f32) / 2.0;
         match a.icon.clone().and_then(|u| self.pic_sized(&a.id, &u, isz, isz)) {
             Some(p) => ui.canvas.image(&p, ix, iy),
-            None => ui.canvas.fill_rounded(Rect::new(ix, iy, isz as f32, isz as f32), ui.u(10.0), th.border),
+            None => ui.canvas.fill_rounded(Rect::new(ix, iy, isz as f32, isz as f32), ui.u(12.0), th.border),
         }
-        let tx = ix + isz as f32 + ui.u(14.0);
+        let tx = ix + isz as f32 + ui.u(16.0);
         let px = ui.font_px();
-        let maxw = r.right() - tx - ui.u(10.0);
-        let name = fit(ui, &a.name, px, maxw, true);
-        let (y1, y2) = (r.y + ui.u(14.0), r.y + ui.u(38.0));
-        ui.canvas.text(&mut ui.bold, tx, y1, &name, px, th.text);
-        let sum = fit(ui, &a.summary, px * 0.9, maxw, false);
-        ui.canvas.text(&mut ui.face, tx, y2, &sum, px * 0.9, th.dim);
         let outside = a.outside().is_some();
         let badge = if a.upgradable { "Update" } else if a.installed.is_some() && !outside { "Installed" } else if outside { "Not from FoxDen" } else { "" };
+        let bpx = px * 0.78;
+        let bw = if badge.is_empty() { 0.0 } else { ui.face.width(badge, bpx) + ui.u(14.0) };
+        // The name beside the badge; the summary under both, in two lines
+        let name = fit(ui, &a.name, px, r.right() - tx - bw - ui.u(20.0), true);
+        let y1 = r.y + ui.u(14.0);
+        ui.canvas.text(&mut ui.bold, tx, y1, &name, px, th.text);
+        let spx = px * 0.88;
+        let maxw = r.right() - tx - ui.u(14.0);
+        let lines = two_lines(ui, &a.summary, spx, maxw);
+        for (k, l) in lines.iter().enumerate() {
+            let y = r.y + ui.u(40.0) + k as f32 * ui.line_h() * 0.88;
+            ui.canvas.text(&mut ui.face, tx, y, l, spx, th.dim);
+        }
         if !badge.is_empty() {
-            let bw = ui.face.width(badge, px * 0.8) + ui.u(12.0);
-            let br = Rect::new(r.right() - bw - ui.u(8.0), r.y + ui.u(8.0), bw, ui.u(20.0));
-            ui.canvas.fill_rounded(br, ui.u(10.0), if a.upgradable { th.accent } else if outside { 0x8A5A1E } else { 0x3B5E45 });
-            let (bx, by) = (br.x + ui.u(6.0), br.y + ui.u(2.0));
-            ui.canvas.text(&mut ui.face, bx, by, badge, px * 0.8, if a.upgradable { th.accent_text } else { th.text });
+            let br = Rect::new(r.right() - bw - ui.u(10.0), r.y + ui.u(12.0), bw, ui.u(20.0));
+            let (bx, by) = (br.x + ui.u(7.0), br.y + ui.u(2.0));
+            if a.upgradable {
+                ui.canvas.fill_rounded(br, ui.u(10.0), th.accent);
+                ui.canvas.text(&mut ui.face, bx, by, badge, bpx, th.accent_text);
+            } else if outside {
+                ui.canvas.fill_rounded(br, ui.u(10.0), 0x8A5A1E);
+                ui.canvas.text(&mut ui.face, bx, by, badge, bpx, th.text);
+            } else {
+                // Installed: quiet, an outline and muted text
+                ui.canvas.stroke_rounded(br.shrink(0.5), ui.u(10.0), 1.0, th.border);
+                ui.canvas.text(&mut ui.face, bx, by, badge, bpx, th.dim);
+            }
         }
         hot && ui.input.released
+    }
+
+    /// Cards in rows of as many as fit, between `top` and `bottom` (the
+    /// scrolling area's: a click outside it is not one); the app clicked
+    fn card_rows(&mut self, ui: &mut Ui, list: &[App], top: f32, bottom: f32) -> Option<String> {
+        let w = ui.available_width();
+        let gap = ui.u(10.0);
+        let cols = ((w + gap) / (ui.u(280.0) + gap)).floor().max(1.0) as usize;
+        let cw = ((w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+        let mut clicked = None;
+        for chunk in list.chunks(cols) {
+            ui.row(|ui| {
+                for a in chunk {
+                    let (_, my) = ui.input.mouse;
+                    if self.card(ui, a, cw) && my >= top && my < bottom {
+                        clicked = Some(a.id.clone());
+                    }
+                }
+            });
+        }
+        clicked
     }
 
     /// Cards in a grid, in a scrolling area; the app clicked
@@ -782,20 +822,7 @@ impl FoxDen {
         let mut clicked = None;
         let bottom = top + ui.u(h);
         ui.scroll_area(name, h, |ui| {
-            let w = ui.available_width();
-            let gap = ui.u(8.0);
-            let cols = ((w + gap) / (ui.u(260.0) + gap)).floor().max(1.0) as usize;
-            let cw = ((w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-            for chunk in list.chunks(cols) {
-                ui.row(|ui| {
-                    for a in chunk {
-                        let (_, my) = ui.input.mouse;
-                        if self.card(ui, a, cw) && my >= top && my < bottom {
-                            clicked = Some(a.id.clone());
-                        }
-                    }
-                });
-            }
+            clicked = self.card_rows(ui, list, top, bottom);
             if list.is_empty() {
                 ui.dim_label("No apps here.");
             }
@@ -805,12 +832,68 @@ impl FoxDen {
 
     // ---- pages ----
 
+    /// Home (A1): Featured, updates waiting, the categories, then every app
     fn home(&mut self, ui: &mut Ui) {
         let n = self.apps.len();
         ui.heading("Apps for Rustica");
         ui.dim_label(&format!("{n} app{} from the app sources. They run in a sandbox: each one sees only its own folder and what it asks for.", if n == 1 { "" } else { "s" }));
-        let list = self.apps.clone();
-        if let Some(id) = self.grid(ui, "home", &list) {
+        let all = self.apps.clone();
+        // Featured: the system's list (/usr/share/foxden/featured, an ID a
+        // line), those there; else the first four not installed
+        let listed: Vec<String> = std::fs::read_to_string("/usr/share/foxden/featured")
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(str::to_string)
+            .collect();
+        let mut featured: Vec<App> = listed.iter().filter_map(|id| all.iter().find(|a| &a.id == id).cloned()).collect();
+        if featured.is_empty() {
+            featured = all.iter().filter(|a| a.installed.is_none()).take(4).cloned().collect();
+        }
+        featured.truncate(4);
+        let ups: Vec<App> = all.iter().filter(|a| a.upgradable).cloned().collect();
+        let cats: BTreeSet<String> = all.iter().flat_map(|a| a.categories.clone()).collect();
+        let top = ui.alloc(0.0, 0.0).y;
+        let h = (ui.remaining_height() / ui.scale - 8.0).max(80.0);
+        let bottom = top + ui.u(h);
+        let mut clicked = None;
+        let mut cat = None;
+        ui.scroll_area("home", h, |ui| {
+            if !featured.is_empty() {
+                ui.label("Featured");
+                clicked = clicked.take().or(self.card_rows(ui, &featured, top, bottom));
+                ui.space(8.0);
+            }
+            if !ups.is_empty() {
+                ui.label("Updates waiting");
+                clicked = clicked.take().or(self.card_rows(ui, &ups, top, bottom));
+                ui.space(8.0);
+            }
+            if !cats.is_empty() {
+                ui.label("Categories");
+                ui.wrap_row(|ui| {
+                    for c in &cats {
+                        if ui.button(c) {
+                            cat = Some(c.clone());
+                        }
+                    }
+                });
+                ui.space(8.0);
+            }
+            ui.label("All apps");
+            clicked = clicked.take().or(self.card_rows(ui, &all, top, bottom));
+            if all.is_empty() {
+                ui.dim_label("No apps here.");
+            }
+        });
+        if let Some(c) = cat {
+            println!("foxden: category {c}");
+            self.category = Some(c);
+            self.tab = 1;
+            self.page = Page::Categories;
+        }
+        if let Some(id) = clicked {
             self.open_page(Page::App(id));
         }
     }
@@ -1482,6 +1565,26 @@ fn field_label(ui: &mut Ui, text: &str) {
 }
 
 /// `text` shortened with … to fit `w`
+/// Text in at most two lines of width `w` (by words; the second ends in
+/// "…" if more is left)
+fn two_lines(ui: &mut Ui, text: &str, px: f32, w: f32) -> Vec<String> {
+    let mut first = String::new();
+    let mut rest = text.trim();
+    while let Some(word) = rest.split_whitespace().next() {
+        let t = if first.is_empty() { word.to_string() } else { format!("{first} {word}") };
+        if ui.face.width(&t, px) > w && !first.is_empty() {
+            break;
+        }
+        first = t;
+        rest = rest[rest.find(word).unwrap() + word.len()..].trim_start();
+    }
+    let mut out = vec![fit(ui, &first, px, w, false)];
+    if !rest.is_empty() {
+        out.push(fit(ui, rest, px, w, false));
+    }
+    out
+}
+
 fn fit(ui: &mut Ui, text: &str, px: f32, w: f32, bold: bool) -> String {
     let face = if bold { &mut ui.bold } else { &mut ui.face };
     if face.width(text, px) <= w {

@@ -81,6 +81,8 @@ extern "C" {
     fn rx_window_destroy(w: *mut RawWindow);
     fn rx_window_set_role(w: *mut RawWindow, role: u32) -> i32;
     fn rx_window_activate(w: *mut RawWindow, id: i32) -> i32;
+    fn rx_window_workspace(w: *mut RawWindow, ws: u32, move_focused: i32) -> i32;
+    fn rx_window_overview(w: *mut RawWindow, how: u32) -> i32;
     fn rx_window_close_other(w: *mut RawWindow, id: i32) -> i32;
     fn rx_window_set_panel(w: *mut RawWindow, edge: u32, size: i32, autohide: i32) -> i32;
     fn rx_window_drag_start(w: *mut RawWindow, text: *const u8) -> i32;
@@ -118,7 +120,10 @@ pub enum Event {
     /// To the panel (step F6): id -1 starts a new list; then one per window
     /// `app`: the app it belongs to (an app's ID or a .app file's name;
     /// empty if it did not say)
-    WindowInfo { id: i32, title: String, app: String, focused: bool, minimized: bool },
+    WindowInfo { id: i32, title: String, app: String, focused: bool, minimized: bool, workspace: u32 },
+    /// To the panel (2026-12-22): the workspace shown, how many there are,
+    /// a bit for each with windows; tiling automatic; the overview open
+    Workspace { current: u32, count: u32, occupied: u32, auto_tile: bool, overview: bool },
     /// [`Waker::wake`] was called
     Wake,
     /// The theme or the wallpaper changed; the theme's name
@@ -346,6 +351,7 @@ impl Window {
         const DESKTOP: u32 = 111;
         const DROP: u32 = 112;
         const POPUP_DISMISS: u32 = 113;
+        const WORKSPACE: u32 = 114;
         Some(match ev.op {
             CONFIGURE => Event::Configure { width: ev.w, height: ev.h },
             KEY => {
@@ -408,8 +414,16 @@ impl Window {
                     app: String::from_utf8_lossy(&ev.info[..a]).into_owned(),
                     focused: ev.flags & 1 != 0,
                     minimized: ev.flags & 2 != 0,
+                    workspace: (ev.flags >> 8) & 15,
                 }
             }
+            WORKSPACE => Event::Workspace {
+                current: ev.flags,
+                count: ev.x.max(0) as u32,
+                occupied: ev.y as u32,
+                auto_tile: ev.w != 0,
+                overview: ev.h != 0,
+            },
             _ => return self.next_event(timeout),
         })
     }
@@ -480,6 +494,16 @@ impl Window {
     /// (The panel) focus and raise a window, or minimise it if focused
     pub fn activate(&mut self, id: i32) {
         unsafe { rx_window_activate(&mut *self.raw, id) };
+    }
+
+    /// (The panel) show a workspace (0-3), or move the focused window there
+    pub fn workspace(&mut self, ws: u32, move_focused: bool) {
+        unsafe { rx_window_workspace(&mut *self.raw, ws, move_focused as i32) };
+    }
+
+    /// (The panel) open (1), close (0) or toggle (2) the overview
+    pub fn overview(&mut self, how: u32) {
+        unsafe { rx_window_overview(&mut *self.raw, how) };
     }
 
     /// (The panel) ask a window to close, as its close button does

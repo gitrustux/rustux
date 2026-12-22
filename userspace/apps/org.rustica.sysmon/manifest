@@ -1,6 +1,6 @@
 Id: org.rustica.sysmon
 Name: System Monitor
-Summary: processors and memory over the last minute
+Summary: processors, memory, processes, disks and the network
 Exec: bin/sysmon
 Icon: icon.png
 Categories: System Utility

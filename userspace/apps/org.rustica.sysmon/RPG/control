@@ -1,10 +1,11 @@
 Package: org.rustica.sysmon
-Version: 1.0.12
+Version: 1.1.0
 Architecture: x86_64
 Kind: app
 Maintainer: The Rustux Authors <gitrustux@rustux>
 Homepage: https://rustux.com
 License: MIT
 Description: System Monitor
- Rustica's System Monitor: how busy the processors are and how much
- memory is in use, over the last minute, with the uptime and threads.
+ Rustica's System Monitor: how busy the processors and each core are,
+ memory, the running processes (sorted by CPU, memory or name), how full
+ each disk is and what the network receives and sends.

@@ -105,8 +105,11 @@ pub fn apps() -> Vec<App> {
             let Ok(text) = std::fs::read_to_string(folder.join("manifest")) else { continue };
             let field = |k: &str| text.lines().find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix(':'))).map(|v| v.trim().to_string()).unwrap_or_default();
             let (name, exec) = (field("Name"), field("Exec"));
+            // A web app (docs/WEBAPPS.md) has no Exec: appctl starts the
+            // browser's app window for it
+            let webapp = field("Kind") == "webapp";
             // Exec is inside the folder: no absolute path, no ..
-            if name.is_empty() || exec.is_empty() || exec.starts_with('/') || exec.split_whitespace().next().unwrap_or("").split('/').any(|c| c == "..") {
+            if name.is_empty() || (!webapp && (exec.is_empty() || exec.starts_with('/') || exec.split_whitespace().next().unwrap_or("").split('/').any(|c| c == ".."))) {
                 continue;
             }
             // Started in its sandbox (FoxDen step FD2): appctl reads the
@@ -361,6 +364,14 @@ fn position() -> (i32, i32) {
 
 fn main() {
     let list = apps();
+    // launcher --list: what it would show, a line each (NAME, ID, its
+    // category, what starts it), with no window: for the tests
+    if std::env::args().nth(1).as_deref() == Some("--list") {
+        for a in &list {
+            println!("{}\t{}\t{}\t{}", a.name, a.id, a.category, a.exec.join(" "));
+        }
+        return;
+    }
     let mut favs = favourites();
     let mut query = String::new();
     let mut hits: Vec<Hit> = Vec::new();

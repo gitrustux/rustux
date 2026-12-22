@@ -230,8 +230,13 @@ and is refused a system package, a `files:home` app, a package file and
 panel, beside Applications) is the store's window. `foxden ID` opens an
 app's page, `foxden --updates` the Updates page.
 
-- **Home**: every app the app sources have, as cards (icon, name,
-  summary; "Installed" or "Update"). **Categories**: the apps by their
+- **Home** (0.2.61, A1): in one scroll, **Featured** (the IDs in
+  `/usr/share/foxden/featured` that the sources have, at most four; else
+  the first four not installed), **Updates waiting** (when there are),
+  **Categories** (a button each, to the Categories page) and **All
+  apps**, as cards (icon, name, two lines of summary; "Installed" quiet,
+  "Update" in the accent, "Not from FoxDen" in brown). Not yet: "Recently
+  updated" (the index has no dates). **Categories**: the apps by their
   manifests' categories. **Search**: by name, ID, summary, description
   and category.
 - **An app's page**: its icon, Install (or Open, Update, Remove; Remove
@@ -616,9 +621,19 @@ Not yet: Settings > Apps and the panel's Updates showing the kinds apart;
 a server package's log in FoxDen (`svc status UNIT` shows its last lines);
 on Rustica Server (no desktop) the same through `rpg` only.
 
+## Web apps (0.2.61)
+
+A web app (`Kind: webapp`, `WEBAPPS.md`) is a site in a window of its
+own: no program, its folder `webapp`, an icon and a bridge script. rpg
+installs and checks it as an app (`is_app`), FoxDen and Settings list it
+as one, and `appctl run ID` starts the Web Browser's app window for it.
+FoxDen's review for them (FD7a's checks for data) is not done: none is
+published yet, and the first, Guacable (`com.guacable.app`), comes with
+the system.
+
 ## Not yet
 
-The `system` permission's sandbox-free run; FD7b (a service on rustux.com:
+The review of web apps for publishing (above); the `system` permission's sandbox-free run; FD7b (a service on rustux.com:
 ratings and reviews, the web storefront, logins); taking an outside app
 down from the index (today: a maintainer removes it from foxden-apps and
 the pool by hand); developer IDs other than `io.github.LOGIN` (a domain

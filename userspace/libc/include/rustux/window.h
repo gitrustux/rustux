@@ -67,7 +67,8 @@ typedef struct {
 // The desktop session (step F6)
 #define RX_WINDOW_SET_ROLE       8u  // flags RX_WINDOW_ROLE_PANEL: docked at the bottom, on top, never focused
 #define RX_WINDOW_ACTIVATE       9u  // (the panel) x = a window's id: focus and raise it, or minimise it if focused;
-                                     // flags RX_WINDOW_ACTIVATE_CLOSE: ask it to close instead (2026-12-09)
+                                     // flags RX_WINDOW_ACTIVATE_CLOSE: ask it to close instead (2026-12-09);
+                                     // x = -1 from any window: bring itself forward (not while another is typed in)
 #define RX_WINDOW_ACTIVATE_CLOSE 1u
 #define RX_WINDOW_NOTIFY         10u // + text: a notification (also as a connection's first message, without a window)
 #define RX_WINDOW_LOCK           11u // lock the screen (the session's user's password unlocks it)
@@ -100,6 +101,11 @@ typedef struct {
 #define RX_WINDOW_SHOT_SCREEN    0u
 #define RX_WINDOW_SHOT_WINDOW    1u
 #define RX_WINDOW_SHOT_AREA      2u
+// (the panel, 2026-12-22, V4 and V6) a workspace shown (flags: 0 to 3), or
+// with x = 1 the focused window moved there; the overview opened (flags
+// 1), closed (0) or toggled (2)
+#define RX_WINDOW_WORKSPACE      20u
+#define RX_WINDOW_OVERVIEW       21u
 #define RX_WINDOW_AT_END         (-2) // CREATE's x or y: against the work area's right or bottom edge
 #define RX_WINDOW_ROLE_PANEL     1u
 #define RX_WINDOW_ROLE_DESKTOP   2u  // the desktop's icons: the work area, below every window; the buffer's top byte is premultiplied alpha
@@ -156,6 +162,11 @@ typedef struct {
 // lost, the window moved or minimised): it is hidden; the client closes
 // its menu (2026-12-04)
 #define RX_WINDOW_EV_POPUP_DISMISS 113u
+// (to the panel, 2026-12-22, V6) flags: the workspace shown; x: how many;
+// y: a bit for each that has windows; w: 1 if tiling is automatic; h: 1
+// while the overview is open. A window's EV_WINDOW_INFO carries its
+// workspace in flags' bits 8-11
+#define RX_WINDOW_EV_WORKSPACE     114u
 #define RX_WINDOW_DESKTOP_LAUNCHER 100u
 #define RX_WINDOW_DESKTOP_SCREENSHOT 101u // EV_DESKTOP flags: Print Screen (the panel starts the Screenshot app) // EV_DESKTOP flags: the Super key alone (open or close the launcher)
 
@@ -220,6 +231,10 @@ void rx_window_destroy(rx_window_t *win);
 // The desktop session (step F6)
 int rx_window_set_role(rx_window_t *win, uint32_t role);
 int rx_window_activate(rx_window_t *win, int id);
+// (The panel) a workspace shown, or the focused window moved there; the
+// overview opened (1), closed (0) or toggled (2)
+int rx_window_workspace(rx_window_t *win, uint32_t ws, int move_focused);
+int rx_window_overview(rx_window_t *win, uint32_t how);
 // (The panel) ask a window to close, as its close button does
 int rx_window_close_other(rx_window_t *win, int id);
 // Start dragging text (file paths, a line each) while the left button is held

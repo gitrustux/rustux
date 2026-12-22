@@ -68,6 +68,12 @@ pub struct Settings {
     /// Servo (off by its default); YouTube's lazy parts need it. No switch
     /// in the settings' page: a way back without a new build.
     pub intersection_observer: bool,
+    /// Servo's IndexedDB (B6, 2026-12-22): on unless browser.conf says
+    /// indexeddb=0. Experimental in Servo (off by its default); Rumble's
+    /// player waits on it ("indexedDB is not defined")
+    pub indexeddb: bool,
+    /// The ad and tracker blocker (block.rs): on unless turned off
+    pub block_ads: bool,
 }
 
 pub const ZOOMS: [i32; 13] = [30, 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
@@ -89,6 +95,8 @@ impl Settings {
             font_size: 128,
             renderer: "servo".into(),
             intersection_observer: true,
+            indexeddb: true,
+            block_ads: true,
         };
         if let Ok(text) = std::fs::read_to_string(config_dir().join("browser.conf")) {
             for l in text.lines() {
@@ -109,6 +117,8 @@ impl Settings {
                     "font_size" => s.font_size = v.parse().ok().filter(|z| (60..=400).contains(z)).unwrap_or(128),
                     "renderer" if v == "servo" || v == "netsurf" => s.renderer = v.into(),
                     "intersection_observer" => s.intersection_observer = on,
+                    "indexeddb" => s.indexeddb = on,
+                    "block_ads" => s.block_ads = on,
                     _ => {}
                 }
             }
@@ -118,7 +128,7 @@ impl Settings {
 
     pub fn save(&self) {
         let text = format!(
-            "# The web browser's settings\nhome={}\nsearch={}\nbookmarks_bar={}\nstartup={}\njavascript={}\nimages={}\ncookies={}\ndo_not_track={}\nreferer={}\nzoom={}\nfont_size={}\nrenderer={}\nintersection_observer={}\n",
+            "# The web browser's settings\nhome={}\nsearch={}\nbookmarks_bar={}\nstartup={}\njavascript={}\nimages={}\ncookies={}\ndo_not_track={}\nreferer={}\nzoom={}\nfont_size={}\nrenderer={}\nintersection_observer={}\nindexeddb={}\nblock_ads={}\n",
             self.home,
             self.engine,
             self.bookmarks_bar as u8,
@@ -131,7 +141,9 @@ impl Settings {
             self.zoom,
             self.font_size,
             self.renderer,
-            self.intersection_observer as u8
+            self.intersection_observer as u8,
+            self.indexeddb as u8,
+            self.block_ads as u8
         );
         let _ = std::fs::write(config_dir().join("browser.conf"), text);
     }
@@ -177,7 +189,9 @@ pub fn save_site_zoom(z: &[(String, i32)]) {
 
 /// A page's error (page-errors.txt, for FoxLabs' browser report): TIME
 /// SITE: MESSAGE, a query string and fragment left out of addresses; the
-/// same line again counted, not repeated; the newest 64 KB kept
+/// same line again counted, not repeated; the newest 64 KB kept. Said in
+/// the browser's log too ("page error SITE: MESSAGE", B3 2026-12-22), so
+/// FoxLabs' site suite and `logs` show why a site stops
 pub fn page_error(site: &str, message: &str) {
     use std::io::Write;
     use std::sync::Mutex;
@@ -209,6 +223,7 @@ pub fn page_error(site: &str, message: &str) {
         *last = (key.clone(), 1);
     }
     let times = if last.1 > 1 { format!(" (x{})", last.1) } else { String::new() };
+    crate::say(&format!("page error {key}{times}"));
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let p = data_dir().join("page-errors.txt");
     if std::fs::metadata(&p).map(|md| md.len() > 65536).unwrap_or(false) {

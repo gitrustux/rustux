@@ -141,8 +141,8 @@ libclang (mozjs's bindings); `rustux-build` defaults to
 on PATH. rxdev (no root) has the LLVM 19.1.7 release in `~/opt/llvm-19`,
 its `clang-19`, `clang++-19`, `ld.lld-19`, `llvm-ar-19` in `~/opt/bin`:
 `PATH=$HOME/opt/bin:$PATH LIBCLANG_PATH=$HOME/opt/llvm-19/lib
-./build-rust.sh browser`. **The shipped browser (Web Browser 4.1.0-16, `prebuilt`
-SHA-256 `e0a055b6…`) was built with that LLVM, 19.1.7** (the official
+./build-rust.sh browser`. **The shipped browser (Web Browser 4.1.0-17, `prebuilt`
+SHA-256 `bb149fd8…`) was built with that LLVM, 19.1.7** (the official
 release, `LLVM-19.1.7-Linux-X64.tar.xz`, sha256
 `4a5ec53951a584ed36f80240f6fbf8fdd46b4cf6c7ee87cc2d5018dc37caf679`). Ubuntu 24.04's `clang-19` is
 19.1.1, so a build with the system's packages would likely come out different (not tried). Future
@@ -195,6 +195,26 @@ server's `dists/blackfox` is an empty folder (no signed Release, checked
 2026-12-21); the image's source now says blackfox, so stable must be
 published into blackfox (publish-repo.sh's stable writes both suites)
 or a new stable system cannot update.
+
+Groups 2-4 of the plan (2026-12-22, the owner: "continue with everything,
+do not stop to do a handoff for a build to me until you are done with
+0.2.61"): one release, **0.2.61** on all three architectures; 0.2.58-0.2.60
+were never built for the owner or published. The browser fixes (group 2),
+the look (group 3: `docs/DESIGN.md`, the compositor's V2-V6, the dock and
+workspaces in Settings), and the apps (group 4: FoxDen's Home and cards,
+Settings' cards, System Monitor 1.1.0 on the new `sysinfod`, FoxLabs' dots
+and site details). **Web apps** (the owner's request, from
+`~/incoming/guacable-webapp.zip`): `Kind: webapp` packages in rpg, the
+browser's `--app ID` window, `appctl webapp`, `scripts/run-webapp-test.sh`
+(passes), and `com.guacable.app` preinstalled as the first one
+(`docs/WEBAPPS.md`, its "As built" section lists what differs from the
+spec). The owner signs in to Guacable with Google on the PC: not tested
+here (no account; the test's sign-in is a local stand-in). Found on the
+way: `sysinfod` asking every process's TASK_STATS every 2 s lost console
+keystrokes, because `Vmar::stats` was quadratic in the mappings under the
+address space's spin lock; made linear, the probe lost none. Why a busy
+kernel drops keys at all (a keyboard queue not read in time, most likely)
+is not found: CHECKLIST.
 
 Applied: `_stepBP2` (2026-12-20; rustux `b1c81188`, rustica `5cac3a8`;
 0.2.55 built, the PC on it): A8a, A8 (installing on aarch64, packages per

@@ -120,6 +120,12 @@ impl Control {
     pub fn kind(&self) -> &str {
         self.get("Kind").unwrap_or("system")
     }
+    /// An app: a program (Kind: app) or a web app (Kind: webapp,
+    /// WEBAPPS.md: a site the browser shows in a window of its own), both
+    /// in /apps/ID with a manifest
+    pub fn is_app(&self) -> bool {
+        self.kind() == "app" || self.kind() == "webapp"
+    }
     pub fn summary(&self) -> &str {
         self.get("Description").map(|d| d.lines().next().unwrap_or("")).unwrap_or("")
     }
@@ -153,8 +159,8 @@ impl Control {
         }
         // (FoxDen step FD8: service, servers such as nginx, and driver;
         // both installed as system packages are, FoxDen shows them apart)
-        if !["system", "app", "service", "driver"].contains(&self.kind()) {
-            return Err(format!("{}: Kind is system, app, service or driver", self.kind()));
+        if !["system", "app", "webapp", "service", "driver"].contains(&self.kind()) {
+            return Err(format!("{}: Kind is system, app, webapp, service or driver", self.kind()));
         }
         if self.summary().trim().is_empty() {
             return Err("no Description (its first line is the summary)".into());
@@ -266,5 +272,5 @@ mod tests {
 
 /// A kind this rpg knows (an index may list others, for newer rpg)
 pub fn known_kind(c: &Control) -> bool {
-    ["system", "app", "service", "driver"].contains(&c.kind())
+    ["system", "app", "webapp", "service", "driver"].contains(&c.kind())
 }

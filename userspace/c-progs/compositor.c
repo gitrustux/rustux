@@ -80,6 +80,14 @@
 #define BTN 16          // title bar button size
 #define MIN_W 64
 #define MIN_H 32
+// The look (2026-12-22, V2, docs/DESIGN.md): rounded corners and a soft
+// shadow on framed windows that float (not maximised), flat title bar
+// buttons that light up under the pointer, the focused window's accent
+// outline (the active hint) unless the appearance turns it off
+#define RADIUS 8
+#define SHADOW 14       // how far the shadow reaches
+#define SHADOW_DY 3     // and how far down it is moved
+#define SHADOW_A 110    // its darkest (of 256)
 
 // The theme (2026-11-25): a theme file (themefile.h, the same files as the
 // toolkit's), and the colours of the title bars, menus and lock screen
@@ -107,7 +115,9 @@ static uint32_t cmix(uint32_t a, uint32_t b, int k256) {
 static void use_theme(const theme_t *t) {
     cur_theme = *t;
     const uint32_t *c = cur_theme.c;
-    ctheme = (ctheme_t){ cur_theme.name, c[TH_BG], c[TH_SURFACE], cmix(c[TH_SURFACE], c[TH_BG], 128), c[TH_TEXT],
+    // (V2: the title bar the window's own colour, merged with the app's
+    // header; the unfocused one's text dimmed)
+    ctheme = (ctheme_t){ cur_theme.name, c[TH_BG], c[TH_BG], c[TH_BG], c[TH_TEXT],
                          c[TH_MUTED], c[TH_PRIMARY], c[TH_RAISED], c[TH_DANGER], c[TH_BORDER], c[TH_SURFACE], c[TH_BG],
                          c[TH_HOVER] };
     theme_blob_len = theme_text(&cur_theme, theme_blob, sizeof theme_blob);
@@ -129,6 +139,8 @@ typedef struct {
     char title[RX_WINDOW_MAX_TITLE + 1];
     uint32_t cursor;            // the pointer's shape over its content (RX_WINDOW_CURSOR_*)
     char app[64];               // the app it belongs to (SET_APP), for the panel's icons
+    uint64_t typed;             // when it was last sent a key (a window brought forward by
+                                // itself never takes the keyboard from one being typed in)
     int x, y;                   // content's top left on the screen
     uint32_t w, h;              // content size (the committed buffer's)
     uint32_t *pix;              // our copy of what was committed
@@ -142,9 +154,16 @@ typedef struct {
     uint64_t close_deadline;    // after a close request, 0 if none
     uint32_t want_w, want_h;    // the size asked for with CONFIGURE (0: none pending)
     int panel;                  // the panel: no frame, docked at an edge, on top, never focused
+    // (a panel's) its edge, thickness, auto-hide, and whether it shows now
+    // (2026-12-22, V5: more than one, a top bar and a dock)
+    int pedge, psize, pauto, pshown;
     int tiled;                  // SNAP_*: filling a half or a quarter of the work area
     int desktop;                // the desktop's icons (step F12): the work area, no frame, below every window, blended over the wallpaper
     int ontop;                  // Always on top (the title bar's menu, 2026-12-09): above other windows, below the panel
+    int ws;                     // its workspace (V6, 2026-12-22): 0 to NWS - 1
+    int placed;                 // created where its app asked (a menu by the panel): never tiled automatically
+    int floating;               // moved by the user while tiling is automatic: left where it is
+    int mapped;                 // committed once: shown, and tiled if tiling is automatic
     // Its pop-up (RX_WINDOW_POPUP_SHOW, 2026-12-04): above every window,
     // anywhere on the screen; asked at (pop_rx, pop_ry) from the content's
     // top left, shown at (pop_x, pop_y) (moved onto the screen)
@@ -161,6 +180,24 @@ static window_t wins[MAX_WINDOWS];
 static int closing_all;   // "close-all" from the desktop: "closed" when done
 static int order[MAX_WINDOWS], norder;  // z-order, bottom first (indexes into wins)
 static int focus = -1;
+
+// Workspaces (V6, 2026-12-22): a window is on one; those of the others are
+// not drawn, hit or cycled through. Super+1..4 (or Ctrl+Alt+Left/Right)
+// shows one, Super+Shift+1..4 moves the focused window there; the panel
+// shows them (RX_WINDOW_EV_WORKSPACE) and asks for one (RX_WINDOW_WORKSPACE)
+#define NWS 4
+static int cur_ws;
+// Tiling (V3): automatic (the appearance's tiling=auto, the panel's tiling
+// menu) arranges the workspace's windows side by side with gaps between
+// them; gaps= their size
+static int auto_tile, gaps = 8;
+// The overview (V4): every window of the workspace at once (Super+W, the
+// panel's button); a click picks one
+static int overview_on, ov_hot = -1;
+
+static int away(const window_t *w) {
+    return !w->panel && !w->desktop && w->ws != cur_ws;
+}
 
 // A screenshot being taken (2026-12-10, AP1): one at a time, for a
 // windowless connection (RX_WINDOW_SCREENSHOT). phase: 0 none, 1 waiting
@@ -189,17 +226,21 @@ static size_t clipboard_len;
 // The panel (step F10): its edge (RX_WINDOW_EDGE_*), its thickness, and
 // auto-hide (then it takes no room and shows when the pointer reaches the
 // edge)
-static int panel_edge = RX_WINDOW_EDGE_BOTTOM, panel_size, panel_autohide, panel_shown = 1;
+// (per panel since 2026-12-22: window_t's pedge, psize, pauto, pshown)
 
-// What windows may use: the first head without the panel
+// What windows may use: the first head without the panels
 static void work_area(int *x, int *y, int *w, int *h) {
-    int r = panel_autohide ? 0 : panel_size;
     *x = 0; *y = 0; *w = (int)PW; *h = (int)PH;
-    switch (panel_edge) {
-    case RX_WINDOW_EDGE_TOP: *y = r; *h -= r; break;
-    case RX_WINDOW_EDGE_LEFT: *x = r; *w -= r; break;
-    case RX_WINDOW_EDGE_RIGHT: *w -= r; break;
-    default: *h -= r; break;
+    for (int k = 0; k < MAX_WINDOWS; k++) {
+        const window_t *p = &wins[k];
+        if (!p->used || !p->panel || p->pauto) continue;
+        int r = p->psize;
+        switch (p->pedge) {
+        case RX_WINDOW_EDGE_TOP: *y += r; *h -= r; break;
+        case RX_WINDOW_EDGE_LEFT: *x += r; *w -= r; break;
+        case RX_WINDOW_EDGE_RIGHT: *w -= r; break;
+        default: *h -= r; break;
+        }
     }
 }
 
@@ -209,7 +250,7 @@ static void popup_dismiss(int k);
 static void draw_popups(const rx_display_rect_t *r);
 
 // Tiling (step F13): the part of the work area a window snaps to
-enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNAP_MAX };
+enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNAP_MAX, SNAP_AUTO };
 static void snap_rect(int z, int *x, int *y, int *w, int *h) {
     int ax, ay, aw, ah;
     work_area(&ax, &ay, &aw, &ah);
@@ -283,6 +324,13 @@ static void frame_rect(const window_t *w, int *x, int *y, int *fw, int *fh) {
 static void damage_window(const window_t *w) {
     int x, y, fw, fh;
     frame_rect(w, &x, &y, &fw, &fh);
+    // (a floating window's shadow too: V2)
+    if (!w->fullscreen && !w->panel && !w->desktop && !w->maximized) {
+        x -= SHADOW;
+        y -= SHADOW;
+        fw += 2 * SHADOW;
+        fh += 2 * SHADOW + SHADOW_DY;
+    }
     add_damage(x, y, fw, fh);
     if (w->pop_on) add_damage(w->pop_x, w->pop_y, (int)w->pop_w, (int)w->pop_h);
 }
@@ -604,24 +652,155 @@ static void button_rect(const window_t *w, int k, int *x, int *y) {
     *y = w->y - TITLE_H + (TITLE_H - BTN) / 2;
 }
 
+// The title bar button under the pointer (lit), and the active hint
+static int hot_win = -1, hot_btn = -1;
+static int active_hint = 1;
+
+// Whether a window has the rounded, shadowed frame: a framed one that is
+// not maximised (tiled ones keep it: they have gaps)
+static int fancy(const window_t *w) {
+    return !w->fullscreen && !w->panel && !w->desktop && !w->maximized;
+}
+
+static float nsqrt(float v) {
+    if (v <= 0) return 0;
+    float x = v > 1 ? v : 1;
+    for (int i = 0; i < 12; i++) x = 0.5f * (x + v / x);
+    return x;
+}
+
+// How much of a rounded corner's pixel is inside (0-256): (x, y) from the
+// corner, 0 the outermost; a 4x4 sampling
+static int corner_cov[RADIUS][RADIUS];
+static void make_corner(void) {
+    for (int y = 0; y < RADIUS; y++)
+        for (int x = 0; x < RADIUS; x++) {
+            int in = 0;
+            for (int j = 0; j < 4; j++)
+                for (int i = 0; i < 4; i++) {
+                    float px = (float)x + (i + 0.5f) / 4, py = (float)y + (j + 0.5f) / 4;
+                    float dx = RADIUS - px, dy = RADIUS - py;
+                    if (dx * dx + dy * dy <= (float)(RADIUS * RADIUS)) in++;
+                }
+            corner_cov[y][x] = in * 16;
+        }
+}
+
+// The shadow under a floating window: what is below darkened, most near
+// the frame (moved down a little), fading out over SHADOW pixels
+static void draw_shadow(const window_t *w, const rx_display_rect_t *r) {
+    int fx, fy, fw, fh;
+    frame_rect(w, &fx, &fy, &fw, &fh);
+    int sx0 = fx, sy0 = fy + SHADOW_DY, sx1 = fx + fw, sy1 = fy + fh + SHADOW_DY;
+    int x0 = sx0 - SHADOW, y0 = sy0 - SHADOW, x1 = sx1 + SHADOW, y1 = sy1 + SHADOW;
+    if (x0 < (int)r->x) x0 = (int)r->x;
+    if (y0 < (int)r->y) y0 = (int)r->y;
+    if (x1 > (int)(r->x + r->w)) x1 = (int)(r->x + r->w);
+    if (y1 > (int)(r->y + r->h)) y1 = (int)(r->y + r->h);
+    for (int yy = y0; yy < y1; yy++) {
+        uint32_t *row = fbp + (uint64_t)yy * W;
+        // (inside the frame's rows, the window covers its middle)
+        int covered = yy >= fy + RADIUS && yy < fy + fh - RADIUS;
+        for (int xx = x0; xx < x1; xx++) {
+            if (covered && xx >= fx + RADIUS && xx < fx + fw - RADIUS) {
+                xx = fx + fw - RADIUS - 1;
+                continue;
+            }
+            float dx = xx < sx0 + RADIUS ? (float)(sx0 + RADIUS - xx) - 0.5f : xx >= sx1 - RADIUS ? (float)(xx - (sx1 - RADIUS)) + 0.5f : 0;
+            float dy = yy < sy0 + RADIUS ? (float)(sy0 + RADIUS - yy) - 0.5f : yy >= sy1 - RADIUS ? (float)(yy - (sy1 - RADIUS)) + 0.5f : 0;
+            if (dx < 0) dx = 0;
+            if (dy < 0) dy = 0;
+            float d = nsqrt(dx * dx + dy * dy) - RADIUS;
+            if (d >= SHADOW) continue;
+            float k = d <= 0 ? 1 : 1 - d / SHADOW;
+            int a = (int)(SHADOW_A * k * k);
+            if (a <= 0) continue;
+            uint32_t p = row[xx];
+            int keep = 256 - a;
+            row[xx] = ((((p >> 16) & 255) * keep >> 8) << 16) | ((((p >> 8) & 255) * keep >> 8) << 8) | ((p & 255) * keep >> 8);
+        }
+    }
+}
+
+// The four corners of a frame, kept from what was below before the
+// window is drawn, then put back where a corner is rounded off (the edge
+// in the border's colour)
+static uint32_t below[4][RADIUS][RADIUS];
+static void corners_keep(int fx, int fy, int fw, int fh, const rx_display_rect_t *r) {
+    for (int c = 0; c < 4; c++) {
+        int ox = c & 1 ? fx + fw - RADIUS : fx, oy = c & 2 ? fy + fh - RADIUS : fy;
+        for (int y = 0; y < RADIUS; y++)
+            for (int x = 0; x < RADIUS; x++) {
+                int px = ox + x, py = oy + y;
+                if (px < (int)r->x || py < (int)r->y || px >= (int)(r->x + r->w) || py >= (int)(r->y + r->h)) continue;
+                below[c][y][x] = fbp[(uint64_t)py * W + px];
+            }
+    }
+}
+
+static uint32_t mix256(uint32_t a, uint32_t b, int k) {
+    return cmix(a, b, k);
+}
+
+static void corners_cut(int fx, int fy, int fw, int fh, uint32_t edge, const rx_display_rect_t *r) {
+    for (int c = 0; c < 4; c++) {
+        int ox = c & 1 ? fx + fw - RADIUS : fx, oy = c & 2 ? fy + fh - RADIUS : fy;
+        for (int y = 0; y < RADIUS; y++)
+            for (int x = 0; x < RADIUS; x++) {
+                int px = ox + x, py = oy + y;
+                if (px < (int)r->x || py < (int)r->y || px >= (int)(r->x + r->w) || py >= (int)(r->y + r->h)) continue;
+                // (the corner's own coordinates: 0 the outermost)
+                int cxi = c & 1 ? RADIUS - 1 - x : x, cyi = c & 2 ? RADIUS - 1 - y : y;
+                int cov = corner_cov[cyi][cxi];
+                if (cov >= 256) continue;
+                // outside: what was below; the curve: the border's colour
+                // over it, as much as the pixel is inside
+                fbp[(uint64_t)py * W + px] = mix256(below[c][y][x], edge, cov);
+            }
+    }
+}
+
+// A flat button's light under the pointer: a disc
+static void disc(int x, int y, int d, uint32_t c, const rx_display_rect_t *r) {
+    float rad = (float)d / 2, cxf = (float)x + rad, cyf = (float)y + rad;
+    for (int yy = y; yy < y + d; yy++)
+        for (int xx = x; xx < x + d; xx++) {
+            if (xx < (int)r->x || yy < (int)r->y || xx >= (int)(r->x + r->w) || yy >= (int)(r->y + r->h)) continue;
+            float dx = (float)xx + 0.5f - cxf, dy = (float)yy + 0.5f - cyf;
+            float e = rad - nsqrt(dx * dx + dy * dy);
+            if (e <= 0) continue;
+            uint32_t *p = &fbp[(uint64_t)yy * W + xx];
+            *p = e >= 1 ? c : cmix(*p, c, (int)(e * 256));
+        }
+}
+
 static void draw_window(const window_t *w, int focused, const rx_display_rect_t *r) {
-    if (!w->fullscreen && !w->panel && !w->desktop) {
-        int fx, fy, fw, fh;
+    int round = fancy(w);
+    int fx = 0, fy = 0, fw = 0, fh = 0;
+    if (round) {
         frame_rect(w, &fx, &fy, &fw, &fh);
-        uint32_t bc = focused ? C_BORDER : C_BORDER_OFF;
+        draw_shadow(w, r);
+        corners_keep(fx, fy, fw, fh, r);
+    }
+    if (!w->fullscreen && !w->panel && !w->desktop) {
+        frame_rect(w, &fx, &fy, &fw, &fh);
+        uint32_t bc = focused && active_hint ? C_BORDER : C_BORDER_OFF;
         fill(fx, fy, fw, BORDER, bc, r);
         fill(fx, fy + fh - BORDER, fw, BORDER, bc, r);
         fill(fx, fy, BORDER, fh, bc, r);
         fill(fx + fw - BORDER, fy, BORDER, fh, bc, r);
         fill(w->x, w->y - TITLE_H, (int)w->w, TITLE_H, focused ? C_TITLE : C_TITLE_OFF, r);
         int bx, by;
+        int me = (int)(w - wins);
         for (int k = 0; k < 3; k++) {
             button_rect(w, k, &bx, &by);
             if (bx < w->x + 8) break;
-            uint32_t c = focused ? (k == 0 ? C_CLOSE : C_BUTTON) : C_BORDER_OFF;
-            fill(bx, by, BTN, BTN, c, r);
+            // Flat: the symbol alone, a disc under the pointer (the close
+            // button's in the danger colour)
+            int lit = hot_win == me && hot_btn == k;
+            if (lit) disc(bx - 2, by - 2, BTN + 4, k == 0 ? C_CLOSE : th->hover, r);
             // The symbols: x, a square, a line
-            uint32_t ink = focused ? C_TEXT : C_TEXT_OFF;
+            uint32_t ink = lit && k == 0 ? 0xFFFFFF : focused ? C_TEXT : C_TEXT_OFF;
             if (k == 0)
                 for (int i = 4; i < BTN - 4; i++) {
                     fill(bx + i, by + i, 1, 1, ink, r);
@@ -642,7 +821,10 @@ static void draw_window(const window_t *w, int focused, const rx_display_rect_t 
     int x0 = w->x > (int)r->x ? w->x : (int)r->x, y0 = w->y > (int)r->y ? w->y : (int)r->y;
     int x1 = w->x + (int)w->w < (int)(r->x + r->w) ? w->x + (int)w->w : (int)(r->x + r->w);
     int y1 = w->y + (int)w->h < (int)(r->y + r->h) ? w->y + (int)w->h : (int)(r->y + r->h);
-    if (x1 <= x0) return;
+    if (x1 <= x0 || y1 <= y0) {
+        if (round) corners_cut(fx, fy, fw, fh, focused && active_hint ? C_BORDER : C_BORDER_OFF, r);
+        return;
+    }
     if (w->desktop) {
         // Premultiplied alpha in the top byte: over what is below
         for (int yy = y0; yy < y1; yy++) {
@@ -666,6 +848,7 @@ static void draw_window(const window_t *w, int focused, const rx_display_rect_t 
     }
     for (int yy = y0; yy < y1; yy++)
         memcpy(fbp + (uint64_t)yy * W + x0, w->pix + (uint64_t)(yy - w->y) * w->w + (x0 - w->x), (size_t)(x1 - x0) * 4);
+    if (round) corners_cut(fx, fy, fw, fh, focused && active_hint ? C_BORDER : C_BORDER_OFF, r);
 }
 
 static void draw_cursor(const rx_display_rect_t *r) {
@@ -993,6 +1176,10 @@ static void draw_shot_area(const rx_display_rect_t *r) {
 
 static void compose(void);
 static void notify(const char *t, uint32_t n);
+static void draw_overview(const rx_display_rect_t *r);
+static void arrange(void);
+static void untile_all(void);
+static void ov_collect(void);
 
 // The screenshot's answer: the pixels of (x, y, w, h) as the screen shows
 // them without the asking app's windows, the pointer and notifications; w
@@ -1097,12 +1284,19 @@ static void compose(void) {
         if (locked) {
             draw_lock(r);
         } else {
+            int ov_drawn = 0;
             for (int k = 0; k < norder; k++) {
                 const window_t *w = &wins[order[k]];
-                if (w->minimized || !w->pix || (w->panel && !panel_shown)) continue;
+                if (w->minimized || !w->pix || (w->panel && !w->pshown) || away(w)) continue;
+                if (overview_on && !w->panel) continue;
                 if (shot_capturing && shot.hide[0] && !strcmp(w->app, shot.hide)) continue;
+                if (overview_on && w->panel && !ov_drawn) {
+                    draw_overview(r);
+                    ov_drawn = 1;
+                }
                 draw_window(w, order[k] == focus, r);
             }
+            if (overview_on && !ov_drawn) draw_overview(r);
             draw_popups(r);
             draw_snap(r);
             if (!shot_capturing) draw_toasts(r);
@@ -1172,6 +1366,16 @@ static void notify_panels(void) {
     for (int p = 0; p < MAX_WINDOWS; p++) {
         if (!wins[p].used || !wins[p].panel) continue;
         rx_window_event_t ev;
+        // The workspaces: the one shown, how many, those with windows (V6)
+        memset(&ev, 0, sizeof ev);
+        ev.op = RX_WINDOW_EV_WORKSPACE;
+        ev.flags = (uint32_t)cur_ws;
+        ev.x = NWS;
+        for (int k = 0; k < MAX_WINDOWS; k++)
+            if (wins[k].used && !wins[k].panel && !wins[k].desktop) ev.y |= 1 << wins[k].ws;
+        ev.w = (uint32_t)auto_tile;
+        ev.h = (uint32_t)overview_on;
+        send_event(&wins[p], &ev);
         memset(&ev, 0, sizeof ev);
         ev.op = RX_WINDOW_EV_WINDOW_INFO;
         ev.x = -1;
@@ -1182,7 +1386,7 @@ static void notify_panels(void) {
             memset(&ev, 0, sizeof ev);
             ev.op = RX_WINDOW_EV_WINDOW_INFO;
             ev.x = order[i];
-            ev.flags = (order[i] == focus ? 1u : 0u) | (w->minimized ? 2u : 0u);
+            ev.flags = (order[i] == focus ? 1u : 0u) | (w->minimized ? 2u : 0u) | ((uint32_t)w->ws << 8);
             snprintf(ev.text, sizeof ev.text, "%s", w->title);
             // The app, a 0 byte, the whole title (as much as fits)
             size_t al = strlen(w->app);
@@ -1210,6 +1414,9 @@ static void read_appearance(int fd, char *theme, size_t tn, char *wall, size_t w
         if (!strcmp(l, "blank")) idle_minutes = atoi(v) < 0 ? 0 : atoi(v);
         if (!strcmp(l, "screensaver")) snprintf(saver_kind, sizeof saver_kind, "%s", v);
         if (!strcmp(l, "lock_on_blank")) idle_lock = !strcmp(v, "yes") || !strcmp(v, "1") || !strcmp(v, "true");
+        if (!strcmp(l, "tiling")) auto_tile = !strcmp(v, "auto");
+        if (!strcmp(l, "gaps")) gaps = atoi(v) < 0 ? 0 : atoi(v) > 40 ? 40 : atoi(v);
+        if (!strcmp(l, "active_hint")) active_hint = !(!strcmp(v, "no") || !strcmp(v, "0") || !strcmp(v, "false"));
     }
 }
 
@@ -1235,6 +1442,10 @@ static void load_appearance(int force) {
         conf_size = -1;
     }
     char theme[32] = "blackfox", wall[256] = "blackfox";
+    int hint_was = active_hint, tile_was = auto_tile, gaps_was = gaps;
+    active_hint = 1;
+    auto_tile = 0;
+    gaps = 8;
     idle_minutes = 15;
     idle_lock = 0;
     snprintf(saver_kind, sizeof saver_kind, "blank");
@@ -1264,7 +1475,13 @@ static void load_appearance(int force) {
     char blob[sizeof theme_blob];
     int bl = theme_text(&nt, blob, sizeof blob);
     int changed = strcmp(nt.name, cur_theme.name) || bl != theme_blob_len || memcmp(blob, theme_blob, (size_t)bl) ||
-                  strcmp(wall, wall_choice) || force;
+                  strcmp(wall, wall_choice) || force || hint_was != active_hint;
+    if (tile_was != auto_tile || gaps_was != gaps) {
+        vlog("tiling %s, gaps %d\n", auto_tile ? "automatic" : "off", gaps);
+        if (auto_tile) arrange();
+        else untile_all();
+        notify_panels();
+    }
     if (!changed) return;
     int wall_changed = strcmp(wall, wall_choice) || force || !wallpaper;
     use_theme(&nt);
@@ -1430,7 +1647,7 @@ static void restack(void) {
 // The topmost window that is not minimised (nor a panel or the desktop), or -1
 static int top_window(void) {
     for (int i = norder - 1; i >= 0; i--)
-        if (!wins[order[i]].minimized && !wins[order[i]].panel && !wins[order[i]].desktop) return order[i];
+        if (!wins[order[i]].minimized && !wins[order[i]].panel && !wins[order[i]].desktop && !away(&wins[order[i]])) return order[i];
     return -1;
 }
 
@@ -1563,6 +1780,7 @@ static int popup_at(int x, int y) {
 }
 
 static void remove_window(int k, const char *why) {
+    if (hot_win == k) hot_win = -1;
     window_t *w = &wins[k];
     vlog("window \"%s\" removed (%s)\n", w->title, why);
     damage_window(w);
@@ -1582,14 +1800,17 @@ static void remove_window(int k, const char *why) {
     if (grab_win == k) grab_win = -1;
     int was_panel = w->panel;
     memset(w, 0, sizeof *w);
-    if (was_panel) {
-        panel_size = 0;
-        relayout();
-    }
+    if (was_panel) relayout();
     if (focus == k) {
         focus = -1;
         set_focus(top_window());
     }
+    if (overview_on) {
+        ov_hot = -1;
+        ov_collect();
+        add_damage(0, 0, (int)W, (int)H);
+    }
+    arrange();
     notify_panels();
 }
 
@@ -1646,16 +1867,20 @@ static void tile(int k, int z) {
     if (z == SNAP_NONE) {
         if (w->maximized) toggle_maximize(k);
         else if (w->tiled) {
+            if (w->tiled == SNAP_AUTO) w->floating = 1;
             w->tiled = 0;
             restore_geometry(w);
             vlog("window \"%s\" untiled\n", w->title);
+            arrange();
         }
         return;
     }
     if (!w->maximized && !w->tiled) save_geometry(w);
     w->maximized = 0;
+    if (w->tiled == SNAP_AUTO) w->floating = 1; // (tiled by hand: no longer arranged)
     w->tiled = z;
     place_in(w, z);
+    arrange();
     static const char *names[] = { "", "left", "right", "top left", "top right", "bottom left", "bottom right" };
     vlog("window \"%s\" tiled %s\n", w->title, names[z]);
     send_state(w);
@@ -1664,11 +1889,11 @@ static void tile(int k, int z) {
 // The panel at its edge
 static void place_panel(window_t *w) {
     damage_window(w);
-    switch (panel_edge) {
-    case RX_WINDOW_EDGE_TOP: w->x = 0; w->y = 0; configure(w, PW, (uint32_t)panel_size); break;
-    case RX_WINDOW_EDGE_LEFT: w->x = 0; w->y = 0; configure(w, (uint32_t)panel_size, PH); break;
-    case RX_WINDOW_EDGE_RIGHT: w->x = (int)PW - panel_size; w->y = 0; configure(w, (uint32_t)panel_size, PH); break;
-    default: w->x = 0; w->y = (int)PH - panel_size; configure(w, PW, (uint32_t)panel_size); break;
+    switch (w->pedge) {
+    case RX_WINDOW_EDGE_TOP: w->x = 0; w->y = 0; configure(w, PW, (uint32_t)w->psize); break;
+    case RX_WINDOW_EDGE_LEFT: w->x = 0; w->y = 0; configure(w, (uint32_t)w->psize, PH); break;
+    case RX_WINDOW_EDGE_RIGHT: w->x = (int)PW - w->psize; w->y = 0; configure(w, (uint32_t)w->psize, PH); break;
+    default: w->x = 0; w->y = (int)PH - w->psize; configure(w, PW, (uint32_t)w->psize); break;
     }
     damage_window(w);
 }
@@ -1693,6 +1918,8 @@ static void relayout(void) {
             configure(w, PW, PH);
         } else if (w->maximized) {
             place_in(w, SNAP_MAX);
+        } else if (w->tiled == SNAP_AUTO) {
+            // (arrange(), below)
         } else if (w->tiled) {
             place_in(w, w->tiled);
         } else {
@@ -1704,6 +1931,267 @@ static void relayout(void) {
             damage_window(w);
         }
     }
+    arrange();
+}
+
+// ---- automatic tiling (V3), workspaces (V6), the overview (V4) ----
+
+// The workspace's windows side by side (tiling=auto): one fills the work
+// area, two share it, more: the first on the left half, the others one
+// above another on the right; gaps between them and around. Not those
+// placed by their app (menus), moved by the user, maximised, full screen,
+// minimised or always on top.
+static void arrange(void) {
+    if (!auto_tile) return;
+    int ax, ay, aw, ah;
+    work_area(&ax, &ay, &aw, &ah);
+    int list[MAX_WINDOWS], n = 0;
+    for (int k = 0; k < MAX_WINDOWS; k++) {
+        window_t *w = &wins[k];
+        if (!w->used || !w->mapped || w->panel || w->desktop || w->minimized || w->fullscreen || w->maximized || w->placed ||
+            w->floating || w->ontop || w->ws != cur_ws)
+            continue;
+        list[n++] = k;
+    }
+    int g = gaps;
+    for (int i = 0; i < n; i++) {
+        int x, y, fw, fh;
+        if (n == 1) {
+            x = ax + g; y = ay + g; fw = aw - 2 * g; fh = ah - 2 * g;
+        } else {
+            int lw = (aw - 3 * g) / 2;
+            if (i == 0) {
+                x = ax + g; y = ay + g; fw = lw; fh = ah - 2 * g;
+            } else {
+                int m = n - 1, j = i - 1, ch = (ah - g * (m + 1)) / m;
+                x = ax + 2 * g + lw;
+                y = ay + g + j * (ch + g);
+                fw = aw - 3 * g - lw;
+                fh = j == m - 1 ? ay + ah - g - y : ch;
+            }
+        }
+        window_t *w = &wins[list[i]];
+        if (w->tiled != SNAP_AUTO) {
+            if (!w->tiled) save_geometry(w);
+            w->tiled = SNAP_AUTO;
+            send_state(w);
+        }
+        int nw = fw - 2 * BORDER, nh = fh - TITLE_H - 2 * BORDER;
+        if (nw < MIN_W) nw = MIN_W;
+        if (nh < MIN_H) nh = MIN_H;
+        int nx = x + BORDER, ny = y + TITLE_H + BORDER;
+        if (nx != w->x || ny != w->y || (uint32_t)nw != w->w || (uint32_t)nh != w->h) {
+            damage_window(w);
+            w->x = nx;
+            w->y = ny;
+            configure(w, (uint32_t)nw, (uint32_t)nh);
+            damage_window(w);
+        }
+    }
+}
+
+// Tiling turned off: every window as it was before
+static void untile_all(void) {
+    for (int k = 0; k < MAX_WINDOWS; k++) {
+        window_t *w = &wins[k];
+        w->floating = 0;
+        if (!w->used || w->tiled != SNAP_AUTO) continue;
+        w->tiled = 0;
+        restore_geometry(w);
+        send_state(w);
+        vlog("window \"%s\" untiled to %ux%u at %d,%d\n", w->title, w->sw, w->sh, w->sx, w->sy);
+    }
+}
+
+static void show_ws(int n) {
+    if (n < 0 || n >= NWS || n == cur_ws) return;
+    cur_ws = n;
+    vlog("workspace %d\n", n + 1);
+    if (focus >= 0 && wins[focus].used && away(&wins[focus])) {
+        popup_dismiss(focus);
+        send_simple(&wins[focus], RX_WINDOW_EV_FOCUS, 0);
+        focus = -1;
+    }
+    set_focus(top_window());
+    arrange();
+    add_damage(0, 0, (int)W, (int)H);
+    notify_panels();
+}
+
+static void move_to_ws(int k, int n) {
+    window_t *w = &wins[k];
+    if (n < 0 || n >= NWS || w->panel || w->desktop || w->ws == n) return;
+    damage_window(w);
+    popup_dismiss(k);
+    w->ws = n;
+    vlog("window \"%s\" to workspace %d\n", w->title, n + 1);
+    if (focus == k) {
+        send_simple(w, RX_WINDOW_EV_FOCUS, 0);
+        focus = -1;
+        set_focus(top_window());
+    }
+    arrange();
+    notify_panels();
+}
+
+// The overview's places: the workspaces down the left, the windows of the
+// one shown in a grid
+#define OV_STRIP 150
+static int ov_list[MAX_WINDOWS], ov_n;
+
+static void ov_collect(void) {
+    ov_n = 0;
+    for (int i = 0; i < norder; i++) {
+        const window_t *w = &wins[order[i]];
+        if (!w->used || !w->pix || w->panel || w->desktop || away(w)) continue;
+        ov_list[ov_n++] = order[i];
+    }
+}
+
+static void ov_ws_rect(int n, int *x, int *y, int *w, int *h) {
+    int ax, ay, aw, ah;
+    work_area(&ax, &ay, &aw, &ah);
+    *x = ax + 20;
+    *w = OV_STRIP - 30;
+    *h = (*w) * (int)PH / ((int)PW ? (int)PW : 1);
+    *y = ay + 40 + n * (*h + 16);
+}
+
+// A window's place in the grid: its cell's thumbnail (the frame scaled)
+static void ov_thumb(int i, int *x, int *y, int *tw, int *th2) {
+    int ax, ay, aw, ah;
+    work_area(&ax, &ay, &aw, &ah);
+    int x0 = ax + OV_STRIP + 20, y0 = ay + 40, gw = aw - OV_STRIP - 60, gh = ah - 80;
+    int cols = 1;
+    while (cols * cols < ov_n) cols++;
+    int rows = (ov_n + cols - 1) / cols;
+    if (rows < 1) rows = 1;
+    int cw = gw / cols, ch = gh / rows;
+    int c = i % cols, rw = i / cols;
+    const window_t *w = &wins[ov_list[i]];
+    int fwid = (int)w->w + 2 * BORDER, fhei = (int)w->h + TITLE_H + 2 * BORDER;
+    int mw = cw - 32, mh = ch - 48;
+    if (mw < 16) mw = 16;
+    if (mh < 16) mh = 16;
+    // fitted, never larger than the window itself
+    int tw0 = fwid, th0 = fhei;
+    if (tw0 > mw) { th0 = th0 * mw / tw0; tw0 = mw; }
+    if (th0 > mh) { tw0 = tw0 * mh / th0; th0 = mh; }
+    *tw = tw0 > 8 ? tw0 : 8;
+    *th2 = th0 > 8 ? th0 : 8;
+    *x = x0 + c * cw + (cw - *tw) / 2;
+    *y = y0 + rw * ch + (ch - 24 - *th2) / 2;
+}
+
+static int ov_at(int px, int py, int *ws) {
+    *ws = -1;
+    for (int n = 0; n < NWS; n++) {
+        int x, y, w, h;
+        ov_ws_rect(n, &x, &y, &w, &h);
+        if (px >= x && px < x + w && py >= y && py < y + h) {
+            *ws = n;
+            return -1;
+        }
+    }
+    for (int i = 0; i < ov_n; i++) {
+        int x, y, tw, th2;
+        ov_thumb(i, &x, &y, &tw, &th2);
+        if (px >= x && px < x + tw && py >= y && py < y + th2 + 24) return i;
+    }
+    return -1;
+}
+
+static void overview(int on) {
+    if (on == overview_on) return;
+    if (on && focus >= 0) popup_dismiss(focus);
+    overview_on = on;
+    ov_hot = -1;
+    ov_collect();
+    vlog("overview %s (%d windows)\n", on ? "on" : "off", ov_n);
+    add_damage(0, 0, (int)W, (int)H);
+    notify_panels();
+}
+
+static void rect_outline(int x, int y, int w, int h, int t, uint32_t c, const rx_display_rect_t *r) {
+    fill(x, y, w, t, c, r);
+    fill(x, y + h - t, w, t, c, r);
+    fill(x, y, t, h, c, r);
+    fill(x + w - t, y, t, h, c, r);
+}
+
+static void draw_overview(const rx_display_rect_t *r) {
+    // The desktop dimmed under it
+    for (uint32_t yy = r->y; yy < r->y + r->h; yy++) {
+        uint32_t *p = fbp + (uint64_t)yy * W;
+        for (uint32_t xx = r->x; xx < r->x + r->w; xx++) p[xx] = (p[xx] >> 1) & 0x7F7F7F;
+    }
+    // The workspaces: a box each, the one shown in the accent, a dot for
+    // each window on it
+    for (int n = 0; n < NWS; n++) {
+        int x, y, w, h;
+        ov_ws_rect(n, &x, &y, &w, &h);
+        fill(x, y, w, h, n == cur_ws ? th->hover : th->surface, r);
+        rect_outline(x, y, w, h, n == cur_ws ? 2 : 1, n == cur_ws ? C_BORDER : C_BUTTON, r);
+        char label[16];
+        snprintf(label, sizeof label, "%d", n + 1);
+        text(x + 8, y + 6, label, w - 16, C_TEXT, r);
+        int dots = 0;
+        for (int k = 0; k < MAX_WINDOWS; k++)
+            if (wins[k].used && !wins[k].panel && !wins[k].desktop && wins[k].ws == n && dots < 8) {
+                fill(x + 8 + dots * 12, y + h - 14, 8, 8, C_TEXT_OFF, r);
+                dots++;
+            }
+    }
+    // The windows, scaled down (each pixel the nearest of the window's)
+    for (int i = 0; i < ov_n; i++) {
+        const window_t *w = &wins[ov_list[i]];
+        int x, y, tw, th2;
+        ov_thumb(i, &x, &y, &tw, &th2);
+        int fwid = (int)w->w + 2 * BORDER, fhei = (int)w->h + TITLE_H + 2 * BORDER;
+        int y0 = y > (int)r->y ? y : (int)r->y, y1 = y + th2 < (int)(r->y + r->h) ? y + th2 : (int)(r->y + r->h);
+        int x0 = x > (int)r->x ? x : (int)r->x, x1 = x + tw < (int)(r->x + r->w) ? x + tw : (int)(r->x + r->w);
+        for (int yy = y0; yy < y1; yy++) {
+            int sy = (yy - y) * fhei / th2 - TITLE_H - BORDER;
+            uint32_t *dst = fbp + (uint64_t)yy * W;
+            for (int xx = x0; xx < x1; xx++) {
+                int sx = (xx - x) * fwid / tw - BORDER;
+                dst[xx] = sy < 0 || sx < 0 || sx >= (int)w->w || sy >= (int)w->h ? C_TITLE : w->pix[(uint64_t)sy * w->w + (uint32_t)sx];
+            }
+        }
+        rect_outline(x - 2, y - 2, tw + 4, th2 + 4, 2, i == ov_hot ? C_BORDER : C_BORDER_OFF, r);
+        text(x, y + th2 + 6, w->title, tw, i == ov_hot ? C_TEXT : C_TEXT_OFF, r);
+    }
+    if (!ov_n) text((int)PW / 2 - 80, (int)PH / 2, "No windows here", 200, C_TEXT_OFF, r);
+}
+
+// The pointer in the overview: a window picked, a workspace shown, or
+// anywhere else the overview closed
+static void overview_pointer(int pressed) {
+    int ws, i = ov_at(cx, cy, &ws);
+    if (i != ov_hot) {
+        ov_hot = i;
+        add_damage(0, 0, (int)W, (int)H);
+    }
+    if (!(pressed & 1)) return;
+    if (ws >= 0) {
+        show_ws(ws);
+        ov_collect();
+        add_damage(0, 0, (int)W, (int)H);
+        return;
+    }
+    if (i >= 0) {
+        int k = ov_list[i];
+        overview(0);
+        if (wins[k].minimized) {
+            wins[k].minimized = 0;
+            send_state(&wins[k]);
+        }
+        raise(k);
+        set_focus(k);
+        arrange();
+        return;
+    }
+    overview(0);
 }
 
 static void toggle_maximize(int k) {
@@ -1721,6 +2209,7 @@ static void toggle_maximize(int k) {
     }
     vlog("window \"%s\" %s\n", w->title, w->maximized ? "maximized" : "restored");
     send_state(w);
+    arrange();
 }
 
 static void set_fullscreen(int k, int on) {
@@ -1738,6 +2227,9 @@ static void set_fullscreen(int k, int on) {
         w->fullscreen = 0;
         if (w->maximized) {
             place_in(w, SNAP_MAX);
+        } else if (w->tiled == SNAP_AUTO) {
+            // (arrange() below puts it back)
+            w->x = -10000;
         } else if (w->tiled) {
             place_in(w, w->tiled);
         } else {
@@ -1747,6 +2239,7 @@ static void set_fullscreen(int k, int on) {
     damage_window(w);
     vlog("window \"%s\" full screen %s\n", w->title, on ? "on" : "off");
     send_state(w);
+    arrange();
 }
 
 static void minimize(int k) {
@@ -1756,6 +2249,7 @@ static void minimize(int k) {
     damage_window(w);
     vlog("window \"%s\" minimized\n", w->title);
     send_state(w);
+    arrange();
     notify_panels();
     if (focus == k) {
         focus = -1;
@@ -1824,6 +2318,8 @@ static int new_window(rx_handle_t ch, const rx_window_req_t *r, const char *payl
     if (take_buffer(w, vmo, r->w, r->h) < 0) return -EINVAL;
     w->used = 1;
     w->ch = ch;
+    w->ws = cur_ws;
+    w->placed = r->x != -1 || r->y != -1;
     order[norder++] = k;
     fit_new(w);
     vlog("window \"%s\" %ux%u at %d,%d\n", w->title, w->w, w->h, w->x, w->y);
@@ -1845,9 +2341,13 @@ static void commit(window_t *w, const rx_window_rect_t *rects, uint32_t n) {
         if (r.h > w->h - r.y) r.h = w->h - r.y;
         for (uint32_t y = r.y; y < r.y + r.h; y++)
             memcpy(w->pix + (uint64_t)y * w->w + r.x, w->client + (uint64_t)y * w->w + r.x, (size_t)r.w * 4);
-        if (!w->minimized) add_damage(w->x + (int)r.x, w->y + (int)r.y, (int)r.w, (int)r.h);
+        if (!w->minimized && !away(w) && !overview_on) add_damage(w->x + (int)r.x, w->y + (int)r.y, (int)r.w, (int)r.h);
     }
     w->committed = 1;
+    if (!w->mapped) {
+        w->mapped = 1;
+        if (auto_tile && !w->panel && !w->desktop && !w->placed) arrange();
+    }
 }
 
 // A notification (top right, 5 s; the oldest goes when there are three)
@@ -2104,10 +2604,10 @@ static int client_messages(int k) {
                     set_focus(top_window());
                 }
                 w->panel = 1;
-                panel_edge = RX_WINDOW_EDGE_BOTTOM;
-                panel_size = (int)w->h;
-                panel_autohide = 0;
-                panel_shown = 1;
+                w->pedge = RX_WINDOW_EDGE_BOTTOM;
+                w->psize = (int)w->h;
+                w->pauto = 0;
+                w->pshown = 1;
                 place_panel(w);
                 raise(k);
                 relayout();
@@ -2120,26 +2620,58 @@ static int client_messages(int k) {
             // The panel's edge (flags), thickness (x) and auto-hide (y)
             if (w->panel && r.flags <= RX_WINDOW_EDGE_RIGHT && r.x >= 24 && r.x <= 400) {
                 damage_window(w);
-                panel_edge = (int)r.flags;
-                panel_size = r.x;
-                panel_autohide = r.y != 0;
-                panel_shown = !panel_autohide;
+                w->pedge = (int)r.flags;
+                w->psize = r.x;
+                w->pauto = r.y != 0;
+                w->pshown = !w->pauto;
                 static const char *edges[] = { "bottom", "top", "left", "right" };
-                vlog("panel: %s, %d, %s\n", edges[panel_edge], panel_size, panel_autohide ? "auto-hide" : "always shown");
+                vlog("panel: %s, %d, %s\n", edges[w->pedge], w->psize, w->pauto ? "auto-hide" : "always shown");
                 relayout();
             }
             break;
         case RX_WINDOW_ACTIVATE:
+            // A window brought forward by itself (x = -1; WEBAPPS.md: a web
+            // app started again, its one window shown): raised and focused,
+            // shown from another workspace or minimised, unless the user is
+            // typing in another window (a key there in the last 2 s: it
+            // only says so then, so typing never goes to it unasked)
+            if (!w->panel && !w->desktop && r.x == -1) {
+                int typing = focus >= 0 && focus != k && wins[focus].used && rx_clock_get_monotonic() - wins[focus].typed < 2000000000ull;
+                if (typing) {
+                    vlog("window \"%s\" asked to come forward: not while \"%s\" is typed in\n", w->title, wins[focus].title);
+                    break;
+                }
+                if (away(w)) show_ws(w->ws);
+                if (w->minimized) {
+                    w->minimized = 0;
+                    send_state(w);
+                }
+                raise(k);
+                set_focus(k);
+                arrange();
+                damage_window(w);
+                notify_panels();
+                vlog("window \"%s\" brought forward (by itself)\n", w->title);
+                break;
+            }
             if (w->panel && r.x >= 0 && r.x < MAX_WINDOWS && wins[r.x].used && !wins[r.x].panel) {
                 window_t *t = &wins[r.x];
                 if (r.flags & RX_WINDOW_ACTIVATE_CLOSE) {
                     vlog("panel: close \"%s\"\n", t->title);
                     request_close(r.x);
+                } else if (away(t)) {
+                    // (on another workspace: that one shown, V6)
+                    t->minimized = 0;
+                    show_ws(t->ws);
+                    raise(r.x);
+                    set_focus(r.x);
+                    arrange();
                 } else if (t->minimized) {
                     t->minimized = 0;
                     send_state(t);
                     raise(r.x);
                     set_focus(r.x);
+                    arrange();
                 } else if (focus == r.x) {
                     minimize(r.x);
                 } else {
@@ -2149,6 +2681,19 @@ static int client_messages(int k) {
                 damage_window(t);
                 notify_panels();
             }
+            break;
+        case RX_WINDOW_WORKSPACE:
+            // (the panel) a workspace shown (flags), or with x = 1 the
+            // focused window moved there
+            if (w->panel && r.flags < NWS) {
+                if (r.x == 1 && focus >= 0) move_to_ws(focus, (int)r.flags);
+                else show_ws((int)r.flags);
+            }
+            break;
+        case RX_WINDOW_OVERVIEW:
+            // (the panel) the overview opened or closed (flags 1 or 0;
+            // 2 toggled)
+            if (w->panel) overview(r.flags == 2 ? !overview_on : r.flags == 1);
             break;
         case RX_WINDOW_NOTIFY:
             notify(payload, plen);
@@ -2278,7 +2823,8 @@ static int hit(int px, int py, int *which, int *edges) {
     for (int i = norder - 1; i >= 0; i--) {
         int k = order[i];
         const window_t *w = &wins[k];
-        if (w->minimized || (w->panel && !panel_shown)) continue;
+        if (w->minimized || (w->panel && !w->pshown) || away(w)) continue;
+        if (overview_on && !w->panel) continue;
         *which = k;
         if (px >= w->x && px < w->x + (int)w->w && py >= w->y && py < w->y + (int)w->h) return HIT_CONTENT;
         if (w->fullscreen || w->panel || w->desktop) continue;
@@ -2324,6 +2870,30 @@ static void update_cursor_shape(void) {
         int h = hit(cx, cy, &k, &e);
         if (h == HIT_CONTENT && k >= 0) s = wins[k].cursor;
         else if (h == HIT_RESIZE) s = resize_shape(e);
+    }
+    // The title bar button under the pointer lights up (V2)
+    {
+        int k = -1, e = 0, hk = -1, hb = -1;
+        if (!locked && !saver_on && drag == DRAG_NONE) {
+            int h = hit(cx, cy, &k, &e);
+            if (h == HIT_CLOSE || h == HIT_MAX || h == HIT_MIN) {
+                hk = k;
+                hb = h == HIT_CLOSE ? 0 : h == HIT_MAX ? 1 : 2;
+            }
+        }
+        if (hk != hot_win || hb != hot_btn) {
+            int bx, by;
+            if (hot_win >= 0 && wins[hot_win].used) {
+                button_rect(&wins[hot_win], hot_btn, &bx, &by);
+                add_damage(bx - 3, by - 3, BTN + 6, BTN + 6);
+            }
+            hot_win = hk;
+            hot_btn = hb;
+            if (hk >= 0) {
+                button_rect(&wins[hk], hb, &bx, &by);
+                add_damage(bx - 3, by - 3, BTN + 6, BTN + 6);
+            }
+        }
     }
     if (s >= RX_WINDOW_CURSOR_COUNT) s = RX_WINDOW_CURSOR_ARROW;
     if (s == cur_shape) return;
@@ -2443,26 +3013,33 @@ static void pointer_event(const rx_input_event_t *e) {
         return;
     }
     int moved = cx != ox || cy != oy;
-    if (panel_autohide && panel_size && moved && drag == DRAG_NONE) {
-        int near;
-        switch (panel_edge) {
-        case RX_WINDOW_EDGE_TOP: near = cy <= (panel_shown ? panel_size : 1); break;
-        case RX_WINDOW_EDGE_LEFT: near = cx <= (panel_shown ? panel_size : 1); break;
-        case RX_WINDOW_EDGE_RIGHT: near = cx >= (int)PW - (panel_shown ? panel_size : 2); break;
-        default: near = cy >= (int)PH - (panel_shown ? panel_size : 2); break;
+    for (int pk = 0; pk < MAX_WINDOWS && moved && drag == DRAG_NONE; pk++) {
+        window_t *p = &wins[pk];
+        if (!p->used || !p->panel || !p->pauto || !p->psize) continue;
+        int near, sz = p->psize, sh = p->pshown;
+        switch (p->pedge) {
+        case RX_WINDOW_EDGE_TOP: near = cy <= (sh ? sz : 1); break;
+        case RX_WINDOW_EDGE_LEFT: near = cx <= (sh ? sz : 1); break;
+        case RX_WINDOW_EDGE_RIGHT: near = cx >= (int)PW - (sh ? sz : 2); break;
+        default: near = cy >= (int)PH - (sh ? sz : 2); break;
         }
-        if (near != panel_shown) {
-            panel_shown = near;
-            for (int k = 0; k < MAX_WINDOWS; k++)
-                if (wins[k].used && wins[k].panel) {
-                    damage_window(&wins[k]);
-                    if (near) raise(k);
-                }
+        if (near != sh) {
+            p->pshown = near;
+            damage_window(p);
+            if (near) raise(pk);
         }
     }
     uint32_t old = buttons;
     buttons = e->code;
     uint32_t pressed = buttons & ~old, released = old & ~buttons;
+    // The overview (V4) has the pointer, but for the panel
+    if (overview_on && drag == DRAG_NONE) {
+        int pk = -1, pe = 0;
+        if (!(hit(cx, cy, &pk, &pe) == HIT_CONTENT && pk >= 0 && wins[pk].panel)) {
+            overview_pointer((int)pressed);
+            return;
+        }
+    }
 
     // Pop-ups (2026-12-04): over every window; a press anywhere else
     // dismisses them; while a button pressed in one is held, it has the
@@ -2669,6 +3246,14 @@ static void pointer_event(const rx_input_event_t *e) {
                 }
                 last_click = now;
                 last_click_win = k;
+                if (w->tiled == SNAP_AUTO) {
+                    // (moved while tiling is automatic: it floats, the
+                    // others take its room)
+                    w->tiled = 0;
+                    w->floating = 1;
+                    send_state(w);
+                    arrange();
+                }
                 drag = DRAG_MOVE;
                 drag_win = k;
                 drag_dx = cx - w->x;
@@ -2712,7 +3297,7 @@ static void pointer_event(const rx_input_event_t *e) {
 static void cycle_focus(void) {
     int k = -1;
     for (int i = 0; i < norder; i++)
-        if (order[i] != focus && !wins[order[i]].panel && !wins[order[i]].desktop) {
+        if (order[i] != focus && !wins[order[i]].panel && !wins[order[i]].desktop && !away(&wins[order[i]])) {
             k = order[i];
             break;
         }
@@ -2721,6 +3306,7 @@ static void cycle_focus(void) {
         wins[k].minimized = 0;
         damage_window(&wins[k]);
         send_state(&wins[k]);
+        arrange();
     }
     raise(k);
     set_focus(k);
@@ -2798,6 +3384,50 @@ static void key_event(const rx_input_event_t *e) {
         lock_screen();
         return;
     }
+    int super = e->mods & (RX_INPUT_MOD_LGUI | RX_INPUT_MOD_RGUI);
+    int shiftk = e->mods & (RX_INPUT_MOD_LSHIFT | RX_INPUT_MOD_RSHIFT);
+    int ctrlk = e->mods & (RX_INPUT_MOD_LCTRL | RX_INPUT_MOD_RCTRL);
+    int altk = e->mods & (RX_INPUT_MOD_LALT | RX_INPUT_MOD_RALT);
+    // The overview (V4): Super+W opens and closes it, Esc closes it; the
+    // other keys wait
+    if (pressed && super && e->code == 0x1A && !(e->flags & RX_INPUT_REPEAT)) {
+        overview(!overview_on);
+        return;
+    }
+    if (overview_on) {
+        if (pressed && e->code == 0x29) overview(0);
+        else if (pressed && super && e->code >= 0x1E && e->code <= 0x1E + NWS - 1) {
+            show_ws((int)e->code - 0x1E);
+            ov_collect();
+            add_damage(0, 0, (int)W, (int)H);
+        }
+        return;
+    }
+    // Workspaces (V6): Super+1..4 shows one, Super+Shift+1..4 moves the
+    // focused window there; Ctrl+Alt+Left/Right the one before or after
+    if (pressed && super && e->code >= 0x1E && e->code <= 0x1E + NWS - 1) {
+        int n = (int)e->code - 0x1E;
+        if (shiftk) {
+            if (focus >= 0) move_to_ws(focus, n);
+        } else {
+            show_ws(n);
+        }
+        return;
+    }
+    if (pressed && ctrlk && altk && (e->code == 0x50 || e->code == 0x4F)) {
+        show_ws(e->code == 0x50 ? (cur_ws + NWS - 1) % NWS : (cur_ws + 1) % NWS);
+        return;
+    }
+    // Super+T: automatic tiling on or off for now (the tiling menu keeps
+    // the choice in the appearance file)
+    if (pressed && super && e->code == 0x17 && !(e->flags & RX_INPUT_REPEAT)) {
+        auto_tile = !auto_tile;
+        vlog("tiling %s (Super+T)\n", auto_tile ? "automatic" : "off");
+        if (auto_tile) arrange();
+        else untile_all();
+        notify_panels();
+        return;
+    }
     // Super+arrows: tile left or right, maximise, restore (step F13)
     if (pressed && (e->mods & (RX_INPUT_MOD_LGUI | RX_INPUT_MOD_RGUI)) && focus >= 0 && !wins[focus].panel && !wins[focus].desktop) {
         window_t *f = &wins[focus];
@@ -2837,6 +3467,7 @@ static void key_event(const rx_input_event_t *e) {
     ev.flags = e->flags;
     memcpy(ev.text, e->text, sizeof ev.text < sizeof e->text ? sizeof ev.text : sizeof e->text);
     ev.text[sizeof ev.text - 1] = 0;
+    wins[focus].typed = rx_clock_get_monotonic();
     send_event(&wins[focus], &ev);
 }
 
@@ -2879,6 +3510,7 @@ static void connect_input(void) {
 
 int main(int argc, char **argv) {
     use_theme(&theme_builtin);
+    make_corner();
     last_input = rx_clock_get_monotonic();
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-v")) verbose = 1;

@@ -501,7 +501,7 @@ impl Ctx {
         let name = c.name().to_string();
         let old_entry = self.db.entry(&name)?;
         let old = old_entry.as_ref().filter(|e| e.get("Status") == Some("installed")).map(|e| e.version().to_string());
-        if old.is_some() && c.kind() == "app" {
+        if old.is_some() && c.is_app() {
             // FoxDen step FD7a: the same developer as the installed one
             let installed = std::fs::read_to_string(self.db.path(&format!("{}/manifest", crate::app::dir(&name)))).ok().and_then(|t| crate::app::parse_manifest(&t).ok());
             if let Some(i) = installed {
@@ -602,7 +602,7 @@ impl Ctx {
         // Where an app came from (FoxDen step FD7c)
         control.remove("Origin");
         control.remove("Signed");
-        if c.kind() == "app" {
+        if c.is_app() {
             control.set("Origin", origin.unwrap_or("file"));
         } else if let Some(sig) = origin.and_then(|o| o.strip_prefix("signed ")) {
             // (2026-12-17) a system package: its source's suite, the key
@@ -882,7 +882,7 @@ impl Ctx {
         self.write_journal(&op)?;
         self.forward(&mut op)?;
         // An app's data in the users' homes (FoxDen step FD1)
-        let is_app = entry.kind() == "app";
+        let is_app = entry.is_app();
         if is_app && purge {
             let homes: Vec<String> = std::fs::read_to_string(self.db.path("/etc/passwd"))
                 .unwrap_or_default()
@@ -922,7 +922,7 @@ pub fn check_installable(p: &Package) -> Result<(), String> {
     if a != "all" && a != std::env::consts::ARCH {
         return Err(format!("a package for {a}; this computer is {}", std::env::consts::ARCH));
     }
-    if p.control.kind() == "app" {
+    if p.control.is_app() {
         // FoxDen step FD1: everything in its own folder (app.rs)
         crate::app::check(p)?;
     } else if let Some(f) = p.files.iter().find(|f| f.path == "/apps" && f.typ != FType::Dir || f.path.starts_with("/apps/")) {

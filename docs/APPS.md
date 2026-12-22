@@ -298,6 +298,23 @@ Applications in their sandbox:
   crashes counted, screenshots, a report), Reports (a hardware report,
   with MAC and IP addresses and names replaced). `docs/LAB.md`.
 
+## System Monitor and Guacable (0.2.61)
+
+- **System Monitor** (`org.rustica.sysmon` 1.1.0, an app, sandboxed):
+  Overview (CPU, memory, uptime and processes as tiles; the CPU's graph
+  and one per core; memory's), Processes (a table: name, user, PID,
+  threads, memory, CPU; a click on a header sorts by it), Storage (each
+  filesystem's size and room) and Network (each link). `sysmon
+  --processes`, `--storage`, `--network` open at that tab. In its sandbox
+  it sees no other process: it reads what `sysinfod` writes in
+  `/run/sysinfo` (`SERVICES.md` "System information"), which appctl
+  shows it because `/usr/lib/sandbox/monitor` lists it; the CPUs' time
+  is the kernel's (`SYSCALL.md`). It can look, never touch: no handle to
+  end a process. Without sysinfod the Overview still works.
+- **Guacable** (`com.guacable.app`, the first web app, `WEBAPPS.md`):
+  guacable.com, the local marketplace, in a window of its own, signed in
+  apart from the web browser. Comes with the system (x86_64).
+
 ## Tests
 
 - `runtests terminal` (QEMU, every build): pseudo-terminals (`ptytest`).
@@ -320,8 +337,8 @@ Applications in their sandbox:
 - Settings: the screen resolution (step F8), key repeat, microphones, per-user
   keyboard layouts; in Network: IPv6 settings, the host name, the
   firewall (`fwctl`), Wi-Fi.
-- The System Monitor and the Calculator (the other applications "next in
-  line").
+- The Calculator's next steps; System Monitor ending a process (it has
+  no handle for it, by design: the sandbox).
 - Seen in QEMU only: while Files reads a USB stick (every 3 seconds, for
   the side bar), a very short click of the USB tablet can be missed (the
   test holds the button half a second). To look at with the USB HID

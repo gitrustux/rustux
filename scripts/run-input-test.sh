@@ -153,7 +153,8 @@ if PART == 'ps2':
     mon('sendkey q')
     check(wait(r'fbtest: \d+x\d+, \d+ frames', 10, n) is not None, 'q ends fbtest')
 
-    m, n = run("kill $(ps | grep ' inputd' | cut -c1-6)", r'init: the input service ended \(code -1024\); starting it again', 20)
+    # (killed: -1024; ended by kill's SIGTERM since SV2b: -2048 - 15)
+    m, n = run("kill $(ps | grep ' inputd' | cut -c1-6)", r'init: the input service ended \(code -(1024|2063)\); starting it again', 20)
     check(m is not None, 'killing the input service: init starts it again')
     time.sleep(2)
     m, _ = run('echo typing again', r'\ntyping again')

@@ -109,8 +109,37 @@ def png(c):
     ch = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
     return b'\x89PNG\r\n\x1a\n' + ch(b'IHDR', struct.pack('>IIBBBBB', 16, 16, 8, 2, 0, 0, 0)) + ch(b'IDAT', zlib.compress(raw)) + ch(b'IEND', b'')
 open('$W/www/img.png', 'wb').write(png((200, 120, 40)))
+# (B8) a picture only for those signed in: served with the cookie only
+open('$W/member.png', 'wb').write(png((60, 180, 140)))
 "
 echo '<html><body style="background:#2468ac;margin:0"><h1>After</h1></body></html>' > "$W/www/after.html"
+echo '<html><body style="background:#888888;margin:0"><img src="/member.png" style="display:block;width:400px;height:300px"></body></html>' > "$W/www/memberimg.html"
+# (M-rv, M-ad) an article among a site's menus and sidebars, with an ad
+# from a host the test's blocklist names
+python3 -c "
+para = ' '.join(['The fox ran over the frozen river and the hills beyond it, where the snow was deep.'] * 6)
+open('$W/www/article.html', 'w').write('<html><head><title>An article</title></head><body style=\"margin:0;background:#5b2a86\">'
+  + '<nav style=\"background:#123456;height:80px\"><a href=/>Home</a> <a href=/>News</a></nav>'
+  + '<div style=\"float:right;width:200px;background:#654321\">' + '<a href=/>Related</a> ' * 20 + '</div>'
+  + '<article style=\"background:#5b2a86;color:white\"><h1>The fox and the river</h1>' + ''.join('<p>%s</p>' % para for _ in range(8)) + '</article>'
+  + '<img src=\"http://10.0.2.3:1/ad.png\" width=300 height=250></body></html>')
+"
+# (B7) a drop zone, as upload pages have: the file dropped read back
+cat > "$W/www/dropzone.html" <<'EOF'
+<!doctype html><html><body style="margin:0"><div id="z" style="height:100vh;background:#3a6ea5">Drop a file here</div>
+<script>
+var z = document.getElementById('z');
+z.addEventListener('dragover', function (e) { e.preventDefault(); });
+z.addEventListener('drop', function (e) {
+  e.preventDefault();
+  var f = e.dataTransfer && e.dataTransfer.files[0];
+  if (!f) return;
+  var r = new FileReader();
+  r.onload = function () { if (f.name === 'dropped.txt' && r.result.indexOf('dropped note') === 0) z.style.background = '#c86432'; };
+  r.readAsText(f);
+});
+</script></body></html>
+EOF
 # (B1, 2026-12-21) a page with a menu of its own: it cancels contextmenu
 cat > "$W/www/ownmenu.html" <<'EOF'
 <html><body style="background:#2468ac;margin:0;height:100vh" oncontextmenu="event.preventDefault(); document.body.style.background='#ab12cd'"><h1>Own menu</h1></body></html>
@@ -126,6 +155,7 @@ cat > "$W/www/js.html" <<'JS'
 <div class="box other" style="font-size:8px;line-height:9px"><p style="margin:0">One</p><p style="margin:0">Two <span data-k="v">here</span></p><p style="margin:0">Three</p></div>
 <div id="c" style="height:20px">querySelector not run</div>
 <div id="x" style="height:20px">XMLHttpRequest not done</div>
+<div id="idb" style="height:10px"></div>
 <script>
 var t = document.querySelector('div.box > p:nth-child(2) span[data-k=v]');
 localStorage.setItem('k', 'stored');
@@ -172,6 +202,24 @@ setTimeout(function () {
     d.setAttribute('style', 'height:40px;background:#8020c0');
     document.body.insertBefore(d, document.body.firstChild);
 }, 500);
+</script>
+<script>
+// (B6) IndexedDB: a database opened, a value stored and read back
+try {
+  var q = indexedDB.open('rxtest', 1);
+  q.onupgradeneeded = function () { q.result.createObjectStore('s'); };
+  q.onsuccess = function () {
+    var db = q.result, tx = db.transaction('s', 'readwrite');
+    tx.objectStore('s').put('kept', 'k');
+    tx.oncomplete = function () {
+      var g = db.transaction('s').objectStore('s').get('k');
+      g.onsuccess = function () { if (g.result === 'kept') document.getElementById('idb').setAttribute('style', 'height:40px;background:#2a9d8f'); };
+    };
+  };
+} catch (e) { console.log('indexedDB: ' + e); }
+// (B3) page errors in the browser's log: console.error, and an uncaught one
+console.error('rx-page-error-check');
+setTimeout(function () { rxNoSuchFunction(); }, 700);
 </script>
 </body></html>
 JS
@@ -243,6 +291,18 @@ class U(http.server.SimpleHTTPRequestHandler):
     # /setcookie gives a cookie that lasts an hour; /cookie is green-blue if
     # it came back (section 12: after the browser was closed and started)
     def do_GET(self):
+        if self.path == '/member.png':
+            # (B8) as a forum's attachments: 403 without the sign-in's cookie
+            if 'rx=kept' not in self.headers.get('Cookie', ''):
+                self.send_error(403, 'must be logged in')
+                return
+            body = open(W + '/member.png', 'rb').read()
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path not in ('/setcookie', '/cookie'):
             return super().do_GET()
         back = 'rx=kept' in self.headers.get('Cookie', '')
@@ -850,11 +910,16 @@ print(log()[n:][-1500:])
 if blue < 50000 or back < 30000:
     n = console('tail -25 /tmp/ns4.log', 3)
     print(log()[n:][-3000:])
+# (back to the desktop first: the console has the keys after the command
+# above, and an Alt+F4 there left this browser open to the end, holding
+# the sites' storage, so section 12's cookie was never written)
+desktop()
+time.sleep(2)
 mon('sendkey alt-f4')
 # (until the browser has ended: keys typed while Servo shuts down, busy on
 # both CPUs, were sometimes lost, and the command below with them)
 n = console('for i in $(seq 60); do grep -q ended /tmp/ns4.log && break; sleep 1; done; tail -3 /tmp/ns4.log', 3)
-wait(r'org\.rustica\.browser ended', 90, n)
+check(wait(r'org\.rustica\.browser ended', 90, n) is not None, 'the heavy page\'s browser closed (Alt+F4)')
 time.sleep(2)
 
 # 8. Hundreds of sockets open at once (a browser on a heavy site holds
@@ -902,6 +967,8 @@ xhr = wait_colour(0xC08020, 30000, 20)
 check(xhr >= 30000, 'XMLHttpRequest: a page fetched from its own origin (status, text, a header), another origin refused, location.protocol (%d pixels of #c08020)' % xhr)
 purple = wait_colour(0x8020C0, 20000, 30)
 check(purple >= 20000, 'a timer adds an element to the page (%d pixels of #8020c0)' % purple)
+idb = wait_colour(0x2A9D8F, 15000, 20)
+check(idb >= 15000, 'IndexedDB: a value stored and read back (%d pixels of #2a9d8f)' % idb)
 at = find(0x208040, (0, 0, SW, SH), run=200)
 if at:
     click(at[0] + 100, at[1] + 100)
@@ -910,6 +977,39 @@ check(red >= 30000, 'a click handler runs (%d pixels of #c02040)' % red)
 mon('sendkey alt-f4')
 time.sleep(2)
 browser_ended('/tmp/ns5.log')
+# (B3, 2026-12-22) the page's errors in the browser's log
+n = console('grep "page error" /tmp/ns5.log; echo PE-$((40+2))', 3)
+wait(r'PE-42', 20, n)
+out = log()[n:]
+check(re.search(r'browser: page error 10\.0\.2\.2: rx-page-error-check', out) is not None, "console.error in the browser's log (page error SITE: ...)")
+check(re.search(r'browser: page error 10\.0\.2\.2: Error at \S*js\.html:\d+:\d+ .*rxNoSuchFunction', out) is not None, "an uncaught exception too, with its file and line")
+
+# 9b. (2026-12-22) Reader view (Ctrl+Alt+R: the article alone, again: the
+# page as it was) and the ad and tracker blocker (a host of the user's
+# blocklist.txt, from another site, not fetched)
+console('mkdir -p /root/.config/apps/org.rustica.browser; echo 10.0.2.3 > /root/.config/apps/org.rustica.browser/blocklist.txt')
+n = len(log())
+console('browser http://10.0.2.2:%s/article.html > /tmp/ns5b.log 2>&1 &' % HP)
+desktop()
+art = wait_colour(0x5B2A86, 60000, 60)
+check(art >= 60000, 'the article page is shown (%d pixels of #5b2a86)' % art)
+time.sleep(3)
+mon('sendkey ctrl-alt-r')
+rv = wait_colour(0xF7F4EE, 100000, 20)
+check(rv >= 100000 and count(0x123456) < 500, "Ctrl+Alt+R: reader view, the article alone (%d pixels of its page, the site's menu gone)" % rv)
+snap('reader')
+mon('sendkey ctrl-alt-r')
+back = wait_colour(0x123456, 5000, 20)
+check(back >= 5000, 'Ctrl+Alt+R again: the page as it was (%d pixels of its menu)' % back)
+mon('sendkey alt-f4')
+time.sleep(2)
+browser_ended('/tmp/ns5b.log')
+n = console('grep -E "reader|blocker" /tmp/ns5b.log; echo RV-$((40+2))', 3)
+wait(r'RV-42', 20, n)
+out = log()[n:]
+check('browser: reader view on' in out and 'browser: reader view off' in out, "the browser's log says reader view on, then off")
+check(re.search(r'browser: blocker: 10\.0\.2\.3 blocked on 10\.0\.2\.2 \(1 so far\)', out) is not None, 'the blocker: the ad from a listed host of another site not fetched')
+console('rm -f /root/.config/apps/org.rustica.browser/blocklist.txt')
 
 # 10. The clipboard (2026-12-02, W2b: NetSurf's copy and paste go through
 # the compositor's clipboard, so they reach other windows and come back).
@@ -962,6 +1062,42 @@ mon('sendkey alt-f4')
 time.sleep(2)
 browser_ended('/tmp/ns7.log')
 
+# 11b. (B7, 2026-12-22) a file dragged from the desktop onto a page: the
+# chooser opens on it (the user's Open gives it), the page's drop event
+# gets it and reads it
+console('mkdir -p /root/Desktop; echo dropped note > /root/Desktop/dropped.txt')
+console('browser http://10.0.2.2:%s/dropzone.html > /tmp/ns7b.log 2>&1 &' % HP)
+desktop()
+wait_colour(0x3A6EA5, 30000, 60)
+time.sleep(3)
+zat = find(0x3A6EA5, (200, 0, SW, SH), run=200)
+check(zat is not None, 'the drop zone page is shown')
+if zat:
+    # the desktop's first icon after Home and Trash
+    to(54, 225)
+    time.sleep(0.3)
+    qmp_events([{'type': 'btn', 'data': {'down': True, 'button': 'left'}}])
+    time.sleep(0.3)
+    tx, ty = zat[0] + 150, zat[1] + 150
+    for i in range(1, 15):
+        to(54 + (tx - 54) * i // 14, 225 + (ty - 225) * i // 14)
+        time.sleep(0.12)
+    time.sleep(0.5)
+    qmp_events([{'type': 'btn', 'data': {'down': False, 'button': 'left'}}])
+    time.sleep(6)
+    snap('dropchooser')
+    type_('\n')
+    got = wait_colour(0xC86432, 30000, 30)
+    check(got >= 30000, 'a file dropped on the page: its drop event reads it (%d pixels of #c86432)' % got)
+mon('sendkey alt-f4')
+time.sleep(2)
+browser_ended('/tmp/ns7b.log')
+n = console('grep -E "drop|upload" /tmp/ns7b.log; echo DZ-$((40+2))', 3)
+wait(r'DZ-42', 20, n)
+out = log()[n:]
+check(re.search(r'browser: dropped on the page: dropped\.txt \(drop\)', out) is not None, "the browser says the page took it")
+console('rm -f /root/Desktop/dropped.txt')
+
 # 12. Cookies kept (W2b): a cookie that lasts is still sent after the
 # browser is closed and started again (its jar in the app's data folder)
 console('browser http://10.0.2.2:%s/setcookie > /tmp/ns8.log 2>&1 &' % HP)
@@ -978,8 +1114,20 @@ console('browser http://10.0.2.2:%s/cookie > /tmp/ns9.log 2>&1 &' % HP)
 desktop()
 back = wait_colour(0x20A0B0, 30000, 60)
 check(back >= 30000, 'the browser closed and started again sends it back (%d pixels of #20a0b0)' % back)
+if back < 30000:
+    print(console('grep -v WARN /tmp/ns8.log | tail; echo ==; grep -v WARN /tmp/ns9.log | tail; ls -l /root/.local/share/apps/org.rustica.browser/servo', 3)[-2500:])
 mon('sendkey alt-f4')
 time.sleep(2)
+browser_ended('/tmp/ns9.log')
+# (B8, 2026-12-22) a picture served only with the cookie (as rustux.com's
+# forum attachments), after the restart
+console('browser http://10.0.2.2:%s/memberimg.html > /tmp/ns9b.log 2>&1 &' % HP)
+desktop()
+mimg = wait_colour(0x3CB48C, 60000, 60)
+check(mimg >= 60000, 'a picture that needs the sign-in cookie is shown (%d pixels of #3cb48c)' % mimg)
+mon('sendkey alt-f4')
+time.sleep(2)
+browser_ended('/tmp/ns9b.log')
 
 # 13. Saved passwords (2026-12-09): a sign-in page sent, the bar under
 # the page offers to save it, Save; the browser started again fills in the

@@ -84,6 +84,7 @@ The image's units:
 | `labtry-import` | oneshot: the last hardware test's result into its project (`labtry import`); from `/usr/lib/svc` | multi-user |
 | `timesync` | `timesyncd`, the clock set from the internet (SNTP), after netd; from `/usr/lib/svc`, `enabled=yes` (below) | multi-user |
 | `migrate-boot` | oneshot, after mounts: `rustica-migrate-boot --at-startup`, which finishes or undoes a migration to the boot partition that a restart interrupted, and nothing when there is none (B5, `BOOT.md` "Migrating"); from `/usr/lib/svc` (and built in), `enabled=yes` | multi-user, rescue |
+| `sysinfod` | the system's processes, disks and network links for System Monitor, in `/run/sysinfo` (below); from `/usr/lib/svc`, `enabled=yes` | multi-user |
 | `boot-complete` | built in, never in a file (package step E4): `bootctl bless` once a multi-user or graphical boot has started everything (nothing waiting or starting): rboot's boot counter goes, the image is good | started by init |
 
 Without `/etc/svc` init uses the same units built in (`svc list` says
@@ -91,6 +92,26 @@ Without `/etc/svc` init uses the same units built in (`svc list` says
 image at its first boot: fsd copies a directory of the image's `/etc` that
 the disk has none of (files of `/etc` itself only on a fresh disk, as in
 step 17).
+
+### System information (0.2.61, A3)
+
+`sysinfod` (root, with the system job) writes three snapshots every 2 s
+into `/run/sysinfo`, each through `.NAME.new` and a rename, so a reader
+never sees half of one; `sysinfod --once` writes them once and exits:
+
+- `processes`: `PID USER THREADS MEM CPU_NS NAME` (tab-separated, a
+  process a line, from the system job's tree);
+- `disks`: `MOUNT DEV TYPE TOTAL FREE` (bytes; `/etc/mtab` and statvfs);
+- `net`: the network service's `links` lines.
+
+A sandboxed app sees no other process and has no handle to the system,
+so System Monitor reads these instead: appctl adds `/run/sysinfo` (read
+only) to the view of the apps that `/usr/lib/sandbox/monitor` (the
+image's: `org.rustica.sysmon`) or `/etc/sandbox/monitor` (an
+administrator's) lists. It is not a permission an app can ask for. The
+CPUs' time comes from `rx_system_get_stats` itself (SYSCALL.md: each
+CPU's idle time after the totals). A process's CPU time is the sum of its
+threads'.
 
 ### The clock from the internet (2026-12-08)
 

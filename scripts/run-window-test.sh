@@ -173,7 +173,11 @@ def wallpaper(x, y, W=1280, H=800):
     d = BAYER[y & 3][x & 3] * 16 + 8
     return ((r + d) >> 8) << 16 | ((gg + d) >> 8) << 8 | ((b + d) >> 8)
 
-TITLE, TITLE_OFF = 0x202024, 0x18181A  # the Rustica theme (the test sets it)
+# The Rustica theme (the test sets it). Since 0.2.60 (V2) the title bar is
+# the window's own colour, focused or not; the focused window's outline is
+# the theme's primary, the others' its raised surface
+TITLE, TITLE_OFF = 0x101010, 0x101010
+EDGE, EDGE_OFF = 0xFF6500, 0x2B292B
 
 def px_is(px, x, y, want, what):
     got = px(x, y)
@@ -198,6 +202,8 @@ px_is(px, 650, 450, TWO, 'window two\'s content')
 px_is(px, 50, 50, wallpaper(50, 50), 'the desktop (the wallpaper)')
 px_is(px, 500, 188, TITLE, 'two\'s title bar (focused)')
 px_is(px, 250, 88, TITLE_OFF, 'one\'s title bar (not focused)')
+px_is(px, 299, 300, EDGE, 'two\'s outline: the accent (focused)')
+px_is(px, 99, 150, EDGE_OFF, 'one\'s outline: quiet (not focused)')
 
 n = len(log())
 click(150, 150)

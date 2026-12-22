@@ -701,7 +701,7 @@ The owner's tests and four reports; the plan for all of it, with the M items, is
 - [x] Browser, right-click (B1, 2026-12-21): the browser's menu did open (4 times in the log); what was missing is the page's own menu: the right button never reached the page. Now it does (`contextmenu`), and the browser's menu shows when the page does not cancel it.
 - [x] Browser, "two crashes with no detail" (B2, 2026-12-21): both were found right after the 10:26 and 10:54 boots, the lockup and the forced restart, not the browser's crashes. The browser now tells the system going down from its own crash (no crash report for it), and a real one carries the browser's last log lines.
 - [x] Desktop (D1-D5, 2026-12-21, QEMU): text boxes wrap at the edge (by word); button rows wrap instead of running off (the launcher's); a window bigger than the screen is asked to fit; "Open within..."; Compress to NAME.tar.gz or NAME.zip on desktop files and folders (Files' menus tar.gz first); Ctrl-drag copies, Ctrl+Shift-drag links (desktop and Files).
-- [ ] The look: the design system, title bars, shadows, tiling made visible, a window overview, taskbar labels optional; FoxDen cards, Settings cards, System Monitor rebuilt, FoxLabs' coloured outcomes (plan groups 3 and 4).
+- [x] The look: the design system, title bars, shadows, tiling made visible, a window overview, taskbar labels optional (group 3, done 2026-12-22); FoxDen cards, Settings cards, System Monitor rebuilt, FoxLabs' coloured outcomes (group 4, done 2026-12-22).
 - [x] Wallpapers: blackFox the default, Cosmic beside it (the owner's originals, 2026-12-21); the old BlackFox lines picture is Fox lines.
 - [x] Sources: the image's source is on blackfox, no longer redfox (2026-12-21); the stable channel writes blackfox; rpg update still moves an older system's redfox line.
 - [ ] MariaDB on the PC: "Fatal error in defaults handling" at every start (the known item).
@@ -717,18 +717,21 @@ What is left after 0.2.58's group 1, in order (the plan for groups 2-4 is `docs/
 - [ ] Publishing (the owner's): stable published into `dists/blackfox`, empty on the server today (the image's source says blackfox now)
 
 **Group 2 (0.2.59), the browser's sites**
-- [ ] B3: page errors in the browser's log (and in the site suite)
-- [ ] B4: Google Drive starts; Gmail's reply opens (B5: the owner's test account)
-- [ ] B6: Rumble: indexedDB, the pre-roll ad's player
-- [ ] B7: files dropped on a page (uploads)
-- [ ] B8: images that need the sign-in (rustux.com's forum attachments); likely the lasting cookie not sent after a restart (the browser test's one known failure)
-- [ ] The ad and tracker blocker; reader view
+- [x] B3: page errors in the browser's log (and in the site suite) (2026-12-22, `BROWSER.md` "Group 2")
+- [ ] B4: Google Drive starts; Gmail's reply opens (B5: the owner's test account): waits for the PC and the owner's account; B3's log lines are what to read then
+- [x] B6: IndexedDB on (2026-12-22); Rumble's pre-roll player to be checked on the PC (the blocker may clear it)
+- [x] B7: files dropped on a page (uploads), through the file portal (2026-12-22)
+- [x] B8: images that need the sign-in: the local test passes; the known failure was the test's own; profile hand-over on restart (2026-12-22; rustux.com's forum to confirm on the PC)
+- [x] The ad and tracker blocker; reader view (2026-12-22)
 
 **Group 3 (0.2.60), the look**: V1 `docs/DESIGN.md` and the off-black palette; V2 windows (rounded, shadows, merged title bars); V3 tiling made visible; V4 the window overview; V5 the top bar and the dock as an option in Settings; V6 workspaces
-- [ ] V1-V6
+- [x] V1-V6 (2026-12-22, QEMU: `DESIGN.md`, `WINDOWS.md` "Tiling, workspaces and the overview", `run-workspace-test.sh`)
 
-**Group 4 (0.2.61), the apps**: A1 FoxDen's cards and Home; A2 Settings' sidebar and cards; A3 System Monitor rebuilt; A4 FoxLabs' coloured outcomes
-- [ ] A1-A4
+**Group 4 (0.2.61), the apps**: A1 FoxDen's cards and Home; A2 Settings' sidebar and cards; A3 System Monitor rebuilt; A4 FoxLabs' coloured outcomes; A5 web apps (the owner's `WEBAPPS.md`, 2026-12-22) with Guacable the first
+- [x] A1-A5 (2026-12-22, QEMU: FoxDen's Home with Featured, Updates waiting, Categories, All apps (`FOXDEN.md`); Settings' cards (`DESIGN.md`); System Monitor 1.1.0 with sysinfod and the per-CPU times (`APPS.md`, `SERVICES.md`, `SYSCALL.md`); FoxLabs' dots and a site's details (`LAB.md`); web apps and Guacable (`WEBAPPS.md` "As built", `run-webapp-test.sh`))
+- [ ] Left from group 4: FoxDen's "Recently updated" (the index has no dates); a window's minimum size in the compositor (a web app's Window-Min-Size holds only at its start); FoxDen's review of web apps for publishing (FD7a's checks for data); Guacable's Google sign-in, a listing with a photo and checkout on the PC (the owner)
+- [ ] The kernel: `object_get_child` caps a child's rights by its type's, not by the parent handle's, though its comment says the parent's (found 2026-12-22, A3: why sandboxed apps get no job handle; System Monitor reads sysinfod instead). To fix with a test of its own
+- [ ] Console keystrokes lost while the kernel is busy (found 2026-12-22 with the web app test: `sysinfod`'s TASK_STATS of every process every 2 s; 2 of 4 typed lines lost in a probe, none with it stopped). `Vmar::stats` was quadratic in the mappings under the address space's spin lock: made linear, the probe lost none. Not found: why a busy kernel loses keys at all, not only delays them (likely the keyboard's queue read too late); a test that types under load would show it
 
 **After them** (each its own handoff)
 - [ ] Scheduled jobs (cron-style); double-width characters in Terminal; shell built-ins in pipelines; USB hub port changes (the KVM case)

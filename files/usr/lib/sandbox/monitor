@@ -1,0 +1,5 @@
+# Apps that may read /run/sysinfo (sysinfod: the processes, the disks,
+# the network links), read-only, in their sandbox: an app ID a line
+# (docs/SERVICES.md "System information"); /etc/sandbox/monitor, if
+# there, adds an administrator's own
+org.rustica.sysmon

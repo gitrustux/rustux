@@ -409,7 +409,7 @@ fn index_entry(c: &Control, s: &Source) -> Result<Avail, String> {
     if s.kind == Kind::App {
         // An app source has apps only: a system package there is refused
         // (with the whole source), whoever signed it
-        if c.kind() != "app" {
+        if !c.is_app() {
             return Err(format!("{}: a system package in an app source: refused (system packages come from the system's sources only)", c.name()));
         }
         if !crate::app::valid_id(c.name()) {
@@ -612,7 +612,7 @@ pub fn index_apps(repo: &Path, level: u32, origin: &str) -> Result<(), String> {
     for f in &files {
         let bytes = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
         let p = Package::read(&bytes).map_err(|e| format!("{}: {e}", f.display()))?;
-        if p.control.kind() != "app" {
+        if !p.control.is_app() {
             return Err(format!("{}: {} is a system package: an apps repository has apps only", f.display(), p.control.name()));
         }
         let m = crate::app::check(&p).map_err(|e| format!("{}: {e}", f.display()))?;

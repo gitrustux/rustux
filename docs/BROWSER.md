@@ -895,6 +895,73 @@ server has none (no Chromium or Playwright here). Servo's IndexedDB is
 experimental: it was on once already, in the YouTube search experiment
 above, without trouble seen; its storage is the SQLite above.
 
+## Group 2: page errors, IndexedDB, drops, the blocker, reader view (2026-12-22, Web Browser 4.1.0-17)
+
+The browser part of the plan after 0.2.57 (`docs/design/plan-0.2.58.md`,
+group 2).
+
+- **B3, page errors in the log.** A page's `console.error` and its
+  uncaught errors ("Error at FILE:LINE:COL MSG", as Servo hands them on)
+  were kept in the page's error list only; now each also goes to the
+  browser's log as `browser: page error KEY` (the address without its
+  query, the times it happened). FoxLabs' site suite counts those lines
+  per site (a PAGE column in the report, the lines listed with the other
+  problems, a Page column in the app). This is what Google Drive's and
+  Gmail's stops need: the next try on the PC says why.
+- **B4, B5, Drive and Gmail**: not done. They need a Google account; the
+  owner's is to be used on the PC later. B3 is what to look at then.
+- **B6, IndexedDB** is on (`prefs.dom_indexeddb_enabled`, Servo's own
+  store, in the profile's folder); `indexeddb=no` in `browser.conf` turns
+  it off. Rumble's page asked for it; whether its pre-roll ad's player now
+  shows is for the PC (the blocker below may also clear the ad).
+- **B7, files dropped on a page.** A file dragged from Files or the
+  desktop onto a page goes through the file portal first (the chooser
+  opens on that file with the title "Send NAME, dropped on the page, to
+  the site": the user's Open confirms it, Cancel sends nothing), so a
+  site never gets a file the user did not choose. Then, under the
+  pointer: a file input gets it in `.files` with `input` and `change`
+  events; anything else gets `dragenter`, `dragover` and `drop` with a
+  `DataTransfer` holding it (Servo has no embedder drop, but these work
+  from script). One file at a time (the first), up to 32 MB. The log:
+  `browser: dropped on the page: NAME (input|drop|ignored)`; a page that
+  takes nothing says so in the browser's notice.
+- **B8, images behind a sign-in.** The local test (an image answered 403
+  without its cookie, before and after a restart) passes. The browser
+  test's long "known failure" of a lasting cookie was the test's own: its
+  heavy page's browser was never closed (Alt+F4 went to the console), so
+  the next browser found the profile in use. Since then a closing browser
+  marks its profile `PID closing`, and a new one waits for it (up to 30
+  s, or takes over a mark 8 s old), so a quick restart gets the cookies.
+  rustux.com's forum images are for the PC to confirm.
+- **The ad and tracker blocker** (Servo; on by default): requests to about
+  90 known ad and tracking hosts, and to the hosts in
+  `~/.config/netsurf/blocklist.txt` (one a line; `@@host` never blocks),
+  are cancelled when they are third-party and not the page itself. The
+  site menu says how many were blocked and has "allow ads here" (kept in
+  `~/.local/share/netsurf/ads-allowed.txt`); Settings > Privacy has the
+  switch (`block_ads=` in `browser.conf`). The log: `browser: blocker:
+  HOST blocked on SITE (N so far)` at the first and each doubling.
+- **Reader view** (Ctrl+Alt+R, and the menu): the part of the page with
+  the most paragraph text, cleaned of scripts, forms and asides, shown
+  alone in a plain column; again (or Reload) gives the page back. Logs
+  `browser: reader view on|off|none`.
+
+## App windows for web apps (2026-12-22, Web Browser 4.1.0-17)
+
+`browser --app ID` (`webapp.rs`; `appctl webapp ID` starts it, in the
+browser's sandbox with the web app's folders) shows the web app
+`/apps/ID` (`WEBAPPS.md`, "As built"): always Servo; no tabs or address
+bar, a slim toolbar in the app's Theme-Color, the page's title as the
+window's; the app's own profile (`DATA/browser`: cookies, storage,
+history, cache), no session restore; Scope and Sign-In addresses stay,
+others go to the web browser (`rx_portal_url`; refused in
+`request_navigation`, or sent back after a redirect); its bridge and
+`navigator.standalone` on the Scope's pages only (a user script); the
+user agent with User-Agent-Append; the window's size kept; one window,
+brought forward when started again. It prints `browser: app ...` lines
+(`app ID "NAME" WxH`, `app: URL opened in the web browser`, `app: started
+again, the window brought forward`). `scripts/run-webapp-test.sh`.
+
 ## Not yet
 
 - **Modern JavaScript** in NetSurf: Duktape is ES5.1 (above); Servo
@@ -927,7 +994,7 @@ address bar loads over HTTPS, a local file by its path, a page whose body
 scrolls with one scrollbar, an unknown CA refused, a heavy page, hundreds
 of sockets, JavaScript (scripts run and change the page, a timer, a click
 handler, XMLHttpRequest), the clipboard both ways with another window, a
-file upload through the file chooser, a cookie kept across a restart;
+file upload through the file chooser, a file dropped on a page, IndexedDB, page errors in the log, reader view and the blocker, a cookie and a cookie-guarded picture kept across a restart;
 Rustica's window: the start page, zoom, find in page, a bookmark kept,
 tabs, the address bar's suggestions from an earlier run's history and its
 searches, full screen; the right-click menu and its "Copy link address", a

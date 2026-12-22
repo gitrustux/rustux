@@ -17,6 +17,14 @@
 //   appctl open ID FILE...     the same, with those files (and nothing beside
 //                              them) in its view, given as its arguments:
 //                              Files opening a file with an app (step FD6b)
+//   appctl webapp ID [ARG...]  a web app (Kind: webapp, docs/WEBAPPS.md):
+//                              the web browser's app window for it
+//                              (`browser --app ID`), in the browser's
+//                              sandbox with the web app's data folders
+//                              (its own profile) and /apps/ID read only;
+//                              `appctl run ID` on a web app does the same.
+//                              One window per app: started again, its
+//                              window comes forward
 //   appctl view ID             the paths it would see, one per line (MODE PATH)
 //   appctl permissions ID      what it asks for and what it gets
 //
@@ -59,6 +67,13 @@
 
 static const char *ID;
 static char manifest[8192];
+// A web app (docs/WEBAPPS.md): its ID, while ID is the browser's that
+// shows it; its data folders and APP_ID are the web app's
+static char WEBAPP[200];
+#define DATA_ID (WEBAPP[0] ? WEBAPP : ID)
+// The browser that has app windows (Rustica's own; NetSurf, the other
+// engine in it, has none, so the app window is always Servo's)
+#define WEBAPP_BROWSER "org.rustica.browser"
 // The app's folder: /apps/ID, or the folder of `--dir` (developer mode,
 // FoxDen step FD7c)
 static char APPDIR[512];
@@ -224,9 +239,11 @@ static void build_view(const char *home) {
     static const char *data[] = { ".local/share/apps", ".config/apps", ".cache/apps", 0 };
     for (int k = 0; data[k]; k++) {
         char p[600];
-        snprintf(p, sizeof p, "%s/%s/%s", home, data[k], ID);
+        snprintf(p, sizeof p, "%s/%s/%s", home, data[k], DATA_ID);
         add(RX_FS_VIEW_RW, "%s", p);
     }
+    // A web app's own folder (webapp, icon, bridge), read only
+    if (WEBAPP[0]) add(RX_FS_VIEW_RO, "/apps/%s", WEBAPP);
     if (perm("network")) {
         add(RX_FS_VIEW_OPEN, "/svc/netsock", "");
         add(RX_FS_VIEW_RO, "/etc/resolv.conf", "");
@@ -254,6 +271,29 @@ static void build_view(const char *home) {
     // audio: playing sound (soundd; docs/SOUND.md)
     if (perm("audio")) add(RX_FS_VIEW_OPEN, "/svc/sound", "");
     // camera, location: no services for them yet
+    // System Monitor's view of the system (0.2.61, A3): the snapshots
+    // sysinfod writes (processes, disks, network links), read-only, for
+    // the apps /usr/lib/sandbox/monitor lists (the image's) or
+    // /etc/sandbox/monitor (an administrator's): an ID a line. Not a
+    // permission an app asks for, so older systems' rpg is not asked
+    // about a word it does not know
+    static const char *lists[] = { "/usr/lib/sandbox/monitor", "/etc/sandbox/monitor", 0 };
+    int listed = 0;
+    for (int f = 0; lists[f] && !listed; f++) {
+        FILE *mf = fopen(lists[f], "r");
+        if (!mf) continue;
+        char line[200];
+        size_t il = strlen(ID);
+        while (!listed && fgets(line, sizeof line, mf)) {
+            char *l = line;
+            while (*l == ' ' || *l == '\t') l++;
+            l[strcspn(l, " \t\r\n#")] = 0;
+            if (strlen(l) == il && !strcmp(l, ID)) listed = 1;
+        }
+        fclose(mf);
+    }
+    struct stat sst;
+    if (listed && stat("/run/sysinfo", &sst) == 0) add(RX_FS_VIEW_RO, "/run/sysinfo", "");
 }
 
 // FILE (from the current folder if relative) into the view, at its own
@@ -450,7 +490,7 @@ static void portal_again(rx_handle_t ch, const char *arg) {
         argv[a++] = "--dir";
         argv[a++] = APPDIR;
     } else {
-        argv[a++] = (char *)ID;
+        argv[a++] = (char *)DATA_ID;
     }
     if (arg[0]) argv[a++] = (char *)arg;
     argv[a] = 0;
@@ -468,13 +508,49 @@ static void portal_again(rx_handle_t ch, const char *arg) {
     }
     rx_handle_close(proc);
     rx_channel_write(ch, 0, "ok", 2, 0, 0);
-    printf("appctl: %s: another window (%s)\n", ID, arg[0] ? arg : "no argument");
+    printf("appctl: %s: another window (%s)\n", DATA_ID, arg[0] ? arg : "no argument");
+    fflush(stdout);
+}
+
+// "url ADDRESS" (WEBAPPS.md): an http(s) address opened in the user's
+// web browser (/bin/browser, the default one), outside the sandbox: a web
+// app's link to another site, "Open in web browser". Only the address
+// passes, as a link the user clicked would
+static void portal_url(rx_handle_t ch, const char *url) {
+    char msg[120];
+    size_t n = strlen(url);
+    int ok = (!strncmp(url, "https://", 8) || !strncmp(url, "http://", 7)) && n < 1000;
+    for (size_t i = 0; ok && i < n; i++)
+        if ((unsigned char)url[i] <= ' ' || url[i] == 0x7f) ok = 0;
+    if (!ok) {
+        snprintf(msg, sizeof msg, "error %d not a web address", EINVAL);
+        rx_channel_write(ch, 0, msg, (uint32_t)strlen(msg), 0, 0);
+        return;
+    }
+    char *argv[] = { "/bin/browser", (char *)url, 0 };
+    char *envp[64];
+    int ne = 0;
+    for (char **e = environ; *e && ne < 63; e++)
+        if (strncmp(*e, "RUSTICA_WINDOW_AT=", 18) && strncmp(*e, "APP_ID=", 7)) envp[ne++] = *e;
+    envp[ne] = 0;
+    rx_handle_t proc = 0;
+    if (rx_spawn("/bin/browser", argv, envp, RX_SPAWN_CLONE_ALL, 0, 0, &proc) != RX_OK) {
+        snprintf(msg, sizeof msg, "error %d the web browser did not start", ENOENT);
+        rx_channel_write(ch, 0, msg, (uint32_t)strlen(msg), 0, 0);
+        return;
+    }
+    rx_handle_close(proc);
+    rx_channel_write(ch, 0, "ok", 2, 0, 0);
+    printf("appctl: %s: opens %s in the web browser\n", DATA_ID, url);
     fflush(stdout);
 }
 
 // A request of the app's on its chooser channel: "open\nTITLE\nPATTERNS"
-// or "save\nTITLE\nNAME". Answered "ok NAME" with the file's
-// connection, "cancel", or "error ERRNO MESSAGE".
+// or "save\nTITLE\nNAME", or "drop\nTITLE\nPATH" (B7, 2026-12-22: a file
+// dropped on the app's window; the chooser opens on it, so the user says
+// Open to give it: the app's word for what was dropped is not trusted).
+// Answered "ok NAME" with the file's connection, "cancel", or "error
+// ERRNO MESSAGE".
 static void portal_request(rx_handle_t ch, const char *home, const char *app_name) {
     char req[1100];
     rx_handle_t hs[4];
@@ -488,9 +564,13 @@ static void portal_request(rx_handle_t ch, const char *home, const char *app_nam
         extra = strchr(title, '\n');
         if (extra) *extra++ = 0;
     }
-    int save = !strcmp(verb, "save");
+    int save = !strcmp(verb, "save"), drop = !strcmp(verb, "drop");
     if (title && extra && !strcmp(verb, "again")) {
         portal_again(ch, extra);
+        return;
+    }
+    if (title && extra && !strcmp(verb, "url")) {
+        portal_url(ch, extra);
         return;
     }
     if (title && extra && !strcmp(verb, "settings")) {
@@ -501,8 +581,8 @@ static void portal_request(rx_handle_t ch, const char *home, const char *app_nam
         portal_launch(ch, !strcmp(verb, "reveal"), extra);
         return;
     }
-    if (!title || (!save && strcmp(verb, "open"))) {
-        const char *e = "error 22 open or save";
+    if (!title || (!save && !drop && strcmp(verb, "open")) || (drop && (!extra || extra[0] != '/'))) {
+        const char *e = "error 22 open, save or drop";
         rx_channel_write(ch, 0, e, (uint32_t)strlen(e), 0, 0);
         return;
     }
@@ -522,7 +602,17 @@ static void portal_request(rx_handle_t ch, const char *home, const char *app_nam
     argv[n++] = title;
     argv[n++] = "--out";
     argv[n++] = out;
-    if (extra && *extra) {
+    char ddir[600], dname[300];
+    if (drop) {
+        // the folder and the name of the file dropped
+        const char *sl = strrchr(extra, '/');
+        snprintf(ddir, sizeof ddir, "%.*s", sl == extra ? 1 : (int)(sl - extra), extra);
+        snprintf(dname, sizeof dname, "%s", sl + 1);
+        argv[n++] = "--dir";
+        argv[n++] = ddir;
+        argv[n++] = "--name";
+        argv[n++] = dname;
+    } else if (extra && *extra) {
         argv[n++] = save ? "--name" : "--patterns";
         argv[n++] = extra;
     }
@@ -614,6 +704,10 @@ static int run(int argc, char **argv, const struct passwd *pw) {
     }
     char prog[600];
     snprintf(prog, sizeof prog, "%s/%s", APPDIR, args[0]);
+    if (WEBAPP[0] && na < 60) {
+        args[na++] = "--app";
+        args[na++] = WEBAPP;
+    }
     for (int k = 0; k < argc && na < 63; k++) args[na++] = argv[k];
     args[0] = prog;
     args[na] = 0;
@@ -622,8 +716,33 @@ static int run(int argc, char **argv, const struct passwd *pw) {
     static const char *data[] = { ".local/share/apps", ".config/apps", ".cache/apps", 0 };
     char dirs[3][600];
     for (int k = 0; data[k]; k++) {
-        snprintf(dirs[k], sizeof dirs[k], "%s/%s/%s", home, data[k], ID);
+        snprintf(dirs[k], sizeof dirs[k], "%s/%s/%s", home, data[k], DATA_ID);
         mkdirs(dirs[k]);
+    }
+    // One window per web app: its window running (the browser keeps
+    // CACHE/webapp.running while it is open), asked to come forward
+    // (CACHE/webapp.raise, which the browser removes when it has); no
+    // answer within 1.5 s (a browser that ended without removing its
+    // file) and a new one starts. Another window the app itself asked
+    // for (an argument) always starts
+    if (WEBAPP[0] && argc == 0) {
+        char running[700], raise_[700];
+        struct stat rst;
+        snprintf(running, sizeof running, "%s/webapp.running", dirs[2]);
+        snprintf(raise_, sizeof raise_, "%s/webapp.raise", dirs[2]);
+        if (stat(running, &rst) == 0) {
+            FILE *rf = fopen(raise_, "w");
+            if (rf) {
+                fclose(rf);
+                for (int k = 0; k < 30 && stat(raise_, &rst) == 0; k++) usleep(50000);
+                if (stat(raise_, &rst) != 0) {
+                    printf("appctl: %s: its window brought forward\n", WEBAPP);
+                    fflush(stdout);
+                    return 0;
+                }
+                unlink(raise_);
+            }
+        }
     }
     char tmp[620];
     snprintf(tmp, sizeof tmp, "%s/tmp", dirs[2]);
@@ -639,7 +758,7 @@ static int run(int argc, char **argv, const struct passwd *pw) {
     ENV("LOGNAME=%s", pw->pw_name);
     ENV("PATH=%s/bin", APPDIR);
     ENV("PWD=%s", dirs[0]);
-    ENV("APP_ID=%s", ID);
+    ENV("APP_ID=%s", DATA_ID);
     ENV("XDG_DATA_HOME=%s", dirs[0]);
     ENV("XDG_CONFIG_HOME=%s", dirs[1]);
     ENV("XDG_CACHE_HOME=%s", dirs[2]);
@@ -693,7 +812,8 @@ static int run(int argc, char **argv, const struct passwd *pw) {
         fprintf(stderr, "appctl: %s: %s: %s\n", ID, prog, strerror(rx_status_to_errno(s)));
         return 1;
     }
-    printf("appctl: started %s (sandboxed%s%s)\n", ID, asked[0] ? "; asked for: " : "", asked);
+    if (WEBAPP[0]) printf("appctl: started %s (a web app, in %s's sandbox%s%s)\n", WEBAPP, ID, asked[0] ? "; asked for: " : "", asked);
+    else printf("appctl: started %s (sandboxed%s%s)\n", ID, asked[0] ? "; asked for: " : "", asked);
     fflush(stdout);
     // Its requests until it ends
     char app_name[256];
@@ -711,12 +831,12 @@ static int run(int argc, char **argv, const struct passwd *pw) {
     if (portal) rx_handle_close(portal);
     int64_t code = rx_wait_process(proc);
     rx_handle_close(job);
-    printf("appctl: %s ended (%lld)\n", ID, (long long)code);
+    printf("appctl: %s ended (%lld)\n", DATA_ID, (long long)code);
     return (int)code;
 }
 
 static int usage(void) {
-    fprintf(stderr, "usage: appctl run ID [ARG...] | open ID FILE... | view ID [FILE...] | permissions ID\n"
+    fprintf(stderr, "usage: appctl run ID [ARG...] | webapp ID [ARG...] | open ID FILE... | view ID [FILE...] | permissions ID\n"
                     "       appctl run|open|view|permissions --dir DIR ...   (developer mode: the app in DIR, not installed)\n");
     return 2;
 }
@@ -759,6 +879,32 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (load_manifest() < 0) return 1;
+    // A web app: the browser's manifest, sandbox and program, with the web
+    // app's data folders (docs/WEBAPPS.md)
+    char kind[32];
+    int is_webapp = field("Kind", kind, sizeof kind) && !strcmp(kind, "webapp");
+    if (!strcmp(argv[1], "webapp") && !is_webapp) {
+        fprintf(stderr, "appctl: %s: not a web app\n", ID);
+        return 1;
+    }
+    if (is_webapp) {
+        if (devmode) {
+            fprintf(stderr, "appctl: a web app in a folder: install it (rpg build, rpg install)\n");
+            return 1;
+        }
+        if (!strcmp(argv[1], "open")) {
+            fprintf(stderr, "appctl: %s: a web app opens no files\n", ID);
+            return 1;
+        }
+        snprintf(WEBAPP, sizeof WEBAPP, "%s", ID);
+        ID = WEBAPP_BROWSER;
+        snprintf(APPDIR, sizeof APPDIR, "/apps/%s", ID);
+        if (load_manifest() < 0) {
+            fprintf(stderr, "appctl: %s: a web app needs the web browser (%s)\n", WEBAPP, ID);
+            return 1;
+        }
+        if (!strcmp(argv[1], "webapp")) argv[1] = "run";
+    }
     if (devmode) {
         struct stat st;
         char inst[300];

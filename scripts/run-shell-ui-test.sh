@@ -160,7 +160,7 @@ def near(c, want, tol=40):
 def key(k):
     mon('sendkey ' + k)
 
-ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x16141E, 0x16141E  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
+ACCENT, LOCKBOX, TOAST = 0x6E89F8, 0x242428, 0x242428  # the BlackFox theme (ACCENT: the fox, magenta to cyan, at its middle)
 PRIMARY = 0xBD93F9  # BlackFox's primary
 
 
@@ -233,7 +233,7 @@ rbutton(True)
 rbutton(False)
 time.sleep(1.5)
 px = screen()
-check(near(px(700, 310), 0x16141E, 12), 'a right click on the desktop: its menu (%06x)' % px(700, 310))
+check(near(px(700, 310), 0x242428, 12), 'a right click on the desktop: its menu (%06x)' % px(700, 310))
 click(680, 318)
 time.sleep(3)
 

@@ -223,6 +223,11 @@ so, the desktop toasts it, and a reboot is the remedy.
 | M-ad | The ad and tracker blocker (an M item): it may also clear Rumble's pre-roll | M |
 | M-rv | Reader view (an M item) | M |
 
+Done 2026-12-22 (QEMU; `BROWSER.md` "Group 2"): B3, B6 (IndexedDB on),
+B7, B8 (the known failure was the browser test's own; a closing browser
+now hands its profile over), the blocker and reader view. B4 and B5 wait
+for the PC and the owner's Google account; Rumble's player is for the PC.
+
 ### Group 3 (0.2.60): the design system and window management
 
 | | Item | Size |
@@ -234,6 +239,12 @@ so, the desktop toasts it, and a reboot is the remedy.
 | V5 | The top bar (workspaces, applications, the clock in the middle, status icons) and the optional dock (Settings > Panel: top bar and dock, or the panel as now); taskbar buttons icon-only or with labels | M |
 | V6 | Workspaces (the overview and the tiling menu use them) | M |
 
+Done 2026-12-22 (QEMU; `DESIGN.md`, `WINDOWS.md` "Tiling, workspaces and
+the overview", `run-workspace-test.sh`). The tiling menu is the panel's
+menu (Tile windows automatically, Show all windows) and Settings >
+Appearance > Windows (tiling, gaps, the active hint); "new workspaces
+tiled or floating" is one choice for all of them.
+
 ### Group 4 (0.2.61): the apps
 
 | | Item | Size |
@@ -242,6 +253,13 @@ so, the desktop toasts it, and a reboot is the remedy.
 | A2 | Settings: a narrower sidebar, cards per section (Network: Connection, IPv4, DNS), descriptions under settings | M |
 | A3 | System Monitor: an overview (CPU, memory, storage, network), larger graphs, per-core CPU, a sortable process table, storage and network pages | L |
 | A4 | FoxLabs: coloured outcomes (loaded green, warnings amber, errors red, crashes stronger red), a row opens its details | S-M |
+| A5 | Web apps (asked 2026-12-22, the owner's `WEBAPPS.md`): `Kind: webapp` packages, `browser --app ID` (its own window, profile and Scope), `run-webapp-test.sh`; Guacable (`com.guacable.app`) the first | M-L |
+
+Done 2026-12-22 (QEMU; `FOXDEN.md`, `DESIGN.md`, `APPS.md`, `LAB.md`,
+`WEBAPPS.md`, `run-webapp-test.sh`). Not done: FoxDen's "Recently updated"
+(the repository's index has no dates yet), the compositor keeping a web
+app's minimum size, FoxDen's review of web apps. Guacable's Google sign-in
+is the owner's test on the PC.
 
 ### After them: the M items already planned
 

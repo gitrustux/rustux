@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::{netsurf, sv};
 
 pub use crate::netsurf::{
-    key, portal_again, portal_launch, portal_open, portal_save, portal_settings, Download, Features, State, Visit,
+    key, portal_again, portal_drop, portal_url, portal_launch, portal_open, portal_save, portal_settings, Download, Features, State, Visit,
     FIND_BACK, FIND_CASE, MOD_ALT, MOD_CTRL, MOD_SHIFT, PAGE_INSECURE, PAGE_INTERNAL, PAGE_LOCAL, PAGE_MIXED,
     PAGE_OVERRIDE, PAGE_SECURE,
 };
@@ -171,6 +171,16 @@ pub fn menu_waiting() -> bool {
     is_servo() && sv::menu_waiting()
 }
 
+/// An address an app window's page went to outside its Scope (Servo
+/// only: app windows are Servo's, webapp.rs), and its tab
+pub fn external() -> Option<(Tab, String)> {
+    if is_servo() {
+        sv::external().map(|(t, u)| (Tab::S(t), u))
+    } else {
+        None
+    }
+}
+
 pub fn set_waker(w: rustica_ui::rustica_window::Waker) {
     sv::set_waker(w)
 }
@@ -254,6 +264,33 @@ impl Tab {
     }
     pub fn mouse(self, kind: i32, button: i32, x: i32, y: i32, mods: i32) {
         tab!(self, t => t.mouse(kind, button, x, y, mods))
+    }
+    /// Reader view on or off (Servo only): false with NetSurf
+    pub fn reader(self) -> bool {
+        match self {
+            Tab::S(t) => {
+                t.reader();
+                true
+            }
+            Tab::N(_) => false,
+        }
+    }
+    /// Ads and trackers blocked on the page (Servo only)
+    pub fn blocked(self) -> usize {
+        match self {
+            Tab::S(t) => t.blocked(),
+            Tab::N(_) => 0,
+        }
+    }
+    /// Files dropped on the page (B7): Servo only; false with NetSurf
+    pub fn drop_files(self, x: i32, y: i32, files: &[(String, Vec<u8>)]) -> bool {
+        match self {
+            Tab::S(t) => {
+                t.drop_files(x, y, files);
+                true
+            }
+            Tab::N(_) => false,
+        }
     }
     pub fn wheel(self, x: i32, y: i32, dx: i32, dy: i32) {
         tab!(self, t => t.wheel(x, y, dx, dy))

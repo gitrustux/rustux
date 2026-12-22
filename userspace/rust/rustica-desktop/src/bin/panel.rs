@@ -82,6 +82,7 @@ fn clock_applet(ui: &mut Ui, vertical: bool) {
     ui.canvas.text(&mut ui.face, cx - dw / 2.0, top + lh, &d, px, th.dim);
 }
 
+#[derive(Clone)]
 struct Win {
     id: i32,
     title: String,
@@ -89,6 +90,63 @@ struct Win {
     app: String,
     focused: bool,
     minimized: bool,
+    /// Its workspace (V6)
+    ws: u32,
+}
+
+/// The workspaces, as the window system last told them (V6): the one
+/// shown, how many, a bit for each that has windows; whether windows tile
+/// automatically and the overview is open
+#[derive(Clone, Copy)]
+struct Workspaces {
+    current: u32,
+    count: u32,
+    occupied: u32,
+    auto_tile: bool,
+    overview: bool,
+}
+
+/// The dock (V5, style=topbar): a second panel at the bottom, started by
+/// the first as `panel --dock`, with the pinned apps and the windows
+static DOCK: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+
+fn dock_stop() {
+    if let Ok(mut d) = DOCK.lock() {
+        if let Some(mut c) = d.take() {
+            println!("panel: the dock stopped");
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+fn dock_start() {
+    if let Ok(mut d) = DOCK.lock() {
+        if let Some(c) = d.as_mut() {
+            if matches!(c.try_wait(), Ok(None)) {
+                return;
+            }
+        }
+        println!("panel: the dock started");
+        *d = std::process::Command::new("/bin/panel").arg("--dock").spawn().ok();
+    }
+}
+
+/// Automatic tiling on or off, kept in the user's appearance settings
+/// (~/.config/rustica.conf tiling=; the window system reads it again)
+fn set_tiling(on: bool) {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
+    let p = std::path::Path::new(&home).join(".config/rustica.conf");
+    let old = std::fs::read_to_string(&p).unwrap_or_default();
+    let mut out: Vec<String> = old.lines().filter(|l| !l.trim_start().starts_with("tiling=")).map(str::to_string).collect();
+    out.push(format!("tiling={}", if on { "auto" } else { "off" }));
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    match std::fs::write(&p, out.join("\n") + "\n") {
+        Ok(()) => println!("panel: tiling {}", if on { "automatic" } else { "off" }),
+        Err(e) => println!("panel: error: cannot save the tiling: {e}"),
+    }
 }
 
 /// How many packages the installer service's last check found to upgrade
@@ -175,6 +233,17 @@ struct Config {
     autohide: bool,
     zones: [Vec<String>; 3],
     launchers: Vec<String>,
+    /// classic (one panel) or topbar (a bar at the top, the apps and the
+    /// windows in a dock at the bottom; V5)
+    style: String,
+    /// With style=topbar: the dock shown, its height, hidden until the
+    /// pointer comes to the bottom
+    dock: bool,
+    dock_size: i32,
+    dock_autohide: bool,
+    /// The windows' titles on their buttons (off: icons only, for windows
+    /// with one)
+    labels: bool,
 }
 
 fn config_paths() -> Vec<std::path::PathBuf> {
@@ -194,9 +263,14 @@ fn load_config() -> Config {
             vec![],
             // Lock and Log out are in the power menu (2026-11-26); they
             // can still be added as applets of their own
-            vec!["updates".into(), "keyboard".into(), "volume".into(), "network".into(), "clock".into(), "power".into()],
+            vec!["workspaces".into(), "updates".into(), "keyboard".into(), "volume".into(), "network".into(), "clock".into(), "power".into()],
         ],
         launchers: vec!["foxden".into(), "files".into(), "terminal".into()],
+        style: "classic".into(),
+        dock: true,
+        dock_size: 52,
+        dock_autohide: false,
+        labels: true,
     };
     let text = config_paths().iter().find_map(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let words = |v: &str| v.split(|ch: char| ch == ',' || ch.is_whitespace()).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
@@ -234,7 +308,41 @@ fn load_config() -> Config {
                 }
             }
             "launchers" => c.launchers = words(v),
+            "style" => c.style = if v == "topbar" { "topbar".into() } else { "classic".into() },
+            "dock" => c.dock = !(v == "no" || v == "false" || v == "0"),
+            "dock_size" => c.dock_size = v.parse().unwrap_or(52).clamp(32, 96),
+            "dock_autohide" => c.dock_autohide = v == "yes" || v == "true" || v == "1",
+            "labels" => c.labels = !(v == "no" || v == "false" || v == "0"),
             _ => {}
+        }
+    }
+    c
+}
+
+/// What this panel shows: the settings as they are (classic), the top
+/// bar's (style=topbar: the menu, the workspaces, the clock in the middle,
+/// the status icons; the start= and end= lists are for the classic panel)
+/// or the dock's (`panel --dock`: the pinned apps and the windows, in the
+/// middle, icons only unless labels=yes)
+fn effective(mut c: Config, dock: bool) -> Config {
+    if dock {
+        c.edge = EDGE_BOTTOM;
+        c.size = c.dock_size;
+        c.autohide = c.dock_autohide;
+        c.zones = [vec![], vec!["launchers".into(), "windows".into()], vec![]];
+        // (labels=yes said so; by default a dock shows icons)
+        let said = config_paths().iter().find_map(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        c.labels = said.lines().any(|l| matches!(l.trim(), "labels=yes" | "labels=true" | "labels=1"));
+    } else if c.style == "topbar" {
+        c.edge = EDGE_TOP;
+        c.zones = [
+            vec!["menu".into(), "workspaces".into()],
+            vec!["clock".into()],
+            vec!["updates".into(), "foxlabs".into(), "keyboard".into(), "volume".into(), "network".into(), "power".into()],
+        ];
+        if !c.dock {
+            // No dock: the apps and the windows stay on the bar
+            c.zones[0].extend(["launchers".into(), "windows".into()]);
         }
     }
     c
@@ -372,17 +480,22 @@ fn not_started(prog: &str, e: &std::io::Error) {
 
 fn main() {
     let user = std::env::var("USER").unwrap_or_default();
-    lab_watch();
+    let dock = std::env::args().any(|a| a == "--dock");
+    // (the dock is the windows' and the apps' only: the session's work,
+    // the sounds, the desktop's keys and menu are the first panel's)
+    if !dock {
+        lab_watch();
+    }
     // The login sound (2026-12-03), unless the startup sound began less
     // than half a minute ago (the first login after starting)
     let just_started = std::fs::metadata("/run/startup-sound")
         .and_then(|m| m.modified())
         .map(|t| t.elapsed().map_or(true, |e| e.as_secs() < 30))
         .unwrap_or(false);
-    if !just_started {
+    if !just_started && !dock {
         rustica_ui::sound::system_sound("login", None);
     }
-    if let Ok(list) = std::fs::read_to_string("/etc/autostart") {
+    if let Some(list) = std::fs::read_to_string("/etc/autostart").ok().filter(|_| !dock) {
         for line in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let mut p = line.split_whitespace();
             if let Some(prog) = p.next() {
@@ -392,7 +505,11 @@ fn main() {
     }
     let mut wins: Vec<Win> = Vec::new();
     let mut first = true;
-    let mut cfg = load_config();
+    let mut cfg = effective(load_config(), dock);
+    if !dock && cfg.style == "topbar" && cfg.dock {
+        dock_start();
+    }
+    let mut ws = Workspaces { current: 0, count: 4, occupied: 0, auto_tile: false, overview: false };
     let mut cfg_mtime = config_mtime();
     let mut cfg_at = Instant::now();
     let mut launchers: Vec<Launcher> = cfg.launchers.iter().filter_map(|l| launcher(l)).collect();
@@ -408,7 +525,7 @@ fn main() {
     // and has not been seen
     let welcome_seen = format!("{}/.config/apps/org.rustica.welcome/seen", std::env::var("HOME").unwrap_or_default());
     // (not with `nowelcome` on the kernel command line: the tests)
-    let nowelcome = std::fs::read_to_string("/run/cmdline").unwrap_or_default().split_whitespace().any(|w| w == "nowelcome");
+    let nowelcome = dock || std::fs::read_to_string("/run/cmdline").unwrap_or_default().split_whitespace().any(|w| w == "nowelcome");
     let mut welcome_until = if nowelcome { None } else { Some(Instant::now() + Duration::from_secs(600)) };
     let mut welcome_at: Option<Instant> = None;
     // The updates found, looked at again every 30 seconds
@@ -421,7 +538,11 @@ fn main() {
     let mut seen_waits: Vec<String> = waits0.iter().map(|w| format!("{} {}", w.0, w.1)).collect();
     // The "+N" button: which of the windows that did not fit comes next
     let mut more_next = 0usize;
-    println!("panel: session of {user}");
+    if dock {
+        println!("panel: the dock of {user}");
+    } else {
+        println!("panel: session of {user}");
+    }
     let mut launcher_proc: Option<std::process::Child> = None;
     let mut power_proc: Option<std::process::Child> = None;
     // A right click's menu on a button: the process, the app and whether
@@ -431,9 +552,9 @@ fn main() {
     // The desktop's icons (step F12): started with the session, again if
     // they end with an error (at most 5 times)
     let start_desk = || std::process::Command::new("/bin/desk").spawn().ok();
-    let mut desk = start_desk();
+    let mut desk = if dock { None } else { start_desk() };
     let mut desk_restarts = 0;
-    let r = rustica_ui::run("Panel", 800, 36, Some((0, 0)), |ui: &mut Ui, ctl: &mut Control| {
+    let r = rustica_ui::run(if dock { "Dock" } else { "Panel" }, 800, 36, Some((0, 0)), |ui: &mut Ui, ctl: &mut Control| {
         if first {
             ui.padding = 3.0;
             ctl.requests.push(Request::SetRole(ROLE_PANEL));
@@ -468,6 +589,7 @@ fn main() {
                 *proc_ = None;
                 match st.code() {
                     Some(10) => {
+                        dock_stop();
                         println!("panel: log out (menu)");
                         rustica_ui::sound::system_sound("logout", Some(std::time::Duration::from_millis(2500)));
                         ctl.quit = true;
@@ -513,6 +635,11 @@ fn main() {
                         println!("panel: panel settings");
                         let _ = std::process::Command::new("/bin/settings").arg("panel").spawn();
                     }
+                    Some(MenuAct::Tiling(on)) => set_tiling(on),
+                    Some(MenuAct::Overview) => {
+                        println!("panel: overview");
+                        ctl.requests.push(Request::Overview(1));
+                    }
                     None => {}
                 }
             }
@@ -523,8 +650,19 @@ fn main() {
             let m = config_mtime();
             if m != cfg_mtime {
                 cfg_mtime = m;
-                let n = load_config();
+                let n = effective(load_config(), dock);
+                if dock && (n.style != "topbar" || !n.dock) {
+                    // Not wanted any more (the first panel stops it too)
+                    println!("panel: the dock is not wanted");
+                    ctl.quit = true;
+                }
                 if n != cfg {
+                    if dock {
+                    } else if n.style == "topbar" && n.dock {
+                        dock_start();
+                    } else {
+                        dock_stop();
+                    }
                     let size = if n.edge == EDGE_LEFT || n.edge == EDGE_RIGHT { n.width } else { n.size };
                     ctl.requests.push(Request::SetPanel { edge: n.edge, size, autohide: n.autohide });
                     println!("panel: settings changed");
@@ -534,12 +672,20 @@ fn main() {
             }
         }
         for e in ctl.events.drain(..) {
-            if let Event::WindowInfo { id, title, app, focused, minimized } = e {
+            if let Event::WindowInfo { id, title, app, focused, minimized, workspace } = e {
                 if id < 0 {
                     wins.clear();
                 } else {
-                    wins.push(Win { id, title, app, focused, minimized });
+                    wins.push(Win { id, title, app, focused, minimized, ws: workspace });
                 }
+            } else if let Event::Workspace { current, count, occupied, auto_tile, overview } = e {
+                let n = Workspaces { current, count, occupied, auto_tile, overview };
+                if n.current != ws.current {
+                    println!("panel: workspace {}", n.current + 1);
+                }
+                ws = n;
+            } else if let (Event::Desktop(_), true) = (&e, dock) {
+                // The first panel's
             } else if let Event::Desktop(SCREENSHOT_KEY) = e {
                 // Print Screen: the whole screen saved at once by the
                 // Screenshot app (AP1)
@@ -588,7 +734,7 @@ fn main() {
             sound = rustica_ui::sound::status();
             sound_at = Some(Instant::now());
         }
-        if ups_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(30)) {
+        if !dock && ups_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(30)) {
             let n = updates();
             if n != ups {
                 println!("panel: updates {n}");
@@ -645,7 +791,9 @@ fn main() {
         }
         let right_pressed = ui.input.right_pressed;
         let lab_alert = LAB_ALERT.load(std::sync::atomic::Ordering::Relaxed) != 0;
-        let state = State { wins: &wins, launchers: &launchers, icons: &shown_icons, link, sound: sound.as_ref(), ups, vertical, menu_open, lab_alert };
+        // The window list: the windows of the workspace shown
+        let here: Vec<Win> = wins.iter().filter(|w| w.ws == ws.current).cloned().collect();
+        let state = State { wins: &here, launchers: &launchers, icons: &shown_icons, link, sound: sound.as_ref(), ups, vertical, menu_open, lab_alert, ws, labels: cfg.labels };
         let gap = ui.u(8.0);
         if vertical {
             // One applet under the other; the window list takes the height left
@@ -677,9 +825,9 @@ fn main() {
                 for (zi, zone) in cfg.zones.iter().enumerate() {
                     if zi > 0 {
                         // Push this zone right: the centre one to the middle
-                        let this: f32 = zone.iter().map(|a| if a == "windows" { room.max(0.0) } else { applet_size(ui, a, &state, false) }).sum();
+                        let this: f32 = zone.iter().map(|a| if a == "windows" { windows_width(ui, &state, room) } else { applet_size(ui, a, &state, false) }).sum();
                         let after: f32 = if zi == 1 {
-                            cfg.zones[2].iter().map(|a| if a == "windows" { room.max(0.0) } else { applet_size(ui, a, &state, false) }).sum()
+                            cfg.zones[2].iter().map(|a| if a == "windows" { windows_width(ui, &state, room) } else { applet_size(ui, a, &state, false) }).sum()
                         } else {
                             0.0
                         };
@@ -716,6 +864,12 @@ fn main() {
                         if let Some(l) = launcher("org.rustica.sysmon") {
                             items.push(("System Monitor".into(), MenuAct::Start(l.exec)));
                         }
+                        // (after those: the tests choose them by number)
+                        items.push((
+                            if ws.auto_tile { "Stop tiling windows" } else { "Tile windows automatically" }.into(),
+                            MenuAct::Tiling(!ws.auto_tile),
+                        ));
+                        items.push(("Show all windows (Super+W)".into(), MenuAct::Overview));
                     } else {
                         let l = if key.is_empty() { None } else { launcher(&key) };
                         if let Some(l) = &l {
@@ -777,7 +931,16 @@ fn main() {
                     println!("panel: lock");
                     ctl.requests.push(Request::Lock);
                 }
+                Action::Overview => {
+                    println!("panel: overview");
+                    ctl.requests.push(Request::Overview(2));
+                }
+                Action::Workspace(n) => {
+                    println!("panel: show workspace {}", n + 1);
+                    ctl.requests.push(Request::Workspace(n, false));
+                }
                 Action::Logout => {
+                    dock_stop();
                     println!("panel: log out");
                     rustica_ui::sound::system_sound("logout", Some(std::time::Duration::from_millis(2500)));
                     ctl.quit = true;
@@ -807,6 +970,9 @@ struct State<'a> {
     /// FoxLabs' beaker shows a dot: a driver gave up, keeps restarting or
     /// says it is in error (devctl, polled; LB2)
     lab_alert: bool,
+    ws: Workspaces,
+    /// The windows' titles on their buttons
+    labels: bool,
 }
 
 /// What the beaker's dot says, kept by a thread that asks devctl every
@@ -932,6 +1098,10 @@ enum Action {
     Volume(i32),
     Lock,
     Logout,
+    /// The overview opened or closed (V4)
+    Overview,
+    /// This workspace shown (0 the first; V6)
+    Workspace(u32),
     /// A right click on a button: its app ("" none), whether it is
     /// pinned, its windows, where; on the panel itself, no app and no
     /// windows
@@ -945,6 +1115,8 @@ enum MenuAct {
     Pin(String, bool),
     Close(Vec<i32>),
     Settings,
+    Tiling(bool),
+    Overview,
 }
 
 /// The smallest a window's button gets before "+N" takes the rest
@@ -962,6 +1134,7 @@ fn applet_size(ui: &mut Ui, name: &str, s: &State, vertical: bool) -> f32 {
             "launchers" => s.launchers.len() as f32 * bh,
             "updates" if s.ups == 0 => 0.0,
             "keyboard" => ui.line_h() + gap,
+            "workspaces" => (1 + ws_shown(s)) as f32 * bh,
             "volume" => bh,
             "clock" => ui.line_h() + gap,
             _ => bh,
@@ -989,6 +1162,7 @@ fn applet_size(ui: &mut Ui, name: &str, s: &State, vertical: bool) -> f32 {
         "logout" => bw(ui, "Log out"),
         "power" => ui.row_h() + gap,
         "foxlabs" => ui.row_h() + gap,
+        "workspaces" => (1 + ws_shown(s)) as f32 * (ui.row_h() + gap),
         _ => 0.0,
     }
 }
@@ -1053,6 +1227,35 @@ fn applet(ui: &mut Ui, name: &str, s: &State, room: f32, more_next: &mut usize, 
             }
         }
         "windows" => window_list(ui, s, room, more_next, actions),
+        "workspaces" => {
+            // The overview's button (four squares), then one button a
+            // workspace: the one shown pressed, a line under those with
+            // windows (V4, V6)
+            let side = ui.row_h();
+            let r = ui.button_ex("overview", "", if v { full } else { side }, false, s.ws.overview);
+            let th = ui.theme;
+            let q = (side * 0.22).round();
+            let g = (side * 0.08).round().max(1.0);
+            let x0 = (r.rect.x + (r.rect.w - 2.0 * q - g) / 2.0).round();
+            let y0 = (r.rect.y + (r.rect.h - 2.0 * q - g) / 2.0).round();
+            for (dx, dy) in [(0.0, 0.0), (q + g, 0.0), (0.0, q + g), (q + g, q + g)] {
+                ui.canvas.fill_rect(rustica_ui::gfx::Rect::new(x0 + dx, y0 + dy, q, q), th.text);
+            }
+            if r.clicked {
+                actions.push(Action::Overview);
+            }
+            for i in 0..ws_shown(s) {
+                let r = ui.button_ex(&format!("ws{i}"), &format!("{}", i + 1), if v { full } else { side }, false, i == s.ws.current);
+                if i != s.ws.current && s.ws.occupied & (1 << i) != 0 {
+                    let th = ui.theme;
+                    let line = rustica_ui::gfx::Rect::new(r.rect.x + r.rect.w * 0.3, r.rect.y + r.rect.h - ui.u(3.0), r.rect.w * 0.4, ui.u(2.0));
+                    ui.canvas.fill_rect(line, th.dim);
+                }
+                if r.clicked {
+                    actions.push(Action::Workspace(i));
+                }
+            }
+        }
         "updates" => {
             if s.ups > 0 && ui.button_ex("updates", &format!("Updates ({})", s.ups), full, true, false).clicked {
                 actions.push(Action::Settings("updates"));
@@ -1147,6 +1350,29 @@ fn applet(ui: &mut Ui, name: &str, s: &State, room: f32, more_next: &mut usize, 
     }
 }
 
+/// The workspaces' buttons (none when there is only one)
+fn ws_shown(s: &State) -> u32 {
+    if s.ws.count > 1 { s.ws.count.min(9) } else { 0 }
+}
+
+/// The window list's width side by side when not given all the room (in
+/// the middle or at the end: the dock): its buttons as wide as they need,
+/// at most `room`
+fn windows_width(ui: &mut Ui, s: &State, room: f32) -> f32 {
+    let gap = ui.u(8.0);
+    let w: f32 = s
+        .wins
+        .iter()
+        .filter(|w| w.app.is_empty() || !s.launchers.iter().any(|l| l.key == w.app))
+        .map(|w| {
+            let icon = s.icons.contains_key(&w.app);
+            let t = if !s.labels && icon { "" } else { w.title.as_str() };
+            ui.icon_button_width(icon, t).min(ui.u(WIN_MAX)) + gap
+        })
+        .sum();
+    w.min(room.max(0.0))
+}
+
 /// The open windows: each button gets an equal share of `room` (at most
 /// WIN_MAX, its title shortened to fit); when even WIN_MIN each does not
 /// fit, the first ones that do are shown and "+N" activates the others in
@@ -1160,7 +1386,15 @@ fn window_list(ui: &mut Ui, s: &State, room: f32, more_next: &mut usize, actions
     }
     let gap = ui.u(8.0);
     let v = s.vertical;
-    let label = |w: &Win| if w.minimized { format!("({})", w.title) } else { w.title.clone() };
+    let label = |w: &Win| {
+        if !s.labels && s.icons.contains_key(&w.app) {
+            String::new()
+        } else if w.minimized {
+            format!("({})", w.title)
+        } else {
+            w.title.clone()
+        }
+    };
     // Each button as wide as its icon and title need (2026-11-27), up
     // to WIN_MAX; when they do not all fit, the same width each, down to
     // WIN_MIN, and "+N" for the rest

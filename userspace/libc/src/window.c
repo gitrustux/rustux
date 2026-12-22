@@ -283,6 +283,16 @@ int rx_window_activate(rx_window_t *win, int id) {
     return send_req(win, &req, 0, 0, 0);
 }
 
+int rx_window_workspace(rx_window_t *win, uint32_t ws, int move_focused) {
+    rx_window_req_t req = { RX_WINDOW_WORKSPACE, 0, move_focused ? 1 : 0, 0, 0, 0, ws };
+    return send_req(win, &req, 0, 0, 0);
+}
+
+int rx_window_overview(rx_window_t *win, uint32_t how) {
+    rx_window_req_t req = { RX_WINDOW_OVERVIEW, 0, 0, 0, 0, 0, how };
+    return send_req(win, &req, 0, 0, 0);
+}
+
 int rx_window_close_other(rx_window_t *win, int id) {
     rx_window_req_t req = { RX_WINDOW_ACTIVATE, 0, id, 0, 0, 0, RX_WINDOW_ACTIVATE_CLOSE };
     return send_req(win, &req, 0, 0, 0);

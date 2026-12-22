@@ -1130,7 +1130,19 @@ static void preinstall_one(const char *id) {
     struct text out = { 0 };
     int code = -1;
     const char *why = "copying it";
-    if (run(cp, 0, 0) == 0) {
+    char wa[460];
+    struct stat wst;
+    snprintf(wa, sizeof wa, "%s/webapp", work);
+    int copied = run(cp, 0, 0) == 0;
+    if (copied && stat(wa, &wst) == 0) {
+        // A web app (docs/WEBAPPS.md): no program; rpg build writes its
+        // manifest from its webapp file
+        why = "rpg build";
+        if (run(build, collect, &out) == 0) {
+            why = "rpg install";
+            code = run(inst, collect, &out);
+        }
+    } else if (copied) {
         why = "no Exec in its manifest";
         if (pre_exec(work, exec, sizeof exec)) {
             snprintf(prog, sizeof prog, "%s/%s", work, exec);

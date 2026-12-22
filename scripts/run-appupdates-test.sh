@@ -3,8 +3,9 @@
 # docs/TESTS.md). Two apps sources made on the host on a second disk: the
 # first with the Calculator, the System Monitor and org.test.portal (an app
 # around portaltest, with no files: permission); the second with the
-# Calculator 1.1.0 (asking for nothing more) and the System Monitor 1.1.0
-# (asking for network too). Boots Rustux in QEMU with "desktop", then:
+# Calculator 2.0.0 (asking for nothing more) and the System Monitor 2.0.0
+# (asking for network too; 2.0.0, as the System Monitor is 1.1.0 itself
+# since 0.2.61). Boots Rustux in QEMU with "desktop", then:
 #   1. the three installed from the first (the Calculator and the System
 #      Monitor come with the system since 2026-12-03); the source switched
 #      to the second; the installer service's check (updates check)
@@ -12,7 +13,7 @@
 #      2026-12-03); with `updates set install auto` it upgrades the
 #      Calculator at once and leaves the System Monitor waiting (it asks for
 #      more): the status says so, the panel notifies both;
-#   2. the user says yes (rpg install): the System Monitor 1.1.0; nothing
+#   2. the user says yes (rpg install): the System Monitor 2.0.0; nothing
 #      waits any more;
 #   3. org.test.portal: ~/Documents/note.txt does not open by its path; the
 #      file chooser (keys typed into it) gives it note.txt, which it reads,
@@ -62,9 +63,9 @@ rm "$W/src/org.test.portal/portaltest-bin"
 APPS_SRC=$W/src scripts/build-apps.sh "$W/apps1" org.test.portal > /dev/null || { echo "portal app did not build"; exit 2; }
 for f in "$W"/apps1/*.rpg; do put "$D/one" "$f"; done
 sign "$D/one"
-# two: the Calculator 1.1.0 as it was, the System Monitor 1.1.0 with network
+# two: the Calculator 2.0.0 as it was, the System Monitor 2.0.0 with network
 cp -r userspace/apps "$W/src2"
-sed -i 's/^Version: .*/Version: 1.1.0/' "$W/src2/org.rustica.calculator/RPG/control" "$W/src2/org.rustica.sysmon/RPG/control"
+sed -i 's/^Version: .*/Version: 2.0.0/' "$W/src2/org.rustica.calculator/RPG/control" "$W/src2/org.rustica.sysmon/RPG/control"
 sed -i 's/^Platform: 1/Permissions: network\nPlatform: 1/' "$W/src2/org.rustica.sysmon/manifest"
 APPS_SRC=$W/src2 scripts/build-apps.sh "$W/apps2" org.rustica.calculator org.rustica.sysmon > /dev/null || { echo "the new versions did not build"; exit 2; }
 for f in "$W"/apps2/*.rpg "$W"/apps1/org.test.portal_*.rpg; do put "$D/two" "$f"; done
@@ -233,26 +234,26 @@ out = sh('rpg source remove 1; rpg source add apps file:///mnt/two platform 1; u
 check(re.search(r'%s +%s ' % (re.escape(C), re.escape(V)), out) is not None, 'install ask (the default): the check upgrades nothing by itself')
 out = sh('updates set install auto; grep ^install /etc/rpg/updates.conf; updates check; rpg list --apps; updates status --raw | grep "^app"', 'S1-DONE', 120)
 check('install auto' in out, 'updates set install auto: written')
-check(re.search(r'%s +1\.1\.0' % re.escape(C), out) is not None, 'the check upgrades the Calculator at once (it asks for nothing more)')
-check(re.search(r'%s +%s ' % (re.escape(S), re.escape(VS)), out) is not None, 'the System Monitor is not upgraded (1.1.0 asks for network)')
-check('appwaits %s %s 1.1.0 network' % (S, VS) in out, 'the status: it waits for the user')
-check(re.search(r'appupdated \d+ %s %s 1\.1\.0' % (re.escape(C), re.escape(V)), out) is not None, 'the status: the Calculator was updated')
+check(re.search(r'%s +2\.0\.0' % re.escape(C), out) is not None, 'the check upgrades the Calculator at once (it asks for nothing more)')
+check(re.search(r'%s +%s ' % (re.escape(S), re.escape(VS)), out) is not None, 'the System Monitor is not upgraded (2.0.0 asks for network)')
+check('appwaits %s %s 2.0.0 network' % (S, VS) in out, 'the status: it waits for the user')
+check(re.search(r'appupdated \d+ %s %s 2\.0\.0' % (re.escape(C), re.escape(V)), out) is not None, 'the status: the Calculator was updated')
 out = sh('logs -t packagesd | grep -E "app updated|waits for the user"', 'S1B', 10)
-check('app updated: %s %s -> 1.1.0' % (C, V) in out and 'app update waits for the user: %s 1.1.0 asks for more (network)' % S in out, 'the installer service logs both')
+check('app updated: %s %s -> 2.0.0' % (C, V) in out and 'app update waits for the user: %s 2.0.0 asks for more (network)' % S in out, 'the installer service logs both')
 # The panel looks every 30 seconds
 n = len(log())
 ok = False
 for _ in range(9):
     time.sleep(6)
     out = console('logs | grep "panel: app update"', 4)
-    if 'panel: app updated %s 1.1.0' % C in out and 'panel: app update waits %s 1.1.0' % S in out:
+    if 'panel: app updated %s 2.0.0' % C in out and 'panel: app update waits %s 2.0.0' % S in out:
         ok = True
         break
 check(ok, 'the panel notifies both (updated; asks for more)')
 
 # 2. The user says yes
 out = sh('rpg install -y %s; updates check; rpg list --apps; echo WAITS $(updates status --raw | grep -c "^appwaits")' % S, 'S2-DONE', 120)
-check(re.search(r'%s +1\.1\.0' % re.escape(S), out) is not None and 'asks for: network' in out, 'with the user\'s yes, the System Monitor 1.1.0 (asks for network)')
+check(re.search(r'%s +2\.0\.0' % re.escape(S), out) is not None and 'asks for: network' in out, 'with the user\'s yes, the System Monitor 2.0.0 (asks for network)')
 check(re.search(r'(?<!echo )WAITS 0', out) is not None, 'nothing waits any more')
 out = sh('rpg permissions %s revoke network; appctl permissions %s' % (S, S), 'S2B', 10)
 check('%s: gets: nothing (from its next start)' % S in out and re.search(r'gets:\s*\r?\n\(narrowed', out) is not None, 'rpg permissions revokes it again (appctl agrees)')

@@ -116,7 +116,11 @@ assistant (AI3, AI4) will read.
   is ended and the next one starts. The report
   (`~/Diagnostics/browser-suite-DATE/report.txt`, with each site's log
   `NN.log` and screenshot `NN.png`) is the same each time, to compare
-  browser builds or to send.
+  browser builds or to send. (0.2.61, A4) Each site's line starts with a
+  dot of its outcome's colour (clean green, warnings yellow, errors or
+  not loaded red, crashed a brighter red); a double click or Enter opens
+  its details: the outcome, the counts, its problem lines, and buttons
+  that open its screenshot (Image Viewer) and its log (Text Editor).
 - **Reports**: a hardware report (`~/Diagnostics/hardware-DATE/`: hwinfo
   as text and JSON, the drivers, events and each driver's last lines,
   `lspci -vv -nn -k`, `lsusb -t`, `dmesg`, the system).
