@@ -11,6 +11,8 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use uucore::{Args, error::strip_errno};
 
+mod rxjson;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 include!(concat!(env!("OUT_DIR"), "/uutils_map.rs"));
@@ -120,7 +122,12 @@ fn main() {
             // Could be something like:
             // #[cfg(not(feature = "only_english"))]
             validation::setup_localization_or_exit(util);
-            exit(uumain(vec![util_os].into_iter().chain(args)));
+            // --json (Rustux, rxjson.rs): handled there, uutils unchanged
+            let rest: Vec<OsString> = args.collect();
+            if rxjson::wants(util, &rest) {
+                exit(rxjson::run(util, rest));
+            }
+            exit(uumain(vec![util_os].into_iter().chain(rest)));
         }
         // GNU coreutils --help string shows help for coreutils
         if util == "--help" || util == "-h" {

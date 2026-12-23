@@ -1,0 +1,42 @@
+"name":"f1","path":"./f1","type":"file"
+"name":"l","path":"./l","type":"link"
+"name":"sub","path":"./sub","type":"directory"
+"size":6,"mode":"0644","perm":"rw-r--r--"
+4
+6
+"type":"directory"
+"target":"f1"
+"path":"./f1"
+"path":"./l"
+"path":"./sub"
+"path":"./sub/g"
+1
+ls: -x is not taken with --json (it takes: -a -A -d -R -L -l -1 -h)
+ls -x: 2
+"type":"file"
+"type":"link"
+"type":"file","size":6
+1
+{"file":"f1","lines":2,"words":3,"chars":6,"bytes":6}
+{"file":".hid","lines":1,"words":1,"chars":2,"bytes":2}
+{"total":true,"file":null,"lines":3,"words":4,"chars":8,"bytes":8}
+{"file":null,"lines":1,"words":2,"chars":8,"bytes":8}
+1
+"path":"sub/g","bytes":6
+{"path":"l","target":"f1"}
+"resolved":"/tmp/rt-json/f1"
+{"file":"f1","algorithm":"md5","hash":"fdd10b3cb73391a9fc37eae64dac9702"}
+{"file":"f1","algorithm":"sha256","hash":"721a7916ccfa56849995f47004497d7d8cefa18b0033b017026036cbe016e171"}
+{"file":"sub/g","algorithm":"sha256","hash":"5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"}
+{"file":"f1","crc":694729871,"bytes":6}
+{"name":"X","value":"1"}
+--json
+1
+1
+1
+1
+1
+{"path":"/tmp/rt-json"}
+1
+ls: cannot access 'nothing-here': No such file or directory
+missing: 1

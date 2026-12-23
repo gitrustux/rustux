@@ -304,7 +304,7 @@ Server handoff: `prod/_step11/apply.sh` (pushes rustux, rustica and apps), then 
 - [x] QEMU: `runtests` 6/6, systest 39, fstest 64, libctest 50, threadtest 15, hello-std 28, objtest 94, ipctest 31, spawntest 300, smptest 6 (4 CPUs), 128 MB with USB keyboard; the done-when session (list/create/copy/move/edit/search/delete, the pipeline, a script), `tail -f`, `top`, `man`
 - [x] **Laptop test**: the list `apply.sh` prints (runtests, file session, `edit`, pipeline, `man`, `tar`, `top`, `tail -f`, earlier tests) all pass (2026-11-05)
 - [x] `ls -l` "total" (0.2.57): files on FAT and in memory count their space in 4 KiB pieces, as Linux's tmpfs (a small file is 4, not 0)
-- [ ] Later: JSON output for the uutils commands (the checklist's default); `awk`, `sed`; `vi` (hard and symbolic links: done, see the file system's step)
+- [ ] Later: `awk`, `sed`; `vi`; `--json` for the uutils commands not yet covered (hard and symbolic links: done, see the file system's step). Done 2026-12-23: `--json` for `ls stat wc du df id whoami uname date pwd nproc realpath readlink env printenv md5sum sha256sum cksum` (`rxjson.rs`, the command test `json`)
 - [x] `which`, `file` and `tree` in `tools` (2026-12-22; man pages; `runtests lookup`)
 - **Done when:** a session on the live image (QEMU and laptop) can list, create, copy, move, edit, search and delete files, use pipelines such as `cat f | sort | uniq -c | sort -n | head`, run a shell script, and the command test suite passes ✅. **End of phase A: a usable command line, with files in memory**
 

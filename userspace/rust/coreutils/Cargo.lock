@@ -497,6 +497,7 @@ dependencies = [
  "fluent-syntax",
  "itertools 0.15.0",
  "jiff",
+ "libc",
  "phf",
  "phf_codegen",
  "regex",

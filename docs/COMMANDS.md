@@ -33,9 +33,18 @@ The commands print what their GNU counterparts print, so scripts and
 habits carry over. Machine-readable output, which `apps/CHECKLIST.md`
 asks for, is an option where it has been added: `ps --json`,
 `free --json`, `uptime --json`, `lspci --json`, `lsblk --json`, `blkid -o export`, `grep --json` (one object per matching
-line), `tar -t --json` (one object per entry). The uutils commands have
-none yet (their GNU options like `stat -c` and `ls` columns cover some
-uses).
+line), `tar -t --json` (one object per entry). The uutils commands take
+`--json` since 2026-12-23 (`coreutils/src/bin/rxjson.rs`: the multi-call
+binary handles it, uutils is unchanged): `ls` (an object per entry: name,
+path, type, size, mode, perm, uid, gid, user, group, nlink, mtime, a
+link's target; `-a -A -d -R -L`, and `-l -1 -h` change nothing), `stat`
+(also atime, ctime, inode, dev, blocks), `wc` (and a total), `du`
+(bytes and disk_bytes; `-s -a`), `df` (`/etc/mtab`'s mounts, or the
+paths'), `id`, `whoami`, `uname`, `date` (epoch, utc, local, tz; `-u`),
+`pwd` (`env pwd --json`: the shell's own `pwd` has none), `nproc`,
+`realpath`, `readlink` (`-f`), `env` (on its own), `printenv`,
+`md5sum`, `sha256sum`, `cksum`. Another option with `--json` is refused
+(exit 2) rather than ignored. The rest of uutils have none.
 
 ## Differences from Linux
 

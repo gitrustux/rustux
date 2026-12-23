@@ -53,6 +53,10 @@ To add a test: write `NAME.sh`, run it with `bash --posix` on Linux to make
 `NAME.out` (the commands behave like GNU's), check that output by eye, and
 run `runtests NAME` on Rustux.
 
+`json` (2026-12-23) checks `--json` of the uutils commands (`COMMANDS.md`
+"Output"): the fields that stay the same between runs; its `.out` was
+made on Linux with the same code built for the host.
+
 `programs` (2026-12-17) runs the C test programs no other test ran
 (`libctest`, `objtest`, `ipctest`, `systest`, `fstest`, `smptest`,
 `spawntest`): two of them had gone stale unnoticed. Each passes when it
