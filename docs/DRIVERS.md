@@ -154,7 +154,9 @@ The drivers repository's layout (`fetch-drivers.sh` says it whole):
 they are), an optional `drivers/NAME/build.sh` (run with `ARCH`, `RUSTUX`
 and `DEST` set), and `hwdb/rustica.tsv` (with `hwdb/VERSION`, or dated by
 its last commit). `publish-drivers.sh` keeps each package's newest three
-versions per suite (`--keep`), refuses a version published with other
+versions per suite (`--keep`; newest by `rpg newest` on the versions in
+the packages' control files, since 2026-12-23: before, `sort -V` on the
+file names, which leave the epoch out), refuses a version published with other
 contents and anything not `Kind: driver`, writes indexes for every
 architecture (empty ones too), checks them as a client would and only
 then replaces the old ones. `release.sh` runs it with nothing to add, so
@@ -191,8 +193,8 @@ fails, the fallback above brings the image's back.
 Since 2026-12-23 a driver package marked `Boot: yes` in its control file
 (the system disk's controller, the display) also goes into the next
 image built: `release.sh` runs `scripts/boot-drivers.sh` for each
-architecture before its kernels, which takes the newest version of each
-such package from the drivers repository's testing suite (as a client
+architecture before its kernels, which takes the newest version (by
+`rpg newest`) of each such package from the drivers repository's testing suite (as a client
 reads it: `Release.sig` with the archive key, an expired `Valid-Until`
 refused, the index's and the package file's SHA-256; the image is
 published to testing first and promoted with what it carries), and

@@ -1063,6 +1063,34 @@ pub fn pool_path(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The newest of the versions given, by rpg's own ordering (for the
+/// publishing side's scripts: boot-drivers.sh, publish-drivers.sh):
+/// rpg newest [--keep N] VERSION...: the newest N (default 1), one a line,
+/// oldest first; a version given twice counts once
+pub fn newest(args: &[String]) -> Result<(), String> {
+    let mut keep = 1usize;
+    let mut vs: Vec<&str> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--keep" {
+            keep = it.next().and_then(|n| n.parse().ok()).filter(|n| *n > 0).ok_or("--keep N (1 or more)")?;
+        } else if version::valid(a) {
+            vs.push(a);
+        } else {
+            return Err(format!("{a}: not a version"));
+        }
+    }
+    if vs.is_empty() {
+        return Err("newest of which versions? (rpg newest [--keep N] VERSION...)".into());
+    }
+    vs.sort_by(|a, b| version::compare(a, b));
+    vs.dedup_by(|a, b| version::compare(a, b) == std::cmp::Ordering::Equal);
+    for v in &vs[vs.len().saturating_sub(keep)..] {
+        println!("{v}");
+    }
+    Ok(())
+}
+
 /// rpg list --kind KIND [--available] (FoxDen step FD8): the packages of
 /// one kind (service: servers such as nginx; driver), installed, or with
 /// --available what the sources have too, as control stanzas with Source,

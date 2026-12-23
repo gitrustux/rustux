@@ -87,6 +87,7 @@ const USAGE: &str = "usage: rpg [--root DIR] COMMAND ...
   info ./FILE.rpg              a package file's control fields and files
   index REPO [--suite S] [--section S] [--arch A]   Packages.gz and Release for REPO/pool
   index --apps REPO [--platform N]   an apps repository: Apps.gz, Apps.json.gz, Release, media/
+  newest [--keep N] VERSION...  the newest (N) of these versions, by rpg's ordering (for scripts)
   dev digest DIR | dev verify DIR KEY.pub | dev check-package FILE.rpg DIR   an outside developer's app (FoxDen)
   config [outside admin|anyone]      who may install apps from package files (not from FoxDen)
   boot list | boot status | boot update   the system images, how each one started, and rboot's entries
@@ -130,7 +131,7 @@ fn main() {
     };
     let rest = &args[1..];
     let ctx = Ctx { db: Db::new(&root), preinstalled };
-    if !matches!(cmd.as_str(), "fix" | "build" | "info" | "index" | "dev" | "pool-path" | "plan" | "permissions" | "version" | "--version" | "help" | "--help" | "-h") {
+    if !matches!(cmd.as_str(), "fix" | "build" | "info" | "index" | "dev" | "pool-path" | "newest" | "plan" | "permissions" | "version" | "--version" | "help" | "--help" | "-h") {
         if let Some(what) = ctx.interrupted() {
             if matches!(cmd.as_str(), "list" | "show" | "files" | "owner" | "verify" | "search" | "policy") {
                 eprintln!("rpg: the {what} was interrupted; rpg fix finishes it (so does the next install or remove)");
@@ -265,6 +266,7 @@ fn main() {
             Some(x) => Err(format!("boot {x}: update, list or status")),
         },
         "pool-path" => cmd::pool_path(rest),
+        "newest" => cmd::newest(rest),
         "remove" | "purge" => {
             let purge = cmd == "purge" || rest.iter().any(|a| a == "--purge");
             let names: Vec<String> = rest.iter().filter(|a| !a.starts_with('-')).cloned().collect();

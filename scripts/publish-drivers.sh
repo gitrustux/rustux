@@ -123,14 +123,26 @@ for p in "${PROMOTE[@]}"; do
 done
 
 # --- 3. each suite's newest KEEP versions of each package and architecture
-# (NAME_VERSION_ARCH.rpg: names have no "_"; architectures may: x86_64)
+# (NAME_VERSION_ARCH.rpg: names have no "_"; architectures may: x86_64),
+# by rpg's own ordering of the versions in the packages' control files
+# (rpg newest: the file names leave the epoch out, and sort -V is not
+# Debian's order)
 for su in $SUITES; do
     sort -u "$T/$su.list" | while IFS= read -r rel; do
         [ -n "$rel" ] || continue
+        [ -e "$STAGE/$rel" ] || die "$rel: listed in $su but not in the pool"
         b=$(basename "$rel" .rpg)
         n=${b%%_*} rest=${b#*_}
-        printf '%s %s %s\n' "$n:${rest#*_}" "${rest%%_*}" "$rel"
-    done | sort -k1,1 -k2,2V | awk -v k="$KEEP" '{ a[$1] = a[$1] " " $3; c[$1]++ } END { for (x in a) { n = split(a[x], f, " "); for (i = (n > k ? n - k + 1 : 1); i <= n; i++) print f[i] } }' | sort > "$T/$su.keep"
+        v=$(tar -xzOf "$STAGE/$rel" control | sed -n 's/^Version: *//p' | head -n 1)
+        [ -n "$v" ] || die "$rel: no Version in its control file"
+        printf '%s\t%s\t%s\n' "$n:${rest#*_}" "$v" "$rel"
+    done > "$T/$su.vers"
+    for g in $(cut -f1 "$T/$su.vers" | sort -u); do
+        newest=$("$RPG" newest --keep "$KEEP" $(awk -F'\t' -v g="$g" '$1 == g { print $2 }' "$T/$su.vers")) || die "$g: its versions (above)"
+        for v in $newest; do
+            awk -F'\t' -v g="$g" -v v="$v" '$1 == g && $2 == v { print $3 }' "$T/$su.vers"
+        done
+    done | sort > "$T/$su.keep"
     R=$T/repo-$su
     mkdir -p "$R/pool"
     while IFS= read -r rel; do

@@ -282,7 +282,10 @@ openssl pkeyutl -sign -inkey rustux-archive-2026.key -rawin \
 ```
 
 `rpg pool-path FILE.rpg [SECTION]` prints where in the pool a package
-file belongs. Step E5 puts this in the handoffs: `scripts/publish-repo.sh`
+file belongs; `rpg newest [--keep N] VERSION...` (2026-12-23) the newest
+N of the versions given (default 1, oldest first), by rpg's own order
+(the epoch, then Debian's rules: `1:0.1` is newer than `2.0`, `1.0~rc1`
+older than `1.0`), for scripts that would otherwise use `sort -V`. Step E5 puts this in the handoffs: `scripts/publish-repo.sh`
 builds, indexes, signs and checks the repository rustux.com serves
 (`RELEASES.md`).
 

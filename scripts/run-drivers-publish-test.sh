@@ -12,7 +12,7 @@
 #   - --keep: the oldest version leaves testing and the pool
 #   - boot-drivers.sh: the "Boot: yes" package's newest version in a
 #     suite, per architecture, unpacked for the image (its programs at
-#     /boot/drivers/NAME, VERSION); another key, a changed package file,
+#     /boot/drivers/NAME, VERSION; rpg's version order); another key, a changed package file,
 #     a repository with no indexes
 # Exit status 0 if all is well.
 set -u
@@ -110,5 +110,13 @@ scripts/boot-drivers.sh --pub "$W/test.pub" --arch x86_64 "$W/r2" "$B" > "$W/out
 check '[ $? = 1 ] && grep -q "not the file the index names" "$W/out" && [ -z "$(ls -A "$B")" ]' 'a changed package file: refused, nothing left'
 scripts/boot-drivers.sh --pub "$W/test.pub" --arch x86_64 "$W/none" "$B" > "$W/out" 2>&1
 check '[ $? = 0 ] && grep -q "no index yet" "$W/out" && [ -z "$(ls -A "$B")" ]' 'a repository with no indexes yet: no boot drivers'
+# rpg's ordering, not sort -V's: 1:0.1 (an epoch) is newer than 2.0
+for v in 2.0 1:0.1; do
+    sample $v; rm -rf "$W/o$v"
+    scripts/fetch-drivers.sh --arch x86_64 "$S" "$W/o$v" > /dev/null 2>&1; rm -f "$W/o$v"/hwdb_* "$W/o$v"/only-x86_*
+    scripts/publish-drivers.sh "${P[@]}" --keep 2 --add "$W/o$v" "$R" > "$W/out" 2>&1
+done
+scripts/boot-drivers.sh --pub "$W/test.pub" --arch x86_64 "$R" "$B" > "$W/out" 2>&1
+check '[ "$(cat "$B/test-edu/VERSION")" = 1:0.1 ] && grep -q "notes 1:0.1" "$B/test-edu/README"' 'the newest by rpg'"'"'s ordering: 1:0.1 over 2.0 (sort -V would take 2.0)'
 [ $fails = 0 ] && echo "run-drivers-publish-test: all checks passed" || echo "run-drivers-publish-test: $fails checks failed"
 [ $fails = 0 ]

@@ -22,7 +22,8 @@
 # OUTDIR empty, the image as before. Anything that does not check: exit 1,
 # OUTDIR left empty.
 #
-# Needs openssl 3, gzip, tar.
+# Needs openssl 3, gzip, tar, cargo (rpg for this computer, unless $RPG:
+# the newest version by rpg's own ordering, rpg newest).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SUITE=testing PUB=files/etc/rpg/keys/rustux-archive-2026.pub ARCH="" REPO="" OUT=""
@@ -40,6 +41,11 @@ die() { echo "boot-drivers: $*"; rm -rf "${OUT:?}"/*; exit 1; }
 case $ARCH in x86_64|aarch64|riscv64) ;; *) echo "boot-drivers: --arch $ARCH: x86_64, aarch64 or riscv64"; exit 2 ;; esac
 mkdir -p "$OUT"
 rm -rf "${OUT:?}"/*
+if [ -z "${RPG:-}" ]; then
+    HOSTT=$(rustc -vV | sed -n 's/^host: //p')
+    (cd userspace/rust/rpg && cargo build -q --release --target "$HOSTT" --target-dir "$PWD/../../build/rpg-host") || die "rpg did not build"
+    RPG=$PWD/userspace/build/rpg-host/$HOSTT/release/rpg
+fi
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 D=$REPO/dists/$SUITE
@@ -82,9 +88,10 @@ awk -v RS= -F'\n' '{
 }' "$T/Packages" > "$T/boot"
 n=0
 for name in $(cut -f1 "$T/boot" | sort -u); do
-    # the newest version (sort -V: as rpg orders the versions published)
-    line=$(awk -F'\t' -v p="$name" '$1 == p' "$T/boot" | sort -t$'\t' -k2,2V | tail -n 1)
-    IFS=$'\t' read -r _ ver file sha <<< "$line"
+    # the newest version, by rpg's own ordering (as a client's upgrade)
+    ver=$("$RPG" newest $(awk -F'\t' -v p="$name" '$1 == p { print $2 }' "$T/boot")) || die "$name: its versions (above)"
+    line=$(awk -F'\t' -v p="$name" -v v="$ver" '$1 == p && $2 == v' "$T/boot" | head -n 1)
+    IFS=$'\t' read -r _ _ file sha <<< "$line"
     case $file in pool/*) ;; *) die "$name: a bad Filename ($file)" ;; esac
     case $file in *..*) die "$name: a bad Filename ($file)" ;; esac
     [ "$(sha256sum < "$REPO/$file" | cut -d' ' -f1)" = "$sha" ] || die "$REPO/$file: not the file the index names"
