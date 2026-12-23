@@ -9,7 +9,9 @@
 #      again, still there;
 #   4. a download paused and resumed (Downloads in the library): the part
 #      kept, the rest asked for with a range, the file whole (sha256);
-#      NETSURF=1 runs only this, in NetSurf (appctl run ... --netsurf);
+#      NETSURF=1 runs only this, in NetSurf (appctl run ... --netsurf),
+#      then over HTTPS (a test CA; the cookie the server asks for sent
+#      again with the range) and a pause as the download finishes;
 #   5. a video (H.264) plays;
 #   6. Media Source Extensions fed in small pieces, a seek whose data comes
 #      after it began (as YouTube does);
@@ -235,6 +237,14 @@ if (localStorage.getItem('rx') == 'kept') { b.style.background = '#6040c0'; }
 else { localStorage.setItem('rx', 'kept'); b.style.background = '#c0a040'; }
 </script></body></html>
 HTML
+# The test CA and the HTTPS server's certificate for 10.0.2.2 (as
+# run-browser-test.sh's; the CA served as www/ca.pem for the guest to add)
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Rustica extras test CA" \
+    -keyout "$W/ca.key" -out "$W/www/ca.pem" 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj "/CN=10.0.2.2" -keyout "$W/srv.key" -out "$W/srv.csr" 2>/dev/null
+printf 'subjectAltName=IP:10.0.2.2\n' > "$W/srv.ext"
+openssl x509 -req -in "$W/srv.csr" -CA "$W/www/ca.pem" -CAkey "$W/ca.key" -CAcreateserial -days 2 \
+    -extfile "$W/srv.ext" -out "$W/srv.pem" 2>/dev/null
 # 4. A slow file (3 MB at about 300 KB/s) that honours ranges (the server
 # notes each range asked for); and the WebSocket echo server
 python3 - "$W" > "$W/ports" 2>"$W/www.log" <<'SERVER' &
@@ -245,14 +255,35 @@ open(W + '/slow.sha', 'w').write(hashlib.sha256(DATA).hexdigest())
 class H(http.server.SimpleHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def log_message(self, *a): pass
+    def small(self, code, body=b'', headers=()):
+        self.send_response(code)
+        for k, v in headers:
+            self.send_header(k, v)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
     def do_GET(self):
-        if not self.path.startswith('/slow.bin'):
+        tls = getattr(self.server, 'tls', False)
+        # NETSURF=1 (2026-12-23): a cookie the HTTPS server asks for again
+        # with each range of tls.bin
+        if self.path.startswith('/cookie.html'):
+            return self.small(200, b'<!doctype html><html><body style="margin:0"><div style="height:400px;background:#40a0c0">cookie</div></body></html>',
+                              [('Content-Type', 'text/html'), ('Set-Cookie', 'dl=granted; Path=/' + ('; Secure' if tls else ''))])
+        if self.path.startswith('/end.bin'):
+            return self.end_bin()
+        name = '/tls.bin' if tls else '/slow.bin'
+        if not self.path.startswith(name):
             return super().do_GET()
+        if tls:
+            has = 'dl=granted' in self.headers.get('Cookie', '')
+            open(W + '/tls.txt', 'a').write('%s %s\n' % (self.headers.get('Range', '-').replace(' ', ''), 'cookie' if has else 'no-cookie'))
+            if not has:
+                return self.small(403)
         start = 0
         r = self.headers.get('Range', '')
         if r.startswith('bytes='):
             start = int(r[6:].split('-')[0] or 0)
-            open(W + '/ranges.txt', 'a').write('%d\n' % start)
+            open(W + ('/ranges-tls.txt' if tls else '/ranges.txt'), 'a').write('%d\n' % start)
             self.send_response(206)
             self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, len(DATA) - 1, len(DATA)))
         else:
@@ -267,7 +298,46 @@ class H(http.server.SimpleHTTPRequestHandler):
                 time.sleep(0.1)
         except OSError:
             pass
+    def end_bin(self):
+        # A pause as the download finishes: all of it sent quickly, no
+        # length, then the connection held 8 s before it closes (the
+        # browser has every byte and does not know it); a range from its
+        # end: 416
+        r = self.headers.get('Range', '')
+        if r.startswith('bytes='):
+            start = int(r[6:].split('-')[0] or 0)
+            open(W + '/end.txt', 'a').write('range %d\n' % start)
+            if start >= len(DATA):
+                return self.small(416, headers=[('Content-Range', 'bytes */%d' % len(DATA))])
+            self.send_response(206)
+            self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, len(DATA) - 1, len(DATA)))
+            self.send_header('Content-Length', str(len(DATA) - start))
+            self.end_headers()
+            self.wfile.write(DATA[start:])
+            return
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/octet-stream')
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        self.close_connection = True
+        try:
+            for i in range(0, len(DATA), 100000):
+                self.wfile.write(DATA[i:i + 100000])
+                self.wfile.flush()
+                time.sleep(0.05)
+            open(W + '/end.txt', 'a').write('sent all\n')
+            time.sleep(8)
+        except OSError:
+            pass
 web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(H, directory=W + '/www'))
+# The HTTPS server (NETSURF=1): its certificate for 10.0.2.2 from the test CA
+import ssl
+tlsweb = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(H, directory=W + '/www'))
+tlsweb.tls = True
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(W + '/srv.pem', W + '/srv.key')
+tlsweb.socket = ctx.wrap_socket(tlsweb.socket, server_side=True)
+threading.Thread(target=tlsweb.serve_forever, daemon=True).start()
 # The WebSocket echo server: text comes back as "echo:" and the text
 def ws_conn(c):
     req = b''
@@ -306,12 +376,12 @@ def ws_loop():
         c, _ = wss.accept()
         threading.Thread(target=ws_conn, args=(c,), daemon=True).start()
 threading.Thread(target=ws_loop, daemon=True).start()
-print(web.server_address[1], wss.getsockname()[1], flush=True)
+print(web.server_address[1], wss.getsockname()[1], tlsweb.server_address[1], flush=True)
 web.serve_forever()
 SERVER
 SRV=$!
 for _ in $(seq 50); do [ -s "$W/ports" ] && break; sleep 0.1; done
-read -r HP WSP < "$W/ports"
+read -r HP WSP HS < "$W/ports"
 
 qemu-system-x86_64 -machine q35 -m 1536M -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw,if=none,id=u \
     -device qemu-xhci -device usb-storage,drive=u -device usb-tablet \
@@ -319,9 +389,9 @@ qemu-system-x86_64 -machine q35 -m 1536M -smp 2 -bios "$OVMF" -drive file="$W/bo
     -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
     -qmp unix:"$W/qmp",server,nowait >/dev/null 2>&1 &
 Q=$!
-python3 - "$W" "$HP" "$WSP" <<'PY'
+python3 - "$W" "$HP" "$WSP" "$HS" <<'PY'
 import json, math, re, socket, sys, time
-W_DIR, HP, WSP = sys.argv[1], sys.argv[2], sys.argv[3]
+W_DIR, HP, WSP, HS = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 LOG, MON = W_DIR + '/console.log', W_DIR + '/mon'
 fails = 0
 
@@ -486,35 +556,41 @@ wait(r'APP-42', 150, n)
 
 # 4. A download paused and resumed (Downloads in the library); also
 # NetSurf's alone with NETSURF=1 (2026-12-23: its downloads by curl ranges)
-def download_check():
+def download_check(url=None, name='slow.bin', ranges_file='ranges.txt', what=''):
+    """Download URL (typed in the address bar), pause it in the library,
+    resume it: the part kept, the rest asked for with a range (the
+    server notes it in RANGES_FILE), the file whole"""
+    url = url or '10.0.2.2:%s/slow.bin' % HP
+    q = re.escape(name)
     time.sleep(3)
     mon('sendkey meta_l-up'); time.sleep(2)
     n = len(log())
     mon('sendkey ctrl-l'); time.sleep(1)
-    type_('10.0.2.2:%s/slow.bin\n' % HP)
+    type_(url + '\n')
     # (Servo names the address and the file; NetSurf the file's name)
-    check(wait(r'browser: download (http://10\.0\.2\.2:\d+/slow\.bin to /root/Downloads/slow\.bin|slow\.bin\r?\n)', 30, n) is not None, 'a slow download starts')
+    check(wait(r'browser: download (\S+/%s to /root/Downloads/%s|%s\r?\n)' % (q, q, q), 30, n) is not None, what + 'a slow download starts')
     time.sleep(2)
     mon('sendkey ctrl-j'); time.sleep(3)
     snap('downloads')
     PX, PY_ = [int(v) for v in os.environ.get('PAUSE_AT', '1144,266').split(',')]
     click(PX, PY_)
-    m = wait(r'browser: download paused slow\.bin (\d+)', 15, n)
-    check(m is not None and 0 < int(m.group(1)) < 3000000, 'Pause: the transfer stops, the part kept (%s bytes)' % (m.group(1) if m else '?'))
+    m = wait(r'browser: download paused %s (\d+)' % q, 15, n)
+    check(m is not None and 0 < int(m.group(1)) < 3000000, what + 'Pause: the transfer stops, the part kept (%s bytes)' % (m.group(1) if m else '?'))
     time.sleep(3)
     snap('paused')
     click(PX, PY_)
-    m2 = wait(r'browser: download resumed slow\.bin from (\d+)', 15, n)
-    check(m2 is not None and m is not None and m2.group(1) == m.group(1), 'Resume: from where it stopped (%s)' % (m2.group(1) if m2 else '?'))
-    check(wait(r'browser: downloaded slow\.bin 3000000 ok', 60, n) is not None, 'the download ends whole (3000000 bytes)')
+    m2 = wait(r'browser: download resumed %s from (\d+)' % q, 15, n)
+    check(m2 is not None and m is not None and m2.group(1) == m.group(1), what + 'Resume: from where it stopped (%s)' % (m2.group(1) if m2 else '?'))
+    check(wait(r'browser: downloaded %s 3000000 ok' % q, 60, n) is not None, what + 'the download ends whole (3000000 bytes)')
     try:
-        ranges = open(W_DIR + '/ranges.txt').read().split()
+        ranges = open(W_DIR + '/' + ranges_file).read().split()
     except OSError:
         ranges = []
-    check(m is not None and m.group(1) in ranges, 'the rest was asked for with a range (%s)' % ranges)
+    check(m is not None and m.group(1) in ranges, what + 'the rest was asked for with a range (%s)' % ranges)
     want = open(W_DIR + '/slow.sha').read().strip()
-    n = console('sha256sum /root/Downloads/slow.bin', 3)
-    check(wait(want, 10, n) is not None, 'the file is the same as on the server (sha256)')
+    n = console('sha256sum /root/Downloads/' + name, 3)
+    check(wait(want, 10, n) is not None, what + 'the file is the same as on the server (sha256)')
+    return m.group(1) if m else None
 
 NS = os.environ.get('NETSURF') == '1'
 if NS:
@@ -522,7 +598,56 @@ if NS:
     n = console('appctl run org.rustica.browser --netsurf http://10.0.2.2:%s/font.html &' % HP, 2)
     desktop()
     time.sleep(8)
-    download_check()
+    download_check(what='HTTP: ')
+    # 4b. HTTPS, the site's cookie asked for again with the rest: the
+    # test CA added, a page that sets dl=granted (Secure), then tls.bin,
+    # which the server refuses (403) without it
+    n = console('curltest -o /tmp/ca.pem http://10.0.2.2:%s/ca.pem && cat /tmp/ca.pem >> /etc/ssl/certs/ca-certificates.crt && echo CA-$((40+2))' % HP, 6)
+    check(wait(r'CA-42', 30, n) is not None, 'HTTPS: the test CA added to /etc/ssl/certs/ca-certificates.crt')
+    desktop()
+    mon('sendkey esc'); time.sleep(1)
+    mon('sendkey ctrl-l'); time.sleep(1)
+    type_('https://10.0.2.2:%s/cookie.html\n' % HS)
+    c = wait_colour(0x40A0C0, 30000, 40)
+    check(c >= 30000, 'HTTPS: the page that sets the cookie (%d pixels of blue)' % c)
+    at = download_check('https://10.0.2.2:%s/tls.bin' % HS, 'tls.bin', 'ranges-tls.txt', 'HTTPS: ')
+    try:
+        seen = open(W_DIR + '/tls.txt').read().split('\n')
+    except OSError:
+        seen = []
+    check(at is not None and ('bytes=%s-' % at) + ' cookie' in seen and 'no-cookie' not in ' '.join(seen),
+          'HTTPS: the resumed request carried the cookie, and every request had it (%s)' % [l for l in seen if l])
+    # 4c. A pause as the download finishes: end.bin is all there but its
+    # connection still open (no length): Pause keeps the whole part;
+    # Resume's range past its end gets 416, and it is done, not failed
+    desktop()
+    mon('sendkey esc'); time.sleep(1)
+    n = len(log())
+    mon('sendkey ctrl-l'); time.sleep(1)
+    type_('10.0.2.2:%s/end.bin\n' % HP)
+    check(wait(r'browser: download end\.bin\r?\n', 30, n) is not None, 'at the end: the download starts')
+    end = time.time() + 30
+    while time.time() < end and 'sent all' not in (open(W_DIR + '/end.txt').read() if os.path.exists(W_DIR + '/end.txt') else ''):
+        time.sleep(0.2)
+    time.sleep(1.5)
+    mon('sendkey ctrl-j'); time.sleep(2)
+    PX, PY_ = [int(v) for v in os.environ.get('PAUSE_AT', '1144,266').split(',')]
+    click(PX, PY_)
+    m = wait(r'browser: download paused end\.bin (\d+)', 10, n)
+    check(m is not None and m.group(1) == '3000000', 'at the end: Pause while the connection is still open keeps the whole part (%s bytes)' % (m.group(1) if m else '?'))
+    time.sleep(2)
+    snap('end-paused')
+    click(PX, PY_)
+    check(wait(r'browser: downloaded end\.bin 3000000 ok', 30, n) is not None and 'failed' not in log()[n:].split('downloaded end.bin')[-1][:20],
+          'at the end: Resume gets 416 for a range past its end, and the download is done (not failed)')
+    try:
+        endlog = open(W_DIR + '/end.txt').read()
+    except OSError:
+        endlog = ''
+    check('range 3000000' in endlog, 'at the end: the range asked for was from its end (%s)' % endlog.split())
+    want = open(W_DIR + '/slow.sha').read().strip()
+    n = console('sha256sum /root/Downloads/end.bin', 3)
+    check(wait(want, 10, n) is not None, 'at the end: the file is whole (sha256)')
     if fails:
         print('run-browser-extras-test: %d checks failed' % fails)
         print(log()[-6000:])

@@ -556,7 +556,14 @@ fetches a download until Pause, which stops its fetch and keeps the part;
 Resume (and Retry) go on with libcurl on a thread of the frontend
 (frontends/rustica/rustica.c), with the site's cookies from NetSurf's own
 store; the main loop finishes it (the file renamed, the notification).
-`NETSURF=1 scripts/run-browser-extras-test.sh` checks it.
+A pause as it finishes: with its length known and every byte in, Pause
+does nothing (it is finishing) and a resumed transfer stopped then counts
+as done; with no length (the server closes the connection to end it), a
+pause after the last byte keeps the whole part, and Resume's range past
+its end gets 416, which means done, not failed.
+`NETSURF=1 scripts/run-browser-extras-test.sh` checks it over HTTP, over
+HTTPS (a test CA; the cookie the server asks for sent again with the
+range) and that pause at the end.
 
 ## Web fonts, WebSockets and storage (with Servo; checked 2026-12-09)
 

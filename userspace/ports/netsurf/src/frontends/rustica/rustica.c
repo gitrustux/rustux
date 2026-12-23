@@ -1355,10 +1355,20 @@ static void *resume_thread(void *arg)
 		curl_easy_setopt(r.c, CURLOPT_COOKIE, dw->cookie);
 	CURLcode rc = curl_easy_perform(r.c);
 	int closed = fclose(r.f) == 0;
+	long code = 0;
+	curl_easy_getinfo(r.c, CURLINFO_RESPONSE_CODE, &code);
+	/* every byte in (its length known), even if a pause stopped the
+	 * transfer before the connection closed */
+	int whole = dw->total > 0 && dw->done >= dw->total;
 	if (dw->stop == 2)
 		end = 3;
-	else if (rc == CURLE_OK && closed)
+	else if ((rc == CURLE_OK || whole) && closed)
 		end = 1;	/* finished, even if a pause came at the end */
+	else if (code == 416 && r.from > 0 && closed &&
+		 (dw->total == 0 || (unsigned long long)r.from >= dw->total))
+		end = 1;	/* nothing after the part: it was whole already (a
+				 * pause as it finished, before the connection
+				 * closed, with no length to tell) */
 	else if (dw->stop == 1)
 		end = 4;
 	else
@@ -1419,6 +1429,9 @@ int rxns_download_pause(int i)
 {
 	struct gui_download_window *dw = download_at(i);
 	if (dw == NULL || dw->state != 0 || dw->url == NULL)
+		return 0;
+	/* every byte in (its length known): it is finishing, not paused */
+	if (dw->total > 0 && dw->done >= dw->total)
 		return 0;
 	if (dw->has_thread) {
 		dw->stop = 1;	/* downloads_poll makes it paused */

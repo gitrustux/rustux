@@ -506,7 +506,13 @@ Media Source Extensions as YouTube uses them (segments appended in
 600-byte pieces, a seek whose data is appended only after it began: the
 time goes on), and the media log. 14 checks.
 With `NETSURF=1` (2026-12-23) it checks only the paused and resumed
-download, in NetSurf (`appctl run org.rustica.browser --netsurf`).
+download, in NetSurf (`appctl run org.rustica.browser --netsurf`): over
+HTTP; over HTTPS (a test CA added to the guest's bundle, a page setting
+a Secure cookie, a file the server refuses without it: the cookie with
+the first request and with the range); and a pause as the download
+finishes (all of it sent with no length, the connection held 8 s: the
+whole part kept, Resume's range past the end answered 416, the download
+done and whole). 20 checks.
 
 `scripts/run-menus-test.sh` (2026-12-09, `SESSION.md`, `APPS.md`,
 `GUI.md`): the right-click menus, in one QEMU boot with `desktop`:
