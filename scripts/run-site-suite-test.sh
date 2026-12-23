@@ -63,6 +63,9 @@ scripts/run-site-suite.sh --kernel "$EFI" --sites "$W/sites.txt" --secs 35 --out
 r1=$?
 cat "$W/run1"
 check 'the first run: exit 0, the baseline made' '[ $r1 = 0 ] && grep -q "The first run" "$W/run1" && [ -f "$W/out/baseline/report.txt" ] && [ -f "$W/out/baseline/01.png" ]'
+# each site's browser closed before the next starts (2026-12-23: a kill
+# from FoxLabs was refused, and page A's window showed behind page B's)
+check "the first run: each site's browser closed" '[ $(grep -c "site [12]: the browser closed ([1-9][0-9]* processes)$" "$W/run1") = 2 ] && ! grep -q "still running" "$W/run1"'
 
 echo bad > "$W/mode"
 scripts/run-site-suite.sh --kernel "$EFI" --sites "$W/sites.txt" --secs 35 --out "$W/out" > "$W/run2" 2>&1

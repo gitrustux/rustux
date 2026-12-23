@@ -177,7 +177,7 @@ if not m:
     print(log()[n:][-2000:])
     sys.exit(2)
 folder = m.group(1).rsplit('/', 1)[0] if m.group(1).endswith('.txt') else m.group(1)
-for l in re.findall(r'foxlabs: site \d+ [^\n]*', log()[n:]):
+for l in re.findall(r'foxlabs: site \d+[ :][^\n\r]*', log()[n:]):
     print('  ' + l)
 k = len(log())
 console('rm -rf /mnt/suite; cp -r %s /mnt/suite && sync && umount /mnt && echo COPIED""-OK' % folder)

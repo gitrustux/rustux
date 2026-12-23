@@ -62,6 +62,13 @@ extern "C" {
 // Terminal) see every process (2026-12-04). Reply: int32 status + handle
 #define RX_SYSTEM_OP_JOB_LOOK      6u
 #define RX_SYSTEM_OP_TEST_PANIC    7u
+// Send a signal for the caller (2026-12-23): u32 op, u32 signal, u64 pid
+// (the process's koid). init sends it when the caller may (root, or the
+// process's own user: the kernel's rule), for a process that its job
+// handle cannot reach with DESTROY (the look handle above has none since
+// object_get_child caps a child's rights by the parent handle's). Reply
+// int32: 0, -EPERM, -ESRCH or -EINVAL
+#define RX_SYSTEM_OP_SIGNAL        8u
 
 #define RX_SVC_LIST         1u
 #define RX_SVC_STATUS       2u

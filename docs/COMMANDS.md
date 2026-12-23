@@ -50,7 +50,7 @@ uses).
 | `tail -f` | polls once a second (no inotify; patched to fall back quietly) |
 | `find` | `-user`, `-group` work (owners are kept on tmpfs and ext2/3/4; FAT files are root's) |
 | `xargs` | looks programs up in `$PATH` itself (patched, `rust/vendor/README.md`); `-P` works |
-| `kill` | ends the process: there are no signals, so `-9`, `-TERM` etc. all mean the same; another user's process only as root ("Operation not permitted") |
+| `kill` | sends a signal (TERM unless another is named, `kill -l` lists them; since SV2b); no process groups or job control; another user's process only as root ("Operation not permitted"); a process the shell's job handle cannot signal (a desktop Terminal's, a program not started from a login shell) is signalled by init for whoever may (2026-12-23) |
 | `ps`, `top` | PID is the process's koid; USER the user it acts as; JOB is the job it runs in; `ps -T` (or `-L`, 2026-12-21) a line per thread: TID, its state and CPU time, its own name (`pthread_setname_np`, Rust's thread names), `--json` too |
 | `threads PID\|NAME [-a]` | Rustux's own (2026-12-10): what each thread of a process is doing, to see where a program is stuck: its name (`pthread_setname_np`; Rust's thread names), run/ready/wait, the system call it is in and for how long, what it waits on (`event`: a lock or condition variable; `channel`: a service's reply; `socket`), its timeout and CPU time. Threads alike are counted on one line; `-a` lists each |
 | `edit` / `nano` | kibi, not GNU nano: Ctrl+S save, Ctrl+Q quit, Ctrl+F find (`man edit`) |

@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <errno.h>
 
 struct find { uint64_t koid; int found; rx_status_t r; int sig; };
 
@@ -24,6 +25,25 @@ static void match(rx_handle_t p, uint64_t koid, uint64_t job, void *ctx) {
     if (koid != f->koid || f->found) return;
     f->found = 1;
     f->r = f->sig ? (rx_status_t)rx_syscall(0x38, (int64_t)p, f->sig, 0, 0, 0, 0) : RX_OK;
+}
+
+// RX_SYSTEM_OP_SIGNAL: init's answer as the kernel's status
+static rx_status_t by_init(uint64_t koid, int sig) {
+    rx_handle_t ch = 0;
+    if (rx_service_connect("/svc/system", &ch) != 0) return RX_ERR_ACCESS_DENIED;
+    unsigned char m[16];
+    uint32_t op = RX_SYSTEM_OP_SIGNAL, s = (uint32_t)sig;
+    memcpy(m, &op, 4);
+    memcpy(m + 4, &s, 4);
+    memcpy(m + 8, &koid, 8);
+    int32_t st = -EPERM;
+    if (rx_channel_write(ch, 0, m, sizeof m, 0, 0) == RX_OK) {
+        uint32_t seen = 0, nb = 0, nh = 0;
+        rx_object_wait_one(ch, RX_CHANNEL_READABLE | RX_PEER_CLOSED, rx_clock_get_monotonic() + 3000000000ull, &seen);
+        if (rx_channel_read(ch, 0, &st, 0, sizeof st, 0, &nb, &nh) != RX_OK || nb != sizeof st) st = -EPERM;
+    }
+    rx_handle_close(ch);
+    return st == 0 ? RX_OK : st == -ESRCH ? RX_ERR_NOT_FOUND : st == -EINVAL ? RX_ERR_NOT_SUPPORTED : RX_ERR_ACCESS_DENIED;
 }
 
 static const struct { const char *name; int n; } sigs[] = {
@@ -82,7 +102,12 @@ int main(int argc, char **argv) {
             continue;
         }
         rx_walk_job(rx_system_job(), 0, match, &f);
-        if (!f.found) {
+        // A process this handle sees but cannot signal (the look handle of
+        // a desktop Terminal or a program not started from a login shell
+        // has no DESTROY to give its processes): init sends it, when the
+        // caller may (2026-12-23)
+        if (f.found && f.r == RX_ERR_ACCESS_DENIED && f.sig) f.r = by_init(f.koid, f.sig);
+        if (!f.found || f.r == RX_ERR_NOT_FOUND) {
             fprintf(stderr, "kill: %s: no such process\n", argv[i]);
             status = 1;
         } else if (f.r == RX_ERR_ACCESS_DENIED) {

@@ -381,7 +381,12 @@ object type's default rights that the parent handle has too) or a subset
 of them: more than the type's is `ERR_INVALID_ARGS`, more than the parent
 handle's `ERR_ACCESS_DENIED` (as Zircon; until 2026-12-22 the type's
 rights alone were the cap, so a job handle without `DESTROY` gave
-children that could be killed). `ERR_NOT_FOUND` if no such child. `ps` and `kill` walk the job tree with it.
+children that could be killed). `ERR_NOT_FOUND` if no such child. `ps` and `kill` walk the job tree with it. The look handle that init gives anyone
+(`RX_SYSTEM_OP_JOB_LOOK`) has no `DESTROY`, so since then the processes
+it reaches cannot be signalled through it: `kill` then asks init
+(`RX_SYSTEM_OP_SIGNAL`, 2026-12-23), which sends the signal when the caller
+may (root, or the process's own user, the kernel's own rule), never to
+init itself. Apps cannot reach `/svc/system`.
 
 #### OBJECT_GET_PROPERTY (0x0D)
 

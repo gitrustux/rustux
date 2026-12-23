@@ -273,9 +273,12 @@ fn run_site(url: &str, secs: u64, folder: &str, n: usize, stop: &dyn Fn() -> boo
     }
     // Close it: the browser's own processes started for this site
     if !ended {
-        for pid in browser_pids() {
-            if !before.contains(&pid) {
-                let _ = Command::new("/bin/kill").arg(pid.to_string()).output();
+        let mine: Vec<u32> = browser_pids().into_iter().filter(|p| !before.contains(p)).collect();
+        for pid in &mine {
+            match Command::new("/bin/kill").arg(pid.to_string()).output() {
+                Ok(o) if !o.status.success() => println!("foxlabs: site {n}: kill {pid}: {}", String::from_utf8_lossy(&o.stderr).trim()),
+                Err(e) => println!("foxlabs: site {n}: kill {pid}: {e}"),
+                Ok(_) => {}
             }
         }
         let t = Instant::now();
@@ -287,6 +290,9 @@ fn run_site(url: &str, secs: u64, folder: &str, n: usize, stop: &dyn Fn() -> boo
         }
         let _ = child.kill();
         let _ = child.wait();
+        // (the next site's screenshot must not show this one's window)
+        let left: Vec<u32> = browser_pids().into_iter().filter(|p| mine.contains(p)).collect();
+        println!("foxlabs: site {n}: the browser closed ({} processes{})", mine.len(), if left.is_empty() { String::new() } else { format!("; still running: {left:?}") });
     }
     let text = std::fs::read_to_string(&logf).unwrap_or_default();
     r.warnings = text.lines().filter(|l| l.contains("servo WARN")).count();

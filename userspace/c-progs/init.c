@@ -419,6 +419,48 @@ static void shut_down(uint32_t how) {
 
 static int set_time(int64_t ns, uint32_t uid);
 
+// A process anywhere in the system job, by koid: a handle with every
+// right (init's job handle has them all), or 0
+static rx_handle_t find_process(rx_handle_t job, uint64_t koid, int depth) {
+    uint64_t koids[256];
+    uint64_t n = 0, avail = 0;
+    rx_handle_t h = 0;
+    if (rx_object_get_info(job, RX_INFO_JOB_PROCESSES, koids, sizeof koids, &n, &avail) == RX_OK)
+        for (uint64_t i = 0; i < n && !h; i++)
+            if (koids[i] == koid && rx_object_get_child(job, koid, RX_RIGHT_SAME_RIGHTS, &h) != RX_OK) h = 0;
+    if (h || depth > 16) return h;
+    if (rx_object_get_info(job, RX_INFO_JOB_CHILDREN, koids, sizeof koids, &n, &avail) == RX_OK)
+        for (uint64_t i = 0; i < n && !h; i++) {
+            rx_handle_t j = 0;
+            if (rx_object_get_child(job, koids[i], RX_RIGHT_SAME_RIGHTS, &j) == RX_OK) {
+                h = find_process(j, koid, depth + 1);
+                rx_handle_close(j);
+            }
+        }
+    return h;
+}
+
+// RX_SYSTEM_OP_SIGNAL: the kernel's rule (root, or the process's own
+// user), init itself never
+static int signal_for(uint64_t koid, uint32_t sig, uint32_t uid) {
+    if (sig == 0 || sig >= 64) return -EINVAL;
+    rx_info_handle_basic_t me = { 0, 0, 0, 0 };
+    rx_object_get_info(rx_proc_self, RX_INFO_HANDLE_BASIC, &me, sizeof me, 0, 0);
+    if (koid == me.koid) return -EPERM;
+    rx_handle_t p = find_process(rx_job_default, koid, 0);
+    if (!p) return -ESRCH;
+    rx_creds_t cr;
+    int st;
+    if (rx_process_get_creds(p, &cr) != RX_OK) st = -ESRCH;
+    else if (uid != 0 && uid != cr.euid) st = -EPERM;
+    else {
+        int64_t r = rx_syscall(0x38, (int64_t)p, sig, 0, 0, 0, 0);
+        st = r == RX_OK ? 0 : r == RX_ERR_ACCESS_DENIED ? -EPERM : r == RX_ERR_NOT_SUPPORTED ? -EINVAL : -ESRCH;
+    }
+    rx_handle_close(p);
+    return st;
+}
+
 static void sys_request(int k) {
     rx_handle_t ch = sys_clients[k];
     char msg[sizeof(rx_svc_req_t) + 8];
@@ -437,6 +479,19 @@ static void sys_request(int k) {
     if (op == RX_SYSTEM_OP_SVC) {
         svc_request((const rx_svc_req_t *)msg, nb, &who);
         rx_channel_write(ch, 0, svc_reply, (uint32_t)svc_rlen, 0, 0);
+        return;
+    }
+    if (op == RX_SYSTEM_OP_SIGNAL) {
+        uint32_t sig = 0;
+        uint64_t koid = 0;
+        if (nb >= 16) {
+            memcpy(&sig, msg + 4, 4);
+            memcpy(&koid, msg + 8, 8);
+            st = signal_for(koid, sig, who.euid);
+        } else {
+            st = -EINVAL;
+        }
+        rx_channel_write(ch, 0, &st, sizeof st, 0, 0);
         return;
     }
     if (op == RX_SYSTEM_OP_JOB_LOOK) {
