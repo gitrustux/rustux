@@ -1463,8 +1463,9 @@ the font loading), still about one run in two.
 `scripts/run-foxden-test.sh` (QEMU, the live desktop; it needs openssl
 and cargo): an apps source made on the host (the Calculator and the System
 Monitor with their icons and screenshots, and a test app asking for
-`files:home`) on a second disk. FoxDen lists its three apps and opens the
-Calculator's page; Install installs it (its icon and screenshot cached in
+`files:home`) on a second disk. FoxDen lists its three apps, all three
+under Home's "Recently updated" (the index's Published dates, today here;
+2026-12-23), and opens the Calculator's page; Install installs it (its icon and screenshot cached in
 `~/.cache/foxden`), Applications lists it, Open starts it sandboxed;
 Remove (after the question) removes it. carol's FoxDen asks for an
 administrator for the `files:home` app; with erin's name and password in

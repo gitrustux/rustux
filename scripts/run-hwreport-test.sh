@@ -76,21 +76,35 @@ def type_(t):
         except OSError:
             time.sleep(0.1)
     s.recv(4096)
+    s.setblocking(False)
     for ch in t:
-        s.sendall(('sendkey ' + ('shift-' + ch.lower() if ch.isupper() else ch if ch.isalnum() else NAMES[ch]) + '\n').encode())
-        time.sleep(0.03)
+        s.sendall(('sendkey ' + (ch if ch.startswith('ctrl-') else 'shift-' + ch.lower() if ch.isupper() else ch if ch.isalnum() else NAMES[ch]) + '\n').encode())
+        time.sleep(0.06)
+        # the monitor's replies read as they come, so that its output
+        # never backs up (a key was lost now and then, 2026-12-23)
+        try:
+            while s.recv(4096):
+                pass
+        except OSError:
+            pass
     time.sleep(0.2)
     s.close()
 
 def run(cmd, secs=90):
-    n = len(log())
-    type_(cmd + '; echo DO""NE\n')
-    end = time.time() + secs
-    while time.time() < end and not re.search(r'\nDONE\r?\n', log()[n:]):
-        time.sleep(0.3)
-    out = log()[n:]
-    m = re.search(r'\nDONE\r?\n', out)
-    return out[:m.start()] if m else out
+    # typed again (after Ctrl+C) if a key was lost and DONE never came
+    for attempt in range(3):
+        n = len(log())
+        type_(cmd + '; echo DO""NE\n')
+        end = time.time() + (secs if attempt == 0 else secs / 2)
+        while time.time() < end and not re.search(r'\nDONE\r?\n', log()[n:]):
+            time.sleep(0.3)
+        out = log()[n:]
+        m = re.search(r'\nDONE\r?\n', out)
+        if m:
+            return out[:m.start()]
+        type_(['ctrl-c'])
+        time.sleep(1)
+    return out
 
 try:
     end = time.time() + 180
@@ -116,7 +130,14 @@ try:
           'hwinfo --plain: the EHCI controller not supported yet, in plain words', p)
     check(re.search(r'(?m)^Wired network: ', p) is None,
           'hwinfo --plain: what works fully is not listed (the e1000e network card)', p)
-    i = run('rustica-install --dry-run --disk nvme0n1 --mode erase --user bob --password pw3 --yes; grep "hardware:.*EHCI" /var/log/install.log | tail -n 1', 120)
+    # two short lines: a long typed line has lost keys under console output
+    i = run('rustica-install --dry-run --disk nvme0n1 --mode erase --user bob --password pw3 --yes', 120)
+    # (a line typed under console output can lose a key: typed again)
+    for _ in range(3):
+        g = run('grep EHCI /var/log/install.log | tail -n 1')
+        if re.search(r'hardware: USB: ', g):
+            break
+    i += g
     check(re.search(r'Not fully supported on this computer: \d+ devices? \(in /var/log/install\.log\)', i) is not None
           and re.search(r'hardware: USB: USB 2\.0 controller \(EHCI\)( \([0-9a-f]{4}:[0-9a-f]{4}\))?: not supported yet', i) is not None,
           'rustica-install --dry-run: "Not fully supported on this computer", the devices in its log', i)

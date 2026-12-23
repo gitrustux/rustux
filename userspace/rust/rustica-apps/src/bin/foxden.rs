@@ -636,10 +636,11 @@ impl FoxDen {
                 }
                 self.error = None;
                 println!(
-                    "foxden: {} apps ({} installed, {} to update)",
+                    "foxden: {} apps ({} installed, {} to update); {} recently updated",
                     self.apps.len(),
                     self.apps.iter().filter(|a| a.installed.is_some()).count(),
-                    self.apps.iter().filter(|a| a.upgradable).count()
+                    self.apps.iter().filter(|a| a.upgradable).count(),
+                    recently_updated(&self.apps, &today()).len()
                 );
             }
             Err(e) => self.error = Some(e),

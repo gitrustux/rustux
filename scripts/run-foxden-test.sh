@@ -226,6 +226,9 @@ console('RUSTICA_WINDOW_AT=60,40 foxden %s & sleep 1; echo S1-STARTED' % C, 8, r
 # The NSYS that come with the system and the test's own app; all of them
 # installed but the Calculator and the System Monitor (taken away above)
 check(since(n, r'foxden: %d apps \(%d installed, 0 to update\)' % (NSYS + 1, NSYS - 2), 20), 'FoxDen lists the source\'s apps (3, none installed) beside the %d that come with the system' % NSYS)
+# the source's index dates each app (Published: its pool file's time,
+# today here); Home's "Recently updated" holds four at most
+check(since(n, r'foxden: %d apps \([^)]*\); 3 recently updated' % (NSYS + 1), 20), 'Home: the source\'s 3 apps under "Recently updated" (published today)')
 check(since(n, r'foxden: page %s' % re.escape(C), 10), 'it opens the Calculator\'s page')
 time.sleep(4)
 key('ret')
