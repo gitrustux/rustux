@@ -454,8 +454,9 @@ static int word(char **s, char *out, size_t cap) {
 }
 
 // The drivers files (FoxLabs AI0): /etc/drivers (the image's), then
-// /etc/drivers.d/*.conf and /drivers/ID/drivers.conf (driver packages),
-// each in name order, same format. For a device, the first matching line
+// /etc/drivers.d/*.conf, /drivers/ID/drivers.conf (driver packages) and
+// /boot/drivers/ID/drivers.conf (the image's copies of the boot-critical
+// packages, AI9: conf_boot), each in name order, same format. For a device, the first matching line
 // of /etc/drivers wins; a later file's line wins only where it says
 // "override", or where nothing earlier names the device. A program that
 // is not root's, or that others may change, is refused (outside /bin).
@@ -477,13 +478,15 @@ static struct usb_rule usb_rules[32];
 static int nusb_rules;
 
 static int prog_ok(const char *path) {
-    if (!strncmp(path, "/bin/", 5)) return 1;   // the boot image's, read-only
+    // the boot image's (/bin, /boot/drivers), read-only
+    if (!strncmp(path, "/bin/", 5) || !strncmp(path, "/boot/drivers/", 14)) return 1;
     struct stat st;
     if (stat(path, &st) < 0 || !S_ISREG(st.st_mode)) return 0;
     return st.st_uid == 0 && !(st.st_mode & 022);
 }
 
-static void conf_file(const char *path, int package) {
+// demote: the lines only as a fallback (no "override": conf_boot)
+static void conf_file(const char *path, int package, int demote) {
     FILE *f = fopen(path, "r");
     if (!f) return;
     char line[256];
@@ -493,7 +496,7 @@ static void conf_file(const char *path, int package) {
         int display = 0, override = 0;
         while (word(&s, flag, sizeof flag)) {
             if (!strcmp(flag, "display")) display = 1;
-            else if (!strcmp(flag, "override")) override = 1;
+            else if (!strcmp(flag, "override")) override = !demote;
         }
         if (strcmp(path, "/etc/drivers") && !prog_ok(prog)) {
             printf("devmgr: %s: %s is not root's or others may change it; not used\n", path, prog);
@@ -529,6 +532,8 @@ static int cmp_names(const void *a, const void *b) { return strcmp(*(char *const
 
 // Each entry of dir (in name order): for drivers.d the *.conf files, for
 // /drivers each package folder's drivers.conf
+static int boot_same(const char *name);
+
 static void conf_dir(const char *dir, int package) {
     DIR *d = opendir(dir);
     if (!d) return;
@@ -547,7 +552,59 @@ static void conf_dir(const char *dir, int package) {
         char path[256];
         if (package) snprintf(path, sizeof path, "%s/%s/drivers.conf", dir, names[k]);
         else snprintf(path, sizeof path, "%s/%s", dir, names[k]);
-        conf_file(path, package);
+        // (a package the image carries, the same version: the image's copy
+        // drives it, conf_boot; a restart for the same driver is none)
+        if (!package || !boot_same(names[k])) conf_file(path, package, 0);
+        free(names[k]);
+    }
+}
+
+// A file's first line, without its newline ("" if none)
+static void first_line(const char *path, char *out, size_t n) {
+    out[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    if (fgets(out, (int)n, f)) out[strcspn(out, "\r\n")] = 0;
+    fclose(f);
+}
+
+// Is package NAME's installed version (/drivers/NAME/VERSION) the one the
+// image carries (/boot/drivers/NAME/VERSION)?
+static int boot_same(const char *name) {
+    char p[256], a[64], b[64];
+    snprintf(p, sizeof p, "/boot/drivers/%s/VERSION", name);
+    first_line(p, a, sizeof a);
+    if (!a[0]) return 0;
+    snprintf(p, sizeof p, "/drivers/%s/VERSION", name);
+    first_line(p, b, sizeof b);
+    return !strcmp(a, b);
+}
+
+// The image's copies of the boot-critical driver packages (FoxLabs AI9,
+// docs/DRIVERS.md "Drivers needed to boot": scripts/boot-drivers.sh at the
+// image's build): /boot/drivers/NAME, its lines naming its programs
+// there. They drive the system disk and the display before the root disk
+// (and /drivers on it) is mounted. With the package installed too: the
+// same version, the image's copy stays (conf_dir left the package's lines
+// out); another (an update, or a rollback), the package's lines win and
+// the image's are only a fallback, after them and without "override"
+static void conf_boot(void) {
+    DIR *d = opendir("/boot/drivers");
+    if (!d) return;
+    char *names[64];
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) && n < 64)
+        if (e->d_name[0] != '.') names[n++] = strdup(e->d_name);
+    closedir(d);
+    qsort(names, (size_t)n, sizeof names[0], cmp_names);
+    for (int k = 0; k < n; k++) {
+        char path[256], pkg[256];
+        struct stat st;
+        snprintf(path, sizeof path, "/boot/drivers/%s/drivers.conf", names[k]);
+        snprintf(pkg, sizeof pkg, "/drivers/%s/drivers.conf", names[k]);
+        int other = stat(pkg, &st) == 0 && !boot_same(names[k]);
+        conf_file(path, 1, other);
         free(names[k]);
     }
 }
@@ -555,9 +612,10 @@ static void conf_dir(const char *dir, int package) {
 static void conf_read(void) {
     nconf = 0;
     nusb_rules = 0;
-    conf_file("/etc/drivers", 0);
+    conf_file("/etc/drivers", 0, 0);
     conf_dir("/etc/drivers.d", 0);
     conf_dir("/drivers", 1);
+    conf_boot();
 }
 
 static const struct conf_line *conf_for(const rx_pci_info_t *i) {
@@ -572,11 +630,17 @@ static const struct conf_line *conf_for(const rx_pci_info_t *i) {
 }
 
 // The line that comes next for the device when a driver package's driver
-// keeps failing (FoxLabs AI9): the same rule, without the lines of that
-// package's file or for that program (the image's /etc/drivers line, or
-// another package's)
+// keeps failing (FoxLabs AI9): the image's copy of a boot-critical package
+// (/boot/drivers: what it booted with) first; else the same rule, without
+// the lines of that package's file or for that program (the image's
+// /etc/drivers line, or another package's)
 static const struct conf_line *conf_fallback(const rx_pci_info_t *i, const char *src, const char *prog) {
     const struct conf_line *best = 0;
+    for (int k = 0; k < nconf; k++) {
+        const struct conf_line *c = &conf[k];
+        if (matches(c->pat, i) && strcmp(c->src, src) && strcmp(c->prog, prog) && !strncmp(c->src, "/boot/drivers/", 14))
+            return c;
+    }
     for (int k = 0; k < nconf; k++) {
         const struct conf_line *c = &conf[k];
         if (!matches(c->pat, i) || !strcmp(c->src, src) || !strcmp(c->prog, prog)) continue;

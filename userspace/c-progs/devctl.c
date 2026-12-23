@@ -85,7 +85,7 @@ static int status(const char *where, int json) {
             if (where) {
                 printf("  program: %s\n  from:    %s%s%s%s\n  pid:     %llu\n  ended:   %u times, last with code %lld\n",
                        d->program[0] ? d->program : "-", d->source[0] ? d->source : "-",
-                       d->flags & RX_DRV_FLAG_OVERRIDE ? " (override)" : "", d->flags & RX_DRV_FLAG_PACKAGE ? " (a driver package)" : "",
+                       d->flags & RX_DRV_FLAG_OVERRIDE ? " (override)" : "", !(d->flags & RX_DRV_FLAG_PACKAGE) ? "" : !strncmp(d->program, "/boot/drivers/", 14) ? " (a driver package, the image's copy)" : " (a driver package)",
                        d->flags & RX_DRV_FLAG_FALLBACK ? " (a fallback: the driver package's kept failing; devctl events)" : "",
                        (unsigned long long)d->koid, d->endings, (long long)d->last_code);
                 rx_info_process_device_t c;

@@ -2063,8 +2063,10 @@ static struct node *bootfs_load(rx_handle_t vmo) {
             }
             d = c;
         }
-        // Programs in bin/ are executable
-        struct node *f = new_node(RX_FS_TYPE_FILE, p, d, !strncmp(name, "bin/", 4) ? 0555 : 0444);
+        // Programs in bin/ are executable, and in drivers/ (the image's
+        // copies of boot-critical driver packages, whose programs and data
+        // the image does not tell apart: all read-only)
+        struct node *f = new_node(RX_FS_TYPE_FILE, p, d, !strncmp(name, "bin/", 4) || !strncmp(name, "drivers/", 8) ? 0555 : 0444);
         f->rodata = (const char *)img + doff;
         f->size = len;
     }

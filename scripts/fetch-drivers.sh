@@ -10,10 +10,15 @@
 #   drivers/NAME/RPG/control    Package: NAME (lower-case: it names
 #                               /drivers/NAME), Version, Kind: driver,
 #                               Architecture: any (made for each --arch)
-#                               or one of them, Description, Maintainer
+#                               or one of them, Description, Maintainer;
+#                               "Boot: yes" for a driver needed to boot
+#                               (the system disk's, the display's): the
+#                               next image built carries it too
+#                               (boot-drivers.sh)
 #   drivers/NAME/drivers.conf   devmgr's lines ("VVVV:DDDD
 #                               /drivers/NAME/PROGRAM [display] [override]")
 #   drivers/NAME/files/...      copied into /drivers/NAME/ as they are
+#                               (and /drivers/NAME/VERSION, the version)
 #   drivers/NAME/build.sh       optional: builds the programs, run as
 #                               "bash build.sh" in its folder with ARCH
 #                               (x86_64, aarch64, riscv64), RUSTUX (this
@@ -78,6 +83,9 @@ for d in "$SRC"/drivers/*/; do
         sed "s/^Architecture: *any$/Architecture: $a/" "$c" > "$P/RPG/control"
         [ -d "$d/files" ] && cp -r "$d/files/." "$P/drivers/$n/"
         cp "$d/drivers.conf" "$P/drivers/$n/drivers.conf"
+        # (the version where devmgr reads it: an image's copy of the same
+        # version is the same driver, boot-drivers.sh)
+        field Version "$c" > "$P/drivers/$n/VERSION"
         if [ -f "$d/build.sh" ]; then
             (cd "$d" && ARCH=$a RUSTUX=$RUSTUX DEST=$P/drivers/$n bash build.sh) || die "drivers/$n: build.sh failed for $a"
         fi

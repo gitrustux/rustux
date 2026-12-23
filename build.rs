@@ -272,6 +272,26 @@ fn main() {
         files.push((rboot.to_string(), "usr/lib/rboot/rboot.efi".to_string()));
     }
 
+    // The boot-critical driver packages (FoxLabs AI9, docs/DRIVERS.md
+    // "Drivers needed to boot"): RUSTUX_BOOT_DRIVERS names a folder that
+    // scripts/boot-drivers.sh filled from the published drivers repository
+    // (release.sh does); each NAME/ in it as /boot/drivers/NAME/, which
+    // devmgr reads before the root disk is mounted. Unset or empty: none
+    println!("cargo:rerun-if-env-changed=RUSTUX_BOOT_DRIVERS");
+    if let Ok(dir) = env::var("RUSTUX_BOOT_DRIVERS") {
+        let dir = std::path::Path::new(&dir);
+        if !dir.as_os_str().is_empty() {
+            assert!(dir.is_dir(), "RUSTUX_BOOT_DRIVERS: {} is not a folder", dir.display());
+            println!("cargo:rerun-if-changed={}", dir.display());
+            let mut own = Vec::new();
+            walk(dir, dir, &mut own);
+            for (src, rel) in own {
+                println!("cargo:rerun-if-changed={}", src);
+                files.push((src, format!("drivers/{}", rel)));
+            }
+        }
+    }
+
     // The apps that come with the system (FoxDen step FD6b): each ID in
     // userspace/apps/preinstalled, its folder (userspace/apps/ID) with its
     // program (userspace/apps/bin/, the manifest's Exec) as

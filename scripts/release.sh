@@ -451,9 +451,19 @@ layout
 # SDK, whose emulated tests start a kernel directly, and stays in target/
 # for the QEMU tests. Both builds write target/TRIPLE/release/rustux.efi,
 # so the split pair is kept in target/release-kernels/TRIPLE/ first.
+# The boot-critical driver packages (FoxLabs AI9, docs/DRIVERS.md "Drivers
+# needed to boot"): the drivers repository's testing suite's "Boot: yes"
+# ones, checked and unpacked by boot-drivers.sh, in each image as
+# /boot/drivers/NAME (build.rs: RUSTUX_BOOT_DRIVERS)
+boot_drivers() {   # ARCH: sets BOOT_DRIVERS
+    BOOT_DRIVERS=$PWD/target/boot-drivers/$1
+    scripts/boot-drivers.sh "${PUB_ARGS[@]}" --arch "$1" "$DRIVERS_DIR" "$BOOT_DRIVERS" || die "the boot drivers for $1 (above): nothing was built"
+}
 kernels() {   # TRIPLE
-    local t=$1 k=target/release-kernels/$1
+    local t=$1 k=target/release-kernels/$1 BOOT_DRIVERS
     rm -rf "$k"; mkdir -p "$k"
+    boot_drivers "${t%%-*}"
+    export RUSTUX_BOOT_DRIVERS=$BOOT_DRIVERS
     # RUSTICA_VERSION: the build's number in /etc/os-release (build.rs)
     RUSTICA_VERSION="$V" cargo build --release --bin rustux --features "uefi_kernel split_image" --target "$t" || die "the $t kernel (split_image) did not build"
     cp target/"$t"/release/rustux.efi target/"$t"/release/system.img "$k/" || die "no $t split kernel and system.img"
@@ -462,14 +472,17 @@ kernels() {   # TRIPLE
     # (the full build leaves the split build's system.img: not beside a full kernel)
     rm -f target/"$t"/release/system.img
     cp target/"$t"/release/rustux.efi "$k/rustux-full.efi"
+    unset RUSTUX_BOOT_DRIVERS
 }
 # riscv64 (R8): the kernel for the target file, with -Zbuild-std, made a
 # UEFI application by elf2efi (rustux.efi beside the ELF), as kernels does
 RV_T=riscv64gc-unknown-uefi-elf
 RV_BUILD=(--release --target "$PWD/targets/$RV_T.json" -Zbuild-std=core,alloc,compiler_builtins -Zbuild-std-features=compiler-builtins-mem)
 kernels_riscv64() {
-    local k=target/release-kernels/$RV_T r=target/$RV_T/release
+    local k=target/release-kernels/$RV_T r=target/$RV_T/release BOOT_DRIVERS
     rm -rf "$k"; mkdir -p "$k"
+    boot_drivers riscv64
+    export RUSTUX_BOOT_DRIVERS=$BOOT_DRIVERS
     RUSTICA_VERSION="$V" RUSTC_BOOTSTRAP=1 cargo build "${RV_BUILD[@]}" --bin rustux --features "uefi_kernel split_image" || die "the riscv64 kernel (split_image) did not build"
     python3 scripts/elf2efi.py "$r/rustux" "$k/rustux.efi" >/dev/null || die "elf2efi: the riscv64 split kernel"
     cp "$r/system.img" "$k/" || die "no riscv64 system.img"
@@ -477,6 +490,7 @@ kernels_riscv64() {
     RUSTICA_VERSION="$V" RUSTC_BOOTSTRAP=1 cargo build "${RV_BUILD[@]}" --bin rustux --features uefi_kernel || die "the riscv64 kernel did not build"
     rm -f "$r/system.img"
     python3 scripts/elf2efi.py "$r/rustux" "$k/rustux-full.efi" >/dev/null || die "elf2efi: the riscv64 kernel"
+    unset RUSTUX_BOOT_DRIVERS
 }
 say "Building rboot and the kernels"
 # The programs kept out of git (the browser: userspace/apps/prebuilt)

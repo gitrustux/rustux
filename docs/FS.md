@@ -12,7 +12,7 @@ library (`open`, `read`, `opendir`, ...; `docs/USERSPACE.md`).
 | `/tmp` | tmpfs | |
 | `/root` | tmpfs | root's home (`$HOME`); the shell starts here |
 | `/etc` | tmpfs | settings (`hostname`, `timezone`, `adjtime`, `keymap`, `passwd`, `group`, `fstab`, `drivers`), copied from `/boot/etc` at start; `mtab` is a link to `/run/mtab` |
-| `/boot` | bootfs | the boot image, read-only |
+| `/boot` | bootfs | the boot image, read-only (`bin/` and `drivers/` executable: `/boot/drivers/NAME`, the image's copies of boot-critical driver packages, `DRIVERS.md`) |
 | `/bin` | bootfs | `/boot/bin` mounted again: the programs |
 | `/usr` | bootfs | `/boot/usr` mounted again (`/usr/share/zoneinfo/zones`, `/usr/share/keymaps/`, `/usr/share/man/`, `/usr/share/tests/`) |
 | `/dev` | devices | `null` (reads nothing, takes every write), `zero` (reads zeros), `urandom` and `random` (random bytes, the same: getrandom; since W3); no new files here |

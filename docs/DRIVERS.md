@@ -181,14 +181,42 @@ fallback: ...)`. It stays so while the failing program's file is the same
 replaced it tries the package's driver again; `devctl restore` does at
 once. With no other line, it gives up as before.
 
-**Drivers needed to boot** stay in the image: devmgr starts before the
+**Drivers needed to boot** are in the image: devmgr starts before the
 root disk is mounted, and packages are on it, so a disk controller's or
-the display's driver from a package would start only after the disks it
-needs (the `drivers` unit's `devctl rescan`). A driver package can take
-over a device the image already drives (`override`); when it fails, the
-fallback above brings the image's back. Copying a package's driver into
-the boot image is not done (the boot image is the system package's,
-read-only and signed with it).
+the display's driver from a package alone would start only after the
+disks it needs (the `drivers` unit's `devctl rescan`). A driver package
+can take over a device the image already drives (`override`); when it
+fails, the fallback above brings the image's back.
+
+Since 2026-12-23 a driver package marked `Boot: yes` in its control file
+(the system disk's controller, the display) also goes into the next
+image built: `release.sh` runs `scripts/boot-drivers.sh` for each
+architecture before its kernels, which takes the newest version of each
+such package from the drivers repository's testing suite (as a client
+reads it: `Release.sig` with the archive key, an expired `Valid-Until`
+refused, the index's and the package file's SHA-256; the image is
+published to testing first and promoted with what it carries), and
+build.rs puts it in the boot image (`RUSTUX_BOOT_DRIVERS`) as
+`/boot/drivers/NAME/`: the package's `/drivers/NAME/` with its
+drivers.conf naming `/boot/drivers/NAME/...` and its `VERSION`. It is
+the system's, read-only and signed with it. devmgr reads these after the
+packages' files:
+
+- not installed as a package: the image's copy drives the device from
+  the start (`devctl ADDRESS`: "a driver package, the image's copy");
+- installed, the same version (`/drivers/NAME/VERSION`, which
+  fetch-drivers.sh writes in every package): the package's lines are not
+  read, and the driver keeps running (no restart of the system disk's
+  driver for the same program);
+- installed, another version (an update, or a rollback): the package's
+  lines win and the image's copy is only a fallback: devmgr's fallback
+  above takes it first (what the system booted with), before the
+  image's `/etc/drivers` line;
+- removed: the image's copy again.
+
+A repository with no indexes yet, or no package marked: the image as
+before. `scripts/run-boot-drivers-test.sh` checks it in QEMU,
+`run-drivers-publish-test.sh` the script.
 
 ## The device channel
 

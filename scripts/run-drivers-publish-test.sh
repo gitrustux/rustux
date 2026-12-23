@@ -10,6 +10,10 @@
 #     refused
 #   - --promote NAME=VERSION: into blackfox; one not in testing refused
 #   - --keep: the oldest version leaves testing and the pool
+#   - boot-drivers.sh: the "Boot: yes" package's newest version in a
+#     suite, per architecture, unpacked for the image (its programs at
+#     /boot/drivers/NAME, VERSION); another key, a changed package file,
+#     a repository with no indexes
 # Exit status 0 if all is well.
 set -u
 cd "$(dirname "$0")/.."
@@ -29,7 +33,7 @@ echo "rpg-ed25519 $(openssl pkey -in "$W/test.key" -pubout -outform DER | tail -
 S=$W/drivers
 sample() {  # sample VERSION
     rm -rf "$S"; mkdir -p "$S/drivers/test-edu/RPG" "$S/drivers/test-edu/files" "$S/drivers/only-x86/RPG" "$S/hwdb"
-    printf 'Package: test-edu\nVersion: %s\nArchitecture: any\nKind: driver\nSection: drivers\nMaintainer: The Rustux Authors\nDescription: the edu test device\n' "$1" > "$S/drivers/test-edu/RPG/control"
+    printf 'Package: test-edu\nVersion: %s\nArchitecture: any\nKind: driver\nBoot: yes\nSection: drivers\nMaintainer: The Rustux Authors\nDescription: the edu test device\n' "$1" > "$S/drivers/test-edu/RPG/control"
     echo "1234:11e8 /drivers/test-edu/edu override" > "$S/drivers/test-edu/drivers.conf"
     echo "notes $1" > "$S/drivers/test-edu/files/README"
     printf 'printf "#!/bin/shell\\\\necho edu for %%s\\\\n" "$ARCH" > "$DEST/edu"\n' > "$S/drivers/test-edu/build.sh"
@@ -88,5 +92,23 @@ check '[ -n "$(find "$R/pool" -name "test-edu_1.0_x86_64.rpg")" ]' 'the pool kee
 check 'grep -q "test-edu: 1.0 -> 1.2" "$W/out" && [ -f "$C/var/lib/rpg/drivers/test-edu/previous.rpg" ]' 'the client upgrades to 1.2, 1.0 kept for a rollback'
 "$RPG" --root "$C" rollback test-edu > "$W/out" 2>&1
 check 'grep -q "back from 1.2 to 1.0" "$W/out"' 'rpg rollback: 1.0'
+# boot-drivers.sh: what the image carries
+B=$W/boot
+scripts/boot-drivers.sh --pub "$W/test.pub" --arch x86_64 "$R" "$B" > "$W/out" 2>&1
+check 'grep -q "1 boot drivers" "$W/out" && [ "$(cat "$B/test-edu/VERSION")" = 1.2 ] && grep -q "notes 1.2" "$B/test-edu/README" && grep -q "edu for x86_64" "$B/test-edu/edu" && [ ! -e "$B/only-x86" ]' 'boot-drivers: the Boot: yes package, its newest version in testing (1.2), not the others'
+check 'grep -qx "1234:11e8 /boot/drivers/test-edu/edu override" "$B/test-edu/drivers.conf" && [ "$(cat "$C/drivers/test-edu/VERSION")" = 1.0 ]' 'its drivers.conf names /boot/drivers/test-edu/edu; an installed package has VERSION too'
+scripts/boot-drivers.sh --pub "$W/test.pub" --arch riscv64 "$R" "$B" > "$W/out" 2>&1
+check '[ "$(cat "$B/test-edu/VERSION")" = 1.0 ] && grep -q "edu for riscv64" "$B/test-edu/edu"' 'riscv64: its newest there (1.0, built for riscv64)'
+scripts/boot-drivers.sh --pub "$W/test.pub" --suite blackfox --arch x86_64 "$R" "$B" > "$W/out" 2>&1
+check '[ "$(cat "$B/test-edu/VERSION")" = 1.0 ]' '--suite blackfox: the promoted 1.0'
+(umask 077; openssl genpkey -algorithm ed25519 -out "$W/other.key")
+openssl pkey -in "$W/other.key" -pubout -out "$W/other.pem"
+scripts/boot-drivers.sh --pub "$W/other.pem" --arch x86_64 "$R" "$B" > "$W/out" 2>&1
+check '[ $? = 1 ] && grep -q "signature does not check" "$W/out" && [ -z "$(ls -A "$B")" ]' 'another key (PEM): refused, nothing left'
+cp -r "$R" "$W/r2"; f=$(find "$W/r2/pool" -name "test-edu_1.2_x86_64.rpg"); printf x >> "$f"
+scripts/boot-drivers.sh --pub "$W/test.pub" --arch x86_64 "$W/r2" "$B" > "$W/out" 2>&1
+check '[ $? = 1 ] && grep -q "not the file the index names" "$W/out" && [ -z "$(ls -A "$B")" ]' 'a changed package file: refused, nothing left'
+scripts/boot-drivers.sh --pub "$W/test.pub" --arch x86_64 "$W/none" "$B" > "$W/out" 2>&1
+check '[ $? = 0 ] && grep -q "no index yet" "$W/out" && [ -z "$(ls -A "$B")" ]' 'a repository with no indexes yet: no boot drivers'
 [ $fails = 0 ] && echo "run-drivers-publish-test: all checks passed" || echo "run-drivers-publish-test: $fails checks failed"
 [ $fails = 0 ]

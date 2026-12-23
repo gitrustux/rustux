@@ -1164,7 +1164,20 @@ testing only, a client installs from it its architecture's; the same
 version with other contents refused, a package that is not a driver
 refused; `--promote` into blackfox, one not in testing refused; `--keep 2`
 drops the oldest from testing, the pool keeping what blackfox lists; the
-client upgrades with 1.0 kept and rolls back to it.
+client upgrades with 1.0 kept and rolls back to it; `boot-drivers.sh`
+(2026-12-23) takes the `Boot: yes` package's newest version per
+architecture and suite (its drivers.conf naming `/boot/drivers/NAME`, its
+VERSION), and refuses another key (PEM), a changed package file, leaving
+nothing; a repository with no indexes: none. 23 checks.
+
+`scripts/run-boot-drivers-test.sh` (2026-12-23, QEMU, the console, an
+edu device): test-edu marked `Boot: yes` published (1.0, then 1.1 whose
+driver ends at once), repo1's taken by `boot-drivers.sh` and built into a
+kernel (`RUSTUX_BOOT_DRIVERS`, into `$BOOT_TARGET`): at boot the image's
+copy (`/boot/drivers/test-edu/edu`) drives the device; `rpg install` of
+the same version leaves the same driver process; 1.1 takes it and ends 5
+times, and devmgr falls back to the image's copy rather than `/bin/edu`;
+`rpg remove`: the image's copy again. 9 checks.
 
 `scripts/run-drivers-test.sh` (QEMU, the console, an edu device): the
 two repositories made so (test-edu 1.0, a copy of `/bin/edu`, and the
