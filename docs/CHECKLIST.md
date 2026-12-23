@@ -30,6 +30,41 @@ Items under a hold are marked **(hold: ...)**.
   empty on the server (installed systems left on stable cannot update
   until then; `release.sh --promote`).
 
+## 1b. Towards 0.3.0, the first public stable release (agreed 2026-12-23)
+
+The path, in order:
+1. Fast-forward `main`, the final checks (section 1), the handoff, the
+   next build (0.2.62, everything since 0.2.61) to testing.
+2. The PC hold lifted for one session: install it, update to it, and one
+   real install **alongside Windows on a spare disk** with the boot
+   partition (`_step19` has never run on real hardware); Guacable,
+   MariaDB and a few big sites.
+3. A pre-release review on the final code, in a fresh session: security,
+   licences, secrets in git history; what is critical fixed.
+4. 0.3.0-rc1 to testing, used a few days, promoted to stable, the source
+   published.
+5. 0.3.0 announced, with the known issues and arm64 and riscv64 marked
+   previews.
+
+Blockers before 0.3.0:
+- [ ] The stable channel published (`dists/blackfox`; section 1).
+- [ ] A real install alongside Windows (step 2 above).
+- [ ] Source beside the binaries: NetSurf (GPL-2) and Servo (MPL-2.0),
+  and every other port whose licence asks for it, either through GitHub
+  (hold: GitHub, to lift for the release) or as source tarballs beside
+  the images.
+- [ ] The pre-release review (step 3 above).
+
+In the release notes, or fixed first:
+- [ ] Saved browser passwords are plain text: saving off by default until
+  they are encrypted (section 6), or a clear warning.
+- [ ] arm64 and riscv64: `getrandom` is not strong enough for keys
+  (section 8): the images called previews, `sshd` not started there
+  until it is (today `files/etc/svc/sshd.svc` starts it on every
+  architecture, its host keys made from that source).
+- [ ] Known rough spots: MariaDB's error at every start (the fix
+  unconfirmed), the app hang after the Image Viewer, Gmail and Drive.
+
 ## 2. Waiting for the PC (hold: PC)
 
 - [ ] Browser: Google Drive does not start; Gmail's reply shows only the
