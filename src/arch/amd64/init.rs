@@ -70,9 +70,16 @@ pub unsafe fn init_kernel_stack(continuation: usize) -> ! {
     say(b"[STACK] Switching to kernel stack: vaddr=0x");
     say_hex(base as u64);
     say(b"\n");
+    // A null return address first: a function is entered with rsp 8 past
+    // a 16-byte boundary (as after a call). Jumping in with rsp on the
+    // boundary misaligned every frame of the boot thread by 8, and the
+    // first aligned save on it (fxsave, writing the crash log's firmware
+    // variable from a panic) faulted, so panic=N never restarted
+    // (install test A4, 2026-12-23)
     core::arch::asm!(
         "cli",
         "mov rsp, {0}",
+        "push 0",
         "xor rbp, rbp",
         "jmp {1}",
         in(reg) top,
