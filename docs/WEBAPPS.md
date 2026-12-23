@@ -153,9 +153,8 @@ What Rustica does now, and where it differs from the spec above.
   Theme-Color with light or dark text by its brightness. The window's
   title is the page's (the app's name while it has none). The size: as it
   was when the window last closed (`CONFIG/window`), else Window-Size,
-  never below Window-Min-Size. **Not done:** the compositor has no minimum
-  size for a window yet, so the user can still make it smaller while it
-  is open (the kept size is then not used).
+  never below Window-Min-Size, which the compositor keeps to while the
+  window is open too (`RX_WINDOW_SET_MIN_SIZE`, 2026-12-22).
 - **The Scope.** Servo's navigation requests (a link, a form, script)
   outside the Scope and Sign-In are refused and the address goes to the
   user's web browser through appctl's new `url` request

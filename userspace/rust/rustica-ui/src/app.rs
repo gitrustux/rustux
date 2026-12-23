@@ -103,6 +103,9 @@ pub enum Request {
     /// The pointer's shape over the window (sent only when it changes;
     /// 2026-12-04, the browser)
     Cursor(rustica_window::Cursor),
+    /// The window's smallest size, in units (2026-12-22: a web app's
+    /// Window-Min-Size); the compositor keeps to it
+    MinSize(u32, u32),
 }
 
 /// What the frame function asks for, and what it is told
@@ -189,6 +192,7 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
                 Request::Lock => w.lock(),
                 Request::Notify(t) => w.notify(&t),
                 Request::Fullscreen(on) => w.set_fullscreen(on),
+                Request::MinSize(mw, mh) => w.set_min_size((mw as f32 * scale) as u32, (mh as f32 * scale) as u32),
                 Request::Title(t) => {
                     if t != shown_title {
                         w.set_title(&t);

@@ -10,9 +10,10 @@
 // who received what. It answers size changes, closes when asked, and
 // can be told not to.
 //
-//   wintest NAME [-c RRGGBB] [-s WxH] [-p X,Y] [-a] [-n] [-k] [-t TEXT]
+//   wintest NAME [-c RRGGBB] [-s WxH] [-m WxH] [-p X,Y] [-a] [-n] [-k] [-t TEXT]
 //     -c   the colour (default from the name)
 //     -s   the size (320x200)
+//     -m   its smallest size (RX_WINDOW_SET_MIN_SIZE)
 //     -p   where the content goes on the screen (else the compositor chooses)
 //     -a   animate: redraw every frame (paced by FRAME events)
 //     -n   ignore close requests (the compositor removes it after 5 s)
@@ -57,11 +58,11 @@ static void draw(void) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: wintest NAME [-c RRGGBB] [-s WxH] [-p X,Y] [-a] [-n] [-k] [-C] [-P] [-t TEXT]\n");
+        fprintf(stderr, "usage: wintest NAME [-c RRGGBB] [-s WxH] [-m WxH] [-p X,Y] [-a] [-n] [-k] [-C] [-P] [-t TEXT]\n");
         return 2;
     }
     name = argv[1];
-    unsigned w = 320, h = 200;
+    unsigned w = 320, h = 200, min_w = 0, min_h = 0;
     int x = -1, y = -1, animate = 0, stubborn = 0, clip = 0, copy_now = 0, paste_now = 0;
     const char *copy_text = "copied text";
     color = 0x808080;
@@ -78,7 +79,11 @@ int main(int argc, char **argv) {
             x = (int)strtol(argv[++i], &e, 10);
             y = *e ? (int)strtol(e + 1, 0, 10) : x;
         }
-        else if (!strcmp(argv[i], "-a")) animate = 1;
+        else if (!strcmp(argv[i], "-m") && i + 1 < argc) {
+            char *e;
+            min_w = (unsigned)strtoul(argv[++i], &e, 10);
+            if (*e == 'x') min_h = (unsigned)strtoul(e + 1, 0, 10);
+        } else if (!strcmp(argv[i], "-a")) animate = 1;
         else if (!strcmp(argv[i], "-n")) stubborn = 1;
         else if (!strcmp(argv[i], "-k")) clip = 1;
         else if (!strcmp(argv[i], "-C")) copy_now = 1;
@@ -91,6 +96,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     printf("wintest %s: window %ux%u\n", name, win.width, win.height);
+    if (min_w || min_h) rx_window_set_min_size(&win, min_w, min_h);
     fflush(stdout);
     draw();
     rx_window_commit(&win, 0, 0);

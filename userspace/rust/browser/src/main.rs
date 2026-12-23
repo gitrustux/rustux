@@ -2722,6 +2722,8 @@ fn main() {
     let ticker = b.clone();
     let fin = b.clone();
     let mut first_frame = true;
+    // a web app's Window-Min-Size, kept by the compositor (2026-12-22)
+    let min_size = app.map(|a| (a.min_size.0.max(0) as u32, a.min_size.1.max(0) as u32));
     let r = rustica_ui::run(&title, win_w as u32, win_h as u32, None, move |ui, ctl| {
         if ctl.tick.is_none() {
             let t = ticker.clone();
@@ -2732,6 +2734,9 @@ fn main() {
             first_frame = false;
             if let Some(w) = ctl.waker {
                 ns::set_waker(w);
+            }
+            if let Some((mw, mh)) = min_size {
+                ctl.requests.push(rustica_ui::Request::MinSize(mw, mh));
             }
             br.write_start(ui);
             if on_start {

@@ -11,7 +11,8 @@
 #   5. the clipboard between two windows;
 #   6. a killed client loses its window; a client that ignores a close
 #      request loses it after 5 s; an animating client is paced by frames;
-#      a Rust client (rustica-window) gets its click;
+#      a Rust client (rustica-window) gets its click; a window's smallest
+#      size (wintest -m) holds when its corner is dragged far in;
 #   7. killing the compositor gives the screen back to the text console.
 # Exit status 0 if all is well.
 #
@@ -281,7 +282,7 @@ check(wait(r'wintest two: pasted "copied text" \(11 bytes\)', 5, n) is not None,
 n = len(log())
 mon('sendkey ctrl-alt-f1')
 time.sleep(1)
-type_("kill $(ps | grep ' wintest' | head -1 | cut -c1-6); wintest three -n -p 900,100 & wintest anim -a -p 900,450 -s 200x100 & rustica-window 500,580 &\n")
+type_("kill $(ps | grep ' wintest' | head -1 | cut -c1-6); wintest three -n -p 900,100 & wintest anim -a -p 900,450 -s 200x100 & rustica-window 500,580 & wintest min -p 1000,620 -s 220x140 -m 200x120 &\n")
 check(wait(r'compositor: window "one" removed \(its client closed it or ended\)', 10, n) is not None, 'one killed: its window is removed')
 check(wait(r'wintest anim: window', 10, n) is not None and wait(r'wintest three: window', 10, n) is not None, 'two more windows')
 mon('sendkey ctrl-alt-f7')
@@ -292,6 +293,15 @@ check(wait(r'wintest anim: 200 frames', 30, n) is not None, 'an animating client
 n = len(log())
 click(600, 630)
 check(wait(r'rustica-window: buttons 0x1 at 100,50', 5, n) is not None, 'a window from Rust (the rustica-window crate) gets its click')
+
+# A window's smallest size (RX_WINDOW_SET_MIN_SIZE, 2026-12-22): min's
+# corner dragged far in, the compositor stops at 200x120
+n = len(log())
+check(wait(r'compositor: window "min": its smallest size 200x120', 1, n0) is not None, 'min says its smallest size, 200x120')
+drag(1220, 760, 1050, 660)   # min: content 1000,620 220x140, its corner at 1220,760
+check(wait(r'wintest min: configure 200x120', 5, n) is not None and wait(r'compositor: window "min" resized to 200x120', 5, n) is not None
+      and re.search(r'wintest min: configure (\d+)x(\d+)', log()[n:]) and all(int(a) >= 200 and int(b) >= 120 for a, b in re.findall(r'wintest min: configure (\d+)x(\d+)', log()[n:])),
+      'dragging its corner far in stops at its smallest size (200x120)')
 
 n = len(log())
 click(1200 - 2 + 8, 100 - 24 + 4 + 8)   # three's close button (content 900,100 320x200: button at 1200,80)

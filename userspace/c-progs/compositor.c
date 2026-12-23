@@ -153,6 +153,7 @@ typedef struct {
     int committed;              // something committed since the last FRAME
     uint64_t close_deadline;    // after a close request, 0 if none
     uint32_t want_w, want_h;    // the size asked for with CONFIGURE (0: none pending)
+    uint32_t min_w, min_h;      // its smallest content (RX_WINDOW_SET_MIN_SIZE; 0: MIN_W, MIN_H)
     int panel;                  // the panel: no frame, docked at an edge, on top, never focused
     // (a panel's) its edge, thickness, auto-hide, and whether it shows now
     // (2026-12-22, V5: more than one, a top bar and a dock)
@@ -1814,10 +1815,14 @@ static void remove_window(int k, const char *why) {
     notify_panels();
 }
 
+// A window's smallest content: its own (SET_MIN_SIZE) or the compositor's
+static uint32_t min_w_of(const window_t *w) { return w->min_w > MIN_W ? w->min_w : MIN_W; }
+static uint32_t min_h_of(const window_t *w) { return w->min_h > MIN_H ? w->min_h : MIN_H; }
+
 // Ask the client for a new size (and remember where the window goes)
 static void configure(window_t *w, uint32_t nw, uint32_t nh) {
-    if (nw < MIN_W) nw = MIN_W;
-    if (nh < MIN_H) nh = MIN_H;
+    if (nw < min_w_of(w)) nw = min_w_of(w);
+    if (nh < min_h_of(w)) nh = min_h_of(w);
     if (nw == w->w && nh == w->h) return;
     w->want_w = nw;
     w->want_h = nh;
@@ -1977,8 +1982,8 @@ static void arrange(void) {
             send_state(w);
         }
         int nw = fw - 2 * BORDER, nh = fh - TITLE_H - 2 * BORDER;
-        if (nw < MIN_W) nw = MIN_W;
-        if (nh < MIN_H) nh = MIN_H;
+        if (nw < (int)min_w_of(w)) nw = (int)min_w_of(w);
+        if (nh < (int)min_h_of(w)) nh = (int)min_h_of(w);
         int nx = x + BORDER, ny = y + TITLE_H + BORDER;
         if (nx != w->x || ny != w->y || (uint32_t)nw != w->w || (uint32_t)nh != w->h) {
             damage_window(w);
@@ -2560,6 +2565,18 @@ static int client_messages(int k) {
         case RX_WINDOW_POPUP_HIDE:
             popup_free(w);
             break;
+        case RX_WINDOW_SET_MIN_SIZE: {
+            // (no larger than the work area: it must still fit there)
+            int ax, ay, aw, ah;
+            work_area(&ax, &ay, &aw, &ah);
+            int mw = aw - 2 * BORDER, mh = ah - TITLE_H - 2 * BORDER;
+            w->min_w = r.w < (uint32_t)mw ? r.w : (uint32_t)mw;
+            w->min_h = r.h < (uint32_t)mh ? r.h : (uint32_t)mh;
+            vlog("window \"%s\": its smallest size %ux%u\n", w->title, w->min_w, w->min_h);
+            // smaller now: asked to grow (not while maximised, full screen or tiled: those sizes fit)
+            if (!w->tiled && !w->maximized && !w->fullscreen && (w->w < min_w_of(w) || w->h < min_h_of(w))) configure(w, w->w, w->h);
+            break;
+        }
         case RX_WINDOW_SET_CURSOR:
             w->cursor = r.flags < RX_WINDOW_CURSOR_COUNT ? r.flags : RX_WINDOW_CURSOR_ARROW;
             break;
@@ -3128,7 +3145,7 @@ static void pointer_event(const rx_input_event_t *e) {
                 int nw = (drag_edges & 1) ? cx - w->x - drag_dx : (int)w->w;
                 int nh = (drag_edges & 2) ? cy - w->y - drag_dy : (int)w->h;
                 if (nw > 0 && nh > 0) configure(w, (uint32_t)nw, (uint32_t)nh);
-                vlog("window \"%s\" resized to %dx%d\n", w->title, nw < MIN_W ? MIN_W : nw, nh < MIN_H ? MIN_H : nh);
+                vlog("window \"%s\" resized to %dx%d\n", w->title, nw < (int)min_w_of(w) ? (int)min_w_of(w) : nw, nh < (int)min_h_of(w) ? (int)min_h_of(w) : nh);
             } else if (snap_zone) {
                 int z = snap_zone;
                 damage_snap(z);

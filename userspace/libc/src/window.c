@@ -213,6 +213,11 @@ int rx_window_set_cursor(rx_window_t *win, uint32_t shape) {
     return send_req(win, &req, 0, 0, 0);
 }
 
+int rx_window_set_min_size(rx_window_t *win, uint32_t w, uint32_t h) {
+    rx_window_req_t req = { RX_WINDOW_SET_MIN_SIZE, 0, 0, 0, w, h, 0 };
+    return send_req(win, &req, 0, 0, 0);
+}
+
 int rx_window_set_app(rx_window_t *win, const char *app) {
     size_t n = strlen(app);
     if (n == 0 || n > 63) return -EINVAL;

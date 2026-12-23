@@ -75,6 +75,7 @@ extern "C" {
     fn rx_window_set_title(w: *mut RawWindow, title: *const u8) -> i32;
     fn rx_window_set_fullscreen(w: *mut RawWindow, on: i32) -> i32;
     fn rx_window_set_cursor(w: *mut RawWindow, shape: u32) -> i32;
+    fn rx_window_set_min_size(w: *mut RawWindow, width: u32, height: u32) -> i32;
     fn rx_window_set_app(w: *mut RawWindow, app: *const u8) -> i32;
     fn rx_window_clipboard_set(w: *mut RawWindow, text: *const u8) -> i32;
     fn rx_window_clipboard_get(w: *mut RawWindow, buf: *mut u8, size: usize) -> i32;
@@ -463,6 +464,12 @@ impl Window {
     /// The pointer's shape over the window's content
     pub fn set_cursor(&mut self, shape: Cursor) {
         unsafe { rx_window_set_cursor(&mut *self.raw, shape as u32) };
+    }
+
+    /// The content's smallest size in pixels: the compositor's resizing,
+    /// tiling and maximising keep to it (0, 0 for none)
+    pub fn set_min_size(&mut self, w: u32, h: u32) {
+        unsafe { rx_window_set_min_size(&mut *self.raw, w, h) };
     }
 
     /// The app this window belongs to (an app's ID, or a .app file's

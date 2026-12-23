@@ -413,7 +413,9 @@ window; dragging the title bar moves a window, dragging its corner resizes
 it; the maximise, minimise and close buttons, Alt+Tab, F11, Alt+F4; the
 clipboard between two windows; a killed client loses its window, a client
 ignoring a close request loses it after 5 s, an animating client is paced
-by frames; killing the compositor leaves the text console on the screen.
+by frames; a window's smallest size (`wintest -m`, `RX_WINDOW_SET_MIN_SIZE`)
+holds when its corner is dragged far in; killing the compositor leaves the
+text console on the screen.
 
 ## Toolkit test (step F5)
 
