@@ -137,17 +137,12 @@ fn clflush(on: bool, p: *const u64, bytes: usize) {
     if !on {
         return;
     }
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        let mut a = (p as usize) & !63;
-        while a < p as usize + bytes {
-            core::arch::asm!("clflush [{}]", in(reg) a, options(nostack));
-            a += 64;
-        }
-        core::arch::asm!("mfence", options(nostack));
+    let mut a = (p as usize) & !63;
+    while a < p as usize + bytes {
+        crate::arch::cpu::clean_cache_line(a as *const u8);
+        a += 64;
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = (p, bytes);
+    crate::arch::cpu::store_fence();
 }
 
 /// A one-shot GCMD command, or TE: wait for its status
