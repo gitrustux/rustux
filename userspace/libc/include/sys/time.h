@@ -37,6 +37,8 @@ int setitimer(int which, const struct itimerval *restrict nv, struct itimerval *
 int getitimer(int which, struct itimerval *cur);
 
 int gettimeofday(struct timeval *restrict tv, void *restrict tz);
+// root only: through init (time.c, clock_settime)
+int settimeofday(const struct timeval *tv, const void *tz);
 int utimes(const char *path, const struct timeval t[2]);
 int lutimes(const char *path, const struct timeval t[2]);
 

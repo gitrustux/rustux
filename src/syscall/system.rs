@@ -31,15 +31,28 @@ pub fn sys_clock_get(args: SyscallArgs) -> SyscallRet {
     }
 }
 
-/// clock_set_utc(resource, utc_ns) — set the wall clock (root resource)
+/// clock_set_utc(resource, utc_ns, flags, rtc_secs) — set the wall clock
+/// (root resource); with flags bit 0 (CLOCK_SET_RTC) the hardware clock
+/// too, to `rtc_secs` (seconds since 1970 in the clock's own zone: UTC, or
+/// local time, which init knows). ERR_NOT_SUPPORTED, the wall clock set,
+/// where the hardware clock cannot be written (aarch64, riscv64);
+/// ERR_OUT_OF_RANGE for a year it cannot hold (2000-2399)
 pub fn sys_clock_set_utc(args: SyscallArgs) -> SyscallRet {
-    let (res, utc) = (args.arg_u32(0), args.arg_i64(1));
+    let (res, utc, flags, rtc) = (args.arg_u32(0), args.arg_i64(1), args.arg(2), args.arg_i64(3));
     ret((|| {
         require_resource(res)?;
-        if utc < 0 {
+        if utc < 0 || flags & !1 != 0 || (flags & 1 != 0 && rtc < 0) {
             return Err(RxStatus::ERR_INVALID_ARGS);
         }
         platform::set_utc(utc);
+        if flags & 1 != 0 {
+            if !platform::rtc_writable() {
+                return Err(RxStatus::ERR_NOT_SUPPORTED);
+            }
+            if !platform::rtc_write(rtc) {
+                return Err(RxStatus::ERR_OUT_OF_RANGE);
+            }
+        }
         Ok(0)
     })())
 }

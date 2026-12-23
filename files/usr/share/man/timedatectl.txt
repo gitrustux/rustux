@@ -10,7 +10,9 @@ USAGE
     status shows the local and universal time and the zone. The zone is
     in /etc/timezone (names from list-timezones). set-local-rtc 1 says
     the hardware clock keeps local time, as Windows does (/etc/adjtime;
-    read at boot). Changes are root's: sudo timedatectl ...
+    read at boot). set-time (and date -s) writes the hardware clock too,
+    in UTC or local time as set-local-rtc says (x86; on ARM64 and RISC-V
+    only the running clock is set). Changes are root's: sudo timedatectl ...
 
 SEE ALSO
     date, localectl

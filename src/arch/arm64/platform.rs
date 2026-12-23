@@ -31,6 +31,16 @@ pub fn set_utc(utc_ns: i64) {
     set_boot_utc(utc_ns);
 }
 
+/// The hardware clock is not written here: only UEFI's runtime services
+/// could (SetTime), and the kernel does not keep them after boot
+pub fn rtc_writable() -> bool {
+    false
+}
+
+pub fn rtc_write(_secs: i64) -> bool {
+    false
+}
+
 const SYSTEM_OFF: u64 = 0x8400_0008;
 const SYSTEM_RESET: u64 = 0x8400_0009;
 

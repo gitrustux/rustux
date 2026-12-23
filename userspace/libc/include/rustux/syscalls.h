@@ -549,6 +549,11 @@ static inline uint64_t rx_clock_get_monotonic(void) { return (uint64_t)RX_SYS(0x
 static inline int64_t rx_clock_get_utc(void) { return RX_SYS(0x40, RX_CLOCK_UTC, 0, 0, 0); }
 // Needs the root resource
 static inline rx_status_t rx_clock_set_utc(rx_handle_t resource, int64_t utc_ns) { return RX_SYS(0x44, resource, utc_ns, 0, 0); }
+// The wall clock and the hardware clock: rtc_secs in the clock's own zone
+// (UTC, or local time); RX_ERR_NOT_SUPPORTED (the wall clock set) where the
+// hardware clock cannot be written, RX_ERR_OUT_OF_RANGE past 2399
+#define RX_CLOCK_SET_RTC 1u
+static inline rx_status_t rx_clock_set_utc_rtc(rx_handle_t resource, int64_t utc_ns, int64_t rtc_secs) { return RX_SYS(0x44, resource, utc_ns, RX_CLOCK_SET_RTC, rtc_secs); }
 static inline rx_status_t rx_timer_create(uint32_t options, uint32_t clock_id, rx_handle_t *out) { return RX_SYS(0x41, options, clock_id, out, 0); }
 static inline rx_status_t rx_timer_set(rx_handle_t h, uint64_t deadline, uint64_t slack) { return RX_SYS(0x42, h, deadline, slack, 0); }
 static inline rx_status_t rx_timer_cancel(rx_handle_t h) { return RX_SYS(0x43, h, 0, 0, 0); }

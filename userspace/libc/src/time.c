@@ -12,6 +12,9 @@
 // (no tzdata history: today's rules apply to every year).
 
 #include "libc.h"
+#include <rustux/auth.h>
+#include <rustux/service.h>
+#include <sys/time.h>
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -56,11 +59,52 @@ int clock_getres(clockid_t clock, struct timespec *ts) {
     return 0;
 }
 
-// Setting the clock needs the root resource, which programs don't get
+// Setting the clock (date -s, 2026-12-22): init holds the root resource,
+// so the request goes to its /svc/system (RX_SYSTEM_OP_SET_TIME, as
+// timedatectl set-time sends it), which only root may make; init sets the
+// hardware clock too. EPERM for anyone else, EINVAL for another clock.
 int clock_settime(clockid_t clock, const struct timespec *ts) {
-    (void)clock; (void)ts;
-    errno = EPERM;
-    return -1;
+    if (clock != CLOCK_REALTIME || !ts || ts->tv_sec < 0 || ts->tv_nsec < 0 || ts->tv_nsec >= 1000000000) {
+        errno = EINVAL;
+        return -1;
+    }
+    rx_handle_t ch;
+    if (rx_service_connect("/svc/system", &ch) < 0) {
+        errno = EPERM;
+        return -1;
+    }
+    char msg[12];
+    uint32_t op = RX_SYSTEM_OP_SET_TIME;
+    int64_t ns = (int64_t)ts->tv_sec * 1000000000 + ts->tv_nsec;
+    memcpy(msg, &op, 4);
+    memcpy(msg + 4, &ns, 8);
+    int32_t st = -EIO;
+    if (rx_channel_write(ch, 0, msg, sizeof msg, 0, 0) == RX_OK) {
+        for (;;) {
+            uint32_t nb = 0;
+            rx_status_t s = rx_channel_read(ch, 0, &st, 0, sizeof st, 0, &nb, 0);
+            if (s == RX_ERR_SHOULD_WAIT) {
+                uint32_t pend = 0;
+                rx_object_wait_one(ch, RX_CHANNEL_READABLE | RX_PEER_CLOSED, RX_TIME_INFINITE, &pend);
+                continue;
+            }
+            if (s != RX_OK || nb < 4) st = -EIO;
+            break;
+        }
+    }
+    rx_handle_close(ch);
+    if (st < 0) {
+        errno = -st;
+        return -1;
+    }
+    return 0;
+}
+
+int settimeofday(const struct timeval *tv, const void *tz) {
+    (void)tz;
+    if (!tv) return 0;
+    struct timespec ts = { tv->tv_sec, (long)tv->tv_usec * 1000 };
+    return clock_settime(CLOCK_REALTIME, &ts);
 }
 
 int gettimeofday(struct timeval *restrict tv, void *restrict tz) {

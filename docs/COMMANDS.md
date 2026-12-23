@@ -46,7 +46,7 @@ uses).
 | `df` | lists the file systems in `/etc/mtab` (`tmpfs` or the root disk for `/`, the boot image, `/dev`, mounted disks); tmpfs sizes are memory |
 | `id`, `whoami`, `groups` | the process's credentials from the kernel, names from `/etc/passwd` and `/etc/group` |
 | `uname -o` | `Rustux` |
-| `date` | time zones from `$TZ` or `/etc/timezone` as the C library reads them; `date -s` fails (the clock is set by root with `timedatectl set-time`, through init) |
+| `date` | time zones from `$TZ` or `/etc/timezone` as the C library reads them; `date -s` sets the clock (root only, through init, which writes the hardware clock too; like `timedatectl set-time`) |
 | `tail -f` | polls once a second (no inotify; patched to fall back quietly) |
 | `find` | `-user`, `-group` work (owners are kept on tmpfs and ext2/3/4; FAT files are root's) |
 | `xargs` | looks programs up in `$PATH` itself (patched, `rust/vendor/README.md`); `-P` works |

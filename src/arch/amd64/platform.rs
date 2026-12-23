@@ -101,6 +101,57 @@ pub fn rtc_read() -> i64 {
     }
 }
 
+/// Write the RTC: `secs` since 1970 as its date and time (UTC, or local
+/// time when the system keeps it so: the caller decides). Updates are held
+/// (status B's SET bit) while the registers are written, in the format the
+/// clock uses (BCD or binary, 12 or 24 hours), the century too when the
+/// FADT names its register.
+pub fn rtc_writable() -> bool {
+    true
+}
+
+/// false (nothing written) for a year the clock cannot hold
+pub fn rtc_write(secs: i64) -> bool {
+    let (year, month, day, hour, min, sec) = crate::time::civil(secs);
+    if !(2000..=2399).contains(&year) {
+        return false;
+    }
+    static BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    while BUSY.swap(true, Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
+    unsafe {
+        let century_reg = find_table(b"FACP").map(|f| rd8(f + 108)).unwrap_or(0);
+        let status_b = cmos(0x0B);
+        let enc = |v: i64| -> u8 { if status_b & 0x04 == 0 { (((v / 10) << 4) | (v % 10)) as u8 } else { v as u8 } };
+        let h = if status_b & 0x02 != 0 {
+            enc(hour)
+        } else {
+            // 12-hour mode: 12, 1..11, with bit 7 for PM
+            let h12 = if hour % 12 == 0 { 12 } else { hour % 12 };
+            enc(h12) | if hour >= 12 { 0x80 } else { 0 }
+        };
+        cmos_write(0x0B, status_b | 0x80);
+        cmos_write(0x00, enc(sec));
+        cmos_write(0x02, enc(min));
+        cmos_write(0x04, h);
+        cmos_write(0x07, enc(day));
+        cmos_write(0x08, enc(month));
+        cmos_write(0x09, enc(year % 100));
+        if century_reg != 0 {
+            cmos_write(century_reg, enc(year / 100));
+        }
+        cmos_write(0x0B, status_b & !0x80);
+    }
+    BUSY.store(false, Ordering::Release);
+    true
+}
+
+unsafe fn cmos_write(reg: u8, v: u8) {
+    outb(0x70, reg);
+    outb(0x71, v);
+}
+
 /// Monotonic time when the kernel set up its clock (for uptime)
 static BOOT_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 

@@ -417,6 +417,8 @@ static void shut_down(uint32_t how) {
     printf("init: the power control failed\n");
 }
 
+static int set_time(int64_t ns, uint32_t uid);
+
 static void sys_request(int k) {
     rx_handle_t ch = sys_clients[k];
     char msg[sizeof(rx_svc_req_t) + 8];
@@ -474,25 +476,56 @@ static void sys_request(int k) {
     } else if (op == RX_SYSTEM_OP_SET_TIME && nb >= 12) {
         int64_t ns;
         memcpy(&ns, msg + 4, 8);
-        st = rx_clock_set_utc(resource, ns) == RX_OK ? 0 : -EIO;
+        st = set_time(ns, who.euid);
     } else {
         st = -ENOSYS;
     }
     rx_channel_write(ch, 0, &st, sizeof st, 0, 0);
 }
 
+// Whether the hardware clock keeps local time (/etc/adjtime says LOCAL,
+// as Windows keeps it)
+static int rtc_local(void) {
+    char buf[128] = "";
+    int fd = open("/etc/adjtime", O_RDONLY);
+    if (fd < 0) return 0;
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    return strstr(buf, "LOCAL") != 0;
+}
+
+// The clock set (timedatectl set-time, timesyncd, date -s through the C
+// library's clock_settime), and the hardware clock with it, in its zone
+static int set_time(int64_t ns, uint32_t uid) {
+    if (ns < 0) return -EINVAL;
+    time_t t = (time_t)(ns / 1000000000);
+    int64_t rtc = t;
+    int local = rtc_local();
+    if (local) {
+        struct tm tm;
+        localtime_r(&t, &tm);
+        rtc = timegm(&tm);
+    }
+    rx_status_t s = rx_clock_set_utc_rtc(resource, ns, rtc);
+    if (s != RX_OK && s != RX_ERR_NOT_SUPPORTED && s != RX_ERR_OUT_OF_RANGE) return -EIO;
+    static int said;
+    if (s == RX_OK) {
+        ulog(LOG_INFO, "clock set by uid %u to %lld; the hardware clock too (%s)", uid, (long long)t, local ? "local time" : "UTC");
+    } else if (!said++) {
+        // (the wall clock is set: only the hardware clock is not)
+        ulog(LOG_INFO, "clock set by uid %u to %lld; the hardware clock %s", uid, (long long)t,
+             s == RX_ERR_NOT_SUPPORTED ? "is not written on this machine" : "cannot hold that year");
+    }
+    return 0;
+}
+
 // The real-time clock holds local time when /etc/adjtime says LOCAL (as
 // Windows keeps it): the kernel read it as UTC, so correct the clock by
 // the offset of the zone in /etc/timezone
 static void adjust_clock(void) {
-    char buf[128] = "";
-    int fd = open("/etc/adjtime", O_RDONLY);
-    if (fd < 0) return;
-    ssize_t n = read(fd, buf, sizeof buf - 1);
-    close(fd);
-    if (n <= 0) return;
-    buf[n] = 0;
-    if (!strstr(buf, "LOCAL")) return;
+    if (!rtc_local()) return;
     time_t wall = (time_t)(rx_clock_get_utc() / 1000000000); // actually local time
     struct tm tm;
     gmtime_r(&wall, &tm);

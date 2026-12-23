@@ -1146,10 +1146,21 @@ when there is one).
 
 #### CLOCK_SET_UTC (0x44)
 
-`clock_set_utc(rx_handle_t resource, int64_t utc_ns)` — needs the root
-resource. `init` uses it when `/etc/adjtime` says the hardware clock keeps
-local time (as Windows does), correcting by the offset of the zone in
-`/etc/timezone`. The real-time clock itself is never written.
+`clock_set_utc(rx_handle_t resource, int64_t utc_ns, uint64_t flags, int64_t rtc_secs)`
+— needs the root resource. `init` uses it when `/etc/adjtime` says the
+hardware clock keeps local time (as Windows does), correcting by the
+offset of the zone in `/etc/timezone`, and for `RX_SYSTEM_OP_SET_TIME`
+(`timedatectl set-time`, timesyncd, and the C library's `clock_settime`
+and `settimeofday`, so `date -s`; root only). With `flags` bit 0
+(`RX_CLOCK_SET_RTC`, `rx_clock_set_utc_rtc()`, 2026-12-22) the hardware
+clock is written too, to `rtc_secs` (seconds since 1970 in its own zone:
+`init` passes UTC, or local time when `/etc/adjtime` says LOCAL): on x86
+the CMOS clock, its updates held while it is written, in its own format
+(BCD or binary, 12 or 24 hours, the FADT's century register).
+`ERR_NOT_SUPPORTED` (the wall clock still set) on aarch64 and riscv64,
+whose clock is UEFI's (its runtime services are not kept after boot);
+`ERR_OUT_OF_RANGE` for a year outside 2000-2399. Other flags:
+`ERR_INVALID_ARGS`.
 
 ### System (0x90-0x9F)
 
