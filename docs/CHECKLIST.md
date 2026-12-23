@@ -21,10 +21,12 @@ Items under a hold are marked **(hold: ...)**.
   `~/work/rustux`) is at 934ec784, 72 commits behind. Fast-forward it to
   `riscv64-r1` (no merge, nothing rewritten) when the owner agrees, then
   build the handoff from `main`.
-- [ ] Release checks on the final commit: `release.sh --test` with real
-  images on amd64, arm64 and riscv64 (with a boot driver), the install
-  test on all three images, `run-release-migrate-test.sh` from the
-  published 0.2.11 (old layout) and 0.2.61 (boot partition).
+- [x] Release checks (2026-12-23, at 53a1d385; the commits after it are
+  docs only): `release.sh --test` with real images on amd64, arm64 and
+  riscv64, 0.2.62 with a boot driver in each; the install test (A1-A4)
+  on all three images; `run-release-migrate-test.sh` from the published
+  0.2.11 (old layout, migrated) and 0.2.61 (boot partition). Run again
+  if code changes before the handoff.
 - [ ] The handoff itself (the owner says when).
 - [ ] Publishing (the owner's): the stable channel into `dists/blackfox`,
   empty on the server (installed systems left on stable cannot update
