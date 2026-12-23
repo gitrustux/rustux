@@ -27,10 +27,11 @@ stable once tried, all architectures with the same number from one run
 
 ---
 
-## Next build (0.2.62, not released yet; 2026-12-22 and 23)
+## 0.2.62 (2026-12-23, handoff `_step62`, not published yet)
 
-Planned as 0.2.62 and 0.2.63 (`docs/design/plan-0.2.62.md`); the next
-`release.sh` run carries both. On branch `riscv64-r1`.
+Planned as 0.2.62 and 0.2.63 (`docs/design/plan-0.2.62.md`): one build
+carries both. Built from main (riscv64-r1 fast-forwarded into it; the
+old main tagged `pre-ff-main`).
 
 **The owner's fixes (G1-G6)**
 - Browser: the tab's right-click menu (New tab, Close, Mute, Reload,

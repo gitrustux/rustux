@@ -1,5 +1,16 @@
 # What's new
 
+## 0.2.62
+
+- Web Browser: a tab's right-click menu (New tab, Close, Mute, Reload, Bookmark); a second browser window is no longer reported as a crash; downloads can be paused and resumed.
+- Dialogs keep their buttons inside the window; MariaDB starts again.
+- Terminal: Chinese, Japanese and Korean characters, two columns wide; copying to the clipboard from programs inside it.
+- The shell: Ctrl+Z stops a program, `jobs`, `fg` and `bg` bring it back; built-in commands work inside pipelines.
+- New commands: `which`, `file`, `tree`, Helix (`hx`, an editor); TinyCC, a C compiler, as a package (`sudo rpg install tcc`); `date -s` sets the clock; many commands give JSON with `--json`.
+- Themes and wallpapers come as packages (mods); drivers come from a repository of their own (FoxDen > Drivers), with a rollback.
+- Settings > About > Hardware: this computer's compatibility report, and Explain.
+- SSH: the SSH server is off on the Desktop edition (`sudo svc enable sshd`, then `sudo svc start sshd`, turns it on) and on for the Server. On 64-bit ARM and RISC-V it does not run yet: the system's random numbers there are not strong enough for its keys. A system installed before 0.2.62 keeps the SSH setting it had.
+
 ## 0.2.61
 
 - Web Browser: files dragged onto a page are sent to it (after you confirm the file); sites' storage (IndexedDB) is on; ads and trackers are blocked (Settings > Privacy, and "allow ads here" in the site menu); reader view (Ctrl+Alt+R); pages that need your sign-in show their pictures after a restart; a page's errors are in the system log.

@@ -63,6 +63,12 @@ Server paths that matter:
    `cd /var/www/rustux.com/prod && scripts/release.sh` (`--arm64`, `--riscv64`: those images too; the next 0.2.N in
    the testing channel; `--promote` later makes it stable).
 4. Versions stay `0.2.N` until the public 0.3.0. The last handoff is
+   `_step62` (prepared 2026-12-23, for release 0.2.62, all three
+   architectures from one `release.sh --version 0.2.62 --arm64 --riscv64`
+   run: plan-0.2.62's items, sshd off on the Desktop and refused on
+   arm64 and riscv64, Web Browser 4.1.0-19, twelve apps' new versions,
+   the drivers repository's first, empty indexes, the lab builder's
+   setup again). Before it `_step61` (2026-12-22, release 0.2.61), and
    `_step58` (prepared 2026-12-21, for release 0.2.58: the lockup's fix,
    the desktop fixes, the wallpapers, the sources on blackfox, Web
    Browser 4.1.0-16, the ten apps' patch versions; one `release.sh
