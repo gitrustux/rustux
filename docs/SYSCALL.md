@@ -364,6 +364,7 @@ Topics (Zircon numbers; structs in `<rustux/syscalls.h>`):
 | `BTI` 0x1001 | BTI | `INSPECT` | `{ u64 minimum_contiguity; u64 aspace_size; u64 pmo_count; u64 quarantine_count; }`: 4096, all addresses, ranges pinned now, 0 |
 | `PROCESS_PARENT` 0x1002 | process | `INSPECT` | `u64`: the koid of the process that made it (`process_create`, `process_fork`), 0 for the kernel's; kept by `process_exec` (SV2b: `getppid`) |
 | `PROCESS_THREAD_STATES` 0x1003 | process | `INSPECT` | records of 80 bytes, one a thread, as many as fit: `{ u64 koid; u32 tid; u32 state (0 on a CPU, 1 ready, 2 blocked, 3 other); u32 syscall (its number + 1, 0 none); u32 type waited on (object_wait_one's object type, 0 other); u64 ns in that syscall; u64 ns to its deadline (u64 max none); u64 cpu_ns; char name[32]; }` (2026-12-10, DG1: the `threads` command) |
+| `PROCESS_DEVICE` 0x1004 | process | `INSPECT` | `{ u64 interrupts; u64 fired; u64 btis; u64 pmts; u64 pinned_bytes; }`: the interrupt objects and BTIs its handles hold (each counted once), how often those interrupts fired, its pinned ranges and their bytes (2026-12-23, AI7: devctl, labtest's limits) |
 
 For the koid lists (and `PROCESS_THREAD_STATES`), as many koids as fit in `size` are written; `actual`
 gets how many, `avail` how many exist. For the others both are 1. A buffer

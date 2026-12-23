@@ -99,6 +99,9 @@ pub struct Interrupt {
     msi_message: (u64, u32),
     /// Fired since the last successful wait
     triggered: AtomicBool,
+    /// Times fired since it was bound (the Lab watchdog's interrupt
+    /// counts, AI7, 2026-12-23)
+    pub fired: AtomicU64,
     /// Monotonic ns of the last firing
     timestamp: AtomicU64,
     /// Thread blocked in interrupt_wait (0 = none)
@@ -120,6 +123,7 @@ impl Interrupt {
             intx: false,
             msi_message,
             triggered: AtomicBool::new(false),
+            fired: AtomicU64::new(0),
             timestamp: AtomicU64::new(0),
             waiter: AtomicU32::new(0),
             destroyed: AtomicBool::new(false),
@@ -211,6 +215,7 @@ impl Interrupt {
         let i = unsafe { &*p };
         i.timestamp.store(super::now_ns(), Ordering::Release);
         i.triggered.store(true, Ordering::Release);
+        i.fired.fetch_add(1, Ordering::Relaxed);
         let w = i.waiter.load(Ordering::Acquire);
         drop(bound);
         if w != 0 {

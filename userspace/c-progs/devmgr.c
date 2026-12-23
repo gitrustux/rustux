@@ -45,6 +45,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define MAX_PCI     256
 #define MAX_CLIENTS 64
@@ -178,6 +179,8 @@ struct pci {
     int pending;            // when its process ends: 1 stay idle, 2 start prog (bind, restore)
     char failed[128];       // a driver package's program that kept failing (FoxLabs AI9): the
     struct stat failed_st;  //   next line's driver runs instead, until that file changes
+    uint8_t pm;             // the power management capability's offset (0 if none)
+    uint32_t resets;        // function resets between its drivers (AI0, AI7)
 
     struct drvout out;
 };
@@ -357,6 +360,7 @@ static void read_caps(rx_pci_info_t *i) {
 }
 
 static void scan_bus(uint8_t bus, int depth);
+static uint8_t find_pm(const rx_pci_info_t *i);
 
 static void add_function(uint8_t bus, uint8_t dev, uint8_t fn, int depth) {
     if (ndevs >= MAX_PCI) return;
@@ -386,6 +390,7 @@ static void add_function(uint8_t bus, uint8_t dev, uint8_t fn, int depth) {
     if (use_ecam) i->flags |= RX_PCI_FLAG_ECAM;
     if (kernel_owned(i)) i->flags |= RX_PCI_FLAG_KERNEL;
     read_caps(i);
+    p->pm = find_pm(i);
     size_bars(p);
     i->command = R16(i, 4);
     i->status = R16(i, 6);
@@ -726,6 +731,65 @@ static void quiesce(struct pci *p) {
     cfg_write(i, 4, 2, R16(i, 4) & ~4u);
 }
 
+// The power management capability (for a D3hot reset), 0 if none
+static uint8_t find_pm(const rx_pci_info_t *i) {
+    if (!(R16(i, 6) & 0x10)) return 0;
+    uint8_t ptr = R8(i, 0x34) & ~3u;
+    for (int guard = 0; ptr >= 0x40 && guard < 48; guard++) {
+        if (R8(i, ptr) == 0x01) return ptr;
+        ptr = R8(i, ptr + 1) & ~3u;
+    }
+    return 0;
+}
+
+// A function-level reset between drivers (FoxLabs AI0 and AI7,
+// 2026-12-23): what one driver left in the device (its registers, a DMA
+// ring, a wedged state) is not the next one's start. PCIe's FLR when the
+// device offers it (Device Capabilities bit 28), else a D3hot -> D0
+// power state change when that resets it (No_Soft_Reset clear); then the
+// header is put back as it was (BARs, ROM, interrupt line, decoding; bus
+// mastering stays off until a driver starts). Not a display (its screen
+// is the firmware's), not a bridge. The way used, or 0 for none
+static const char *reset_function(struct pci *p) {
+    rx_pci_info_t *i = &p->info;
+    if (p->display || i->class_code == 0x03 || (i->header_type & 0x7F) != 0) return 0;
+    uint32_t save[16];
+    for (int k = 0; k < 16; k++) save[k] = cfg_read(i, (uint16_t)(k * 4), 4);
+    uint16_t devctl = 0, devctl2 = 0;
+    const char *how = 0;
+    if (i->pcie && (cfg_read(i, i->pcie + 4, 4) & (1u << 28))) {
+        devctl = R16(i, i->pcie + 8);
+        devctl2 = R16(i, i->pcie + 0x28);
+        // its transactions finished first (Device Status bit 5), 100 ms at most
+        for (int t = 0; t < 10 && (R16(i, i->pcie + 0xA) & 0x20); t++) usleep(10000);
+        cfg_write(i, i->pcie + 8, 2, devctl | 0x8000u);
+        usleep(100000);     // the specification's 100 ms
+        how = "FLR";
+    } else if (p->pm && !(R16(i, p->pm + 4) & 8)) {
+        uint16_t cs = R16(i, p->pm + 4);
+        cfg_write(i, p->pm + 4, 2, (cs & ~3u) | 3);
+        usleep(10000);
+        cfg_write(i, p->pm + 4, 2, cs & ~3u);
+        usleep(10000);
+        how = "D3hot";
+    } else {
+        return 0;
+    }
+    // ready again: its vendor ID reads back (1 s at most)
+    for (int t = 0; t < 100 && (cfg_read(i, 0, 4) & 0xFFFF) != i->vendor; t++) usleep(10000);
+    for (int k = 4; k <= 9; k++) cfg_write(i, (uint16_t)(k * 4), 4, save[k]);
+    cfg_write(i, 0x30, 4, save[12]);
+    cfg_write(i, 0x0C, 1, save[3] & 0xFF);
+    cfg_write(i, 0x3C, 1, save[15] & 0xFF);
+    if (devctl) {
+        cfg_write(i, i->pcie + 8, 2, devctl & ~0x8000u);
+        cfg_write(i, i->pcie + 0x28, 2, devctl2);
+    }
+    cfg_write(i, 4, 2, save[1] & 0xFFFFu & ~4u);
+    p->resets++;
+    return how;
+}
+
 static void driver_ended(struct pci *p) {
     char bdf[16];
     bdf_name(&p->info, bdf, sizeof bdf);
@@ -737,6 +801,10 @@ static void driver_ended(struct pci *p) {
     if (p->chan) rx_handle_close(p->chan);
     p->chan = 0;
     quiesce(p);
+    const char *how = reset_function(p);
+    if (how) event(bdf, p->info.driver, "reset (%s) after its driver ended", how);
+    else if (!p->display && p->info.class_code != 0x03 && p->out.endings == 0)    // (said once)
+        event(bdf, p->info.driver, "not reset: the device offers neither FLR nor a D3hot reset");
     p->out.last_code = code;
     p->out.endings++;
     if (p->pending == 1) {
@@ -790,6 +858,7 @@ struct usbdev {
     rx_handle_t proc;
     uint64_t started;
     int quick_fails, given_up, present;
+    int unbound, by_hand, pending;  // devctl unbind, bind (pending: as struct pci's)
     uint32_t restarts;
     struct drvout out;
 };
@@ -825,6 +894,18 @@ static void start_usb_driver(struct usbdev *u) {
     event(where, base_name(u->prog), "started %s for %04x:%04x", u->prog, u->info.vid, u->info.pid);
 }
 
+// The program the drivers files name for a USB device (0: none)
+static const char *usb_rule_prog(const rx_usb_info_t *i) {
+    const uint8_t have[3] = { i->class_code, i->subclass, i->protocol };
+    for (int r = 0; r < nusb_rules; r++) {
+        struct usb_rule *u = &usb_rules[r];
+        int ok = 1;
+        for (int j = 0; j < u->n; j++) ok &= u->v[j] == have[j];
+        if (ok) return u->prog;
+    }
+    return 0;
+}
+
 // New devices get their driver; the driver of a vanished one is stopped
 // (it would notice only at its next transfer)
 static void usb_scan(void) {
@@ -842,14 +923,7 @@ static void usb_scan(void) {
             continue;
         }
         if (nusbs >= MAX_USB) continue;
-        const char *prog = 0;
-        for (int r = 0; r < nusb_rules && !prog; r++) {
-            struct usb_rule *u = &usb_rules[r];
-            const uint8_t have[3] = { list[i].class_code, list[i].subclass, list[i].protocol };
-            int ok = 1;
-            for (int j = 0; j < u->n; j++) ok &= u->v[j] == have[j];
-            if (ok) prog = u->prog;
-        }
+        const char *prog = usb_rule_prog(&list[i]);
         struct usbdev *u = &usbs[nusbs++];
         memset(u, 0, sizeof *u);
         u->info = list[i];
@@ -889,6 +963,16 @@ static void usb_driver_ended(struct usbdev *u) {
         event(where, base_name(u->prog), "ended (code %lld): the device was unplugged", (long long)code);
         if (u->out.sock) rx_handle_close(u->out.sock);
         *u = usbs[--nusbs];
+        return;
+    }
+    if (u->pending == 1) {
+        u->pending = 0;
+        event(where, base_name(u->prog), "unbound (stopped by hand)");
+        return;
+    }
+    if (u->pending == 2) {
+        u->pending = 0;
+        if (u->prog[0]) start_usb_driver(u);
         return;
     }
     if (now_ns() - u->started < 5000000000ull) u->quick_fails++;
@@ -1233,9 +1317,11 @@ static void state_usb(struct usbdev *u, rx_drv_state_t *d) {
     usb_where(u, d->where, sizeof d->where);
     snprintf(d->driver, sizeof d->driver, "%s", base_name(u->prog));
     snprintf(d->program, sizeof d->program, "%s", u->prog);
-    snprintf(d->source, sizeof d->source, "%s", "drivers files (usb=)");
+    snprintf(d->source, sizeof d->source, "%s", u->by_hand ? "bound by hand" : "drivers files (usb=)");
     state_common(d, &u->out);
-    d->state = u->proc ? RX_DRV_RUNNING : u->given_up ? RX_DRV_GAVE_UP : RX_DRV_STOPPED;
+    d->state = u->proc ? RX_DRV_RUNNING : u->unbound ? RX_DRV_UNBOUND : u->given_up ? RX_DRV_GAVE_UP
+             : u->prog[0] ? RX_DRV_STOPPED : RX_DRV_NONE;
+    d->flags = u->by_hand ? RX_DRV_FLAG_BY_HAND : 0;
     d->restarts = u->restarts;
     d->vendor = u->info.vid;
     d->device = u->info.pid;
@@ -1334,10 +1420,56 @@ static struct drvout *find_out(const char *where) {
     return 0;
 }
 
+// devctl unbind, bind, restore of a USB device with a driver program
+// (not the kernel's HID and hubs: those are not in usbs[])
+static int usb_bind_op(uint32_t op, const char *where, const char *prog) {
+    struct usbdev *u = 0;
+    for (int k = 0; k < nusbs && !u; k++) {
+        char w[24];
+        usb_where(&usbs[k], w, sizeof w);
+        if (!strcmp(w, where)) u = &usbs[k];
+    }
+    if (!u) return -ENOENT;
+    if (u->pending) return -EAGAIN;
+    if (op == RX_DM_OP_BIND) {
+        if (prog[0] != '/' || !prog_ok(prog)) return -EACCES;
+        snprintf(u->prog, sizeof u->prog, "%s", prog);
+        u->by_hand = 1;
+        event(where, base_name(prog), "bound by hand to %s", prog);
+    } else if (op == RX_DM_OP_RESTORE) {
+        conf_read();
+        const char *c = usb_rule_prog(&u->info);
+        snprintf(u->prog, sizeof u->prog, "%s", c ? c : "");
+        u->by_hand = 0;
+        event(where, base_name(u->prog), "restored: %s", u->prog[0] ? u->prog : "no driver configured");
+    } else {
+        u->unbound = 1;
+        if (!u->proc) {
+            event(where, base_name(u->prog), "unbound (stopped by hand)");
+            return 0;
+        }
+        u->pending = 1;
+        rx_task_kill(u->proc);
+        return 0;
+    }
+    u->unbound = 0;
+    u->given_up = 0;
+    u->quick_fails = 0;
+    u->restarts = 0;
+    if (u->proc) {
+        u->pending = 2;     // usb_driver_ended starts the new one
+        rx_task_kill(u->proc);
+    } else if (u->prog[0]) {
+        start_usb_driver(u);
+    }
+    return 0;
+}
+
 // devctl unbind, bind, restore (root's; checked by the caller)
 static int bind_op(uint32_t op, const char *where, const char *prog) {
+    if (!strncmp(where, "usb:", 4)) return usb_bind_op(op, where, prog);
     struct pci *p = find_pci(where);
-    if (!p) return strncmp(where, "usb:", 4) && strcmp(where, "display") ? -ENOENT : -ENOTSUP;
+    if (!p) return strcmp(where, "display") ? -ENOENT : -ENOTSUP;
     if ((p->info.flags & RX_PCI_FLAG_KERNEL) || p->display) return -EBUSY;
     if (p->pending) return -EAGAIN;  // a change is under way
     if (op == RX_DM_OP_BIND) {

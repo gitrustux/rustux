@@ -37,8 +37,10 @@ restart.
   driver and leaves the device idle (no MSI, no bus mastering);
   `devctl bind WHERE PROGRAM` runs another program as its driver (a test
   build; it must be root's and not writable by others); `devctl restore
-  WHERE` goes back to the configured driver, also after it gave up. The
-  display's driver and the kernel's own devices are refused.
+  WHERE` goes back to the configured driver, also after it gave up. PCI
+  devices and, since 2026-12-23, the USB devices devmgr drives (`usb:ID`,
+  like the stick's usb-storage); the display's driver and the kernel's own
+  devices (its hubs, keyboards and pointers) are refused.
 - **Drivers outside the image**: after `/etc/drivers`, devmgr reads
   `/etc/drivers.d/*.conf` and every driver package's
   `/drivers/ID/drivers.conf`. A later file's line takes a device that an
@@ -52,9 +54,21 @@ restart.
   speed, IDs and classes: the `usb_devices` syscall (0x9D), devmgr's
   `LIST_USB`, `lsusb` and `lsusb -t`.
 
-Not yet: binding USB devices by hand, a function-level reset between
-drivers (AI7), and the plan's `hwdiag` service: devmgr keeps the drivers'
-states and the events itself, and `hwinfo` puts the rest together.
+- **A reset between drivers** (2026-12-23): when a driver ends (it
+  crashed, was unbound, or another is bound: a Lab test's candidate going
+  in or coming out), devmgr resets the function before the next one: a
+  function-level reset when the PCIe capability offers it (pending
+  transactions waited for, then 100 ms), else D3hot and back to D0 when
+  that resets it (No_Soft_Reset clear); the configuration (BARs, the
+  interrupt line, the command register without bus mastering) is put
+  back. An event says which ("reset (FLR) after its driver ended");
+  a device offering neither says so once. Displays and bridges are not
+  reset. QEMU's e1000e takes D3hot, edu neither.
+
+Not yet: the plan's `hwdiag` service:
+devmgr keeps the drivers' states and the events itself, and `hwinfo` puts
+the rest together. Not tested: FLR itself (no QEMU device in the tests
+offers it; the PC's rtl8125 and nvme do).
 
 ## AI1: the hardware inventory (2026-12-10, `_stepLB1`)
 
@@ -122,7 +136,8 @@ assistant (AI3, AI4) will read.
   support level.
 - **Hardware**: `hwinfo --json` as a table; a device's details and its
   driver's last lines (`hwinfo --device`); Restart its driver (`devctl
-  restore`) and Stop its driver (`devctl unbind`) for PCI devices.
+  restore`) and Stop its driver (`devctl unbind`) for PCI devices and
+  devmgr's USB ones.
 - **Events**: devmgr's events, kept up to date.
 - **GPU**, for the GPU work to come: how the screen is drawn now (the
   firmware's framebuffer, or virtio-gpu), each GPU with what works and
@@ -549,12 +564,13 @@ hardware tests in a Lab session), then AI7b (the IOMMU).
   (`docs/DRIVERS.md` "Rust drivers").
 - **Test profiles** (`/usr/share/lab/profiles/`: network, audio, usb,
   storage, basic; a project's `tests/profile.toml`), TOML: `class`,
-  `description`, `time_limit`, then `[[step]]`s, each with an `id`, a
+  `description`, `time_limit`, optionally `max_interrupts_per_second` and
+  `max_dma_kib` (whole numbers; AI7's watchdog), then `[[step]]`s, each with an `id`, a
   `name` and a `kind`: `status` (the driver's status line matches
   `pattern` `within` a time), `line` (a line of the driver's matches),
   `command` (`run` one of the test commands, its output matching `expect`),
   `ask` (a person answers `question`, after `before` runs), `watch` (for a
-  `duration`, no restart, no stall, no storm of interrupts or growing DMA;
+  `duration`, no restart, no stall, nothing over the profile's interrupt and DMA limits;
   optionally running `run`). The model may change a project's profile, so
   `lab profile check` (and AI7's runner) allows only the test commands
   (`ping`, `nettest`, `curl`, `ip`, `soundctl`, `edutest`, `lsusb`, `lspci`,
@@ -697,9 +713,19 @@ runs with a disk writable: the test crosses three boots.
   the password, "Approve and restart". The newest try's result is shown
   under the project.
 
-Not yet (LB13, with the PC): the model's hardware-test tool, interrupt
-and DMA counters for the watchdog, function-level reset before and after,
-and the plan's done-when on the PC's rtl8125.
+- **The driver's interrupts and DMA** (2026-12-23): the kernel counts,
+  per process, its interrupt objects and how often they fired, its BTIs,
+  pinned ranges and bytes (`object_get_info` `PROCESS_DEVICE`); `devctl
+  WHERE` and `status --json` show the driver's. A profile's optional
+  `max_interrupts_per_second` and `max_dma_kib` stop the test like the
+  rest of the watchdog (looked at every 2 s in `watch` steps and between
+  steps); the counts and the peaks go into the results (`counts`). The
+  reset between drivers (AI0) happens on the way in and on the way out.
+
+Not yet (LB13, with the PC): the model's hardware-test tool and the
+plan's done-when on the PC's rtl8125. Not tested: the interrupt limit
+stopping a test (LB1 checks the DMA limit; QEMU's devices interrupt too
+rarely for a steady rate).
 Done-when here: `run-lb12-test.sh`: a tampered candidate refused; e1000e
 on QEMU's card across the boots, the question answered at the console,
 3 passed, imported; a wrong driver stopped by the watchdog; a hang at the

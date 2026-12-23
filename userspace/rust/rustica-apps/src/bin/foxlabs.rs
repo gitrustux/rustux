@@ -745,8 +745,9 @@ impl App {
             self.detail = run("/bin/hwinfo", &["--device", &d.place]);
         }
         let w = ui.available_width() - ui.u(8.0);
-        let pci = d.bus == "pci" && !d.driver.starts_with("kernel") && !d.driver.is_empty();
-        if pci && self.ask.is_none() {
+        // (PCI devices and the USB devices devmgr drives, usb:ID; not the kernel's own)
+        let bindable = (d.bus == "pci" || d.place.starts_with("usb:")) && !d.driver.starts_with("kernel") && !d.driver.is_empty();
+        if bindable && self.ask.is_none() {
             ui.row(|ui| {
                 if ui.button("Restart its driver") {
                     self.devctl("restore", &d.place, None);

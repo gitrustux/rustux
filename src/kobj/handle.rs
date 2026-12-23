@@ -161,6 +161,11 @@ impl HandleTable {
         Some(HandleTable { slots })
     }
 
+    /// The objects its handles name (a copy of each reference)
+    pub fn objects(&self) -> Vec<KObject> {
+        self.slots.iter().filter_map(|s| s.entry.as_ref().map(|e| e.object.clone())).collect()
+    }
+
     pub fn count(&self) -> usize {
         self.slots.iter().filter(|s| s.entry.is_some()).count()
     }

@@ -18,9 +18,12 @@
 //                                      its registers and configuration space (root;
 //                                      FoxLabs AI2b, R1: /usr/share/hwdb/regs)
 //
-// WHERE: a PCI address (00:1f.3), usb:ID, or display.
+// WHERE: a PCI address (00:1f.3), usb:ID, or display. unbind, bind and
+// restore take PCI devices and the USB devices devmgr drives (usb:ID; the
+// kernel's own hubs, keyboards and pointers are not among them).
 
 #include "hwclient.h"
+#include "tasks.h"
 #include <time.h>
 
 static const char *prog = "devctl";
@@ -35,6 +38,8 @@ static void when(int64_t ns, char *buf, size_t n) {
     localtime_r(&t, &tm);
     strftime(buf, n, "%Y-%m-%d %H:%M:%S", &tm);
 }
+
+static int device_counts(uint64_t koid, rx_info_process_device_t *c);
 
 static int status(const char *where, int json) {
     rx_drv_state_t *s;
@@ -67,6 +72,11 @@ static int status(const char *where, int json) {
                    d->flags & RX_DRV_FLAG_OVERRIDE ? "true" : "false", d->flags & RX_DRV_FLAG_PACKAGE ? "true" : "false",
                    d->flags & RX_DRV_FLAG_FALLBACK ? "true" : "false");
             hw_json_str(stdout, d->status);
+            rx_info_process_device_t c;
+            if (d->state == RX_DRV_RUNNING && device_counts(d->koid, &c))
+                printf(", \"interrupts\": %llu, \"irq_fired\": %llu, \"dma_ranges\": %llu, \"dma_bytes\": %llu",
+                       (unsigned long long)c.interrupts, (unsigned long long)c.fired, (unsigned long long)c.pmts,
+                       (unsigned long long)c.pinned_bytes);
             printf("}");
         } else {
             if (!shown) printf("%-10s %-14s %-9s %5s %-19s %s\n", "WHERE", "DRIVER", "STATE", "RESTA", "STARTED", "STATUS");
@@ -78,6 +88,11 @@ static int status(const char *where, int json) {
                        d->flags & RX_DRV_FLAG_OVERRIDE ? " (override)" : "", d->flags & RX_DRV_FLAG_PACKAGE ? " (a driver package)" : "",
                        d->flags & RX_DRV_FLAG_FALLBACK ? " (a fallback: the driver package's kept failing; devctl events)" : "",
                        (unsigned long long)d->koid, d->endings, (long long)d->last_code);
+                rx_info_process_device_t c;
+                if (device_counts(d->koid, &c))
+                    printf("  device:  %llu interrupt%s (fired %llu times), DMA %llu pinned range%s (%llu KiB)\n",
+                           (unsigned long long)c.interrupts, c.interrupts == 1 ? "" : "s", (unsigned long long)c.fired,
+                           (unsigned long long)c.pmts, c.pmts == 1 ? "" : "s", (unsigned long long)(c.pinned_bytes / 1024));
             }
         }
         shown++;
@@ -89,6 +104,21 @@ static int status(const char *where, int json) {
         return 1;
     }
     return 0;
+}
+
+// The driver's interrupts and pinned DMA memory (the kernel's counts, AI7)
+struct devc { uint64_t koid; int found; rx_info_process_device_t c; };
+static void devc_match(rx_handle_t p, uint64_t koid, uint64_t job, void *ctx) {
+    (void)job;
+    struct devc *d = ctx;
+    if (koid == d->koid && !d->found && rx_object_get_info(p, RX_INFO_PROCESS_DEVICE, &d->c, sizeof d->c, 0, 0) == RX_OK) d->found = 1;
+}
+
+static int device_counts(uint64_t koid, rx_info_process_device_t *c) {
+    struct devc d = { koid, 0, { 0, 0, 0, 0, 0 } };
+    if (koid) rx_walk_job(rx_system_job(), 0, devc_match, &d);
+    *c = d.c;
+    return d.found;
 }
 
 static int events(int last, int json) {
@@ -145,7 +175,7 @@ static int simple(uint32_t op, const char *where, const char *program) {
         return 1;
     }
     if (r == -ENOTSUP) {
-        fprintf(stderr, "%s: only PCI devices can be bound by hand for now\n", prog);
+        fprintf(stderr, "%s: the display is not bound by hand\n", prog);
         return 1;
     }
     if (r < 0) {

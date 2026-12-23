@@ -15,7 +15,10 @@
 //! run their `before` command and ask the person at the console (y/n, five
 //! minutes); after every step the watchdog looks at the driver: an ending,
 //! a restart, an error status or the profile's time limit stops the test
-//! there (the rest not run) and the system's driver is put back. --marker:
+//! there (the rest not run) and the system's driver is put back. So do
+//! the profile's optional `max_interrupts_per_second` and `max_dma_kib`
+//! (the kernel's counts for the driver's process, looked at every 2 s in
+//! `watch` steps and between steps). --marker:
 //! each step is written to the firmware variable LabRunning first (labvar),
 //! so a hang of the whole machine still says where it happened.
 //!
@@ -53,6 +56,54 @@ fn state(addr: &str) -> Option<(String, String, String, u64, u64)> {
         d["restarts"].as_u64().unwrap_or(0),
         d["endings"].as_u64().unwrap_or(0),
     ))
+}
+
+/// The driver's interrupts fired and DMA pinned (bytes), from the kernel's
+/// counts for its process (devctl status --json, AI7); None: not running
+fn counts(addr: &str) -> Option<(u64, u64)> {
+    let v: Value = serde_json::from_str(&devctl(&["status", "--json"])).ok()?;
+    let d = v.as_array()?.iter().find(|d| d["where"] == addr)?;
+    Some((d["irq_fired"].as_u64()?, d["dma_bytes"].as_u64()?))
+}
+
+/// The profile's limits on the driver: what is over them, if anything
+/// (interrupts a second since the last look, DMA pinned now)
+struct Limits {
+    irq_rate: Option<u64>,
+    dma_kib: Option<u64>,
+    last: Option<(u64, Instant)>,
+    peak_rate: u64,
+    peak_dma: u64,
+}
+
+impl Limits {
+    fn check(&mut self, addr: &str) -> Option<String> {
+        let (fired, dma) = counts(addr)?;
+        let now = Instant::now();
+        self.peak_dma = self.peak_dma.max(dma);
+        let mut over = None;
+        if let Some((f0, t0)) = self.last {
+            let secs = now.duration_since(t0).as_secs_f64();
+            // (a driver restarted counts from 0 again: the watchdog stops it anyway)
+            if secs >= 1.0 && fired >= f0 {
+                let rate = ((fired - f0) as f64 / secs) as u64;
+                self.peak_rate = self.peak_rate.max(rate);
+                if let Some(m) = self.irq_rate.filter(|m| rate > *m) {
+                    over = Some(format!("{rate} interrupts a second (the profile's limit {m})"));
+                }
+            }
+        }
+        // (a rate is measured over at least a second)
+        if self.last.is_none_or(|(_, t)| now.duration_since(t) >= Duration::from_secs(1)) {
+            self.last = Some((fired, now));
+        }
+        if over.is_none() {
+            if let Some(m) = self.dma_kib.filter(|m| dma / 1024 > *m) {
+                over = Some(format!("{} KiB of DMA pinned (the profile's limit {m} KiB)", dma / 1024));
+            }
+        }
+        over
+    }
 }
 
 /// A device's address from its IDs (lspci)
@@ -137,6 +188,9 @@ fn main() {
         o.lines().filter(|l| l.contains(&format!("iommu: {a}: blocked"))).map(String::from).collect()
     };
     let blocked0 = blocked(&addr).len();
+    let lim = |k: &str| v.get(k).and_then(|x| x.as_integer()).map(|n| n as u64);
+    let mut limits = Limits { irq_rate: lim("max_interrupts_per_second"), dma_kib: lim("max_dma_kib"), last: None, peak_rate: 0, peak_dma: 0 };
+    let _ = limits.check(&addr);
     let mut results: Vec<Value> = Vec::new();
     let (mut passed, mut failed, mut skipped) = (0, 0, 0);
     let limit = Duration::from_secs(duration(v.get("time_limit").and_then(|x| x.as_str()).unwrap_or("30m")).unwrap_or(1800));
@@ -281,6 +335,11 @@ fn main() {
                                 }
                                 None => bad = "devmgr lost the device".into(),
                             }
+                            if bad.is_empty() {
+                                if let Some(o) = limits.check(&addr) {
+                                    bad = o;
+                                }
+                            }
                         }
                         let cmd = h.and_then(|h| h.join().ok());
                         match (bad.is_empty(), cmd) {
@@ -317,6 +376,9 @@ fn main() {
                 None => stopped = Some("devmgr lost the device".into()),
             }
             if stopped.is_none() {
+                stopped = limits.check(&addr);
+            }
+            if stopped.is_none() {
                 let b = blocked(&addr);
                 if b.len() > blocked0 {
                     stopped = Some(format!("the IOMMU refused its DMA {} time(s): {}", b.len() - blocked0, b[blocked0].trim()));
@@ -335,13 +397,17 @@ fn main() {
     mark("restoring");
     let lines = devctl(&["lines", &addr]);
     let st = state(&addr);
+    let _ = limits.check(&addr);
+    let fin = counts(&addr);
     devctl(&["restore", &addr]);
     std::thread::sleep(Duration::from_secs(2));
     let back = state(&addr).map(|s| s.0).unwrap_or_default();
     println!("labtest: {passed} passed, {failed} failed, {skipped} skipped; {}s; the system's driver ({}) is back: {}", t0.elapsed().as_secs(), system_driver, if back == system_driver { "yes" } else { "NO" });
     if let Some(f) = arg(&args, "--json") {
         let out = json!({"device": addr, "candidate": cand, "emulated": emulated, "profile": summary, "passed": passed, "failed": failed, "skipped": skipped, "stopped": stopped,
-            "steps": results, "driver_lines": lines, "final_state": st.map(|s| json!({"state": s.1, "status": s.2, "restarts": s.3, "endings": s.4})), "restored": back == system_driver});
+            "steps": results, "driver_lines": lines, "final_state": st.map(|s| json!({"state": s.1, "status": s.2, "restarts": s.3, "endings": s.4})), "restored": back == system_driver,
+            "counts": {"irq_fired": fin.map(|c| c.0), "dma_bytes": fin.map(|c| c.1), "peak_interrupts_per_second": limits.peak_rate, "peak_dma_bytes": limits.peak_dma,
+                       "max_interrupts_per_second": limits.irq_rate, "max_dma_kib": limits.dma_kib}});
         let _ = std::fs::write(&f, serde_json::to_string_pretty(&out).unwrap_or_default());
     }
     std::process::exit(if failed > 0 { 1 } else { 0 });

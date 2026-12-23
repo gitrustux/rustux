@@ -143,6 +143,7 @@ typedef int64_t rx_status_t;
 #define RX_INFO_SOCKET          22   // { u32 options, pad; u64 rx_buf_max, rx_buf_size, rx_buf_available, tx_buf_max, tx_buf_size }
 #define RX_INFO_INTERRUPT_MSI   0x1000 // rx_info_msi_t
 #define RX_INFO_BTI             0x1001 // rx_info_bti_t
+#define RX_INFO_PROCESS_DEVICE  0x1004 // rx_info_process_device_t: a process's device counts
 
 typedef struct {
     uint64_t koid;          // 0 for objects other than jobs, processes, threads
@@ -432,6 +433,17 @@ typedef struct {
     uint64_t pmo_count;          // pinned ranges not unpinned yet
     uint64_t quarantine_count;
 } rx_info_bti_t;
+
+// A driver's device counts (FoxLabs AI7, 2026-12-23: the Lab watchdog),
+// over the objects its handles name: RX_INFO_PROCESS_DEVICE of a process
+// handle with INSPECT
+typedef struct {
+    uint64_t interrupts;    // interrupt objects
+    uint64_t fired;         // times they fired since they were bound
+    uint64_t btis;
+    uint64_t pmts;          // pinned ranges not unpinned yet
+    uint64_t pinned_bytes;
+} rx_info_process_device_t;
 
 // MSI: rx_interrupt_create(resource, rid, RX_INTERRUPT_MSI, &h) takes a free
 // slot for the PCI device rid (bus << 8 | device << 3 | function: aarch64's

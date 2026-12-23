@@ -404,6 +404,11 @@ const INFO_PROCESS_PARENT: u32 = 0x1002;
 /// on, u64 ns in the syscall, u64 ns to its deadline (u64::MAX none), u64
 /// CPU ns, char name[32] }; as many as fit
 const INFO_PROCESS_THREAD_STATES: u32 = 0x1003;
+/// A driver's device counts (FoxLabs AI7, 2026-12-23: the Lab watchdog):
+/// { u64 interrupt objects, u64 times they fired, u64 BTIs, u64 PMTs
+/// pinned, u64 bytes pinned }, over the objects its handles name (each
+/// once)
+const INFO_PROCESS_DEVICE: u32 = 0x1004;
 
 /// The thread objects of a process that are running
 fn threads_of(p: &Process) -> alloc::vec::Vec<Arc<Thread>> {
@@ -555,6 +560,38 @@ pub fn sys_object_get_info(args: SyscallArgs) -> SyscallRet {
                 let (obj, _) = lookup(h, Rights::INSPECT)?;
                 let KObject::Process(p) = obj else { return Err(RxStatus::ERR_WRONG_TYPE) };
                 push(&mut out, p.parent_koid.load(core::sync::atomic::Ordering::Relaxed));
+            }
+            INFO_PROCESS_DEVICE => {
+                let p = process_of(h, Rights::INSPECT)?;
+                let objs = p.handles.lock().objects();
+                let (mut seen, mut c) = (alloc::vec::Vec::<usize>::new(), [0u64; 5]);
+                for o in &objs {
+                    let key = match o {
+                        KObject::Interrupt(i) => Arc::as_ptr(i) as usize,
+                        KObject::Bti(b) => Arc::as_ptr(b) as usize,
+                        _ => continue,
+                    };
+                    if seen.contains(&key) {
+                        continue;
+                    }
+                    seen.push(key);
+                    match o {
+                        KObject::Interrupt(i) => {
+                            c[0] += 1;
+                            c[1] += i.fired.load(core::sync::atomic::Ordering::Relaxed);
+                        }
+                        KObject::Bti(b) => {
+                            c[2] += 1;
+                            c[3] += b.pinned.load(core::sync::atomic::Ordering::Acquire) as u64;
+                            c[4] += b.pinned_bytes.load(core::sync::atomic::Ordering::Acquire);
+                        }
+                        _ => {}
+                    }
+                }
+                drop(objs);
+                for v in c {
+                    push(&mut out, v);
+                }
             }
             INFO_BTI => {
                 // { minimum_contiguity, aspace_size, pmo_count, quarantine_count }

@@ -580,6 +580,13 @@ pub fn check_profile(text: &str) -> (Vec<String>, String) {
     } else {
         bad.push("time_limit is missing (like 15m)".into());
     }
+    for k in ["max_interrupts_per_second", "max_dma_kib"] {
+        if let Some(x) = v.get(k) {
+            if x.as_integer().is_none_or(|n| n <= 0) {
+                bad.push(format!("{k}: a whole number above 0 (not {x})"));
+            }
+        }
+    }
     let steps = v.get("step").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     if steps.is_empty() {
         bad.push("no [[step]]".into());

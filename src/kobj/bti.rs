@@ -19,7 +19,7 @@
 use super::{SignalState, Vmo};
 use crate::sync::SpinMutex;
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 pub struct Bti {
     pub signals: SignalState,
@@ -27,6 +27,8 @@ pub struct Bti {
     pub bti_id: u64,
     /// PMTs not unpinned yet
     pub pinned: AtomicUsize,
+    /// Their bytes (the Lab watchdog's DMA counts, AI7, 2026-12-23)
+    pub pinned_bytes: AtomicU64,
     /// Its device's DMA goes through the IOMMU (only pinned pages)
     pub confined: bool,
     gen: u64,
@@ -34,11 +36,11 @@ pub struct Bti {
 
 impl Bti {
     pub fn new(bti_id: u64) -> Arc<Self> {
-        Arc::new(Self { signals: SignalState::new(0), bti_id, pinned: AtomicUsize::new(0), confined: false, gen: 0 })
+        Arc::new(Self { signals: SignalState::new(0), bti_id, pinned: AtomicUsize::new(0), pinned_bytes: AtomicU64::new(0), confined: false, gen: 0 })
     }
 
     pub fn new_confined(bti_id: u64, gen: u64) -> Arc<Self> {
-        Arc::new(Self { signals: SignalState::new(0), bti_id, pinned: AtomicUsize::new(0), confined: true, gen })
+        Arc::new(Self { signals: SignalState::new(0), bti_id, pinned: AtomicUsize::new(0), pinned_bytes: AtomicU64::new(0), confined: true, gen })
     }
 
     fn rid(&self) -> u16 {
@@ -81,6 +83,7 @@ impl Pmt {
             mapped = pages.to_vec();
         }
         bti.pinned.fetch_add(1, Ordering::AcqRel);
+        bti.pinned_bytes.fetch_add(size, Ordering::AcqRel);
         Some(Arc::new(Self { signals: SignalState::new(0), bti, vmo: SpinMutex::new(Some(vmo)), offset, size, mapped }))
     }
 
@@ -92,6 +95,7 @@ impl Pmt {
                 crate::drivers::iommu::unmap(self.bti.rid(), &self.mapped);
             }
             self.bti.pinned.fetch_sub(1, Ordering::AcqRel);
+            self.bti.pinned_bytes.fetch_sub(self.size, Ordering::AcqRel);
         }
     }
 }

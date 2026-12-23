@@ -557,7 +557,12 @@ given back; one whose driver keeps failing falls back to the image's
 until its file changes (0.2.62, AI9: 5 checks); `devctl dump`,
 `diagreport --registers` and `diagcompare` (0.2.63, AI2b: 7 checks); the `drivers` unit ran;
 `hwinfo` with support levels from the hardware database, `--device`,
-`--json`. 36 checks.
+`--json`; e1000e reset between drivers (D3hot), edu's "not reset" said
+once; the kernel's counts (edu's interrupts rise with `edutest`, e1000e's
+pinned rings), labtest stopped by a profile's `max_dma_kib` with the
+system's driver back, a limit of 0 refused; the stick's usb-storage
+unbound, bound to a copy and restored, with its events (2026-12-23, AI0
+and AI7: 10 checks). 54 checks.
 
 `scripts/run-lb2-test.sh` (2026-12-10, `docs/LAB.md`): FoxLabs' app and
 the beaker, on the desktop (nowelcome) with virtio-net, the edu device and

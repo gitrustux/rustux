@@ -10,7 +10,8 @@
 #     usb-storage
 #   a driver killed three times: three restarts, three events; five
 #     quick endings: it gives up (an event, lspci -k, hwinfo's note)
-#   devctl unbind, bind (a copy of the driver), restore; a program others
+#   devctl unbind (the device reset between drivers: FLR or D3hot), bind
+#   (a copy of the driver), restore; a program others
 #     may change refused; a non-root user refused
 #   a driver package's drivers.conf (/drivers/ID) with "override": taken
 #     by devctl restore, given back when removed; one whose driver keeps
@@ -20,6 +21,10 @@
 #     --registers (FoxLabs AI2b, R1); diagcompare of two such reports (R2)
 #   hwinfo: support levels from the hardware database, --unsupported,
 #     --device, --json parses
+#   the stick's usb-storage unbound, bound to a copy, restored (AI0)
+#   the kernel's counts for a driver (AI7): edu's interrupts rise with
+#     edutest; e1000e's pinned DMA; labtest stopped by a profile's
+#     max_dma_kib, the system's driver back; a limit of 0 refused
 # Exit status 0 if all is well.
 #
 #   scripts/run-lb1-test.sh [KERNEL.efi]
@@ -56,12 +61,12 @@ W = sys.argv[1]
 fails = 0
 
 last = ['']
-def check(ok, what):
+def check(ok, what, saw=None):
     global fails
     print(('  ok   ' if ok else '  FAIL ') + what)
     if not ok:
         fails += 1
-        print('    saw: ' + last[0][-900:].replace('\n', '\n    '))
+        print('    saw: ' + (last[0] if saw is None else saw)[-900:].replace('\n', '\n    '))
 
 def log():
     try:
@@ -178,6 +183,11 @@ out = sh('devctl restore %s; sleep 1; devctl %s' % (EDU, EDU))
 check(re.search(r'edu\s+running', out) is not None, 'devctl restore: a driver that gave up runs again')
 out = sh('devctl unbind %s; sleep 1; devctl %s' % (E1K, E1K))
 check(re.search(r'e1000e\s+unbound', out) is not None, 'devctl unbind: the driver stops, the device stays idle')
+# (a function reset between drivers, AI0: QEMU's e1000e takes a D3hot
+# reset, its edu device none, said once)
+out = sh('devctl events -n 60 | grep reset')
+check(re.search(r'%s\s+e1000e\s+reset \((FLR|D3hot)\) after its driver ended' % re.escape(E1K), out) is not None, 'unbind: e1000e reset between drivers (FLR or D3hot)')
+check(len(re.findall(r'%s\s+edu\s+not reset: the device offers neither FLR nor a D3hot reset' % re.escape(EDU), out)) == 1, 'edu, which offers no reset: said once')
 out = sh('cp /bin/e1000e /tmp/e1000e-test; chmod 777 /tmp/e1000e-test; devctl bind %s /tmp/e1000e-test; echo RC=$?' % E1K)
 check('not writable by others' in out and 'RC=1' in out, 'devctl bind refuses a program others may change')
 out = sh('chmod 755 /tmp/e1000e-test; devctl bind %s /tmp/e1000e-test; sleep 2; devctl %s' % (E1K, E1K))
@@ -267,6 +277,38 @@ try:
     check(len(js['devices']) >= 10 and js['system']['cpu']['cpus'] == 2, 'hwinfo --json parses (%d devices)' % len(js['devices']))
 except Exception as e:
     check(False, 'hwinfo --json parses (%s)' % e)
+
+# 8. The kernel's counts for a driver (AI7): its interrupts and DMA; the
+# watchdog's limits on them (labtest, a profile's max_dma_kib)
+out = sh('devctl %s; edutest -q; devctl %s' % (EDU, EDU), 30)
+f = [int(x) for x in re.findall(r'device:\s+\d+ interrupts? \(fired (\d+) times\)', out)]
+check(len(f) == 2 and f[1] > f[0], 'devctl: edu\'s interrupts counted (fired %s)' % f, out[-800:])
+out = sh('devctl %s; devctl status --json | grep -c dma_bytes' % E1K)
+m = re.search(r'device:\s+(\d+) interrupts? .* DMA (\d+) pinned ranges? \((\d+) KiB\)', out)
+check(m is not None and int(m.group(1)) >= 1 and int(m.group(2)) >= 1 and int(m.group(3)) >= 1, 'devctl: e1000e\'s interrupts and pinned DMA (its rings)', out[-600:])
+sh("printf '%s\\n' 'class = \"network\"' 'time_limit = \"5m\"' 'max_dma_kib = 1' '[[step]]' 'id = \"ready\"' 'name = \"Ready\"' 'kind = \"status\"' "
+   "'pattern = \"ready\"' '[[step]]' 'id = \"steady\"' 'name = \"Steady\"' 'kind = \"watch\"' 'duration = \"10s\"' > /tmp/dma.toml; cp /bin/e1000e /tmp/e1000e-lim; chmod 755 /tmp/e1000e-lim")
+out = sh('labtest --profile /tmp/dma.toml --device %s --candidate /tmp/e1000e-lim --emulated --json /tmp/lim.json; echo RC=$?; grep -A6 \'"counts": {\' /tmp/lim.json; grep -c \'"device": "%s"\' /tmp/lim.json' % (E1K, E1K), 60)
+check(re.search(r'labtest: STOPPED: \d+ KiB of DMA pinned \(the profile\'s limit 1 KiB\)', out) is not None and 'labtest: skip steady' in out and 'RC=1' in out
+      and 'is back: yes' in out and '"max_dma_kib": 1' in out and re.search(r'^1\r?$', out, re.M) is not None, 'labtest: over the profile\'s DMA limit, stopped, the system\'s driver back', out[-1200:])
+out = sh("printf 'class = \"basic\"\\ntime_limit = \"1m\"\\nmax_interrupts_per_second = 0\\n[[step]]\\nid = \"a\"\\nname = \"A\"\\nkind = \"watch\"\\nduration = \"5s\"\\n' > /tmp/z.toml; "
+         "labtest --profile /tmp/z.toml --device %s --candidate /tmp/e1000e-lim; echo RC=$?" % E1K)
+check('max_interrupts_per_second: a whole number above 0' in out and 'RC=2' in out, 'labtest: a limit of 0 refused in the profile', out[-400:])
+
+# 9. A USB device's driver by hand (AI0): the stick's usb-storage unbound,
+# bound to a copy, restored
+out = sh('lsusb -t')
+U = re.search(r'usb-storage \((usb:\d+), running\)', out)
+U = U.group(1) if U else 'usb:0'
+out = sh('devctl unbind %s; sleep 2; devctl %s' % (U, U))
+check(re.search(r'usb-storage\s+unbound', out) is not None, 'devctl unbind %s: the stick\'s driver stopped' % U)
+out = sh('cp /bin/usb-storage /tmp/usbst-test; chmod 755 /tmp/usbst-test; devctl bind %s /tmp/usbst-test; sleep 3; devctl %s' % (U, U))
+check(re.search(r'usbst-test\s+running', out) is not None and 'bound by hand' in out, 'devctl bind %s: a test build drives the stick' % U)
+out = sh('devctl restore %s; sleep 4; devctl %s; lsblk' % (U, U))
+check(re.search(r'usb-storage\s+running', out) is not None and 'program: /bin/usb-storage' in out and re.search(r'\bsda\b', out) is not None,
+      'devctl restore %s: back to /bin/usb-storage, its disk there' % U)
+out = sh('devctl events -n 12 | grep %s' % U)
+check('unbound (stopped by hand)' in out and 'bound by hand to /tmp/usbst-test' in out and 'restored: /bin/usb-storage' in out, 'the USB binding\'s events')
 
 if fails:
     print('run-lb1-test: %d checks failed' % fails)
