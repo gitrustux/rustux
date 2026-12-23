@@ -14,15 +14,27 @@
 # sites that differ kept beside it (NN.png, NN-before.png, NN.log); then
 # tonight's run becomes the baseline. The first run only makes the baseline.
 #
+# With --rules FILE, each site may have rules of its own, checked on every
+# run, the first one too (2026-12-22, FoxLabs AI2):
+#   # a comment
+#   URL  RULE...            (a URL ending in * is every address it starts)
+# RULE is: loads (it must load); load<=SECS; no-crash; page-errors<=N
+# (no-page-errors is page-errors<=0); ignore-errors=REGEX (page errors it
+# matches count for nothing, here and in the comparison); ignore-screen=
+# REGION,... (regions such as top-right or lower-centre-left that change
+# by themselves, an advert's or a clock's: left out of the comparison). A
+# rule that fails is named in the summary as "fails its rule".
+#
 # Usage:
 #   scripts/run-site-suite.sh [--kernel KERNEL.efi] [--sites FILE] [--secs N]
-#                             [--out DIR] [--pixels PERCENT]
+#                             [--out DIR] [--pixels PERCENT] [--rules FILE]
 #
 #   --kernel   the build to test (default target/x86_64-unknown-uefi/release/rustux.efi)
 #   --sites    one address a line (default: FoxLabs' own list, the sites
 #              the owner uses: it needs the internet)
 #   --secs     each site's time (default 40)
 #   --out      where the runs go (default ~/site-suite)
+#   --rules    each site's own rules (above)
 #
 # Exit status: 0 nothing differs (or the first run), 1 something differs
 # (cron mails the output), 2 the run itself failed. On the rxdev account,
@@ -37,6 +49,7 @@ SITES=""
 SECS=40
 OUT=$HOME/site-suite
 PIXELS=5
+RULES=/dev/null
 while [ $# -gt 0 ]; do
     case "$1" in
         --kernel) EFI=$2; shift 2 ;;
@@ -44,11 +57,14 @@ while [ $# -gt 0 ]; do
         --secs) SECS=$2; shift 2 ;;
         --out) OUT=$2; shift 2 ;;
         --pixels) PIXELS=$2; shift 2 ;;
+        --rules) RULES=$2; shift 2 ;;
         -h|--help) sed -n '/^# Usage:/,/^# Needs/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "run-site-suite: unknown: $1" >&2; exit 2 ;;
     esac
 done
 [ -f "$EFI" ] || { echo "run-site-suite: no $EFI (build it first)"; exit 2; }
+HERE=$PWD/scripts
+python3 -I "$HERE/site-suite-rules.py" "$RULES" || exit 2
 OVMF=""
 for p in /usr/share/ovmf/OVMF.fd /usr/share/qemu/OVMF.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE.fd; do
     [ -f "$p" ] && OVMF=$p && break
@@ -176,9 +192,15 @@ r=$?
 sleep 2
 mkdir "$W/tonight"
 mcopy -s -n -i "$W/out.img" ::/suite/* "$W/tonight/" || { echo "run-site-suite: the results could not be read from the disk"; exit 2; }
-exec python3 -I - "$W/tonight" "$OUT" "$PIXELS" <<'PY'
+exec python3 -I - "$W/tonight" "$OUT" "$PIXELS" "$RULES" "$HERE" <<'PY'
 import json, os, re, shutil, struct, sys, time, zlib
-T, OUT, PIX = sys.argv[1], sys.argv[2], float(sys.argv[3])
+T, OUT, PIX, RULES, HERE = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4], sys.argv[5]
+
+# (in a namespace of its own: in this one its __main__ part would run)
+RM = {'__name__': 'site_suite_rules'}
+exec(open(os.path.join(HERE, 'site-suite-rules.py')).read(), RM)
+RM['RULE_LINES'] = RULE_LINES = RM['read_rules'](RULES)
+rules_for, ignored, broken_rules, screen_ignored = (RM[k] for k in ('rules_for', 'ignored', 'broken_rules', 'screen_ignored'))
 
 def png(path):
     """(width, height, rows of RGB bytes) of an 8-bit RGB or RGBA PNG"""
@@ -285,22 +307,34 @@ if not os.path.isdir(base):
     summary.append('The first run: kept as the baseline, nothing to compare with.')
     for u, e in sorted(now.items(), key=lambda x: x[1]['n']):
         summary.append('  %2d %-11s %6s  %s' % (e['n'], e['outcome'], '%.1f s' % e['load'] if e['load'] is not None else '-', u))
+        bad = broken_rules(u, e)
+        if bad:
+            differ += 1
+            summary += ['     - fails its rule ' + b for b in bad]
+            for src, name in ((os.path.join(T, '%02d.png' % e['n']), '%02d.png' % e['n']), (os.path.join(T, '%02d.log' % e['n']), '%02d.log' % e['n'])):
+                if os.path.exists(src):
+                    shutil.copy(src, os.path.join(dest, name))
+    if differ:
+        summary.append('\n%s its rules: %s beside this summary.' % ('1 site fails' if differ == 1 else '%d sites fail' % differ, 'its screenshot and log are' if differ == 1 else 'their screenshots and logs are'))
 else:
     old = results(base)
     summary.append('Compared with the run of %s.' % open(os.path.join(base, 'when')).read().strip() if os.path.exists(os.path.join(base, 'when')) else 'Compared with the baseline.')
     for u, e in sorted(now.items(), key=lambda x: x[1]['n']):
         o = old.get(u)
+        found = ['fails its rule ' + b for b in broken_rules(u, e)]
         if o is None:
             summary.append('\n%2d %s: new in the list' % (e['n'], u))
+            if found:
+                differ += 1
+                summary += ['   - ' + f for f in found]
             continue
-        found = []
         if e['crashes'] > o['crashes']:
             found.append('it crashed (%d crashes, %d before)' % (e['crashes'], o['crashes']))
         if e['load'] is None and o['load'] is not None:
             found.append('it did not load (%s; it loaded in %.1f s)' % (e['outcome'], o['load']))
         elif e['load'] is not None and o['load'] is not None and e['load'] > 1.5 * o['load'] and e['load'] - o['load'] > 2:
             found.append('slower: %.1f s (%.1f s before)' % (e['load'], o['load']))
-        new = [x for x in e['page_error_lines'] if x not in o['page_error_lines']]
+        new = [x for x in e['page_error_lines'] if x not in o['page_error_lines'] and not ignored(u, x)]
         for x in new[:8]:
             found.append('a new page error: ' + x)
         if len(new) > 8:
@@ -308,7 +342,8 @@ else:
         a, b = os.path.join(base, '%02d.png' % o['n']), os.path.join(T, '%02d.png' % e['n'])
         if os.path.exists(a) and os.path.exists(b):
             try:
-                reg = regions(png(a), png(b))
+                skip = screen_ignored(u)
+                reg = [x for x in regions(png(a), png(b)) if x.split(' (')[0].replace(' ', '-') not in skip]
                 if reg:
                     found.append('the screen differs: ' + ', '.join(reg))
             except Exception as ex:

@@ -199,9 +199,11 @@ pub const fn ok_to_ret_isize(val: isize) -> SyscallRet {
 /// physical and contiguous memory (0x19, 0x1B), setting the clock (0x44),
 /// the kernel's console and log objects (0x50, 0x53), every driver call
 /// (0x80-0x89), power, ACPI, USB, firmware variables and the display
-/// (0x92-0x9C). Everything else needs a handle the app was given.
+/// (0x92-0x9C), and the firmware's names of the computer (0x9E: its make
+/// and model would tell an app which computer it runs on). Everything
+/// else needs a handle the app was given.
 fn sandbox_refuses(num: u32) -> bool {
-    matches!(num, 0x0B | 0x19 | 0x1B | 0x44 | 0x50 | 0x53 | 0x80..=0x89 | 0x92..=0x9C)
+    matches!(num, 0x0B | 0x19 | 0x1B | 0x44 | 0x50 | 0x53 | 0x80..=0x89 | 0x92..=0x9C | 0x9E)
 }
 
 #[no_mangle]
@@ -324,6 +326,7 @@ pub extern "C" fn syscall_dispatch(args: SyscallArgs) -> SyscallRet {
         0x9B => driver::sys_display_claim(args),
         0x9C => driver::sys_display_console(args),
         0x9D => driver::sys_usb_devices(args),
+        0x9E => system::sys_system_get_firmware(args),
 
         // yield(): give up the CPU (tests, and waiting for a full console)
         0x72 => sys_yield(args),

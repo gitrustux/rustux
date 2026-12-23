@@ -5,7 +5,8 @@
 # says "hello") and a second disk (FAT, APPDISK) with two apps built on
 # the host around sandtest, which tries to leave its sandbox:
 #   Aardvark (org.rustica.sandtest.plain) asks for no permissions,
-#   Abacus (org.rustica.sandtest.full) for network and files:documents.
+#   Abacus (org.rustica.sandtest.full) for network, files:documents and
+#   lab (FoxLabs' assistant for apps, /svc/lab-app: it asks its status).
 # Then:
 #   1. at the console: both installed; appctl view and appctl permissions
 #      show what each gets; narrowing Abacus in ~/.config/apps/permissions
@@ -13,9 +14,10 @@
 #      sandtest started without appctl fails its checks (it gets out);
 #   2. Applications starts each (appctl run ID): every check sandtest
 #      makes passes (its own folder and data only, nothing of the home,
-#      /etc/shadow, /bin, other apps, services such as /svc/auth, links
-#      out of the view, the calls the job policy refuses; the network and
-#      ~/Documents only for Abacus), and each one's window comes;
+#      /etc/shadow, /bin, other apps, services such as /svc/auth and
+#      /svc/lab, the firmware's names of the computer, links
+#      out of the view, the calls the job policy refuses; the network,
+#      ~/Documents and /svc/lab-app only for Abacus), and each one's window comes;
 #   3. Abacus's file is in ~/Documents, nothing was planted in /apps;
 #   4. the console works throughout.
 # Exit status 0 if all is well.
@@ -54,7 +56,7 @@ mkapp() {   # ID NAME PERMISSIONS EXEC-ARGS
     "$RPG" build "$A" -o "$W/disk/$1.rpg" > /dev/null || { echo "rpg build of $1 failed"; exit 2; }
 }
 mkapp org.rustica.sandtest.plain Aardvark "" "color=00a0ff at=200,200 hold=40"
-mkapp org.rustica.sandtest.full Abacus "network files:documents" "net docs color=ff8000 at=700,200 hold=40"
+mkapp org.rustica.sandtest.full Abacus "network files:documents lab" "net docs lab color=ff8000 at=700,200 hold=40"
 truncate -s 16M "$W/app.fat"; mkfs.fat -n APPDISK "$W/app.fat" >/dev/null
 mcopy -i "$W/app.fat" "$W/disk/"*.rpg ::
 
@@ -220,8 +222,10 @@ out = console('mount LABEL=APPDISK /mnt && rpg install /mnt/%s.rpg; rpg install 
 check('%s 1.0: installed' % P in out and '%s 1.0: installed' % F in out, 'rpg install installs both apps')
 check('ro /apps/%s' % P in out and 'rw /root/.local/share/apps/%s' % P in out, 'appctl view: its folder read-only, its data read-write')
 plain_view = out[out.find('ro /apps/%s' % P):out.find('asks for:')]
+out2 = console('appctl view %s | grep -c svc/lab-app; appctl view %s | grep -c svc/lab-app; echo LABVIEW""-DONE' % (P, F), 10, r'LABVIEW-DONE\r?\n')
+check(re.search(r'\n0\r?\n1\r?\nLABVIEW-DONE', out2) is not None, 'appctl view: /svc/lab-app only for the app with the lab permission')
 check('netsock' not in plain_view and 'Documents' not in plain_view and '/bin' not in plain_view.replace('/apps/%s/bin' % P, ''), 'appctl view: no network, no documents, no /bin for the app without permissions')
-check(re.search(r'asks for: network files:documents\r?\ngets: network files:documents', out) is not None, 'appctl permissions: Abacus gets what it asks for')
+check(re.search(r'asks for: network files:documents lab\r?\ngets: network files:documents lab', out) is not None, 'appctl permissions: Abacus gets what it asks for')
 out = console('mkdir -p /root/.config/apps; echo "%s: files:documents" > /root/.config/apps/permissions; appctl permissions %s; appctl view %s | grep -c netsock; rm /root/.config/apps/permissions; appctl view %s | grep -c netsock; echo NARROW-DONE' % (F, F, F, F), 10, r'NARROW-DONE\r?\n')
 check(re.search(r'gets: files:documents\r?\n\(narrowed', out) is not None, 'the user narrows an app\'s permissions (~/.config/apps/permissions)')
 check(re.search(r'\n0\r?\n1\r?\nNARROW-DONE', out) is not None, 'narrowed, its view has no network; without the line, it has')
@@ -252,7 +256,7 @@ for line in out.splitlines():
 m1 = re.search(r'sandtest: %s passed (\d+) of (\d+)' % re.escape(P), out)
 m2 = re.search(r'sandtest: %s passed (\d+) of (\d+)' % re.escape(F), out)
 check(m1 is not None and m1.group(1) == m1.group(2), 'Aardvark (no permissions): every check passes (%s)' % (m1.group(0) if m1 else 'no result'))
-check(m2 is not None and m2.group(1) == m2.group(2), 'Abacus (network, files:documents): every check passes (%s)' % (m2.group(0) if m2 else 'no result'))
+check(m2 is not None and m2.group(1) == m2.group(2), 'Abacus (network, files:documents, lab): every check passes (%s)' % (m2.group(0) if m2 else 'no result'))
 check(len(reached) == 1, 'only Abacus reached 10.0.2.2 (%d connections)' % len(reached))
 
 # 3. What they left

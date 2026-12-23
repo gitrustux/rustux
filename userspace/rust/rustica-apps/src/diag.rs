@@ -855,6 +855,69 @@ pub fn restore_line(line: &str, map: &HashMap<String, String>) -> String {
 }
 
 /// Pack the reviewed folder as NAME.tar.gz beside it: its path
+/// A redactor that goes on with a report's own placeholders: the values
+/// its private map holds keep theirs, new ones get the next numbers
+pub fn redactor_for(private_dir: &str, dir: &str) -> Redactor {
+    let mut r = Redactor::new();
+    for (p, v) in read_map(private_dir, dir) {
+        // "mac3" -> mac, "link-ipv6-2" -> link-ipv6
+        let (kind, n) = match p.rsplit_once('-').filter(|(k, _)| k.ends_with("ipv6")) {
+            Some((k, n)) => (k.to_string(), n.parse::<usize>().unwrap_or(0)),
+            None => {
+                let k = p.trim_end_matches(|c: char| c.is_ascii_digit());
+                (k.to_string(), p[k.len()..].parse::<usize>().unwrap_or(0))
+            }
+        };
+        let Some(kind) = KINDS.iter().find(|k| **k == kind) else { continue };
+        let next = r.next.entry(kind).or_insert(0);
+        *next = (*next).max(n);
+        r.map.insert(v, p);
+    }
+    r
+}
+
+/// Every kind of placeholder `Redactor` makes
+const KINDS: [&str; 7] = ["mac", "public-ip", "ipv6", "link-ipv6", "host", "user", "email"];
+
+/// Add a file to a report made before (a conversation with the assistant,
+/// AI4): redacted as the report was (the same placeholders for the same
+/// values), listed in its manifest, its private map kept up to date; a
+/// packed copy beside it packed again. The report's name and the file's
+/// path in it
+pub fn add_file(dir: &str, private_dir: &str, rel: &str, text: &str) -> Result<String, String> {
+    let dir = dir.trim_end_matches('/');
+    let mpath = format!("{dir}/manifest.json");
+    let mut m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&mpath).map_err(|e| format!("{mpath}: {e}"))?).map_err(|e| format!("{mpath}: {e}"))?;
+    let redacted = m["redacted"].is_object();
+    let mut red = redactor_for(private_dir, dir);
+    let out = if redacted { red.apply(text) } else { text.to_string() };
+    let path = format!("{dir}/{rel}");
+    if let Some(p) = std::path::Path::new(&path).parent() {
+        std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, &out).map_err(|e| format!("{path}: {e}"))?;
+    let files = m["files"].as_array_mut().ok_or("the manifest has no files")?;
+    files.retain(|f| f["path"].as_str() != Some(rel));
+    files.push(serde_json::json!({"path": rel, "bytes": out.len()}));
+    if redacted {
+        for (kind, n) in red.counts() {
+            let had = m["redacted"][&kind].as_u64().unwrap_or(0);
+            m["redacted"][&kind] = serde_json::json!(had + n as u64);
+        }
+        let name = dir.rsplit('/').next().unwrap_or("report");
+        let mp = format!("{private_dir}/{name}.redactions");
+        let text: String = red.private_map().iter().map(|(p, v)| format!("{p}\t{v}\n")).collect();
+        if std::fs::write(&mp, text).is_ok() {
+            set_mode(&mp, 0o600);
+        }
+    }
+    std::fs::write(&mpath, serde_json::to_string_pretty(&m).unwrap_or_default() + "\n").map_err(|e| e.to_string())?;
+    if std::path::Path::new(&format!("{dir}.tar.gz")).exists() {
+        pack(dir)?;
+    }
+    Ok(format!("{}/{rel}", dir.rsplit('/').next().unwrap_or(dir)))
+}
+
 pub fn pack(dir: &str) -> Result<String, String> {
     let d = dir.trim_end_matches('/');
     let (parent, name) = d.rsplit_once('/').ok_or("no folder")?;
@@ -1297,6 +1360,27 @@ mod tests {
         let mut r = red();
         let t = r.apply("labtest-host: /home/alice/x by alice (alice2 stays) mail alice.b@example.org.");
         assert_eq!(t, "host1: /home/user1/x by user1 (alice2 stays) mail email1.");
+    }
+
+    #[test]
+    fn added_file_keeps_the_placeholders() {
+        let t = std::env::temp_dir().join(format!("diag-add-{}", std::process::id()));
+        let (dir, private) = (t.join("rustica-diag-x-1"), t.join("private"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::write(dir.join("manifest.json"), r#"{"files": [{"path": "a.txt", "bytes": 3}], "redacted": {"mac": 1}}"#).unwrap();
+        std::fs::write(private.join("rustica-diag-x-1.redactions"), "mac1\t52:54:00:12:34:56\n").unwrap();
+        let (d, p) = (dir.to_str().unwrap(), private.to_str().unwrap());
+        let r = add_file(d, p, "conversations/c.md", "the card 52:54:00:12:34:56 and 52:54:00:ab:cd:ef").unwrap();
+        assert_eq!(r, "rustica-diag-x-1/conversations/c.md");
+        let out = std::fs::read_to_string(dir.join("conversations/c.md")).unwrap();
+        assert_eq!(out, "the card 52:54:00:mac1 and 52:54:00:mac2");
+        let m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(m["files"].as_array().unwrap().len(), 2);
+        assert_eq!(m["redacted"]["mac"], 3);
+        let map = std::fs::read_to_string(private.join("rustica-diag-x-1.redactions")).unwrap();
+        assert!(map.contains("mac1\t52:54:00:12:34:56") && map.contains("mac2\t52:54:00:ab:cd:ef"), "{map}");
+        let _ = std::fs::remove_dir_all(&t);
     }
 
     #[test]

@@ -257,6 +257,27 @@ impl Assistant {
         self.status_at = Some(Instant::now());
     }
 
+    /// The report a conversation is added to: the last one attached to it
+    /// whose folder is there, else the newest report in ~/Diagnostics
+    fn report_to_add_to(&self) -> Option<String> {
+        let folder = |p: &str| p.trim_end_matches(".tar.gz").trim_end_matches('/').to_string();
+        for r in self.chat.reports.iter().rev() {
+            let d = folder(r);
+            if std::path::Path::new(&format!("{d}/manifest.json")).exists() {
+                return Some(d);
+            }
+        }
+        let base = format!("{}/Diagnostics", home());
+        let mut v: Vec<(std::time::SystemTime, String)> = std::fs::read_dir(&base)
+            .ok()?
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("rustica-diag-") && e.path().join("manifest.json").exists())
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path().to_string_lossy().to_string())))
+            .collect();
+        v.sort();
+        v.pop().map(|(_, d)| d)
+    }
+
     pub fn attach(&mut self, path: &str) {
         if !self.chat.reports.iter().any(|r| r == path) {
             self.chat.reports.push(path.to_string());
@@ -546,6 +567,7 @@ impl Assistant {
                 "reports" => "Diagnostic reports I attach (each reviewed first)".to_string(),
                 "web" => "Web searches by the model (they cost extra: $10 per 1,000)".to_string(),
                 "project" => "The files of a project I work on (Development mode; each change asked first)".to_string(),
+                "apps" => "Questions from apps I allow (System Monitor's Explain): only the text they send, no tools".to_string(),
                 _ => label.clone(),
             };
             ui.checkbox(on, &l);
@@ -861,6 +883,18 @@ impl Assistant {
                         println!("foxlabs: assistant: note saved to {p}");
                     }
                     Err(e) => self.note = format!("Not saved: {e}"),
+                }
+            }
+            if !self.chat.messages.is_empty() && ui.button("Add to a report") {
+                match self.report_to_add_to() {
+                    Some(dir) => match diag::add_file(&dir, &format!("{}/.cache/foxlabs", home()), &format!("conversations/{}.md", self.chat.id()), &self.chat.markdown()) {
+                        Ok(at) => {
+                            self.note = format!("Added to the report as {at}, redacted as the rest of it; review it on the Reports tab before sending.");
+                            println!("foxlabs: assistant: conversation added to {at}");
+                        }
+                        Err(e) => self.note = format!("Not added: {e}"),
+                    },
+                    None => self.note = "There is no report to add it to: make one on the Reports tab first.".into(),
                 }
             }
         });

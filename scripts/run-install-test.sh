@@ -369,7 +369,9 @@ if wait_for "rboot: booting rustica in 2 s" 1 60; then
         for _ in $(seq $(( $(wc -w <<< "$pre") - $(wc -w <<< "$from") ))); do keys down; done
         keys ret
     fi
-    answer "Edition" $'\n' 120
+    # (the hardware screen: what of this computer is not fully supported)
+    answer "Press Enter to go on" $'\n' 120
+    answer "Edition" $'\n' 30
     answer "Keyboard layout" $'\n' 30
     answer "Host name" $'testbox\n'
     answer "Time zone" $'Europe/Berlin\n'
@@ -396,6 +398,7 @@ expect "Boot: rboot on the EFI partition, the kernel and system image on the boo
 expect "nvme0n1: writes allowed"
 expect "Edition: server; the system image $V1, installed as packages (rpg)"
 expect "Rustica Server is installed on nvme0n1."
+expect "This computer"
 expect "\"Rustica\" is first in the boot order."
 fi
 

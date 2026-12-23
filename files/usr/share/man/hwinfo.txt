@@ -3,6 +3,7 @@ hwinfo - the hardware inventory and what Rustica supports of it
 USAGE
     hwinfo [--json]
     hwinfo --unsupported
+    hwinfo --plain
     hwinfo --device WHERE
     hwinfo --events [-n N]
 
@@ -15,14 +16,23 @@ USAGE
 
     --unsupported   only what has no driver, only part of one, or a driver
                     that gave up
+    --plain         the same in plain words, a line a device
     --device WHERE  one device (a PCI address, usb:ID, usb@C-PORT,
                     display): everything known, with its driver's last
                     lines
     --events        the hardware events (as devctl events)
     --json          for programs (FoxLabs reads this)
 
-    Not yet: the firmware's vendor and the SMBIOS names (the board, the
-    system), the ACPI devices (no AML interpreter yet).
+    The firmware's names (since 2026-12-22): the UEFI firmware's vendor
+    and version, and from its SMBIOS tables the BIOS's vendor, version and
+    date, the computer's maker, model and family and the board's (the
+    kernel reads them at boot; serial numbers and UUIDs are left out).
+    In --json they are "firmware" in "system", by their keys.
+
+    hwinfo --plain prints what does not fully work in plain words, a
+    line a device (the installer's "This computer" screen).
+
+    Not yet: the ACPI devices (no AML interpreter yet).
 
 SEE ALSO
     devctl, lspci, lsusb, dmesg

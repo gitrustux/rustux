@@ -12,6 +12,7 @@ pub mod vt;
 pub mod wcwidth;
 pub mod diag;
 pub mod diagcmp;
+pub mod hw;
 pub mod rx;
 pub mod lab;
 pub mod project;

@@ -57,6 +57,8 @@ fn main() -> Status {
     rustux::pstore::reserve(!cmdline_has("nopstore"));
     // Loaded over the network? (AI2b R6)
     rustux::efi::capture_boot_uri();
+    // The firmware's names, SMBIOS (FoxLabs AI1)
+    rustux::smbios::capture();
     let memory_map = unsafe { uefi::boot::exit_boot_services(None) };
     record_phys_limit(&memory_map);
 

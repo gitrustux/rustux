@@ -11,6 +11,9 @@
 //
 //   hwinfo [--json]              everything
 //   hwinfo --unsupported         what has no driver or only part of one
+//   hwinfo --plain               the same in plain words, a line each (the
+//                                installer's "This computer"; as Settings >
+//                                About > Hardware, rustica-apps' hw.rs)
 //   hwinfo --device WHERE        one device (00:1f.3, usb:3, display) with its driver's last lines
 //   hwinfo --events [-n N]       the hardware events (as devctl events)
 //
@@ -278,8 +281,74 @@ static int cmp_dev(const void *a, const void *b) {
     return bx != by ? bx - by : strcmp(x->where, y->where);
 }
 
+// A family's name for people (as hw.rs's family_name)
+static const char *family_name(const char *f) {
+    static const char *const names[][2] = {
+        {"network", "Wired network"}, {"wifi", "Wi-Fi"}, {"gpu", "Graphics"}, {"audio", "Sound"}, {"storage", "Storage"},
+        {"usb", "USB"}, {"input", "Keyboard and mouse"}, {"bluetooth", "Bluetooth"}, {"video", "Camera and video"},
+        {"bridge", "Bridge"}, {"system", "System device"}, {"security", "Security"}, {"test", "Test device"},
+    };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (!strcmp(f, names[i][0])) return names[i][1];
+    return "Other";
+}
+
+// What does not fully work, in plain words: "Wi-Fi: Intel AX201: not
+// supported yet (missing: firmware and WPA)"; nothing printed when all
+// works. Exit status 0 either way.
+static int plain(void) {
+    gather();
+    qsort(devs, (size_t)ndevs, sizeof *devs, cmp_dev);
+    for (int k = 0; k < ndevs; k++) {
+        dev_t_ *d = &devs[k];
+        if (d->ok_level == 2 && !d->extra[0]) continue;
+        const char *how = d->ok_level == 1 ? "works in part" : !strcmp(d->support, "none") ? "not supported yet" : "not known to Rustica";
+        if (d->ok_level == 2) how = "works, but";
+        char name[112];
+        snprintf(name, sizeof name, "%s", d->name[0] ? d->name : d->device);
+        printf("%s: %s: %s", family_name(d->family), name, how);
+        const char *miss = d->extra[0] ? d->extra : d->missing;
+        if (miss[0]) printf(" (%s%s)", d->extra[0] ? "" : "missing: ", miss);
+        printf("\n");
+    }
+    return 0;
+}
+
+// The firmware's names (system_get_firmware, the kernel's smbios.rs):
+// "key=value" lines; one value, or ""
+static char fw[1536];
+static const char *fw_get(const char *key) {
+    static char v[8][160];
+    static int k;
+    char *out = v[k++ % 8];
+    out[0] = 0;
+    size_t kl = strlen(key);
+    for (const char *l = fw; *l;) {
+        const char *e = strchr(l, '\n');
+        size_t n = e ? (size_t)(e - l) : strlen(l);
+        if (n > kl && !strncmp(l, key, kl) && l[kl] == '=') {
+            snprintf(out, 160, "%.*s", (int)(n - kl - 1), l + kl + 1);
+            break;
+        }
+        l += n + (e ? 1 : 0);
+    }
+    return out;
+}
+
+// "A B C" from the values that are there
+static void join3(char *out, size_t cap, const char *a, const char *b, const char *c) {
+    snprintf(out, cap, "%s%s%s%s%s", a, a[0] && b[0] ? " " : "", b, (a[0] || b[0]) && c[0] ? " " : "", c);
+}
+
+static void read_firmware(void) {
+    uint64_t n = 0;
+    if (rx_system_get_firmware(fw, sizeof fw - 1, &n) < 0) fw[0] = 0;
+    else fw[n < sizeof fw - 1 ? n : sizeof fw - 1] = 0;
+}
+
 static int everything(int json, int unsupported_only) {
     gather();
+    read_firmware();
     qsort(devs, (size_t)ndevs, sizeof *devs, cmp_dev);
     char version[128] = "", vendor[16], brand[64];
     unsigned fam, model, step;
@@ -303,8 +372,27 @@ static int everything(int json, int unsupported_only) {
         printf(", \"name\": ");
         hw_json_str(stdout, brand);
         printf(", \"family\": %u, \"model\": %u, \"stepping\": %u, \"cpus\": %llu}", fam, model, step, (unsigned long long)s.cpus);
-        printf(", \"memory\": %llu, \"memory_free\": %llu, \"uptime\": %llu, \"firmware\": \"UEFI (vendor and SMBIOS names: not read yet)\"},\n",
+        printf(", \"memory\": %llu, \"memory_free\": %llu, \"uptime\": %llu, \"firmware\": {",
                (unsigned long long)s.total_bytes, (unsigned long long)s.free_bytes, (unsigned long long)(s.uptime / 1000000000ull));
+        // Every line of system_get_firmware, its key as it is
+        int ff = 1;
+        for (const char *l = fw; *l;) {
+            const char *e = strchr(l, '\n');
+            size_t n = e ? (size_t)(e - l) : strlen(l);
+            const char *eq = memchr(l, '=', n);
+            if (eq) {
+                char k[64], v[160];
+                snprintf(k, sizeof k, "%.*s", (int)(eq - l), l);
+                snprintf(v, sizeof v, "%.*s", (int)(n - (size_t)(eq - l) - 1), eq + 1);
+                printf("%s", ff ? "" : ", ");
+                hw_json_str(stdout, k);
+                printf(": ");
+                hw_json_str(stdout, v);
+                ff = 0;
+            }
+            l += n + (e ? 1 : 0);
+        }
+        printf("}},\n");
         printf(" \"devices\": [");
         int first = 1;
         for (int k = 0; k < ndevs; k++) {
@@ -338,7 +426,16 @@ static int everything(int json, int unsupported_only) {
         printf("Processor  %s (%s, family %u model %u stepping %u), %llu CPUs\n", brand[0] ? brand : "?", vendor, fam, model, step,
                (unsigned long long)s.cpus);
         printf("Memory     %llu MiB (%llu MiB free)\n", (unsigned long long)(s.total_bytes >> 20), (unsigned long long)(s.free_bytes >> 20));
-        printf("Firmware   UEFI (its vendor and the SMBIOS names: not read yet)\n\n");
+        char a[200], b[200];
+        join3(a, sizeof a, fw_get("bios.vendor"), fw_get("bios.version"), "");
+        printf("Firmware   %s (UEFI %s)%s%s%s%s\n", fw_get("firmware.vendor")[0] ? fw_get("firmware.vendor") : "UEFI", fw_get("uefi.version"),
+               a[0] ? ", BIOS " : "", a, fw_get("bios.date")[0] ? " of " : "", fw_get("bios.date"));
+        join3(a, sizeof a, fw_get("system.manufacturer"), fw_get("system.product"), fw_get("system.version"));
+        if (a[0]) printf("Computer   %s%s%s%s\n", a, fw_get("system.family")[0] ? " (" : "", fw_get("system.family"), fw_get("system.family")[0] ? ")" : "");
+        join3(b, sizeof b, fw_get("board.manufacturer"), fw_get("board.product"), fw_get("board.version"));
+        if (b[0]) printf("Board      %s\n", b);
+        if (!fw_get("smbios.version")[0]) printf("           (no SMBIOS tables from the firmware)\n");
+        printf("\n");
     }
     // Fitted to the terminal (2026-12-10): the device's name narrower on a
     // narrow one, what is missing cut at its right edge (--json has it all)
@@ -440,20 +537,22 @@ static int events(int last, int json) {
 }
 
 int main(int argc, char **argv) {
-    int json = 0, unsupported = 0, ev = 0, last = 0;
+    int json = 0, unsupported = 0, ev = 0, last = 0, plain_words = 0;
     const char *where = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--json") || !strcmp(argv[i], "-j")) json = 1;
         else if (!strcmp(argv[i], "--unsupported") || !strcmp(argv[i], "-u")) unsupported = 1;
+        else if (!strcmp(argv[i], "--plain")) plain_words = 1;
         else if (!strcmp(argv[i], "--events") || !strcmp(argv[i], "-e")) ev = 1;
         else if (!strcmp(argv[i], "-n") && i + 1 < argc) last = atoi(argv[++i]);
         else if ((!strcmp(argv[i], "--device") || !strcmp(argv[i], "-d")) && i + 1 < argc) where = argv[++i];
         else {
-            fprintf(stderr, "usage: hwinfo [--json] [--unsupported] [--device WHERE] [--events [-n N]]\n");
+            fprintf(stderr, "usage: hwinfo [--json] [--unsupported | --plain] [--device WHERE] [--events [-n N]]\n");
             return strcmp(argv[i], "--help") ? 2 : 0;
         }
     }
     if (ev) return events(last, json);
     if (where) return one(where, json);
+    if (plain_words) return plain();
     return everything(json, unsupported);
 }

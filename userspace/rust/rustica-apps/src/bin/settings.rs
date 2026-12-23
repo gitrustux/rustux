@@ -674,6 +674,9 @@ struct Settings {
     disks: Vec<Row>,
     disk_sel: Option<usize>,
     about: Vec<(String, String)>,
+    /// Settings > About > Hardware (AI1's compatibility report): hwinfo's devices
+    hardware: Vec<rustica_apps::hw::Dev>,
+    hardware_note: String,
     // Network: the interfaces as netd has them (None: netd not running),
     // when they were asked, the one selected; the editor's method (an
     // index into METHODS), address and gateway, for the interface named
@@ -784,6 +787,8 @@ impl Settings {
             disks: Vec::new(),
             disk_sel: None,
             about: Vec::new(),
+            hardware: Vec::new(),
+            hardware_note: String::new(),
             ifaces: None,
             net_at: None,
             iface_sel: Some(0),
@@ -905,7 +910,13 @@ impl Settings {
         a.push(("Kernel".into(), kernel.trim().to_string()));
         a.push(("Computer name".into(), read_first_line("/etc/hostname")));
         let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-        a.push(("Processors".into(), format!("{cpus} × x86-64")));
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "x86-64",
+            "aarch64" => "ARM64",
+            "riscv64" => "RISC-V 64",
+            a => a,
+        };
+        a.push(("Processors".into(), format!("{cpus} × {arch}")));
         // {"total":N,"used":N,...}
         let json_num = |text: &str, k: &str| -> Option<u64> {
             let i = text.find(&format!("\"{k}\":"))? + k.len() + 3;
@@ -925,6 +936,37 @@ impl Settings {
             a.push(("Running for".into(), if m >= 60 { format!("{} h {} min", m / 60, m % 60) } else { format!("{m} min") }));
         }
         self.about = a;
+        match sys::run("/bin/hwinfo", &["--json"]).and_then(|t| rustica_apps::hw::parse(&t)) {
+            Ok((v, devs)) => {
+                // The computer and its firmware (SMBIOS, the kernel's smbios.rs)
+                let fw = |k: &str| v["system"]["firmware"][k].as_str().unwrap_or("").to_string();
+                let join = |parts: &[String]| parts.iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join(" ");
+                let computer = join(&[fw("system.manufacturer"), fw("system.product"), fw("system.version")]);
+                if !computer.is_empty() {
+                    self.about.push(("Computer".into(), computer));
+                }
+                let board = join(&[fw("board.manufacturer"), fw("board.product")]);
+                if !board.is_empty() {
+                    self.about.push(("Board".into(), board));
+                }
+                let bios = join(&[fw("bios.vendor"), fw("bios.version"), if fw("bios.date").is_empty() { String::new() } else { format!("({})", fw("bios.date")) }]);
+                let vendor = fw("firmware.vendor");
+                if !bios.is_empty() || !vendor.is_empty() {
+                    self.about.push(("Firmware".into(), if bios.is_empty() { vendor } else { bios }));
+                }
+                let devs = rustica_apps::hw::report_order(&devs);
+                if devs != self.hardware {
+                    let not_full = devs.iter().filter(|d| d.support != "full" || rustica_apps::hw::problem(d).is_some()).count();
+                    println!("settings: hardware report: {} devices, {} not fully supported", devs.len(), not_full);
+                }
+                self.hardware = devs;
+                self.hardware_note.clear();
+            }
+            Err(e) => {
+                self.hardware.clear();
+                self.hardware_note = format!("The devices could not be read: {e}");
+            }
+        }
     }
 
     /// Run commands as root: now if we are, else after the password
@@ -2636,6 +2678,52 @@ impl Settings {
                 ui.column(ui.u(150.0), |ui| ui.dim_label(&k));
                 ui.column(0.0, |ui| ui.label(&v));
             });
+        }
+        self.hardware_report(ui);
+    }
+
+    /// Each device, how well Rustica supports it and what is missing, in
+    /// plain words (FoxLabs AI1's compatibility report, 2026-12-22); an
+    /// Explain button asks FoxLabs' assistant about one that does not
+    /// fully work (AI4)
+    fn hardware_report(&mut self, ui: &mut Ui) {
+        use rustica_apps::hw;
+        ui.space(12.0);
+        ui.heading("Hardware");
+        if !self.hardware_note.is_empty() {
+            ui.note(&self.hardware_note.clone());
+            return;
+        }
+        let n = |f: &dyn Fn(&hw::Dev) -> bool| self.hardware.iter().filter(|d| f(d)).count();
+        let (full, part, none) = (n(&|d| d.support == "full"), n(&|d| d.support == "partial"), n(&|d| d.support == "none" || d.support == "unknown" || d.support.is_empty()));
+        ui.note(&format!("{} devices: {} work, {} work in part, {} are not supported yet{}.", self.hardware.len(), full, part, none,
+            match n(&|d| hw::problem(d).is_some()) { 0 => String::new(), k => format!("; {k} need attention") }));
+        let foxlabs = std::path::Path::new("/bin/foxlabs").exists();
+        let mut explain: Option<String> = None;
+        for (i, d) in self.hardware.clone().iter().enumerate() {
+            let full = d.support == "full" && hw::problem(d).is_none();
+            ui.row(|ui| {
+                ui.column(ui.u(150.0), |ui| ui.dim_label(&d.place));
+                ui.column(0.0, |ui| {
+                    ui.note(&hw::report_line(d));
+                    if !full && foxlabs {
+                        let bw = ui.icon_button_width(false, "Explain…");
+                        if ui.button_ex(&format!("hwx{i}"), "Explain…", bw, false, false).clicked {
+                            explain = Some(hw::explain_question(d));
+                        }
+                    }
+                });
+            });
+        }
+        if let Some(q) = explain {
+            println!("settings: explain asked");
+            let _ = std::process::Command::new("/bin/foxlabs").arg("--ask").arg(q).spawn();
+        }
+        if foxlabs {
+            ui.space(6.0);
+            if ui.button("Open FoxLabs") {
+                let _ = std::process::Command::new("/bin/foxlabs").spawn();
+            }
         }
     }
 

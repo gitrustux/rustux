@@ -29,6 +29,7 @@ use rustica_ui::gfx::Rect;
 use rustica_ui::{Column, Icon, Row};
 use rustica_ui::{Control, Ui};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 extern "C" {
@@ -184,6 +185,12 @@ struct Mon {
     sort: usize,
     desc: bool,
     sel: Option<usize>,
+    /// FoxLabs' assistant (AI4, 2026-12-22): Some((on, apps allowed)) when
+    /// this app's sandbox has /svc/lab-app (the image's
+    /// /usr/lib/sandbox/lab lists it); checked in the background
+    lab: Arc<Mutex<Option<(bool, bool)>>>,
+    /// The question asked about a process, and its answer when it came
+    explain: Arc<Mutex<Option<(String, Option<Result<String, String>>)>>>,
 }
 
 fn read_snap(name: &str) -> Option<String> {
@@ -423,6 +430,54 @@ impl Mon {
         titles[sort] = format!("{} {}", COLS[sort], if desc { "\u{2193}" } else { "\u{2191}" });
         let widths = [0.0, 90.0, 70.0, 70.0, 100.0, 70.0];
         let cols: Vec<Column> = titles.iter().zip(widths).enumerate().map(|(k, (t, w))| Column { title: t.as_str(), width: w, right: k >= 2 }).collect();
+        // Explain (AI4): why the chosen process uses what it does, asked of
+        // FoxLabs' assistant with only what this page shows
+        let lab = *self.lab.lock().unwrap();
+        if let (Some((on, apps)), Some(p)) = (lab, self.sel.and_then(|i| list.get(i))) {
+            let busy = matches!(self.explain.lock().unwrap().as_ref(), Some((_, None)));
+            ui.row(|ui| {
+                if on && apps && !busy && ui.button("Explain\u{2026}") {
+                    let q = format!(
+                        "Why is this process using the CPU and memory it does on my Rustica computer, and is that normal? It is {} (pid {}, user {}): {:.1}% of the whole machine's CPU over the last two seconds, {} of its own memory, {} threads. The computer has {} CPUs and {} of {} memory in use. What is this program, what might it be doing, and what could I do about it?",
+                        p.name, p.pid, p.user, p.pct, size(p.mem), p.threads, self.now.cpus,
+                        mib(self.now.total_bytes.saturating_sub(self.now.free_bytes)), mib(self.now.total_bytes)
+                    );
+                    *self.explain.lock().unwrap() = Some((p.name.clone(), None));
+                    let slot = self.explain.clone();
+                    println!("sysmon: explain asked about {} (pid {})", p.name, p.pid);
+                    std::thread::spawn(move || {
+                        let a = rustica_ui::lab::ask(&q);
+                        println!("sysmon: explain {}", if a.is_ok() { "answered" } else { "failed" });
+                        if let Some(e) = slot.lock().unwrap().as_mut() {
+                            e.1 = Some(a);
+                        }
+                    });
+                }
+                if !on {
+                    ui.dim_label("FoxLabs' assistant is off (FoxLabs > Assistant)");
+                } else if !apps {
+                    ui.dim_label("To explain here, allow \u{201c}Questions from apps\u{201d} in FoxLabs > Assistant > Settings");
+                }
+            });
+        }
+        let shown = self.explain.lock().unwrap().clone();
+        if let Some((name, answer)) = shown {
+            let h = ui.u(130.0);
+            ui.group("explain", &format!("About {name}"), |ui| {
+                match &answer {
+                    None => ui.note("Asking FoxLabs' assistant\u{2026}"),
+                    Some(Ok(t)) => ui.scroll_area("explain-text", h, |ui| {
+                        for para in t.split('\n') {
+                            ui.note(&para.replace("**", ""));
+                        }
+                    }),
+                    Some(Err(e)) => ui.note(&format!("Not answered: {e}")),
+                }
+                if answer.is_some() && ui.button("Close") {
+                    *self.explain.lock().unwrap() = None;
+                }
+            });
+        }
         let resp = ui.table("procs", &cols, &rows, &mut self.sel, 0.0);
         if let Some(k) = resp.header {
             if k == self.sort {
@@ -548,7 +603,20 @@ fn main() {
         sort: 3,
         desc: true,
         sel: None,
+        lab: Arc::new(Mutex::new(None)),
+        explain: Arc::new(Mutex::new(None)),
     };
+    // Whether FoxLabs' assistant may be asked from here (no /svc/lab-app:
+    // None at once); asked again each minute, as its owner may turn it on
+    let lab = m.lab.clone();
+    std::thread::spawn(move || loop {
+        let s = rustica_ui::lab::status();
+        if *lab.lock().unwrap() != s {
+            println!("sysmon: FoxLabs' assistant {}", match s { None => "not reachable from here", Some((true, true)) => "may be asked", Some((true, false)) => "on, apps not allowed", Some((false, _)) => "off" });
+        }
+        *lab.lock().unwrap() = s;
+        std::thread::sleep(Duration::from_secs(60));
+    });
     if let Err(e) = rustica_ui::run("System Monitor", 640, 520, None, |ui, ctl| m.frame(ui, ctl)) {
         eprintln!("sysmon: {e}");
         std::process::exit(1);

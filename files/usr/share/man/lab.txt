@@ -27,7 +27,9 @@ USAGE
                 assistant is then on, seeing nothing until you allow it
     forget      labd deletes the key
     on, off     turn the assistant on or off (the key stays)
-    allow, deny hardware, drivers, logs, source, reports, web, project
+    allow, deny hardware, drivers, logs, source, reports, web, project,
+                apps (questions from apps with the lab permission,
+                such as System Monitor's Explain: only their text)
     model       the provider's model, e.g. claude-sonnet-5-5 (the
                 default), claude-opus-5-5, claude-haiku-5-5
     budget      the most to spend in a month, or in one project (a

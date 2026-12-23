@@ -1,0 +1,7 @@
+# Apps given /svc/lab-app in their sandbox without asking for the lab
+# permission (FoxLabs AI4, docs/LAB.md "Questions from apps"): the image's
+# own, so a system whose rpg does not know the word yet still updates
+# them. An app ID a line; /etc/sandbox/lab, if there, adds an
+# administrator's own. labd answers them only when its owner allows
+# "Questions from apps", and with no tools
+org.rustica.sysmon

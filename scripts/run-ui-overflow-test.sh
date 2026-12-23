@@ -44,7 +44,7 @@ mcopy -i "$W/boot.img" "$W/cmdline.txt" ::/EFI/BOOT/cmdline.txt
 HP=0
 qemu-system-x86_64 -machine q35 -m 1536M -smp 2 -bios "$OVMF" -drive file="$W/boot.img",format=raw,if=none,id=u \
     -device qemu-xhci -device usb-storage,drive=u -device usb-tablet \
-    -nic user,model=virtio-net-pci -device edu \
+    -nic user,model=virtio-net-pci -device edu -device usb-ehci \
     -display none -debugcon file:"$W/console.log" -no-reboot -monitor unix:"$W/mon",server,nowait \
     -qmp unix:"$W/qmp",server,nowait >/dev/null 2>&1 &
 Q=$!
@@ -278,6 +278,21 @@ for f in found:
 check(m is not None and int(m.group(1)) >= 30, 'the apps were started (%s pages)' % (m.group(1) if m else '?'))
 check(not found, 'no text past its column, card or window in any of them (%d found)' % len(found))
 check(re.search(r'^1\s*$', out, re.M) is not None, 'FoxLabs --compare: the comparison shown (one device in both)')
+
+# 3. Settings > About > Hardware (AI1's compatibility report, 2026-12-22):
+# every device hwinfo lists, the EHCI controller (no driver) among those
+# not fully supported, as hwinfo --plain says it
+n = console('grep "settings: hardware report" %s | tail -n 1; hwinfo --json | grep -c \'"where"\'; hwinfo --plain; echo HW-$((40+2))' % OUT, 3)
+wait(r'HW-42', 30, n)
+out = log()[n:]
+m = re.search(r'settings: hardware report: (\d+) devices, (\d+) not fully supported', out)
+k = re.search(r'^(\d+)\s*$', out, re.M)
+check(m is not None and k is not None and m.group(1) == k.group(1) and int(m.group(2)) >= 1,
+      'Settings > About: the hardware report lists every device hwinfo has (%s of %s)' % (m.group(1) if m else '?', k.group(1) if k else '?'))
+check(re.search(r'USB: USB 2\.0 controller \(EHCI\)( \([0-9a-f]{4}:[0-9a-f]{4}\))?: not supported yet \(missing: an EHCI driver', out) is not None,
+      'hwinfo --plain: the EHCI controller not supported yet, in plain words')
+if fails:
+    print(out[-3000:])
 
 print('run-ui-overflow-test: %s' % ('all checks passed' if fails == 0 else '%d checks failed' % fails))
 sys.exit(1 if fails else 0)

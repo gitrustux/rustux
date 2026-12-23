@@ -8,6 +8,8 @@
 #     answer is shown, ~/Lab/conversations/ID/ keeps the conversation and
 #     sent/ what went to the provider
 #   - Save as a note: ~/Lab/notes/ID.md
+#   - Add to a report (after the guided start): the conversation in the
+#     attached report, its manifest and its packed copy
 #   - a guided start (Sound): the topic's report made, reviewed, saved,
 #     attached, the question filled in
 #   - the Log Viewer's line opens FoxLabs with "Explain this line"
@@ -290,7 +292,7 @@ stage(2)
 n = len(log())
 for y in (255, 282, 336, 363):   # hardware, drivers, source, reports
     click(65, y)
-click(89, 617)                  # Save (seven kinds since LB10)
+click(89, 644)                  # Save (eight kinds since 2026-12-22: questions from apps)
 check(wait(r'foxlabs: assistant: settings saved \(hardware drivers source reports\)', 8, n) is not None, 'the kinds ticked are saved')
 time.sleep(1.5)
 keep('conversation')
@@ -344,6 +346,17 @@ last = json.load(open(REQ + '/' + reqs[-1]))['body']
 check('Diagnose my sound' in json.dumps(last['messages'][-1]) and 'read_report' in last['system'][1]['text'] + json.dumps(last.get('tools', [])),
       'the question and the attached report reach the model', last['messages'][-1])
 keep('asked')
+
+# 6. Add to a report (AI4, 2026-12-22): the conversation goes into the
+# attached report, redacted as it was, listed in its manifest, and its
+# packed copy is packed again with it
+n = len(log())
+click(640, 638)                 # Add to a report (after Save as a note)
+m = wait(r'foxlabs: assistant: conversation added to (rustica-diag-[\d-]+)/(conversations/\S+\.md)', 8, n)
+out = console('cd /root/Diagnostics && tar -tzf %s.tar.gz | grep -c "conversations/.*md"; grep -c "conversations/" %s/manifest.json; grep -c "## You" %s/%s' % ((m.group(1),) * 3 + (m.group(2),)), 3) if m else ''
+check(m is not None and re.search(r'\n1\s*\n1\s*\n[1-9]\d*\s*\n', out) is not None,
+      'Add to a report: the conversation in the attached report, its manifest and its packed copy', log()[n:] + out)
+keep('added')
 
 if fails:
     print('run-lb9-gui-test: %d checks failed' % fails)

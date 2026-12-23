@@ -1,5 +1,5 @@
 Package: org.rustica.sysmon
-Version: 1.1.1
+Version: 1.2.0
 Architecture: x86_64
 Kind: app
 Maintainer: The Rustux Authors <gitrustux@rustux>

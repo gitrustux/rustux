@@ -60,7 +60,10 @@ const MAX_RESULT: usize = 20000;
 const MAX_ROUNDS: usize = 10;
 
 /// The kinds of data the model may be given, each the owner's choice
-pub const KINDS: [&str; 7] = ["hardware", "drivers", "logs", "source", "reports", "web", "project"];
+pub const KINDS: [&str; 8] = ["hardware", "drivers", "logs", "source", "reports", "web", "project", "apps"];
+
+/// The most an app's question may hold (`/svc/lab-app`)
+const APP_MAX: usize = 16 << 10;
 
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -753,6 +756,7 @@ fn kind_label(k: &str) -> &'static str {
         "reports" => "the diagnostic reports the user attaches",
         "web" => "the web (searches by the model)",
         "project" => "the files of the driver project being worked on (Development mode; each change shown for approval)",
+        "apps" => "questions from apps given the lab permission (System Monitor's Explain): only the text they send, with no tools",
         _ => "that",
     }
 }
@@ -983,7 +987,10 @@ fn system_prompt(c: &Ctx) -> Vec<Value> {
     vec![json!({"type": "text", "text": base, "cache_control": {"type": "ephemeral"}}), json!({"type": "text", "text": d})]
 }
 
-fn ask(conn: &Conn, who: &rx::Sender, req: &Value) {
+/// `app`: the question came through /svc/lab-app (an app with the lab
+/// permission, AI4): the "apps" consent is needed, and the model gets no
+/// tools, reports or web search, so it sees only the text the app sent
+fn ask(conn: &Conn, who: &rx::Sender, req: &Value, app: bool) {
     let s = settings();
     let owner = s["owner_uid"].as_u64().map(|u| u as u32);
     if owner.is_none() {
@@ -1000,7 +1007,10 @@ fn ask(conn: &Conn, who: &rx::Sender, req: &Value) {
     let model = s["model"].as_str().unwrap_or(DEFAULT_MODEL).to_string();
     let rounds = req["max_rounds"].as_u64().unwrap_or(MAX_ROUNDS as u64).clamp(1, 25) as usize;
     let mut c = Ctx { consents: s["consents"].as_object().cloned().unwrap_or_default(), reports: Vec::new(), red: diag::Redactor::new() };
-    if let Some(a) = req["reports"].as_array() {
+    if app && !allowed(&c, "apps") {
+        return conn.error("apps may not ask the assistant: turn on \"Questions from apps\" in FoxLabs > Assistant > Settings");
+    }
+    if let Some(a) = req["reports"].as_array().filter(|_| !app) {
         if !a.is_empty() && !allowed(&c, "reports") {
             return conn.error("reports are not allowed: turn on \"Diagnostic reports I attach\" first");
         }
@@ -1010,17 +1020,17 @@ fn ask(conn: &Conn, who: &rx::Sender, req: &Value) {
             c.reports.push((name, files));
         }
     }
-    let mut defs: Vec<Value> = tools().into_iter().filter(|(kind, _)| allowed(&c, kind)).map(|(_, t)| t).collect();
+    let mut defs: Vec<Value> = if app { Vec::new() } else { tools().into_iter().filter(|(kind, _)| allowed(&c, kind)).map(|(_, t)| t).collect() };
     // Development mode (AI5): a project of the user's, its tools run by the client
     let pinfo = req["project_info"].clone();
-    let dev = req["mode"] == "development" && pinfo.is_object();
+    let dev = !app && req["mode"] == "development" && pinfo.is_object();
     if dev {
         if !allowed(&c, "project") {
             return conn.error("the project's files are not allowed: turn on \"The files of a project I work on\" first");
         }
         defs.extend(project_tools());
     }
-    if allowed(&c, "web") {
+    if allowed(&c, "web") && !app {
         defs.push(json!({"type": "web_search_20250305", "name": "web_search", "max_uses": 5}));
     }
     let mut msgs = normalize(req["messages"].as_array().cloned().unwrap_or_default());
@@ -1028,6 +1038,9 @@ fn ask(conn: &Conn, who: &rx::Sender, req: &Value) {
         return conn.error("nothing to answer: the last message is not the user's");
     }
     let mut sys = system_prompt(&c);
+    if app {
+        sys.push(json!({"type": "text", "text": "This question comes from an app on the user's desktop (through /svc/lab-app), not from FoxLabs. You have no tools for it: answer from what the question itself says, briefly and in plain words, and say what FoxLabs could find out if the user asks there."}));
+    }
     if dev {
         let mut t = std::fs::read_to_string("/usr/share/lab/development.md").unwrap_or_else(|_| "Development mode: work in the project with its tools; every change is shown to the user for approval.".into());
         t.push_str(&format!("\n\nThe project: {}\n\nproject.toml:\n```\n{}\n```\n", pinfo["name"].as_str().unwrap_or(""), pinfo["toml"].as_str().unwrap_or("")));
@@ -1160,6 +1173,12 @@ fn ask(conn: &Conn, who: &rx::Sender, req: &Value) {
         tokens.3
     );
     let u = usage_of(who.uid, &project);
+    if app {
+        // an app gets the answer (the text events) and what it cost: not
+        // the exchanges with the provider, nor the month's spending
+        conn.send(&json!({"event": "done", "cost": total, "stop": stop}));
+        return;
+    }
     conn.send(&json!({
         "event": "done", "messages": new_msgs, "exchanges": exchanges, "cost": total, "stop": stop,
         "tokens": {"input": tokens.0, "output": tokens.1, "cache_write": tokens.2, "cache_read": tokens.3},
@@ -1167,7 +1186,20 @@ fn ask(conn: &Conn, who: &rx::Sender, req: &Value) {
     }));
 }
 
+/// /svc/lab-app (AI4, 2026-12-22): what an app with the lab permission
+/// may ask. Two requests: "status" (whether the assistant is on and apps
+/// may ask) and "ask" with one question, `{"op":"ask","text":"..."}`: one
+/// round, no tools, counted under the project "apps". Nothing else: no
+/// key, settings, builds, reports or conversations
+fn serve_app(ch: rx::Handle) {
+    serve_on(ch, true)
+}
+
 fn serve(ch: rx::Handle) {
+    serve_on(ch, false)
+}
+
+fn serve_on(ch: rx::Handle, app: bool) {
     // the request: one message carrying a socket
     let mut buf = [0u8; 64];
     let mut who = rx::Sender::default();
@@ -1205,6 +1237,29 @@ fn serve(ch: rx::Handle) {
         }
     };
     let op = req["op"].as_str().unwrap_or("");
+    if app {
+        let s = settings();
+        match op {
+            "status" => {
+                let on = s["enabled"] == json!(true) && key().is_some() && s["owner_uid"].as_u64().map(|u| u as u32) == Some(who.uid);
+                conn.send(&json!({"event": "done", "on": on, "apps": s["consents"]["apps"] == json!(true)}));
+            }
+            "ask" => {
+                let text: String = req["text"].as_str().unwrap_or("").chars().take(APP_MAX).collect();
+                if text.trim().is_empty() {
+                    conn.error("nothing asked");
+                } else {
+                    println!("labd: a question from an app, by {} ({} bytes)", user_name(who.uid), text.len());
+                    let r = json!({"messages": [{"role": "user", "content": text}], "project": "apps", "max_rounds": 1});
+                    ask(&conn, &who, &r, true);
+                }
+            }
+            _ => conn.error(&format!("not for apps: {op}")),
+        }
+        rx::socket_shutdown_write(sock);
+        rx::close(sock);
+        return;
+    }
     let reply = {
         // settings and the key change one at a time; asks run side by side
         let _g = if op == "ask" || op == "build" { None } else { Some(LOCK.lock().unwrap_or_else(|e| e.into_inner())) };
@@ -1230,7 +1285,7 @@ fn serve(ch: rx::Handle) {
                 None
             }
             "ask" => {
-                ask(&conn, &who, &req);
+                ask(&conn, &who, &req, false);
                 None
             }
             _ => Some(json!({"event": "error", "error": format!("no such request: {op}")})),
@@ -1253,6 +1308,7 @@ fn main() {
         eprintln!("labd: cannot publish /svc/lab (init starts it as root)");
         std::process::exit(1);
     };
+    let apps_listener = rx::publish("/svc/lab-app");
     if diag::is_root() {
         if let Err(e) = become_user("lab") {
             eprintln!("labd: {e}");
@@ -1272,6 +1328,19 @@ fn main() {
             _ => "no key: off".to_string(),
         }
     );
+    // What apps with the lab permission reach (their sandbox shows them
+    // this one, never /svc/lab)
+    match apps_listener {
+        Some(apps) => {
+            std::thread::spawn(move || loop {
+                rx::wait_one(apps, rx::CHANNEL_READABLE | rx::PEER_CLOSED, rx::TIME_INFINITE);
+                for ch in rx::accept_all(apps) {
+                    std::thread::spawn(move || serve_app(ch));
+                }
+            });
+        }
+        None => eprintln!("labd: cannot publish /svc/lab-app: apps cannot ask"),
+    }
     loop {
         rx::wait_one(listener, rx::CHANNEL_READABLE | rx::PEER_CLOSED, rx::TIME_INFINITE);
         for ch in rx::accept_all(listener) {

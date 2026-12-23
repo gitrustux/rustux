@@ -974,6 +974,7 @@ else is looked at:
 | `debug_write` 0x50, `debuglog_create` 0x53 | the kernel's console and log |
 | 0x80-0x89 | the driver calls (interrupts, I/O ports, PCI, DMA) |
 | 0x92-0x9C | power, ACPI, USB, firmware variables, the display |
+| `system_get_firmware` 0x9E | the computer's make and model (an app is not told which computer it runs on) |
 
 The audit (step FD2) went through every call: all the others act on a
 handle the process holds (and are as safe as what it was given), or on
@@ -1168,10 +1169,23 @@ local time (as Windows does), correcting by the offset of the zone in
 | `DISPLAY_CLAIM` | 0x9B | The boot framebuffer and the claim on the screen (step F2) | ✅ |
 | `DISPLAY_CONSOLE` | 0x9C | Show the text console or the claim holder's graphics; redirect the console into a driver's memory (F8) | ✅ |
 | `USB_DEVICES` | 0x9D | Every USB device the kernel enumerated: hubs, keyboards, pointers, storage, and those it left alone (FoxLabs AI0) | ✅ |
+| `SYSTEM_GET_FIRMWARE` | 0x9E | The firmware's names, read before ExitBootServices: the firmware vendor, UEFI version, SMBIOS BIOS, system and board (never serial numbers or the UUID); `key=value` lines (FoxLabs AI1) | ✅ |
 
 `system_get_version(char *buf, size_t len)` writes
 `Rustux <version> (git <hash>, built <date>) x86_64` with a NUL and
 returns its length (`ERR_BUFFER_TOO_SMALL` if it does not fit).
+
+`system_get_firmware(char *buf, size_t len, size_t *actual)` (FoxLabs
+AI1, 2026-12-22) copies the firmware's names, `key=value` lines, as much
+as fits, and puts their whole length in `*actual`: `firmware.vendor`,
+`firmware.revision`, `uefi.version` (from the system table), and from the
+SMBIOS tables `smbios.version`, `bios.vendor`, `bios.version`,
+`bios.date` (type 0), `system.manufacturer`, `system.product`,
+`system.version`, `system.family` (type 1), `board.manufacturer`,
+`board.product`, `board.version` (type 2). The kernel reads them before
+ExitBootServices; the serial numbers, asset tags and UUID are never read,
+and placeholders ("To be filled by O.E.M.", "Default string") are left
+out. Needs no handle; sandboxed apps are refused. `hwinfo` shows them.
 
 `system_get_stats(rx_system_stats_t *s)` writes `{ u64 total_bytes;
 u64 free_bytes; u64 boot_time; u64 uptime; u64 cpus; u64 idle_time;

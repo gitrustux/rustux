@@ -51,7 +51,7 @@ use crate::pkg::{FType, Package};
 pub const PLATFORM: u32 = 1;
 
 /// What an app may ask for (FOXDEN.md, "Permissions")
-pub const PERMISSIONS: [&str; 12] = [
+pub const PERMISSIONS: [&str; 13] = [
     "network",
     "files:documents",
     "files:pictures",
@@ -64,6 +64,8 @@ pub const PERMISSIONS: [&str; 12] = [
     "camera",
     "location",
     "system",
+    // FoxLabs' assistant for apps: /svc/lab-app (AI4, 2026-12-22)
+    "lab",
 ];
 
 #[derive(Debug, Clone, PartialEq)]

@@ -546,6 +546,19 @@ static void ask_on_screen(const char *q, const char *def, char *out, size_t cap)
     cur_row++;
 }
 
+// A screen to read, then Enter (ask() would wait for an answer that is
+// not empty)
+static void press_enter(const char *q) {
+    if (opt.interactive) printf("\033[%d;%dH", cur_row, left_col());
+    printf("%s: ", q);
+    fflush(stdout);
+    char line[64];
+    do {
+        if (!fgets(line, sizeof line, stdin)) die("no more input");
+    } while (!strchr(line, '\n'));  // (the whole line, however long)
+    cur_row++;
+}
+
 // ---- running programs ----
 
 // Run argv (output to the log); the exit code
@@ -877,6 +890,45 @@ static void plan_new_parts(uint64_t first, uint64_t last, int need_esp, int need
     }
     plan.root_first = first;
     plan.root_last = last;
+}
+
+// "This computer" (FoxLabs AI1's compatibility report, 2026-12-22): what
+// Rustica does not fully drive here, from hwinfo --plain, before anything
+// is chosen; in the log too
+static void hardware_screen(void) {
+    FILE *f = popen("/bin/hwinfo --plain", "r");
+    if (!f) return;
+    static char text[4096];
+    size_t n = 0;
+    int lines = 0;
+    char line[512];
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\n")] = 0;
+        logmsg("hardware: %s", line);
+        if (lines < 12 && n + strlen(line) + 2 < sizeof text) n += (size_t)snprintf(text + n, sizeof text - n, "%s%s", n ? "\n" : "", line);
+        lines++;
+    }
+    pclose(f);
+    if (!opt.interactive) {
+        if (lines) printf("Not fully supported on this computer: %d device%s (in %s)\n", lines, lines == 1 ? "" : "s", LOG_FILE);
+        return;
+    }
+    screen("This computer");
+    if (!lines) {
+        para("Every device of this computer that Rustica knows of works with it.");
+    } else {
+        para("Rustica works on this computer, but not all of it does yet:");
+        cur_row++;
+        para(text);
+        if (lines > 12) {
+            char more[96];
+            snprintf(more, sizeof more, "... and %d more (hwinfo --unsupported lists them all).", lines - 12);
+            para(more);
+        }
+        cur_row++;
+        para("Settings > About shows the same after installing, and FoxLabs can explain each one.");
+    }
+    press_enter("Press Enter to go on");
 }
 
 static void choose(void) {
@@ -2007,6 +2059,7 @@ int main(int argc, char **argv) {
     printf("\n  Rustica installer%s\n\n", opt.dry_run ? " (dry run: nothing is written)" : "");
     logmsg("rustica-install started%s", opt.dry_run ? " (dry run)" : "");
     if (opt.interactive) printf("Language: English (the only one for now)\n");
+    hardware_screen();
     choose_settings();
     choose();
     screen("Summary");

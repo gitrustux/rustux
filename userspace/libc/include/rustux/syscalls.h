@@ -531,6 +531,10 @@ typedef struct {
     uint64_t kernel_heap_used;
 } rx_system_stats_t;
 static inline rx_status_t rx_system_get_version(char *buf, uint64_t len) { return RX_SYS(0x90, buf, len, 0, 0); }
+/* The firmware's names, "key=value" lines (firmware.vendor, bios.version,
+ * system.manufacturer, system.product, board.product...; no serial
+ * numbers): the bytes written (no NUL), the whole length in *actual */
+static inline rx_status_t rx_system_get_firmware(char *buf, uint64_t len, uint64_t *actual) { return RX_SYS(0x9E, buf, len, actual, 0); }
 static inline rx_status_t rx_system_get_stats(rx_system_stats_t *s) { return RX_SYS(0x91, s, sizeof *s, 0, 0); }
 #define RX_SYSTEM_POWERCTL_REBOOT   1u
 #define RX_SYSTEM_POWERCTL_POWEROFF 2u

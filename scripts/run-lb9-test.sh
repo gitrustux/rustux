@@ -176,7 +176,8 @@ names = [t.get('name') for t in rb[0]['body'].get('tools', [])] if rb else []
 check('hw_inventory' in names and 'read_source' in names and 'logs' not in names and 'read_report' not in names,
       'allowed kinds\' tools offered, the others not', names)
 res = o[4]
-check(re.search(r'toolu_\d+_0 is_error=False\] .*(e1000e|virtio|Intel)', res) is not None, 'hw_inventory runs', res)
+# (hwinfo's text: since 2026-12-22 the firmware's names come before the devices)
+check(re.search(r'toolu_\d+_0 is_error=False\] .*(e1000e|virtio|Intel|Firmware +\S)', res) is not None, 'hw_inventory runs', res)
 check(re.search(r'toolu_\d+_1 is_error=True\] .*only files of the source bundle', res) is not None, 'read_source cannot leave the bundle (../../etc/shadow)', res)
 check(re.search(r'toolu_\d+_2 is_error=False\] .*Copyright 2026 The Rustux Authors', res) is not None, 'read_source reads drivers/hda.c', res)
 check(re.search(r'toolu_\d+_3 is_error=True\] not allowed', res) is not None, 'logs, not allowed, refused', res)

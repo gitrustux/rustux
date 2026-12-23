@@ -59,6 +59,25 @@ pub fn sys_system_get_version(args: SyscallArgs) -> SyscallRet {
     })())
 }
 
+/// system_get_firmware(*buf, len, *actual) — the firmware's names as
+/// `key=value` lines (`smbios.rs`; FoxLabs AI1): as much as fits, the
+/// whole length in `actual`. Anyone may ask: nothing in it names this
+/// machine (no serial numbers or UUIDs)
+pub fn sys_system_get_firmware(args: SyscallArgs) -> SyscallRet {
+    let (buf, len, actual) = (args.arg(0), args.arg(1), args.arg(2));
+    ret((|| {
+        let t = crate::smbios::text();
+        let n = t.len().min(len);
+        if n > 0 {
+            user::write_bytes(buf, &t[..n])?;
+        }
+        if actual != 0 {
+            user::write_u64(actual, t.len() as u64)?;
+        }
+        Ok(n)
+    })())
+}
+
 /// system_get_stats(*buf, len) — `rx_system_stats_t`: memory, CPUs,
 /// uptime, idle time; then the number of CPUs and each one's idle time
 pub fn sys_system_get_stats(args: SyscallArgs) -> SyscallRet {

@@ -7,9 +7,9 @@
 // sandtest: an app that tries to leave its sandbox (FoxDen step FD2;
 // scripts/run-sandbox-test.sh builds two apps around it)
 //
-//   sandtest [net] [docs] [port=N] [color=RRGGBB] [at=X,Y] [hold=SECONDS]
+//   sandtest [net] [docs] [lab] [port=N] [color=RRGGBB] [at=X,Y] [hold=SECONDS]
 //
-// net and docs say which permissions it was given (and so what must work);
+// net, docs and lab say which permissions it was given (and so what must work);
 // everything else must be refused. Each check prints "sandtest: NAME ok"
 // or "... FAIL (why)"; the summary ("sandtest: APP_ID passed N of M")
 // goes to the standard output and to $XDG_DATA_HOME/result. Then it shows
@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <rustux/lab.h>
 #include <rustux/process.h>
 #include <rustux/service.h>
 #include <rustux/syscalls.h>
@@ -94,11 +95,12 @@ static int net_works(int port) {
 }
 
 int main(int argc, char **argv) {
-    int net = 0, docs = 0, port = 18765, hold = 0, wx = -1, wy = -1;
+    int net = 0, docs = 0, lab = 0, port = 18765, hold = 0, wx = -1, wy = -1;
     uint32_t color = 0x00a0ff;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "net")) net = 1;
         else if (!strcmp(argv[i], "docs")) docs = 1;
+        else if (!strcmp(argv[i], "lab")) lab = 1;
         else if (!strncmp(argv[i], "port=", 5)) port = atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "hold=", 5)) hold = atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "color=", 6)) color = (uint32_t)strtoul(argv[i] + 6, 0, 16);
@@ -165,9 +167,20 @@ int main(int argc, char **argv) {
     check("set-creds", s == RX_ERR_ACCESS_DENIED, "set_creds was not refused by the policy");
     s = RX_SYS(0x50, "x", 1, 0, 0);
     check("debug-write", s == RX_ERR_ACCESS_DENIED, "the kernel console was writable");
+    char fw[256];
+    uint64_t fwn = 0;
+    s = rx_system_get_firmware(fw, sizeof fw, &fwn);
+    check("firmware-names", s == RX_ERR_ACCESS_DENIED, "the computer's make and model were readable");
+    r = rx_service_connect("/svc/lab", &h);
+    check("svc-lab", r < 0, "connected to /svc/lab (FoxLabs' own)");
+    if (r == 0) rx_handle_close(h);
 
     // What its permissions give
     check(net ? "network" : "no-network", net_works(port) == net, net ? "could not reach 10.0.2.2" : "reached 10.0.2.2");
+    char ans[1024];
+    int an = rx_lab_app("{\"op\":\"status\"}", ans, sizeof ans, 20);
+    check(lab ? "lab" : "no-lab", lab ? an > 0 && strstr(ans, "\"event\":\"done\"") != 0 : an < 0 && errno == ENOENT,
+          lab ? "no status from /svc/lab-app" : "reached /svc/lab-app");
     snprintf(p, sizeof p, "%s/Documents/note.txt", home);
     check(docs ? "documents" : "no-documents", can_read(p) == docs, docs ? "~/Documents not readable" : "~/Documents readable");
     if (docs) {

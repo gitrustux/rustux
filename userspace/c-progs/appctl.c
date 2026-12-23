@@ -150,7 +150,7 @@ static int load_manifest(void) {
 
 static const char *KNOWN[] = { "network", "files:documents", "files:pictures", "files:music", "files:videos",
                                "files:downloads", "files:home", "removable", "audio", "camera", "location",
-                               "system", 0 };
+                               "system", "lab", 0 };
 
 static int has_word(const char *list, const char *w) {
     size_t wl = strlen(w);
@@ -224,6 +224,8 @@ static void mkdirs(const char *path) {
     mkdir(p, 0700);
 }
 
+static int listed_in(const char *name);
+
 static void build_view(const char *home) {
     static const char *etc[] = { "passwd", "group", "timezone", "localtime", "os-release", "hostname", 0 };
     add(RX_FS_VIEW_RO, "%s", APPDIR);
@@ -277,9 +279,23 @@ static void build_view(const char *home) {
     // /etc/sandbox/monitor (an administrator's): an ID a line. Not a
     // permission an app asks for, so older systems' rpg is not asked
     // about a word it does not know
-    static const char *lists[] = { "/usr/lib/sandbox/monitor", "/etc/sandbox/monitor", 0 };
+    struct stat sst;
+    if (listed_in("monitor") && stat("/run/sysinfo", &sst) == 0) add(RX_FS_VIEW_RO, "/run/sysinfo", "");
+    // lab: FoxLabs' assistant for apps (AI4, 2026-12-22): /svc/lab-app,
+    // where labd answers an app's question with no tools (never /svc/lab).
+    // The permission, or the image's list /usr/lib/sandbox/lab (its own
+    // apps, as monitor: so older systems' rpg meets no new word)
+    if (perm("lab") || listed_in("lab")) add(RX_FS_VIEW_OPEN, "/svc/lab-app", "");
+}
+
+// Whether the app is in /usr/lib/sandbox/NAME (the image's) or
+// /etc/sandbox/NAME (an administrator's): an ID a line
+static int listed_in(const char *name) {
+    char lists[2][96];
+    snprintf(lists[0], sizeof lists[0], "/usr/lib/sandbox/%s", name);
+    snprintf(lists[1], sizeof lists[1], "/etc/sandbox/%s", name);
     int listed = 0;
-    for (int f = 0; lists[f] && !listed; f++) {
+    for (int f = 0; f < 2 && !listed; f++) {
         FILE *mf = fopen(lists[f], "r");
         if (!mf) continue;
         char line[200];
@@ -292,8 +308,7 @@ static void build_view(const char *home) {
         }
         fclose(mf);
     }
-    struct stat sst;
-    if (listed && stat("/run/sysinfo", &sst) == 0) add(RX_FS_VIEW_RO, "/run/sysinfo", "");
+    return listed;
 }
 
 // FILE (from the current folder if relative) into the view, at its own

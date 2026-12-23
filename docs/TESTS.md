@@ -716,7 +716,9 @@ the desktop with a USB tablet: the key typed into the setup and kept,
 four kinds ticked and saved, a question asked with the button (two
 requests, the conversation and `sent/` kept in `~/Lab`, 0700), Save as a
 note, Show what was sent, and the Sound start (the audio report made,
-reviewed, saved, attached, asked with it). 12 checks.
+reviewed, saved, attached, asked with it), then Add to a report (the
+conversation in that report, its manifest and its packed copy; 2026-12-22).
+13 checks.
 
 `scripts/run-lb5-test.sh` (2026-12-10, AI8-lite): sending at the console,
 rustux.com's inbox (`web/diag`) under the host's `php -S` at 10.0.2.2.
@@ -860,17 +862,20 @@ test`'s, in `userspace/rust/rpg/src/app.rs` (`docs/FOXDEN.md`).
 `scripts/run-sandbox-test.sh` (QEMU, the live desktop with QEMU's user
 network; it needs cargo): two apps built on the host around `sandtest`,
 which tries to leave its sandbox: Aardvark asks for no permissions, Abacus
-for `network` and `files:documents`. At the console, `appctl view` and
+for `network`, `files:documents` and `lab`. At the console, `appctl view` and
 `appctl permissions` show what each gets, and a line in
 `~/.config/apps/permissions` narrows Abacus (its view loses the network).
 Applications starts both (`appctl run ID`); each checks that it reads its
 own manifest and data, `/usr` and `/dev/null`, and nothing else: not
 `/etc/shadow`, `/bin`, another app, `~/secret` (also not through a link
-it makes in its data folder, or `..`), not `/svc/auth` or
-`/svc/packages`, not writing its own folder, not starting `/bin/shell`;
-`process_set_creds` and `debug_write` are refused by the job policy (the
-apps run as root here, so nothing else would stop them). Only Abacus
-reaches the test's server at 10.0.2.2 and reads and writes `~/Documents`.
+it makes in its data folder, or `..`), not `/svc/auth`,
+`/svc/packages` or `/svc/lab`, not writing its own folder, not starting `/bin/shell`;
+`process_set_creds`, `debug_write` and `system_get_firmware` (the
+computer's make and model) are refused by the job policy (the apps run as
+root here, so nothing else would stop them). Only Abacus reaches the
+test's server at 10.0.2.2, reads and writes `~/Documents`, and has
+`/svc/lab-app` in its view (`appctl view`) and an answer from it to
+`status` (`rx_lab_app`; Aardvark gets ENOENT).
 Both windows come. As a control, the same `sandtest` started at the
 console without `appctl` must fail most of its checks.
 
@@ -1060,15 +1065,36 @@ themes; aarch64 and riscv64 beyond `runtests helix`.
 ## Site suite test (0.2.63, 2026-12-22)
 
 `scripts/run-site-suite-test.sh` (AI2b R5, `docs/LAB.md` "The site suite
-every night"; about 8 minutes): `scripts/run-site-suite.sh` run twice in
-QEMU on two pages served from the build machine (`--sites`, 20 s each).
+every night"; about 10 minutes): `scripts/run-site-suite.sh` run twice in
+QEMU on two pages served from the build machine (`--sites`, 35 s each).
 The first run makes the baseline (exit 0). Then page A is broken on
-purpose (another colour, a script error, a 5 s wait before the server
-answers); page B stays. The second run must exit 1, its summary name page
+purpose (another colour, a script error, a 12 s wait before the server
+answers: a load time counts from the browser's start, 8-9 s in QEMU, so a
+shorter wait was lost in it); page B stays. The second run must exit 1, its summary name page
 A (the screen's regions, the new page error, slower) and not B, keep A's
 screenshots (before and now) and log beside it, and become the baseline.
-7 checks. Not tested: the default list over the internet, and cron (not
+A third run with `--rules` (2026-12-22): page A, still broken, fails its
+`load<=2` and `no-page-errors`, page B passes its own and is not named; a
+rules file with an unknown rule stops before QEMU (exit 2, its line).
+10 checks. Not tested: the default list over the internet, and cron (not
 installed; the line is in `docs/LAB.md`).
+
+## Firmware names and compatibility report test (2026-12-22)
+
+`scripts/run-hwreport-test.sh` (FoxLabs AI1, `docs/LAB.md` "The
+firmware's names and the compatibility report"; about 2 minutes): QEMU
+given SMBIOS names of its own (with serial numbers and a UUID), an EHCI
+controller and an empty NVMe disk. `hwinfo` shows OVMF's vendor and the
+UEFI version, the computer's maker, model, version and family and the
+board's; `--json` has them under `system.firmware`; the serial numbers and
+the UUID are nowhere; `hwinfo --plain` names the EHCI controller "not
+supported yet" in plain words and not the e1000e card; `rustica-install
+--dry-run --yes` says how many devices are not fully supported and logs
+them. 7 checks. Settings > About > Hardware is checked by the overflow
+test (its report line against hwinfo's count, and nothing past its
+column). The installer test's A1 goes through the installer's "This
+computer" screen (Enter). Not tested: Explain clicked, aarch64 and riscv64 (the same code, their
+firmware's SMBIOS not checked), a real PC's tables.
 
 ## Network boot test (0.2.63, 2026-12-22)
 

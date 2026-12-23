@@ -11,7 +11,7 @@
 //!   lab key                         read a key on stdin, check it, keep it (labd)
 //!   lab forget                      forget the key
 //!   lab on | off                    turn the assistant on or off
-//!   lab allow KIND... | deny KIND...   hardware drivers logs source reports web
+//!   lab allow KIND... | deny KIND...   hardware drivers logs source reports web project apps
 //!   lab model NAME                  e.g. claude-sonnet-5-5
 //!   lab budget month|project USD    the monthly budget, each project's
 //!   lab usage                       costs this month, by project, the last requests
@@ -282,8 +282,8 @@ fn keep_sent(dir: &Option<String>, v: &Value) {
     let _ = std::io::stdout().flush();
 }
 
-fn rustica_apps_kinds() -> [&'static str; 7] {
-    ["hardware", "drivers", "logs", "source", "reports", "web", "project"]
+fn rustica_apps_kinds() -> [&'static str; 8] {
+    ["hardware", "drivers", "logs", "source", "reports", "web", "project", "apps"]
 }
 
 fn project_cmd(args: &[String]) {

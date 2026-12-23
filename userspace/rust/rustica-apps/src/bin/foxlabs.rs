@@ -59,6 +59,7 @@
 
 use rustica_apps::diag;
 use rustica_apps::diagcmp;
+use rustica_apps::hw::{Dev, problem};
 use rustica_ui::rustica_window as rw;
 use rustica_ui::ui::{Column, Row};
 use rustica_ui::{Control, Icon, Ui};
@@ -80,71 +81,8 @@ mod projects;
 #[path = "foxlabs/assistant.rs"]
 mod assistant;
 
-#[derive(Clone, Default)]
-struct Dev {
-    bus: String,
-    place: String,
-    vendor: String,
-    device: String,
-    class: String,
-    name: String,
-    family: String,
-    driver: String,
-    state: String,
-    status: String,
-    support: String,
-    works: String,
-    missing: String,
-    note: String,
-    restarts: u64,
-}
-
 fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
-}
-
-fn dev_of(v: &Value) -> Dev {
-    Dev {
-        bus: s(v, "bus"),
-        place: s(v, "where"),
-        vendor: s(v, "vendor"),
-        device: s(v, "device"),
-        class: s(v, "class"),
-        name: s(v, "name"),
-        family: s(v, "family"),
-        driver: s(v, "driver"),
-        state: s(v, "state"),
-        status: s(v, "status"),
-        support: s(v, "support"),
-        works: s(v, "works"),
-        missing: s(v, "missing"),
-        note: s(v, "note"),
-        restarts: v.get("restarts").and_then(|x| x.as_u64()).unwrap_or(0),
-    }
-}
-
-/// Something about this device worth the user's attention
-fn problem(d: &Dev) -> Option<String> {
-    if d.state == "gave up" {
-        return Some(format!("its driver {} gave up after ending five times in a row", d.driver));
-    }
-    if d.state == "unbound" {
-        return Some(format!("its driver {} was stopped by hand", d.driver));
-    }
-    if d.status.starts_with("error") {
-        return Some(format!("{} says: {}", d.driver, d.status));
-    }
-    if d.restarts >= 3 {
-        return Some(format!("its driver {} was restarted {} times", d.driver, d.restarts));
-    }
-    if d.state == "failed" {
-        return Some(if d.note.is_empty() { "the kernel could not set it up".into() } else { d.note.clone() });
-    }
-    let important = ["network", "wifi", "gpu", "audio", "storage", "usb", "input", "bluetooth"].contains(&d.family.as_str());
-    if important && (d.support == "none" || d.support == "unknown") {
-        return Some(format!("no driver: {}", if d.missing.is_empty() { "not supported yet" } else { &d.missing }));
-    }
-    None
 }
 
 #[derive(Clone)]
@@ -618,12 +556,12 @@ struct App {
 impl App {
     fn load(&mut self) {
         let text = run("/bin/hwinfo", &["--json"]);
-        match serde_json::from_str::<Value>(&text) {
-            Ok(v) => {
-                self.devs = v.get("devices").and_then(|d| d.as_array()).map(|a| a.iter().map(dev_of).collect()).unwrap_or_default();
+        match rustica_apps::hw::parse(&text) {
+            Ok((v, devs)) => {
+                self.devs = devs;
                 self.sys = v;
             }
-            Err(e) => self.status = format!("hwinfo's answer could not be read: {e}"),
+            Err(e) => self.status = e,
         }
         self.loaded = Some(Instant::now());
     }

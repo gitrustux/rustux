@@ -77,9 +77,33 @@ states and the events itself, and `hwinfo` puts the rest together.
   up), `--device WHERE` (with the driver's last lines), `--events`,
   `--json` (what FoxLabs reads).
 
-Not yet: the firmware's vendor and the SMBIOS names, the ACPI devices
-(an AML interpreter, phase P), the compatibility report in Settings and
-the installer (with the FoxLabs app, `_stepLB2`).
+Not yet: the ACPI devices (an AML interpreter, phase P).
+
+### The firmware's names and the compatibility report (2026-12-22)
+
+- **The firmware's names**: the kernel (`src/smbios.rs`) reads, before
+  ExitBootServices, the UEFI firmware's vendor and revision and, from the
+  SMBIOS tables (3.0's entry point first, else 2.x's), the BIOS's vendor,
+  version and date (type 0), the computer's maker, model, version and
+  family (type 1) and the board's (type 2). Serial numbers, UUIDs and asset
+  tags are left out: they name the machine. A maker's placeholder ("To be
+  filled by O.E.M.", "Default string") counts as empty. Anyone reads them
+  with `system_get_firmware` (0x9E, `key=value` lines); `hwinfo` prints
+  Firmware, Computer and Board lines, and `--json` has them in
+  `system.firmware` by their keys (`system.product`, `bios.version`...).
+- **The compatibility report**: Settings > About > Hardware lists every
+  device, what needs attention first, then what is not supported, in part,
+  untested, and what works; each in plain words ("Wi-Fi: AX201: Not
+  supported yet (no driver: firmware and WPA)"), with **Explain…** for one
+  that does not fully work (FoxLabs' assistant asked why, `foxlabs --ask`)
+  and Open FoxLabs. About shows the computer, its board and its firmware
+  above it. The wording is `rustica-apps`' `hw.rs`, shared with FoxLabs.
+- **The installer** shows "This computer" before the disk: what Rustica
+  does not fully drive on it, from `hwinfo --plain` (a line a device, the
+  same words), and writes them to its log. With `--yes` it says how many
+  in one line.
+- The hardware database now tells USB controllers apart: EHCI, OHCI and
+  UHCI have no driver (they were counted as xHCI's "full").
 
 ## The FoxLabs app and the beaker (2026-12-10, `_stepLB2`)
 
@@ -137,9 +161,9 @@ assistant (AI3, AI4) will read.
   path printed); `foxlabs --run-suite --sites FILE --secs N` runs the
   suite at start.
 
-Not yet: Settings > About > Hardware (FoxLabs' Overview is the report
-for now), IPv6 addresses in the redaction, the suite's own pass/fail
-rules per site (it measures; comparing two runs is by eye).
+Since then: IPv6 addresses are redacted (LB4, 2026-12-10), two runs are
+compared and sites have rules of their own (`run-site-suite.sh`, 0.2.63),
+and Settings > About > Hardware is the report (2026-12-22).
 
 ## LB3: the laptop's findings (2026-12-10, `_stepLB3`)
 
@@ -430,11 +454,48 @@ FoxLabs' new **Assistant** tab (`foxlabs/assistant.rs`):
   assistant about it" attaches the chosen report (a crash report: "Explain
   this crash"). `foxlabs --ask TEXT [--attach REPORT] [--ask-now]`.
 
-Not yet, from the plan: a `lab` permission for sandboxed apps (FoxLabs is
-a system program, and no app reaches `/svc/lab`), System Monitor's and
-Settings > About's Explain buttons, adding a conversation to a report,
-and checking the assistant against the laptop's headphones (the owner's
-test, with their key).
+- **Add to a report** (2026-12-22): the conversation, as its note's
+  Markdown, goes into the last report attached to it whose folder is
+  there (else the newest in `~/Diagnostics`) as
+  `conversations/ID.md`: redacted with the report's own placeholders (the
+  same value, the same `mac1`; new values the next numbers, the private
+  map kept up to date), listed in its manifest, its packed copy packed
+  again. It is reviewed and sent with the report, like the rest
+  (`diag::add_file`).
+- Settings > About > Hardware has Explain buttons too (2026-12-22, above).
+
+### Questions from apps (2026-12-22)
+
+FoxLabs is a system program; sandboxed apps never reach `/svc/lab`. labd
+publishes a second endpoint, `/svc/lab-app`, before it gives up root, for
+apps with the **`lab`** permission (FoxDen asks for it like the others:
+"Ask FoxLabs' assistant (only what the app sends; off until you allow apps
+in FoxLabs)"). An image's own apps can be given it in
+`/usr/lib/sandbox/lab` (one app id a line, the admin's
+`/etc/sandbox/lab` too): System Monitor (`org.rustica.sysmon`) is listed.
+`appctl` puts `/svc/lab-app` in the sandbox's view for them only.
+
+What the endpoint takes, and nothing else ("not for apps: OP"):
+
+- `{"op":"status"}`: `{"event":"done","on":B,"apps":B}`, whether the
+  assistant is on and whether apps may ask.
+- `{"op":"ask","text":"..."}` (cut at 16 KiB): only if the eighth box in
+  the settings, **"Questions from apps"**, is ticked (unticked like the
+  others). One round, no tools, no reports, no development mode, no web
+  search: the model sees only the text, with a note that it comes from an
+  app. Counted in the month's budget under the project "apps". The app
+  gets the text events and a last `{"event":"done","cost","stop"}`: not
+  the conversation's id or the requests, which stay in labd's log.
+
+The C side is `rx_lab_app()` in `<rustux/lab.h>`; Rust apps have
+`rustica_ui::lab::{status, ask}`. System Monitor's Processes tab shows
+**Explain…** for the selected process when both are true (it asks every
+minute): what the program is and whether its CPU and memory look normal,
+from its name, user and numbers only (the machine's CPUs and memory too). The answer is shown under
+the list, with Close.
+
+Not yet: checking the assistant against the laptop's headphones (the
+owner's test, with their key).
 
 Tested against a stand-in for the provider (`scripts/lab-standin.py`):
 `run-lb9-test.sh` and `run-lb9-gui-test.sh`.
@@ -837,6 +898,22 @@ the internet; `--sites FILE` takes another (one address a line). A site
 that changes its page by itself every day (news, video) is named every
 night: the regions say where, and a list of local pages is the steady
 check.
+
+**Rules per site** (`--rules FILE`, 2026-12-22): a line a site (`URL
+RULE...`; a URL ending in `*` is every address it starts):
+
+```
+https://rustux.com/        loads load<=8 no-crash no-page-errors
+https://www.youtube.com/*  loads ignore-screen=top-right ignore-errors=doubleclick
+```
+
+`loads`, `load<=SECS`, `no-crash`, `no-page-errors` or `page-errors<=N`
+are checked on every run, the first one too ("fails its rule load<=8 s
+(it took 11.2 s)"); `ignore-errors=REGEX` takes page errors it matches out
+of both the rules and the comparison, `ignore-screen=REGION,...` (top-left
+to bottom-right) the regions that change by themselves. The file is
+checked before QEMU starts (`scripts/site-suite-rules.py FILE`): an
+unknown rule is exit 2, with its line.
 
 ### Booting a test build over the network (R6)
 
