@@ -1,0 +1,13 @@
+which - the file a command runs from
+
+USAGE
+    which [-a] NAME...
+
+    The first file named NAME in a folder of $PATH, as the shell looks
+    for it (anything but a folder). A NAME with a / is checked as it is.
+    -a  every one in $PATH, in order
+    The exit status is 1 if a NAME is not found.
+
+EXAMPLES
+    which grep
+    which -a ls

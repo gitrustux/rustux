@@ -12,13 +12,14 @@ mod archive;
 mod grep;
 mod less;
 mod man;
+mod small;
 mod util;
 
 use std::ffi::OsString;
 
 const COMMANDS: &[&str] = &[
     "grep", "egrep", "fgrep", "less", "more", "man", "edit", "nano", "tar", "gzip", "gunzip", "zcat", "find",
-    "xargs", "diff", "cmp",
+    "xargs", "diff", "cmp", "which", "file", "tree",
 ];
 
 fn main() {
@@ -61,6 +62,9 @@ fn main() {
             let r = if name == "diff" { diffutilslib::diff::main(it) } else { diffutilslib::cmp::main(it) };
             if r == std::process::ExitCode::SUCCESS { 0 } else { exit_code_of(r) }
         }
+        "which" => small::which_main(args),
+        "file" => small::file_main(args),
+        "tree" => small::tree_main(args),
         _ => {
             eprintln!("tools: unknown command {name}");
             127

@@ -1,0 +1,17 @@
+file - what a file holds
+
+USAGE
+    file [-b] PATH...
+
+    Looks at the first bytes (not the name): ELF programs (bits, kind,
+    CPU), gzip (an rpg package is a gzipped tar), tar, zip, zstd, xz,
+    bzip2, PNG (with its size), JPEG, GIF, WebP, PDF, fonts, sounds,
+    SQLite databases; text as ASCII or UTF-8, JSON, HTML, XML, scripts by
+    their #! line, and CRLF line endings; "data" for anything else.
+    Folders, links and empty files are named so.
+    -b  without the file's name
+    The exit status is 1 if a file cannot be opened.
+
+EXAMPLES
+    file /bin/hwinfo
+    file -b ~/Downloads/*

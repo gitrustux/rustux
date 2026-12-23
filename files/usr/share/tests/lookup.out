@@ -1,0 +1,51 @@
+/bin/tree
+which-says-1
+/bin/ls
+/tmp/rt-lookup/tools/bin/mytool
+./tools/bin/mytool
+a-folder-is-not-a-command
+a.txt: ASCII text
+b.txt: UTF-8 text, with CRLF line endings
+s.sh: sh script, executable
+c.json: JSON text
+p.html: HTML document
+blob: data
+empty: empty
+z.gz: gzip compressed data
+tools: directory
+ELF 64-bit LSB
+nowhere: cannot open (No such file or directory)
+file-says-1
+t
+├── one
+│   ├── a
+│   └── deep
+│       └── b
+├── top
+└── two
+    └── c
+
+3 directories, 4 files
+t
+├── one
+├── top
+└── two
+
+2 directories, 1 file
+t
+├── one
+│   └── deep
+└── two
+
+3 directories
+t
+├── .hidden
+├── one
+├── top
+└── two
+
+2 directories, 2 files
+t/top [not a folder]
+
+0 directories, 0 files
+tree-says-1

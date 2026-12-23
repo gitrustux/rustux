@@ -89,6 +89,9 @@ find tools
 xargs tools
 diff tools
 cmp tools
+which tools
+file tools
+tree tools
 sh shell
 
 # FAT tools (step 14)

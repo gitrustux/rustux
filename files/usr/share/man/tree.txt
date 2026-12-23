@@ -1,0 +1,16 @@
+tree - the folders and files below a folder
+
+USAGE
+    tree [-a] [-d] [-L DEPTH] [DIR...]
+
+    Each DIR (the current folder if none) and everything below it, sorted
+    by name, then how many folders and files. Links are shown with where
+    they point, not followed.
+    -a        hidden files (names starting with .) too
+    -d        folders only
+    -L DEPTH  at most DEPTH levels
+
+EXAMPLES
+    tree
+    tree -L 2 /etc
+    tree -d ~/Documents
