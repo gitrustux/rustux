@@ -263,7 +263,7 @@ the numbered system release, publishes its packages and the live image
 | Desktop | `WINDOWS.md`, `GUI.md`, `SESSION.md`, `APPS.md` |
 | Apps and packages | `PACKAGES.md`, `FOXDEN.md`, `BROWSER.md` |
 | Server | `SERVER.md` (nginx, PHP, SQLite) |
-| Process | `TESTS.md`, `RELEASES.md`, `ROADMAP.md`, `HISTORY.md`, `FEATURES.md` |
+| Process | `CHECKLIST.md` (what is left), `INFO.md` (what is done, as release notes), `TESTS.md`, `RELEASES.md`, `ROADMAP.md`, `HISTORY.md`, `FEATURES.md` |
 
 ## License
 

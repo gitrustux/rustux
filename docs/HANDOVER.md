@@ -304,7 +304,9 @@ programs changed with the C library; `publish-apps.sh` refuses a
 published version with other contents). **CHECKLIST.md is in the
 repository now** (`docs/CHECKLIST.md`, from the server's copy of
 2026-12-08 with the 2026-12-20 notes appended; the items done ticked):
-keep it current here. **The build service's design**
+keep it current here (2026-12-23: split in two, `docs/CHECKLIST.md`
+what is left and `docs/INFO.md` what is done, as release notes; LABS.md's
+open steps moved into the checklist). **The build service's design**
 (`docs/design/app-build-service.md`) waits for the owner's review: no
 code until then.
 
