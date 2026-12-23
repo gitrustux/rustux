@@ -276,7 +276,7 @@ Server handoff: `prod/_step10/apply.sh`, then **rebuild the live image**. Detail
 
 - [x] Terminal in the console: a VT100/xterm cell grid (cursor movement, erase, insert/delete, scroll regions, 16/256/24-bit colours, bold/underline/reverse, alternate screen, cursor visibility, save/restore), screen size in `system_get_stats` and `ioctl(TIOCGWINSZ)`, 500 lines of scrollback on Shift+PgUp/PgDn, UTF-8 with box drawing, blocks, ✓ • → and accented Latin letters (ä ö ü ß é ...); scrolling moves pixels instead of redrawing
 - [x] Keyboard: PS/2 and USB send HID key events; `init` turns them into xterm sequences (arrows, Home/End, PgUp/PgDn, Insert/Delete, F1-F12, modifier parameters), Ctrl and Alt combinations, Caps/Num Lock, repeats held USB keys; layouts: US built in, `de` and `uk` in `/usr/share/keymaps`, chosen in `/etc/keymap`, switched with the shell's `loadkeys`
-- [x] Line discipline: cooked mode (echo, Backspace, Ctrl+W/U, Ctrl+C, Ctrl+D) and raw mode via `termios` (`tcgetattr`/`tcsetattr`/`cfmakeraw`, `VMIN`/`VTIME`), window size. No Ctrl+Z (no job control or signals yet)
+- [x] Line discipline: cooked mode (echo, Backspace, Ctrl+W/U, Ctrl+C, Ctrl+D) and raw mode via `termios` (`tcgetattr`/`tcsetattr`/`cfmakeraw`, `VMIN`/`VTIME`), window size. Ctrl+Z raises the suspend signal (job control, 2026-12-23)
 - [x] Shell line editing: cursor and word movement, Home/End, Delete, Ctrl+A/E/K/U/W/L, history (Up/Down, 200 lines), Tab completion of commands and paths (second Tab lists)
 - [x] **Rust standard library on Rustux**: decided in `docs/RUST.md`: (c) build for `x86_64-unknown-linux-musl` and link against the Rustux C library, which provides the part of musl's ABI std uses (`userspace/build-rust.sh`, `userspace/rust/rxld.sh`). (a) Fuchsia and (b) a custom target were weighed; (b) stays the long-term option
 - [x] Library: threads (`pthread`, mutexes, condition variables, keys, once), TLS through the FS base (new `object_set_property(REGISTER_FS)`), futexes emulated in the library, `posix_spawn`/`waitpid`/`kill`, `poll`, `mmap`, `fcntl`/`ioctl`, `*at` calls, `getopt`, `strtod`, `printf` floating point, aligned allocation, thread-safe `malloc` and file calls, musl layouts of `stat`/`dirent`; `fsd` serves `/dev/null` and `/dev/zero`
@@ -284,7 +284,7 @@ Server handoff: `prod/_step10/apply.sh`, then **rebuild the live image**. Detail
 - [x] QEMU: 1, 4 and 12 CPUs, 128 MB, PS/2 and USB (typing, editing, key repeat); all earlier tests pass; `poweroff` works
 - [x] **Laptop test**: history and Tab completion, `termtest`, Shift+PgUp, `threadtest`, `hello-std`, `loadkeys de`, both keyboards all pass (2026-11-05)
 - [x] stdio `FILE` locking (0.2.57, 2026-12-21): a recursive lock per stream, `flockfile`/`ftrylockfile`/`funlockfile`, the `_unlocked` forms (`USERSPACE.md`)
-- [ ] Later: Ctrl+Z (job control: SIGSTOP and SIGCONT are not supported). Done: double-width characters (S2, 2026-12-22, `run-terminal-wide-test.sh`); history kept across reboots (`~/.shell_history`, 2026-12-09); signals to programs (SV2b, 2026-12-08: `USERSPACE.md` "Signals"; Ctrl+C ends the foreground)
+- [ ] Later: a raw-mode program's mode given back after `fg`; process groups. Done: Ctrl+Z, `jobs`, `fg`, `bg`, SIGSTOP and SIGCONT (2026-12-23, `run-jobs-test.sh`); double-width characters (S2, 2026-12-22, `run-terminal-wide-test.sh`); history kept across reboots (`~/.shell_history`, 2026-12-09); signals to programs (SV2b, 2026-12-08: `USERSPACE.md` "Signals"; Ctrl+C ends the foreground)
 - **Done when:** a full-screen test program draws with escape sequences and reads keys in raw mode, the shell has history and Tab completion, and a Rust program using `std` (files, threads, spawning a process) runs on QEMU and the laptop ✅
 
 ### Step 11: Core commands ✅ (rustux `faa5df9`, rustica `21b6ca2`, apps `4c43fb3a`)
@@ -304,7 +304,7 @@ Server handoff: `prod/_step11/apply.sh` (pushes rustux, rustica and apps), then 
 - [x] QEMU: `runtests` 6/6, systest 39, fstest 64, libctest 50, threadtest 15, hello-std 28, objtest 94, ipctest 31, spawntest 300, smptest 6 (4 CPUs), 128 MB with USB keyboard; the done-when session (list/create/copy/move/edit/search/delete, the pipeline, a script), `tail -f`, `top`, `man`
 - [x] **Laptop test**: the list `apply.sh` prints (runtests, file session, `edit`, pipeline, `man`, `tar`, `top`, `tail -f`, earlier tests) all pass (2026-11-05)
 - [x] `ls -l` "total" (0.2.57): files on FAT and in memory count their space in 4 KiB pieces, as Linux's tmpfs (a small file is 4, not 0)
-- [ ] Later: JSON output for the uutils commands (the checklist's default); hard and symbolic links; `awk`, `sed`; `vi`
+- [ ] Later: JSON output for the uutils commands (the checklist's default); `awk`, `sed`; `vi` (hard and symbolic links: done, see the file system's step)
 - [x] `which`, `file` and `tree` in `tools` (2026-12-22; man pages; `runtests lookup`)
 - **Done when:** a session on the live image (QEMU and laptop) can list, create, copy, move, edit, search and delete files, use pipelines such as `cat f | sort | uniq -c | sort -n | head`, run a shell script, and the command test suite passes ✅. **End of phase A: a usable command line, with files in memory**
 

@@ -51,6 +51,12 @@ static void interrupt(rx_ldisc_t *ld) {
     rx_object_signal_peer(ld->ch, 0, RX_CONSOLE_SIGNAL_INTERRUPT);
 }
 
+static void suspend(rx_ldisc_t *ld) {
+    echo(ld, "^Z\n", 3);
+    ld->line_len = 0;
+    rx_object_signal_peer(ld->ch, 0, RX_CONSOLE_SIGNAL_SUSPEND);
+}
+
 // Cooked mode: edit the line, send it on Enter
 static void cooked(rx_ldisc_t *ld, const char *s, size_t n) {
     if (n > 1 && s[0] == 0x1B) return; // arrows, function keys: no line editing here
@@ -85,6 +91,9 @@ static void cooked(rx_ldisc_t *ld, const char *s, size_t n) {
     case 0x03: // Ctrl+C
         if (ld->lflag & LF_ISIG) interrupt(ld);
         break;
+    case 0x1A: // Ctrl+Z
+        if (ld->lflag & LF_ISIG) suspend(ld);
+        break;
     case 0x04: // Ctrl+D: end of input on an empty line, else send the line as is
         send_input(ld, ld->line, ld->line_len);
         ld->line_len = 0;
@@ -107,6 +116,10 @@ void rx_ldisc_key(rx_ldisc_t *ld, const char *key, size_t n) {
     if (!(ld->lflag & LF_ICANON)) {
         if ((ld->lflag & LF_ISIG) && n == 1 && s[0] == 0x03) {
             interrupt(ld);
+            return;
+        }
+        if ((ld->lflag & LF_ISIG) && n == 1 && s[0] == 0x1A) {
+            suspend(ld);
             return;
         }
         echo(ld, s, n);

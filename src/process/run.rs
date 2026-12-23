@@ -166,9 +166,49 @@ pub fn is_killed() -> bool {
     }
 }
 
-/// Exit the current thread if it was killed. Called on the way back to
-/// user mode.
+/// Exit the current thread if it was killed, or wait while its process
+/// is stopped. Called on the way back to user mode.
 pub fn exit_if_killed() {
+    if is_killed() {
+        exit_thread();
+    }
+    if STOPPED.load(Ordering::Acquire) != 0 {
+        park_if_stopped();
+    }
+}
+
+/// Processes stopped now: while there are none, the way back to user mode
+/// does not look further
+static STOPPED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Stop a process (SIGSTOP, SIGTSTP; job control): each of its threads
+/// waits the next time it would return to user mode (one blocked in a
+/// call goes on waiting there, then stops)
+pub fn stop_process(p: &crate::kobj::task::Process) {
+    if !p.stopped.swap(true, Ordering::AcqRel) {
+        STOPPED.fetch_add(1, Ordering::AcqRel);
+        // (a thread running on another CPU stops at its next tick)
+    }
+}
+
+/// Let a stopped process go on (SIGCONT, or its end); whether it was stopped
+pub fn continue_process(p: &crate::kobj::task::Process) -> bool {
+    if !p.stopped.swap(false, Ordering::AcqRel) {
+        return false;
+    }
+    STOPPED.fetch_sub(1, Ordering::AcqRel);
+    for tid in p.thread_ids() {
+        wake(tid);
+    }
+    true
+}
+
+fn park_if_stopped() {
+    let Some((_, t)) = current_thread() else { return };
+    while t.process.stopped.load(Ordering::Acquire) && !is_killed() {
+        block_current(u64::MAX);
+    }
+    drop(t);
     if is_killed() {
         exit_thread();
     }
@@ -383,6 +423,7 @@ pub fn exit_thread() -> ! {
 /// thread belongs to it, this does not return. Takes the reference by value
 /// so nothing stays behind on a kernel stack that is never unwound.
 pub fn kill_process(process: alloc::sync::Arc<crate::kobj::task::Process>, code: i64) {
+    continue_process(&process); // (its threads then exit: they are killed)
     if let Some(threads) = process.begin_kill(code) {
         if threads.is_empty() {
             drop(process.finalize());

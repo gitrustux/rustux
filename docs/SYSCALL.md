@@ -945,9 +945,12 @@ bit N-1 of a 64-bit set.
   (`WIFSIGNALED`, `WTERMSIG` = N), unless every thread blocks it, when it
   waits (for `sigwait`). One with a handler waits in the process (or the
   thread) and raises **`SIGNAL_PENDING` (bit 4)** on every thread that
-  does not block it, and on the process while anything waits. SIGSTOP:
-  `ERR_NOT_SUPPORTED` (no job control). `ERR_BAD_STATE` for a process that
-  has ended.
+  does not block it, and on the process while anything waits. SIGSTOP
+  stops the process (its threads wait on their way back to user mode),
+  as do SIGTSTP, SIGTTIN and SIGTTOU when neither handled nor ignored;
+  SIGCONT lets it go on, then is handled or ignored like the others; both
+  act on the whole process even when sent to a thread (2026-12-23, job
+  control). `ERR_BAD_STATE` for a process that has ended.
 - `signal_take(uint64_t mask, uint32_t flags, uint64_t *out)`: take the
   waiting signals in `mask` the calling thread does not block (sent to it
   or to its process) into `*out`; flags 1: blocked ones too (`sigwait`);

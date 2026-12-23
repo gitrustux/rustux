@@ -114,7 +114,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "kill: %s: Operation not permitted\n", argv[i]);   // another user's (step 17)
             status = 1;
         } else if (f.r == RX_ERR_NOT_SUPPORTED) {
-            fprintf(stderr, "kill: %s: that signal is not supported (no job control)\n", argv[i]);
+            fprintf(stderr, "kill: %s: that signal is not supported\n", argv[i]);
             status = 1;
         } else if (f.r != RX_OK) {
             fprintf(stderr, "kill: %s: error %lld\n", argv[i], (long long)f.r);

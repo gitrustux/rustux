@@ -23,7 +23,7 @@ use crate::arch::types::RxStatus;
 use crate::sync::SpinMutex;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Who a process acts as (step 17): real, effective and saved user and
 /// group ids, supplementary groups, and the file mode creation mask.
@@ -236,6 +236,9 @@ pub struct Process {
     /// The koid of the process that made it (process_create, fork; 0: the
     /// kernel): getppid (SV2b)
     pub parent_koid: AtomicU64,
+    /// Stopped (SIGSTOP, SIGTSTP: Ctrl+Z) until SIGCONT: its threads wait
+    /// on their way back to user mode (process::run::stop_process)
+    pub stopped: AtomicBool,
     inner: SpinMutex<ProcInner>,
 }
 
@@ -276,6 +279,7 @@ impl Process {
             sig_ignored: AtomicU64::new(0),
             sig_pending: AtomicU64::new(0),
             parent_koid: AtomicU64::new(0),
+            stopped: AtomicBool::new(false),
             inner: SpinMutex::new(ProcInner { state: ProcState::Initial, threads: Vec::new(), return_code: 0, start_time: 0 }),
         });
         job.add_process(&p)?;

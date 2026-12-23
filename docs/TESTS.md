@@ -954,6 +954,15 @@ the top edge.
 
 ## Shell pipeline test (2026-12-22)
 
+`scripts/run-jobs-test.sh` (2026-12-23, `docs/USERSPACE.md` "The shell"
+and "Signals"): job control at the console in QEMU. `sleep 300` and
+Ctrl+Z: "[1]+  Stopped", `$?` 148, `jobs`; a loop writing a line a second
+(`sh -c`) stopped: no more lines; `bg`: lines again; `fg %2` and Ctrl+C:
+it ends and leaves `jobs`; a second stopped job, `fg %1` stopped again
+keeps its number, Ctrl+C leaves [2]; Ctrl+Z typed at the prompt does not
+stop the next command; `kill -STOP` and `-CONT`; `sigtest` (otherwise run
+only on arm64 and riscv64). About two minutes.
+
 `scripts/run-shell-pipe-test.sh` (0.2.62, S1, `docs/USERSPACE.md` "The
 shell"): `scripts/shell-pipe-test.sh` run at the console in QEMU. Built-ins,
 functions, aliases and compound commands in each place of a pipeline (a

@@ -857,7 +857,10 @@ pub fn sys_exception_entry(args: SyscallArgs) -> SyscallRet {
 // (process_signal) that nobody handles takes its default action here:
 // ignored (SIGCHLD, SIGCONT, SIGURG, SIGWINCH) or the process ends with
 // RETCODE_SIGNAL - N, unless every thread blocks it (then it waits:
-// sigwait). One with a handler waits in the process and raises
+// sigwait). SIGSTOP stops the process, and so do SIGTSTP, SIGTTIN and
+// SIGTTOU unless handled or ignored; SIGCONT lets it go on (and is then
+// handled or ignored as any other). Job control, 2026-12-23: the shell's
+// Ctrl+Z, fg and bg. One with a handler waits in the process and raises
 // SIGNAL_PENDING on every thread that does not block it; the C library
 // waits on its thread's handle beside what it waits for (poll, epoll,
 // sigsuspend, sleeps...) and the first thread to take it (signal_take)
@@ -867,7 +870,10 @@ pub fn sys_exception_entry(args: SyscallArgs) -> SyscallRet {
 /// Return code of a process ended by signal N: RETCODE_SIGNAL - N
 pub const RETCODE_SIGNAL: i64 = -2048;
 const SIGKILL: u32 = 9;
+const SIGCONT: u32 = 18;
 const SIGSTOP: u32 = 19;
+/// SIGTSTP, SIGTTIN, SIGTTOU: stop unless handled or ignored
+const DEFAULT_STOP: u64 = sbit(20) | sbit(21) | sbit(22);
 const fn sbit(n: u32) -> u64 {
     1u64 << (n - 1)
 }
@@ -902,11 +908,22 @@ pub fn send_signal(p: &Arc<Process>, thread: Option<&Arc<Thread>>, n: u32) {
         run::kill_process(p.clone(), RETCODE_SIGNAL - n as i64);
         return;
     }
+    if n == SIGSTOP {
+        run::stop_process(p);
+        return;
+    }
+    if n == SIGCONT {
+        run::continue_process(p);
+    }
     if p.sig_ignored.load(Acquire) & bit != 0 {
         return;
     }
     if p.sig_handled.load(Acquire) & bit == 0 {
         if DEFAULT_IGNORE & bit != 0 {
+            return;
+        }
+        if DEFAULT_STOP & bit != 0 {
+            run::stop_process(p);
             return;
         }
         let threads = threads_of(p);
@@ -969,16 +986,13 @@ pub fn sys_signal_mask(args: SyscallArgs) -> SyscallRet {
 }
 
 /// process_signal(handle, n): send signal n (1..=64) to a process (or a
-/// thread: to it alone). Rights and users as task_kill. SIGSTOP is not
-/// supported (no job control)
+/// thread: to it alone). Rights and users as task_kill. SIGSTOP and
+/// SIGCONT act on the whole process even when sent to a thread
 pub fn sys_process_signal(args: SyscallArgs) -> SyscallRet {
     let (h, n) = (args.arg_u32(0), args.arg_u32(1));
     ret((|| {
         if n == 0 || n > 64 {
             return Err(RxStatus::ERR_INVALID_ARGS);
-        }
-        if n == SIGSTOP {
-            return Err(RxStatus::ERR_NOT_SUPPORTED);
         }
         let (obj, rights) = lookup(h, 0)?;
         let (p, t) = match obj {

@@ -207,7 +207,11 @@ POSIX signals since 2026-12-08 (SV2b; the kernel's half in `SYSCALL.md`
 - **Sending**: `kill(pid, sig)` (`-pid` is pid: no process groups; 0 this
   process), `raise`, `pthread_kill`, the `kill` command (still ends a
   process at once whatever the signal it is given). SIGKILL ends a process
-  at once; SIGSTOP and SIGCONT are not supported (no job control).
+  at once. SIGSTOP stops it, and so do SIGTSTP, SIGTTIN and SIGTTOU when
+  not handled or ignored; SIGCONT lets it go on (2026-12-23, job control):
+  each thread stops on its way back to user mode, so one blocked in a call
+  stops when the call returns. No process groups: the shell signals each
+  process of the job itself.
 - **Default actions**: SIGCHLD, SIGCONT, SIGURG and SIGWINCH are ignored;
   every other signal ends the process (`WIFSIGNALED`, `WTERMSIG`), as on
   Linux (no core files).
@@ -399,7 +403,17 @@ was ignored, and such a loop read the console).
 `( ... )` runs in the shell with its variables,
 directory and options restored afterwards; `$(...)` captures through a
 file in `/tmp`. A program started with `&` runs on but is not followed
-(no job control: `jobs`, `fg`, `bg`, `wait` do nothing).
+(`wait` does nothing). **Job control** (2026-12-23): Ctrl+Z (the line
+discipline raises `RX_CONSOLE_SIGNAL_SUSPEND`, as Ctrl+C the interrupt)
+stops the programs in the foreground with SIGSTOP and keeps them as a job
+("[1]+  Stopped   sleep 300", `$?` 148); `jobs` lists them, `fg [%N]`
+continues one in the foreground (keeping its number), `bg [%N]` in the
+background; a finished one is told ("Done") before the next prompt, and
+stopped jobs end with the shell. Not yet: a program in raw mode (`less`,
+`edit`) does not get its mode back after `fg` until it sets it again
+(the shell cannot read the console's mode), commands run in the shell
+itself (built-ins, loops) cannot be stopped, and programs started with
+`&` are not jobs.
 
 ## Commands in `/bin`
 

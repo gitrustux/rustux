@@ -20,14 +20,15 @@
 //!   case WORD in PATTERN) ... ;; esac, functions NAME() { ...; }
 //! - built-ins: cd pwd export unset set shift local return break continue
 //!   exit source . eval read test [ echo true false : type alias unalias
-//!   wait umask exec history help clear loadkeys restart-kbd
+//!   wait umask exec history help clear loadkeys restart-kbd jobs fg bg
 //! - scripts: `shell FILE [ARGS]`, `shell -c COMMANDS`, or a file starting
 //!   with #!/bin/sh run as a program (the C library starts the interpreter);
 //!   set -e (stop on failure), set -x (print commands)
 //! - interactive: line editing, history and Tab completion (lineedit.h); the
 //!   console is in raw mode while a line is typed, cooked while programs
 //!   run; unfinished commands (an open `if`, quote or `|`) continue on the
-//!   next line after "> "; Ctrl+C ends what runs in the foreground
+//!   next line after "> "; Ctrl+C ends what runs in the foreground, Ctrl+Z
+//!   stops it (jobs, fg [%N], bg [%N]; stopped jobs end with the shell)
 //!
 //! Without fork, a pipeline whose parts are all programs runs them at the
 //! same time, connected by pipes; one with built-ins, functions or compound
@@ -35,6 +36,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <signal.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -1733,11 +1735,150 @@ static int status_of(int64_t code) {
 
 #define MAX_STAGES 32
 
-// Wait for processes (all in `job`), ending them all on Ctrl+C. Returns
-// the status of the one at `last`.
+// ---- job control (2026-12-23): Ctrl+Z stops what runs in the
+// foreground (SIGSTOP to its processes) and keeps it here; fg and bg let
+// it go on (SIGCONT), jobs lists them. A job's processes are the shell's
+// own handles; one that has ended is told before the next prompt.
+
+#define MAX_JOBS 16
+struct shjob {
+    int id, n, last, stopped;
+    rx_handle_t job, procs[MAX_STAGES];
+    char cmd[128];
+};
+static struct shjob jobs[MAX_JOBS];
+static int njobs;
+static char cur_cmd[128];   // the command line being run: its name in jobs
+static int fg_id;           // fg: the job keeps its number when stopped again
+
+static void signal_procs(rx_handle_t *procs, int n, int sig) {
+    for (int i = 0; i < n; i++)
+        if (procs[i]) rx_syscall(0x38, (int64_t)procs[i], sig, 0, 0, 0, 0);
+}
+
+// Keep a stopped foreground: its handles move here. Its number, or 0
+// when the table is full.
+static int add_job(rx_handle_t job, rx_handle_t *procs, int n, int last) {
+    if (njobs >= MAX_JOBS) return 0;
+    struct shjob *j = &jobs[njobs];
+    memset(j, 0, sizeof *j);
+    int id = fg_id;
+    if (!id)
+        for (id = 1;; id++) {
+            int used = 0;
+            for (int k = 0; k < njobs; k++) used |= jobs[k].id == id;
+            if (!used) break;
+        }
+    j->id = id;
+    j->n = n;
+    j->last = last;
+    j->stopped = 1;
+    if (job) rx_handle_duplicate(job, RX_RIGHT_SAME_RIGHTS, &j->job);
+    for (int i = 0; i < n; i++) {
+        j->procs[i] = procs[i];
+        procs[i] = 0;
+    }
+    snprintf(j->cmd, sizeof j->cmd, "%s", cur_cmd[0] ? cur_cmd : "(a program)");
+    njobs++;
+    return id;
+}
+
+static void drop_job(int k) {
+    if (jobs[k].job) rx_handle_close(jobs[k].job);
+    jobs[k] = jobs[--njobs];
+}
+
+// Jobs whose processes have all ended: told ("Done") and forgotten
+static void reap_jobs(void) {
+    for (int k = 0; k < njobs; k++) {
+        struct shjob *j = &jobs[k];
+        int left = 0;
+        for (int i = 0; i < j->n; i++) {
+            if (!j->procs[i]) continue;
+            if (rx_object_wait_one(j->procs[i], RX_PROCESS_TERMINATED, 0, 0) == RX_OK) {
+                rx_wait_process(j->procs[i]);
+                j->procs[i] = 0;
+            } else {
+                left++;
+            }
+        }
+        if (!left) {
+            if (interactive) fprintf(stderr, "[%d]   Done                    %s\n", j->id, j->cmd);
+            drop_job(k--);
+        }
+    }
+}
+
+// %N or N: that job; none: the newest (a stopped one first for fg)
+static int pick_job(int argc, char **argv, int want_stopped) {
+    if (argc > 1) {
+        int id = atoi(argv[1][0] == '%' ? argv[1] + 1 : argv[1]);
+        for (int k = 0; k < njobs; k++)
+            if (jobs[k].id == id) return k;
+        return -1;
+    }
+    for (int k = njobs - 1; k >= 0; k--)
+        if (!want_stopped || jobs[k].stopped) return k;
+    return njobs - 1;
+}
+
+static int wait_foreground(rx_handle_t job, rx_handle_t *procs, int n, int last);
+
+static int cmd_jobs(void) {
+    reap_jobs();
+    for (int k = 0; k < njobs; k++)
+        printf("[%d]%c  %-22s  %s\n", jobs[k].id, k == njobs - 1 ? '+' : ' ', jobs[k].stopped ? "Stopped" : "Running", jobs[k].cmd);
+    return 0;
+}
+
+// fg: it goes on in the foreground; bg: in the background
+static int cmd_fg(int argc, char **argv, int bg) {
+    reap_jobs();
+    int k = pick_job(argc, argv, !bg);
+    if (k < 0) {
+        fprintf(stderr, "%s: %s: no such job\n", argv[0], argc > 1 ? argv[1] : "current");
+        return 1;
+    }
+    struct shjob j = jobs[k];
+    if (bg) {
+        if (!j.stopped) {
+            fprintf(stderr, "bg: job %d is already running\n", j.id);
+            return 0;
+        }
+        signal_procs(j.procs, j.n, SIGCONT);
+        jobs[k].stopped = 0;
+        fprintf(stderr, "[%d]+ %s &\n", j.id, j.cmd);
+        return 0;
+    }
+    jobs[k] = jobs[--njobs];   // (wait_foreground keeps it again on Ctrl+Z)
+    printf("%s\n", j.cmd);
+    fflush(stdout);
+    snprintf(cur_cmd, sizeof cur_cmd, "%s", j.cmd);
+    signal_procs(j.procs, j.n, SIGCONT);
+    fg_id = j.id;
+    int st = wait_foreground(j.job, j.procs, j.n, j.last);
+    fg_id = 0;
+    if (j.job) rx_handle_close(j.job);
+    return st;
+}
+
+// The shell leaves: its stopped jobs would wait forever, so they end
+static void end_jobs(void) {
+    for (int k = 0; k < njobs; k++) {
+        if (!jobs[k].stopped) continue;
+        if (jobs[k].job) rx_task_kill(jobs[k].job);
+        for (int i = 0; i < jobs[k].n; i++)
+            if (jobs[k].procs[i]) rx_task_kill(jobs[k].procs[i]);
+    }
+}
+
+// Wait for processes (all in `job`), ending them all on Ctrl+C, stopping
+// them on Ctrl+Z (kept as a job: 148, as SIGTSTP in a Unix shell).
+// Returns the status of the one at `last`.
 static int wait_foreground(rx_handle_t job, rx_handle_t *procs, int n, int last) {
     int64_t codes[MAX_STAGES];
     int left = 0;
+    if (console) rx_object_signal(console, RX_CONSOLE_SIGNAL_SUSPEND, 0);  // (one typed at the prompt)
     for (int i = 0; i < n; i++) {
         codes[i] = 127;
         if (procs[i]) left++;
@@ -1750,8 +1891,20 @@ static int wait_foreground(rx_handle_t job, rx_handle_t *procs, int n, int last)
             items[m] = (rx_wait_item_t){ procs[i], RX_PROCESS_TERMINATED, 0 };
             map[m++] = i;
         }
-        items[m] = (rx_wait_item_t){ console, RX_CONSOLE_SIGNAL_INTERRUPT, 0 };
+        items[m] = (rx_wait_item_t){ console, RX_CONSOLE_SIGNAL_INTERRUPT | RX_CONSOLE_SIGNAL_SUSPEND, 0 };
         rx_object_wait_many(items, (uint64_t)m + (console ? 1 : 0), RX_TIME_INFINITE);
+        if (console && (items[m].pending & RX_CONSOLE_SIGNAL_SUSPEND) && !(items[m].pending & RX_CONSOLE_SIGNAL_INTERRUPT)) {
+            rx_object_signal(console, RX_CONSOLE_SIGNAL_SUSPEND, 0);
+            signal_procs(procs, n, SIGSTOP);
+            int id = add_job(job, procs, n, last);
+            if (id) {
+                fprintf(stderr, "[%d]+  Stopped                 %s\n", id, jobs[njobs - 1].cmd);
+                return 148;
+            }
+            signal_procs(procs, n, SIGCONT);
+            fprintf(stderr, "shell: %d jobs already: not stopped\n", MAX_JOBS);
+            continue;
+        }
         if (console && (items[m].pending & RX_CONSOLE_SIGNAL_INTERRUPT)) {
             if (job) rx_task_kill(job);
             for (int i = 0; i < n; i++) {
@@ -2780,7 +2933,7 @@ static int builtin_test(int argc, char **argv);
 static const char *const builtin_names[] = {
     "help", "clear", "export", "unset", "set", "restart-kbd", "loadkeys", "exit", "cd", "pwd", "shift", "local",
     "return", "break", "continue", "source", ".", "eval", "read", "test", "[", "echo", "true", "false", ":",
-    "type", "alias", "unalias", "wait", "umask", "exec", "history", "readonly", 0,
+    "type", "alias", "unalias", "wait", "umask", "exec", "history", "readonly", "jobs", "fg", "bg", 0,
 };
 static const char *const *le_builtins(void) { return builtin_names; }
 
@@ -2796,6 +2949,7 @@ static void cmd_help(void) {
            "  source FILE (or . FILE), eval, read [-r] [-p PROMPT] NAME..., test / [ ], echo\n"
            "  shift [N], return [N], break [N], continue [N], exit [N], true, false, :\n"
            "  type NAME, alias NAME=TEXT, unalias, umask, history, clear, help\n"
+           "  jobs, fg [%%N], bg [%%N]   what Ctrl+Z stopped: on in the foreground or background\n"
            "  loadkeys [LAYOUT]   keyboard layout (us, de, uk; none: list them)\n"
            "  restart-kbd         restart the keyboard driver\n"
            "\n" ANSI_CYAN "Programs in /bin (man NAME, or NAME --help):" ANSI_RESET "\n"
@@ -3214,8 +3368,11 @@ static int run_builtin(int argc, char **argv, int *status) {
                     free(aliases[k].value);
                     aliases[k--] = aliases[--naliases];
                 }
-    } else if (!strcmp(c, "wait")) {
-        *status = 0; // programs in the background are not followed after they start
+    } else if (!strcmp(c, "jobs")) *status = cmd_jobs();
+    else if (!strcmp(c, "fg")) *status = cmd_fg(argc, argv, 0);
+    else if (!strcmp(c, "bg")) *status = cmd_fg(argc, argv, 1);
+    else if (!strcmp(c, "wait")) {
+        *status = 0; // programs started with & are not followed after they start
     } else if (!strcmp(c, "umask")) {
         if (argc > 1) umask((mode_t)strtol(argv[1], 0, 8));
         else {
@@ -3511,6 +3668,7 @@ static int interactive_loop(void) {
             else snprintf(prompt, sizeof prompt, ANSI_MAGENTA "rustux" ANSI_RESET ":" ANSI_CYAN "%s" ANSI_RESET " > ", cwd);
         }
         int n;
+        reap_jobs();
         if (le_raw()) {
             n = le_read(&editor, prompt, line, sizeof line);
             le_cooked_mode();
@@ -3534,6 +3692,7 @@ static int interactive_loop(void) {
                 printf("\nUse \"exit\" to leave the shell.\n");
                 continue;
             }
+            end_jobs();
             return 0; // the console is gone
         }
         put(&src, line, (size_t)n);
@@ -3546,7 +3705,13 @@ static int interactive_loop(void) {
             continue;
         }
         interrupted = 0;
+        {
+            // (the line as typed: a stopped job's name)
+            size_t l = strcspn(src.p, "\n");
+            snprintf(cur_cmd, sizeof cur_cmd, "%.*s", (int)(l < sizeof cur_cmd ? l : sizeof cur_cmd - 1), src.p);
+        }
         exec_node(tree);
+        cur_cmd[0] = 0;
         free_node(tree);
         breaking = continuing = returning = 0;
         if (interrupted) {
@@ -3554,6 +3719,7 @@ static int interactive_loop(void) {
             last_status = 130;
         }
         if (exiting) {
+            end_jobs();
             printf(ANSI_GREEN "Exiting shell." ANSI_RESET "\n");
             return exit_code;
         }

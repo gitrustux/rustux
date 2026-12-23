@@ -15,7 +15,8 @@
 //   sequences (arrows, function keys) are dropped.
 // - Raw mode: every key goes out as it is typed.
 // - ISIG: Ctrl+C clears the line and raises RX_CONSOLE_SIGNAL_INTERRUPT on
-//   the program's end (the shell ends the program in the foreground).
+//   the program's end (the shell ends the program in the foreground);
+//   Ctrl+Z raises RX_CONSOLE_SIGNAL_SUSPEND (the shell stops it).
 // - ICRNL: a CR typed becomes LF.
 // - Echo goes to the echo function, which shows it as the program's
 //   output would be shown.
