@@ -1580,7 +1580,13 @@ and `1:0.1+b1` over `2.0`; `publish-drivers.sh --keep 2` keeps `1.0a` and
 releases.json and SHA256SUMS in rpg's order), `--promote` (`0.2.900+b2`
 over `0.2.900-10`; stable keeps three, `0.2.900-9` to the archive), a
 promotion of `0.2.900-1` after `0.2.900+b2` refused, `--version
-0.2.900-1` refused and `0.2.900+b3` taken. 19 checks.
+0.2.900-1` refused and `0.2.900+b3` taken. The lab builder, which has
+no rpg (its own order of `0.N.N` and a development build's `0.N`, nothing
+else; `LAB.md`): `labbuildd` (no workers) lists SDKs `0.1 0.2.9 0.2.10`
+in order and leaves out `0.2.62-1` and `0.2.x`, gives each system the
+newest SDK not newer than it, refuses a system version `0.2.62-1`;
+`rx-checkbin` refuses an SDK stamp `0.2.62-1` and `--target 0.2.62+b1`.
+26 checks.
 
 ## Packages test (steps E1 and E2)
 

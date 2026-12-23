@@ -15,8 +15,17 @@
 # Exit status 0 if it passes.
 import json, re, struct, sys
 
+# SDK versions are the builds' numbers, 0.N.N (0.2.62), or 0.N for a
+# development build (not release.sh's: VERSION_ID=0.1, before 0.1.0), and
+# nothing else (2026-12-23): another form is refused, never sorted by a
+# guess (a change of format must change this first)
+VERSION = re.compile(r'0\.(0|[1-9][0-9]{0,5})(?:\.(0|[1-9][0-9]{0,5}))?')
+
 def vkey(v):
-    return tuple(int(x) if x.isdigit() else 0 for x in v.replace('-', '.').split('.'))
+    m = VERSION.fullmatch(v)
+    if not m:
+        raise ValueError('%r is not a version of the form 0.N.N (as 0.2.62) or 0.N' % v)
+    return (int(m.group(1)), -1 if m.group(2) is None else int(m.group(2)))
 
 def check(path, target):
     out = {'file': path, 'problems': [], 'sdk': None}
@@ -75,7 +84,9 @@ def check(path, target):
         p.append('more than one SDK stamp')
     else:
         out['sdk'] = stamps[0].decode()
-        if target and vkey(out['sdk']) > vkey(target):
+        if not VERSION.fullmatch(out['sdk']):
+            p.append('SDK stamp %s: not a version of the form 0.N.N (as 0.2.62) or 0.N' % out['sdk'])
+        elif target and vkey(out['sdk']) > vkey(target):
             p.append('built with SDK %s, newer than the target system %s' % (out['sdk'], target))
     return out
 
@@ -85,6 +96,9 @@ def main():
     as_json = '--json' in a
     if '--target' in a:
         target = a[a.index('--target') + 1]
+    if target is not None and not VERSION.fullmatch(target):
+        print('rx-checkbin: --target %s: not a version of the form 0.N.N (as 0.2.62) or 0.N' % target, file=sys.stderr)
+        return 2
     files = [x for i, x in enumerate(a) if not x.startswith('--') and (i == 0 or a[i - 1] != '--target')]
     if len(files) != 1:
         print('usage: rx-checkbin [--target VERSION] [--json] FILE', file=sys.stderr)

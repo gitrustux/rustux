@@ -20,6 +20,10 @@
 #      three, 0.2.900-9 to the archive); a promotion of 0.2.900-1 after
 #      0.2.900+b2 refused; a build numbered 0.2.900-1 after 0.2.900+b2 was
 #      published refused, 0.2.900+b3 taken
+#   5. the lab builder (no rpg there: its own order, 0.N.N or a development
+#      build's 0.N alone): labbuildd's SDKs in order, 0.2.62-1 and 0.2.x
+#      refused, each system the newest SDK not newer, a system version
+#      0.2.62-1 refused; rx-checkbin refuses such a stamp and --target
 # Exit status 0 if all is well.
 #
 #   scripts/run-version-order-test.sh
@@ -146,6 +150,32 @@ scripts/release.sh --test "$T" --version 0.2.900-1 --dry-run > "$W/out" 2>&1
 check 'grep -q "version 0.2.900-1 is not higher than the newest published (0.2.900+b2)" "$W/out" && differs 0.2.900+b2 0.2.900-1' "release.sh --version 0.2.900-1: refused, 0.2.900+b2 is published (sort -V's newest: $(sortv_newest 0.2.900+b2 0.2.900-1))"
 scripts/release.sh --test "$T" --version 0.2.900+b3 --dry-run > "$W/out" 2>&1
 check 'grep -q "This build: 0.2.900+b3" "$W/out"' "release.sh --version 0.2.900+b3: taken"
+
+# 5. The lab builder's SDK numbers (no rpg there): 0.N.N, or 0.N for a
+# development build, alone; anything else refused, never sorted
+L=$W/lab
+mkdir -p "$L/sdk"
+for v in 0.1 0.2.9 0.2.10 0.2.62-1 0.2.x; do mkdir -p "$L/sdk/rustica-sdk-$v"; echo "$v" > "$L/sdk/rustica-sdk-$v/VERSION"; done
+TOK=$(LABBUILD_HOME=$L python3 scripts/lab-builder/labbuildd.py token new order-test | tail -1)
+PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+LABBUILD_HOME=$L LABBUILD_WORKERS=0 python3 scripts/lab-builder/labbuildd.py serve --no-container --port "$PORT" > "$W/lab.log" 2>&1 &
+LPID=$!
+for i in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$PORT/" && break; sleep 0.1; done
+sdks=$(curl -s -H "X-Lab-Token: $TOK" "http://127.0.0.1:$PORT/v1/sdk" | python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin)["sdks"]))')
+check '[ "$sdks" = "0.1 0.2.9 0.2.10" ] && grep -q "rustica-sdk-0.2.62-1 refused" "$W/lab.log" && grep -q "rustica-sdk-0.2.x refused" "$W/lab.log"' "labbuildd: SDKs 0.1 0.2.9 0.2.10 in order, 0.2.62-1 and 0.2.x refused ($sdks)"
+echo x | gzip > "$W/p.tar.gz"
+post() { curl -s -H "X-Lab-Token: $TOK" -H "X-Lab-Target: $1" --data-binary @"$W/p.tar.gz" "http://127.0.0.1:$PORT/v1/builds"; }
+check 'post 0.2.9 | grep -q "\"sdk\": \"0.2.9\""' "labbuildd: a 0.2.9 system gets the 0.2.9 SDK, not 0.2.10"
+check 'post 0.2.62 | grep -q "\"sdk\": \"0.2.10\""' "labbuildd: a 0.2.62 system gets the 0.2.10 SDK (the newest not newer)"
+check 'post 0.1 | grep -q "\"sdk\": \"0.1\""' "labbuildd: a development system (0.1) gets the 0.1 SDK"
+check 'post 0.2.62-1 | grep -q "of the form 0.N.N"' "labbuildd: a system version 0.2.62-1 refused, saying why"
+kill "$LPID" 2>/dev/null; wait "$LPID" 2>/dev/null
+{ cat userspace/bin/rpg; printf 'RUSTICA-SDK-STAMP 0.2.62-1\0'; } > "$W/stamped"   # (a real ELF)
+scripts/rx-checkbin --target 0.2.62 "$W/stamped" > "$W/out" 2>&1
+check 'grep -q "SDK stamp 0.2.62-1: not a version of the form 0.N.N" "$W/out"' "rx-checkbin: an SDK stamp 0.2.62-1 refused"
+scripts/rx-checkbin --target 0.2.62+b1 "$W/stamped" > "$W/out" 2>&1
+r=$?
+check '[ $r = 2 ] && grep -q "target 0.2.62+b1: not a version of the form 0.N.N" "$W/out"' "rx-checkbin --target 0.2.62+b1 refused (exit 2)"
 
 [ $fails = 0 ] && echo "run-version-order-test: all checks passed" || echo "run-version-order-test: $fails checks failed"
 [ $fails = 0 ]

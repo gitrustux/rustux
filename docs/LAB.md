@@ -636,6 +636,15 @@ Candidate drivers are built and tested on a Linux server of the user's
   `token list`, `token revoke NAME`). `web/lab-builder/api.php`
   (`https://rustux.com/rustica/lab-builder/api.php?p=/v1/...`) forwards
   HTTPS to it; the web server's user cannot start containers.
+- **Versions on the builder** (2026-12-23): no rpg there, so `labbuildd`,
+  `rx-checkbin` and `setup.sh --self-test` order only the builds' numbers,
+  `0.N.N` (`0.2.62`), and a development build's `0.N` (`VERSION_ID=0.1`,
+  before `0.1.0`). Anything else is refused with the form it should have,
+  never sorted by a guess: an SDK folder whose `VERSION` is another form
+  is left out (logged), a system version (`X-Lab-Target`) gets a 400,
+  `rx-checkbin` refuses such a stamp and exits 2 on such a `--target`,
+  the self-test stops. A change of the numbers' format must change these
+  first (`scripts/run-version-order-test.sh`).
 - **labd**: `builder_set` (the URL and token checked against the
   builder's list of SDKs and kept, the token 0600; https only, http only
   when root writes `builder_http=yes` in `/etc/lab.conf`), `builder_forget`,

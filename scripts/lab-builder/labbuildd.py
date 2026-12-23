@@ -36,8 +36,18 @@ NO_CONTAINER = False
 lock = threading.Lock()
 queue = []
 
+# Versions (the system's, the SDKs') are the builds' numbers, 0.N.N
+# (0.2.62), or 0.N for a development build (not release.sh's:
+# VERSION_ID=0.1, before 0.1.0), and nothing else (2026-12-23): another
+# form is refused, never sorted by a guess (a change of format must change
+# this first)
+VERSION = re.compile(r'0\.(0|[1-9][0-9]{0,5})(?:\.(0|[1-9][0-9]{0,5}))?')
+
 def vkey(v):
-    return tuple(int(x) if x.isdigit() else 0 for x in re.split(r'[.-]', v))
+    m = VERSION.fullmatch(v)
+    if not m:
+        raise ValueError('%r is not a version of the form 0.N.N (as 0.2.62) or 0.N' % v)
+    return (int(m.group(1)), -1 if m.group(2) is None else int(m.group(2)))
 
 def tokens():
     out = {}
@@ -61,9 +71,13 @@ def sdks():
     try:
         for d in os.listdir(SDKS):
             try:
-                out[open(os.path.join(SDKS, d, 'VERSION')).read().strip()] = d
+                v = open(os.path.join(SDKS, d, 'VERSION')).read().strip()
             except OSError:
-                pass
+                continue
+            if VERSION.fullmatch(v):
+                out[v] = d
+            else:
+                log('SDK %s refused: its VERSION %r is not of the form 0.N.N (as 0.2.62) or 0.N' % (d, v))
     except OSError:
         pass
     return out
@@ -214,8 +228,8 @@ class H(BaseHTTPRequestHandler):
         if body[:2] != b'\x1f\x8b':
             return self.send(400, {'error': 'not a .tar.gz'})
         target = self.headers.get('X-Lab-Target', '')
-        if not re.fullmatch(r'[0-9][0-9A-Za-z.+-]{0,30}', target):
-            return self.send(400, {'error': 'X-Lab-Target: the system\'s version'})
+        if not VERSION.fullmatch(target):
+            return self.send(400, {'error': 'X-Lab-Target: the system\'s version, of the form 0.N.N (as 0.2.62) or 0.N, not %r' % target[:40]})
         sdk = sdk_for(target)
         if not sdk:
             return self.send(409, {'error': 'no SDK here for %s or older' % target})

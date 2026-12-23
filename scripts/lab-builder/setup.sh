@@ -28,7 +28,11 @@ if [ "${1:-}" = --self-test ]; then
     R=${2:-$PWD}
     say "The builder's self-test"
     systemctl is-active --quiet labbuildd || { bad "labbuildd is not running (systemctl status labbuildd)"; exit 1; }
-    V=$(ls "$H/sdk" 2>/dev/null | sed -n 's/^rustica-sdk-//p' | sort -V | tail -1)
+    # (0.N.N, or 0.N for a development build, alone, 2026-12-23: another form is refused, never sorted by a guess)
+    VS=$(ls "$H/sdk" 2>/dev/null | sed -n 's/^rustica-sdk-//p')
+    BADV=$(printf '%s\n' $VS | grep -vxE '0\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?' || true)
+    [ -z "$BADV" ] || { bad "SDK versions not of the form 0.N.N (as 0.2.62) or 0.N in $H/sdk: $(echo $BADV): refused (nothing sorted)"; exit 1; }
+    V=$(printf '%s\n' $VS | sed 's/^0\.[0-9]*$/&.-1/' | sort -t. -k2,2n -k3,3n | sed 's/\.-1$//' | tail -1)
     [ -n "$V" ] || { bad "no SDK in $H/sdk (release.sh makes one)"; exit 1; }
     T=$(mktemp -d)
     TOK=$(sudo -u $U python3 "$H/bin/labbuildd.py" token new self-test | tail -1)
