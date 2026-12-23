@@ -74,6 +74,8 @@ extern "C" {
     fn rxns_download(i: c_int, d: *mut RawDownload) -> c_int;
     fn rxns_message() -> *const c_char;
     fn rxns_download_cancel(i: c_int) -> c_int;
+    fn rxns_download_pause(i: c_int) -> c_int;
+    fn rxns_download_resume(i: c_int) -> c_int;
     fn rxns_features(t: *mut RxTab, x: c_int, y: c_int, f: *mut RawFeatures) -> c_int;
     fn rxns_features_free(f: *mut RawFeatures);
     fn rxns_save(t: *mut RxTab, url: *const c_char) -> c_int;
@@ -223,6 +225,16 @@ pub fn portal_url(url: &str) -> i32 {
 
 pub fn download_cancel(i: usize) -> bool {
     unsafe { rxns_download_cancel(i as c_int) != 0 }
+}
+
+/// Pause a running download (its part stays; resume asks for the rest)
+pub fn download_pause(i: usize) -> bool {
+    unsafe { rxns_download_pause(i as c_int) != 0 }
+}
+
+/// Resume a paused or failed download from its part (an HTTP range)
+pub fn download_resume(i: usize) -> bool {
+    unsafe { rxns_download_resume(i as c_int) != 0 }
 }
 
 /// The file chooser: a file to read (its name and contents)

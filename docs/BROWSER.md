@@ -551,7 +551,12 @@ the server for the rest (an HTTP range, `CURLOPT_RESUME_FROM_LARGE`), and a
 server that sends the whole file instead starts it again from the
 beginning; a download that failed (a dropped connection) has Retry, which
 resumes the same way; Cancel on a paused one deletes its part. NetSurf's
-downloads (the other engine) can only be cancelled.
+downloads the same since 2026-12-23 (Web Browser 4.1.0-19): NetSurf's core
+fetches a download until Pause, which stops its fetch and keeps the part;
+Resume (and Retry) go on with libcurl on a thread of the frontend
+(frontends/rustica/rustica.c), with the site's cookies from NetSurf's own
+store; the main loop finishes it (the file renamed, the notification).
+`NETSURF=1 scripts/run-browser-extras-test.sh` checks it.
 
 ## Web fonts, WebSockets and storage (with Servo; checked 2026-12-09)
 

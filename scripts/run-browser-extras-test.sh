@@ -9,6 +9,7 @@
 #      again, still there;
 #   4. a download paused and resumed (Downloads in the library): the part
 #      kept, the rest asked for with a range, the file whole (sha256);
+#      NETSURF=1 runs only this, in NetSurf (appctl run ... --netsurf);
 #   5. a video (H.264) plays;
 #   6. Media Source Extensions fed in small pieces, a seek whose data comes
 #      after it began (as YouTube does);
@@ -483,6 +484,51 @@ time.sleep(10)
 n = console('for i in $(seq 120); do test -f /apps/org.rustica.browser/manifest && break; sleep 1; done; echo APP-$((40+2))', 3)
 wait(r'APP-42', 150, n)
 
+# 4. A download paused and resumed (Downloads in the library); also
+# NetSurf's alone with NETSURF=1 (2026-12-23: its downloads by curl ranges)
+def download_check():
+    time.sleep(3)
+    mon('sendkey meta_l-up'); time.sleep(2)
+    n = len(log())
+    mon('sendkey ctrl-l'); time.sleep(1)
+    type_('10.0.2.2:%s/slow.bin\n' % HP)
+    # (Servo names the address and the file; NetSurf the file's name)
+    check(wait(r'browser: download (http://10\.0\.2\.2:\d+/slow\.bin to /root/Downloads/slow\.bin|slow\.bin\r?\n)', 30, n) is not None, 'a slow download starts')
+    time.sleep(2)
+    mon('sendkey ctrl-j'); time.sleep(3)
+    snap('downloads')
+    PX, PY_ = [int(v) for v in os.environ.get('PAUSE_AT', '1144,266').split(',')]
+    click(PX, PY_)
+    m = wait(r'browser: download paused slow\.bin (\d+)', 15, n)
+    check(m is not None and 0 < int(m.group(1)) < 3000000, 'Pause: the transfer stops, the part kept (%s bytes)' % (m.group(1) if m else '?'))
+    time.sleep(3)
+    snap('paused')
+    click(PX, PY_)
+    m2 = wait(r'browser: download resumed slow\.bin from (\d+)', 15, n)
+    check(m2 is not None and m is not None and m2.group(1) == m.group(1), 'Resume: from where it stopped (%s)' % (m2.group(1) if m2 else '?'))
+    check(wait(r'browser: downloaded slow\.bin 3000000 ok', 60, n) is not None, 'the download ends whole (3000000 bytes)')
+    try:
+        ranges = open(W_DIR + '/ranges.txt').read().split()
+    except OSError:
+        ranges = []
+    check(m is not None and m.group(1) in ranges, 'the rest was asked for with a range (%s)' % ranges)
+    want = open(W_DIR + '/slow.sha').read().strip()
+    n = console('sha256sum /root/Downloads/slow.bin', 3)
+    check(wait(want, 10, n) is not None, 'the file is the same as on the server (sha256)')
+
+NS = os.environ.get('NETSURF') == '1'
+if NS:
+    # NetSurf's downloads only: a page in NetSurf, then section 4
+    n = console('appctl run org.rustica.browser --netsurf http://10.0.2.2:%s/font.html &' % HP, 2)
+    desktop()
+    time.sleep(8)
+    download_check()
+    if fails:
+        print('run-browser-extras-test: %d checks failed' % fails)
+        print(log()[-6000:])
+        sys.exit(1)
+    sys.exit(0)
+
 # 1. A WOFF2 font: the four squares green (about 4 x 120 x 120 pixels;
 # sans-serif's letters would be a fraction of that)
 n = console('browser http://10.0.2.2:%s/font.html &' % HP, 2)
@@ -527,33 +573,7 @@ snap('store')
 check(v >= 30000, 'local storage: after the browser started again the item is still there (%d pixels of violet)' % v)
 
 # 4. A download paused and resumed
-time.sleep(3)
-mon('sendkey meta_l-up'); time.sleep(2)
-n = len(log())
-mon('sendkey ctrl-l'); time.sleep(1)
-type_('10.0.2.2:%s/slow.bin\n' % HP)
-check(wait(r'browser: download http://10\.0\.2\.2:\d+/slow\.bin to /root/Downloads/slow\.bin', 30, n) is not None, 'a slow download starts')
-time.sleep(2)
-mon('sendkey ctrl-j'); time.sleep(3)
-snap('downloads')
-PX, PY_ = [int(v) for v in os.environ.get('PAUSE_AT', '1144,266').split(',')]
-click(PX, PY_)
-m = wait(r'browser: download paused slow\.bin (\d+)', 15, n)
-check(m is not None and 0 < int(m.group(1)) < 3000000, 'Pause: the transfer stops, the part kept (%s bytes)' % (m.group(1) if m else '?'))
-time.sleep(3)
-snap('paused')
-click(PX, PY_)
-m2 = wait(r'browser: download resumed slow\.bin from (\d+)', 15, n)
-check(m2 is not None and m is not None and m2.group(1) == m.group(1), 'Resume: from where it stopped (%s)' % (m2.group(1) if m2 else '?'))
-check(wait(r'browser: downloaded slow\.bin 3000000 ok', 60, n) is not None, 'the download ends whole (3000000 bytes)')
-try:
-    ranges = open(W_DIR + '/ranges.txt').read().split()
-except OSError:
-    ranges = []
-check(m is not None and m.group(1) in ranges, 'the rest was asked for with a range (%s)' % ranges)
-want = open(W_DIR + '/slow.sha').read().strip()
-n = console('sha256sum /root/Downloads/slow.bin', 3)
-check(wait(want, 10, n) is not None, 'the file is the same as on the server (sha256)')
+download_check()
 
 # 5. Video plays (the media backend's picture loop): red, then blue
 desktop()

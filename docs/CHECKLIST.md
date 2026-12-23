@@ -501,7 +501,7 @@ Server handoff: `prod/_step20/apply.sh` (builds rboot then the kernel, pushes ru
     - [x] **Find in page** (Ctrl+F) with next and previous and the matches highlighted (NetSurf's core has search)
     - [x] **Zoom** (Ctrl+plus, minus, 0; WF1) kept per site (WF3); full screen (F11; WF1); print (with phase "Printing")
     - [x] **A right-click menu**: open in a new tab or window, copy link, save link or picture as, copy picture, back, reload, view source
-    - [ ] **Downloads window**: the list with progress, open, show in Files, clear (WF2), pause and resume (not yet)
+    - [x] **Downloads window**: the list with progress, open, show in Files, clear (WF2), pause and resume (Servo 2026-12-09; NetSurf 2026-12-23)
     - [x] **Private window** (nothing kept: history, cookies, cache) (WF3)
     - [x] **Session restore** after a crash or restart (WF3)
     - [ ] **Site information and permissions**: the padlock, cookies and zoom per site with clearing (WF3); still to do: the certificate's details (needs the chain from curl's mbedTLS) and checking NetSurf's warning page for a bad certificate with a way through

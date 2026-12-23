@@ -25,6 +25,8 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <curl/curl.h>
 
 #include <nsutils/time.h>
 #include <libnsfb.h>
@@ -53,6 +55,7 @@
 #include "desktop/download.h"
 #include "desktop/search.h"
 #include "content/fetch.h"
+#include "content/urldb.h"
 #include "content/hlcache.h"
 #include "content/llcache.h"
 #include "content/handlers/html/html.h"
@@ -595,8 +598,18 @@ struct gui_download_window {
 	char part[1040];	/* while it is written */
 	const char *name;	/* within path */
 	unsigned long long total, done;
-	int state;
+	int state;		/* 0 running, 1 done, 2 failed, 3 cancelled, 4 paused */
 	char error[200];
+	/* pause and resume (2026-12-23): Pause stops NetSurf's fetch and
+	 * keeps the part file; Resume asks the server for the rest (an HTTP
+	 * range) through libcurl on a thread of its own, since NetSurf's
+	 * fetcher sends no ranges; the main thread (rxns_poll) finishes it */
+	char *url, *cookie;
+	pthread_t thread;
+	int has_thread;
+	volatile int stop;		/* 1 Pause, 2 Cancel while the thread runs */
+	int thread_end;		/* the thread's result (atomic): 0 running, else a state */
+	char thread_error[200];
 	struct gui_download_window *next;
 };
 
@@ -636,6 +649,10 @@ download_create(download_context *ctx, struct gui_window *parent)
 		return NULL;
 	dw->parent = parent;
 	dw->ctx = ctx;
+	{
+		nsurl *u = download_context_get_url(ctx);
+		dw->url = u != NULL ? strdup(nsurl_access(u)) : NULL;
+	}
 	if (parent != NULL && !browser_window_has_content(parent->bw))
 		parent->download_only = true;
 	dw->total = download_context_get_total_length(ctx);
@@ -687,7 +704,7 @@ download_create(download_context *ctx, struct gui_window *parent)
 
 static nserror download_data(struct gui_download_window *dw, const char *data, unsigned int size)
 {
-	if (dw->state == 3)
+	if (dw->state == 3 || dw->state == 4 || dw->f == NULL)
 		return NSERROR_OK;
 	if (fwrite(data, 1, size, dw->f) != size)
 		return NSERROR_SAVE_FAILED;
@@ -699,11 +716,13 @@ static void download_error(struct gui_download_window *dw, const char *error_msg
 {
 	char msg[1200];
 	dw->ctx = NULL;
-	if (dw->state == 3)
+	if (dw->state == 3 || dw->state == 4)
 		return;
 	fclose(dw->f);
 	dw->f = NULL;
-	unlink(dw->part);
+	/* (the part kept when there is an address to resume from: Retry) */
+	if (dw->url == NULL)
+		unlink(dw->part);
 	snprintf(dw->error, sizeof dw->error, "%s", error_msg ? error_msg : "error");
 	dw->state = 2;
 	snprintf(msg, sizeof msg, "Download of %s failed: %s", dw->name, dw->error);
@@ -714,7 +733,7 @@ static void download_done(struct gui_download_window *dw)
 {
 	char msg[1200], a[32];
 	dw->ctx = NULL;
-	if (dw->state == 3)
+	if (dw->state == 3 || dw->state == 4)
 		return;
 	int ok = fclose(dw->f) == 0 && rename(dw->part, dw->path) == 0;
 	dw->f = NULL;
@@ -871,8 +890,11 @@ void rxns_finish(void)
 	nslog_finalise();
 }
 
+static void downloads_poll(void);
+
 int rxns_poll(void)
 {
+	downloads_poll();
 	int t = schedule_run();
 	if (active != NULL && active->redraw)
 		return 0;
@@ -1221,18 +1243,225 @@ int rxns_download_cancel(int i)
 	struct gui_download_window *dw = downloads;
 	while (dw != NULL && i-- > 0)
 		dw = dw->next;
-	if (dw == NULL || dw->state != 0)
+	if (dw == NULL || (dw->state != 0 && dw->state != 2 && dw->state != 4))
 		return 0;
+	int was = dw->state;
 	dw->state = 3;
 	snprintf(dw->error, sizeof dw->error, "cancelled");
+	if (dw->has_thread) {
+		dw->stop = 2;	/* downloads_poll removes the part when it stops */
+	} else if (was != 0) {
+		unlink(dw->part);	/* paused or failed: only its part */
+	} else {
+		if (dw->f != NULL) {
+			fclose(dw->f);
+			dw->f = NULL;
+			unlink(dw->part);
+		}
+		if (dw->ctx != NULL) {
+			download_context_abort(dw->ctx);
+			dw->ctx = NULL;
+		}
+	}
+	printf("browser: download cancelled %s\n", dw->name);
+	fflush(stdout);
+	return 1;
+}
+
+/* ---- pause and resume (2026-12-23) ---- */
+
+struct resume_io {
+	struct gui_download_window *dw;
+	FILE *f;
+	CURL *c;
+	long long from;
+	int first;
+};
+
+static size_t resume_write(char *data, size_t size, size_t n, void *arg)
+{
+	struct resume_io *r = arg;
+	struct gui_download_window *dw = r->dw;
+	size_t len = size * n;
+	if (r->first) {
+		long code = 0;
+		curl_off_t cl = -1;
+		r->first = 0;
+		curl_easy_getinfo(r->c, CURLINFO_RESPONSE_CODE, &code);
+		curl_easy_getinfo(r->c, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &cl);
+		if (code != 206 && r->from > 0) {
+			/* the whole file instead of the rest: from the start */
+			fflush(r->f);
+			if (ftruncate(fileno(r->f), 0) != 0)
+				return 0;
+			rewind(r->f);
+			r->from = 0;
+			dw->done = 0;
+		}
+		if (cl > 0)
+			dw->total = (unsigned long long)(r->from + cl);
+	}
+	if (fwrite(data, 1, len, r->f) != len)
+		return 0;
+	dw->done += len;
+	return len;
+}
+
+static int resume_progress(void *arg, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d)
+{
+	struct gui_download_window *dw = arg;
+	(void)a; (void)b; (void)c; (void)d;
+	return dw->stop != 0;
+}
+
+static void *resume_thread(void *arg)
+{
+	struct gui_download_window *dw = arg;
+	struct resume_io r = { dw, NULL, NULL, 0, 1 };
+	int end = 2;
+	r.f = fopen(dw->part, "ab");
+	if (r.f == NULL) {
+		snprintf(dw->thread_error, sizeof dw->thread_error, "%s", strerror(errno));
+		__atomic_store_n(&dw->thread_end, 2, __ATOMIC_RELEASE);
+		return NULL;
+	}
+	fseek(r.f, 0, SEEK_END);
+	r.from = ftell(r.f);
+	if (r.from < 0)
+		r.from = 0;
+	dw->done = (unsigned long long)r.from;
+	r.c = curl_easy_init();
+	if (r.c == NULL) {
+		fclose(r.f);
+		snprintf(dw->thread_error, sizeof dw->thread_error, "no curl handle");
+		__atomic_store_n(&dw->thread_end, 2, __ATOMIC_RELEASE);
+		return NULL;
+	}
+	curl_easy_setopt(r.c, CURLOPT_URL, dw->url);
+	curl_easy_setopt(r.c, CURLOPT_FOLLOWLOCATION, 1L);
+	curl_easy_setopt(r.c, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)r.from);
+	curl_easy_setopt(r.c, CURLOPT_WRITEFUNCTION, resume_write);
+	curl_easy_setopt(r.c, CURLOPT_WRITEDATA, &r);
+	curl_easy_setopt(r.c, CURLOPT_NOPROGRESS, 0L);
+	curl_easy_setopt(r.c, CURLOPT_XFERINFOFUNCTION, resume_progress);
+	curl_easy_setopt(r.c, CURLOPT_XFERINFODATA, dw);
+	curl_easy_setopt(r.c, CURLOPT_FAILONERROR, 1L);
+	curl_easy_setopt(r.c, CURLOPT_CAINFO, "/etc/ssl/certs/ca-certificates.crt");
+	curl_easy_setopt(r.c, CURLOPT_CONNECTTIMEOUT, 30L);
+	curl_easy_setopt(r.c, CURLOPT_LOW_SPEED_LIMIT, 1L);
+	curl_easy_setopt(r.c, CURLOPT_LOW_SPEED_TIME, 60L);
+	curl_easy_setopt(r.c, CURLOPT_USERAGENT, "NetSurf");
+	if (dw->cookie != NULL)
+		curl_easy_setopt(r.c, CURLOPT_COOKIE, dw->cookie);
+	CURLcode rc = curl_easy_perform(r.c);
+	int closed = fclose(r.f) == 0;
+	if (dw->stop == 2)
+		end = 3;
+	else if (rc == CURLE_OK && closed)
+		end = 1;	/* finished, even if a pause came at the end */
+	else if (dw->stop == 1)
+		end = 4;
+	else
+		snprintf(dw->thread_error, sizeof dw->thread_error, "%s",
+			 rc == CURLE_OK ? strerror(errno) : curl_easy_strerror(rc));
+	curl_easy_cleanup(r.c);
+	__atomic_store_n(&dw->thread_end, end, __ATOMIC_RELEASE);
+	return NULL;
+}
+
+/* Thread downloads that ended: their state, file and message, here on the
+ * main thread */
+static void downloads_poll(void)
+{
+	for (struct gui_download_window *dw = downloads; dw != NULL; dw = dw->next) {
+		if (!dw->has_thread || __atomic_load_n(&dw->thread_end, __ATOMIC_ACQUIRE) == 0)
+			continue;
+		pthread_join(dw->thread, NULL);
+		dw->has_thread = 0;
+		int end = dw->thread_end;
+		dw->thread_end = 0;
+		char msg[1200], a[32];
+		if (end == 3 || dw->state == 3) {
+			unlink(dw->part);	/* rxns_download_cancel said so already */
+			continue;
+		}
+		if (end == 4) {
+			dw->state = 4;
+			printf("browser: download paused %s %llu\n", dw->name, dw->done);
+			fflush(stdout);
+			continue;
+		}
+		if (end == 1 && rename(dw->part, dw->path) == 0) {
+			dw->state = 1;
+			human(dw->done, a, sizeof a);
+			snprintf(msg, sizeof msg, "Downloaded %s (%s) to Downloads", dw->name, a);
+			printf("browser: downloaded %s %llu ok\n", dw->name, dw->done);
+		} else {
+			dw->state = 2;
+			snprintf(dw->error, sizeof dw->error, "%s", end == 1 ? strerror(errno) : dw->thread_error);
+			snprintf(msg, sizeof msg, "Download of %s failed: %s", dw->name, dw->error);
+			printf("browser: downloaded %s %llu failed\n", dw->name, dw->done);
+		}
+		fflush(stdout);
+		notify(msg);
+	}
+}
+
+static struct gui_download_window *download_at(int i)
+{
+	struct gui_download_window *dw = downloads;
+	while (dw != NULL && i-- > 0)
+		dw = dw->next;
+	return dw;
+}
+
+int rxns_download_pause(int i)
+{
+	struct gui_download_window *dw = download_at(i);
+	if (dw == NULL || dw->state != 0 || dw->url == NULL)
+		return 0;
+	if (dw->has_thread) {
+		dw->stop = 1;	/* downloads_poll makes it paused */
+		return 1;
+	}
+	dw->state = 4;
 	if (dw->f != NULL) {
 		fclose(dw->f);
 		dw->f = NULL;
-		unlink(dw->part);
 	}
-	if (dw->ctx != NULL)
+	if (dw->ctx != NULL) {
 		download_context_abort(dw->ctx);
-	printf("browser: download cancelled %s\n", dw->name);
+		dw->ctx = NULL;
+	}
+	printf("browser: download paused %s %llu\n", dw->name, dw->done);
+	fflush(stdout);
+	return 1;
+}
+
+int rxns_download_resume(int i)
+{
+	struct gui_download_window *dw = download_at(i);
+	if (dw == NULL || (dw->state != 4 && dw->state != 2) || dw->url == NULL || dw->has_thread)
+		return 0;
+	/* the site's cookies, as NetSurf would send them */
+	free(dw->cookie);
+	dw->cookie = NULL;
+	nsurl *u;
+	if (nsurl_create(dw->url, &u) == NSERROR_OK) {
+		dw->cookie = urldb_get_cookie(u, true);
+		nsurl_unref(u);
+	}
+	dw->stop = 0;
+	dw->thread_end = 0;
+	dw->error[0] = '\0';
+	dw->state = 0;
+	if (pthread_create(&dw->thread, NULL, resume_thread, dw) != 0) {
+		dw->state = 2;
+		snprintf(dw->error, sizeof dw->error, "cannot start");
+		return 0;
+	}
+	dw->has_thread = 1;
+	printf("browser: download resumed %s from %llu\n", dw->name, dw->done);
 	fflush(stdout);
 	return 1;
 }

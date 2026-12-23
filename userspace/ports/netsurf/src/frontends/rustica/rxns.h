@@ -114,7 +114,7 @@ struct rxns_download {
 	const char *name;  /* the file's name in Downloads */
 	const char *path;
 	unsigned long long done, total; /* total 0: unknown */
-	int state;         /* 0 running, 1 done, 2 failed, 3 cancelled */
+	int state;         /* 0 running, 1 done, 2 failed, 3 cancelled, 4 paused */
 	const char *error;
 };
 /** Download i: 1, or 0 past the last */
@@ -127,6 +127,10 @@ const char *rxns_message(void);
 /** Download i stopped, its part file removed (state 3): 1, or 0 if it was
  * not running */
 int rxns_download_cancel(int i);
+/** Pause download i (its part kept) and resume it (the rest asked for with
+ * an HTTP range; a failed one too): 1, or 0 if it cannot (2026-12-23) */
+int rxns_download_pause(int i);
+int rxns_download_resume(int i);
 
 /** What is at x, y of the page (the right-click menu); strings malloc'd,
  * freed by rxns_features_free */

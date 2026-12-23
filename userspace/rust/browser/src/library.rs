@@ -450,7 +450,7 @@ impl Browser {
             }
             let bh = ui.row_h() - ui.u(4.0);
             let by = rr.y + (rr.h - bh) / 2.0;
-            // Pause and Resume: Servo's downloads (curl's ranges)
+            // Pause and Resume: both engines (curl ranges)
             let pausable = ns::can_pause_downloads();
             let labels: Vec<&str> = match d.state {
                 0 if pausable => vec!["Pause", "Cancel"],
