@@ -344,13 +344,17 @@ impl Projects {
         );
         ui.space(4.0);
         // the kernel tells at every start whether it found an IOMMU (AI7b)
-        let iommu = std::process::Command::new("/bin/dmesg").output().map(|o| String::from_utf8_lossy(&o.stdout).contains("iommu: AMD-Vi")).unwrap_or(false);
+        let iommu = std::process::Command::new("/bin/dmesg").output().map(|o| {
+            // (found: AMD-Vi or Intel's VT-d)
+            let l = String::from_utf8_lossy(&o.stdout);
+            l.contains("iommu: AMD-Vi") || l.contains("iommu: VT-d")
+        }).unwrap_or(false);
         wrapped(
             ui,
             if iommu {
                 "What can go wrong: a driver under test controls real hardware. This computer has an IOMMU: in the Lab session the device's DMA reaches only the memory its driver pins, and DMA anywhere else is refused and stops the test. A wrong register can still hang the device or the computer; then switch it off and on: the next start says where the test stopped. Your disks cannot be written in the Lab session. Save your work and close your applications first: the restart is immediate."
             } else {
-                "What can go wrong: a driver under test controls real hardware. No IOMMU was found (turn on \"IOMMU\" or \"AMD-Vi\" in the firmware's setup if it has one), so its DMA can write to any memory: it can crash or hang the computer; then switch it off and on: the next start says where the test stopped. Your disks cannot be written in the Lab session. Save your work and close your applications first: the restart is immediate."
+                "What can go wrong: a driver under test controls real hardware. No IOMMU was found (turn on \"IOMMU\", \"AMD-Vi\" or \"VT-d\" in the firmware's setup if it has one), so its DMA can write to any memory: it can crash or hang the computer; then switch it off and on: the next start says where the test stopped. Your disks cannot be written in the Lab session. Save your work and close your applications first: the restart is immediate."
             },
             w,
             true,

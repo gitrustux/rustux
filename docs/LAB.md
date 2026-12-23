@@ -747,6 +747,20 @@ The candidate's DMA confined: it reaches only the memory its driver pins.
   Lab session (`lab`) or `iommu=on` (`iommu=off` wins). Turned on, every
   device stays untranslated (an empty device-table entry), interrupts not
   remapped: nothing changes for the system's drivers.
+- **Intel's VT-d** (2026-12-23, `src/drivers/iommu/vtd.rs`): the DMAR
+  table read the same way ("iommu: VT-d found, not turned on"). VT-d
+  blocks a device without a context entry, so turned on, every device on
+  segment 0 gets a pass-through entry; a confined one gets its own
+  second-level tables (4 levels, or 3 where a unit has only 39 bits),
+  with the firmware's RMRR ranges for it. Invalidation through the
+  registers; a unit without pass-through is not turned on; tables flushed
+  from the CPU's cache where the unit does not snoop. Faults are read
+  from the fault recording registers ("iommu: 00:06.0: blocked a DMA
+  write to 0x..."; QEMU records them, unlike its amd-iommu). labtry and
+  FoxLabs recognise it. Not handled: devices behind a PCIe-to-PCI bridge
+  (their DMA comes with the bridge's ID, which stays passed through, so
+  they are not confined) and RMRR scopes through a bridge. Not tested on
+  Intel hardware (only QEMU's intel-iommu).
 - **Confined BTIs**: `bti_create(..., BTI_CONFINED, ...)` gives the
   device its own domain: 4-level I/O page tables holding each pinned page
   at its own address (so `bti_pin`'s addresses and every driver are
@@ -769,8 +783,7 @@ The candidate's DMA confined: it reaches only the memory its driver pins.
   (an IOMMU keeps DMA in bounds, not the commands a storage driver sends
   to its disks).
 
-Not yet: Intel's VT-d (DMAR; the PC and the server are AMD), interrupt
-remapping, PCI segments other than 0.
+Not yet: interrupt remapping, PCI segments other than 0.
 Done-when here: `run-lb13-test.sh` (edu's stray DMA blocked when
 confined, reaching memory when not; the IOMMU found but off by default)
 and `run-lb12-test.sh` with QEMU's amd-iommu (e1000e confined, 3 passed).

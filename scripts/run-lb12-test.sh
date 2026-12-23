@@ -14,7 +14,8 @@
 #         signed on the host with a test lab key (its public half goes to
 #         /var/lib/lab in each normal boot)
 # QEMU's AMD IOMMU is there (AI7b): the Lab session turns it on and the
-# candidate's DMA is confined to what it pins.
+# candidate's DMA is confined to what it pins. IOMMU=intel: QEMU's
+# intel-iommu (VT-d) in its place (2026-12-23).
 # Boots:
 #   1. normal: the tampered candidate refused; build-1 prepared: on the
 #      ESP, LabTest set, the next boot rustica-lab (bootctl's one-shot);
@@ -30,7 +31,7 @@
 #   6. the Lab session, the computer "hangs" at the question (QEMU killed);
 #   7. normal: try-3: did not finish, at step light.
 #
-#   scripts/run-lb12-test.sh [KERNEL.efi]
+#   [IOMMU=intel] scripts/run-lb12-test.sh [KERNEL.efi]
 #
 # Needs qemu-system-x86_64, OVMF code and variables, mtools, dosfstools,
 # socat, openssl, python3, and rboot built.
@@ -58,6 +59,12 @@ keep_log() { [ -n "${LOGDIR:-}" ] && [ -f "$W/dbg.log" ] && BOOTN=$((BOOTN + 1))
 cleanup() { [ -n "$QPID" ] && kill $QPID 2>/dev/null; keep_log; rm -rf "$W"; }
 trap cleanup EXIT
 fail=0
+IOMMU=${IOMMU:-amd}
+case $IOMMU in
+    amd) QDEV="-device amd-iommu" ;;
+    intel) QDEV="-device intel-iommu,intremap=off" ;;
+    *) echo "IOMMU=amd or intel"; exit 2 ;;
+esac
 
 # ---- the disks ----
 mkdir -p "$W/esp/EFI/BOOT" "$W/esp/EFI/Rustica" "$W/esp/loader/entries"
@@ -121,7 +128,7 @@ log() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$W/dbg.log" 2>/dev/null; }
 start_qemu() {
     keep_log
     rm -f "$W/dbg.log" "$W/mon.sock"
-    qemu-system-x86_64 -machine q35 -m 1G -smp 2 -device amd-iommu \
+    qemu-system-x86_64 -machine q35 -m 1G -smp 2 $QDEV \
         -drive if=pflash,format=raw,readonly=on,file="$CODE" -drive if=pflash,format=raw,file="$W/vars.fd" \
         -drive file="$W/esp.img",if=none,id=e,format=raw -device virtio-blk-pci,drive=e \
         -drive file="$W/data.fat",if=none,id=d,format=raw -device virtio-blk-pci,drive=d \
@@ -248,5 +255,5 @@ log | grep -a "labtry:" | head
 expect "labtry: the last hardware test did not finish (it stopped at light); kept in /root/Lab/projects/e1k/results/try-3"
 expect "try-1"
 
-[ $fail = 0 ] && echo "run-lb12-test: all checks passed"
+[ $fail = 0 ] && echo "run-lb12-test: all checks passed ($IOMMU)"
 exit $fail

@@ -662,10 +662,17 @@ page it no longer pins). With `iommu=on` every device works untranslated
 (the network's address), edu bound by hand is confined: its checks pass,
 the stray write is blocked; restored, it reaches memory again. Without the
 option the IOMMU is found, not turned on, and edu bound by hand is told
-"not confined". About a minute.
+"not confined". About a minute. `scripts/run-lb13-vtd-test.sh`
+(2026-12-23, `IOMMU=intel`): the same with QEMU's intel-iommu (VT-d,
+interrupt remapping off): every device passed through, and the blocked
+write is also in the kernel log ("blocked a DMA write to 0x..."), none
+of the unit's commands timed out. `VTD_OPTS=aw-bits=48` gives the unit
+48 bits (4-level tables; QEMU's default here is 39, 3 levels): both
+passed.
 
 `scripts/run-lb12-test.sh` (2026-12-16, LB12, `docs/LAB.md` "AI7"; with
-QEMU's amd-iommu since LB13: the candidate confined):
+QEMU's amd-iommu since LB13: the candidate confined; `IOMMU=intel`
+QEMU's intel-iommu instead, 2026-12-23: passed):
 hardware tests across restarts. QEMU with OVMF's variables kept, an
 e1000e card, rboot on an ESP whose entry has `root=` (so it adds
 `rustica-lab`), and a FAT disk with a project and candidates signed with a

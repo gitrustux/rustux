@@ -758,7 +758,7 @@ What is left after 0.2.58's group 1, in order (the plan for groups 2-4 is `docs/
 - [x] AI2, left: Settings > About > Hardware; IPv6 addresses in the redaction; the site suite's pass/fail rules per site (all done: IPv6 since LB4, 2026-12-10, a stale entry; the other two 2026-12-22: `LAB.md`, `run-site-suite.sh --rules`, `run-site-suite-test.sh`)
 - [ ] AI4, left: the laptop's headphones checked with the owner's key; System Monitor's Explain clicked through (not tested: it needs the desktop with the stand-in). Done 2026-12-22: Explain in Settings > About > Hardware; a conversation added to a report (`diag::add_file`, `run-lb9-gui-test.sh`); the `lab` permission and `/svc/lab-app` (LAB.md "Questions from apps", `run-sandbox-test.sh`); System Monitor's Explain button
 - [ ] AI7, left: the model's hardware-test tool; the done-when on the PC's rtl8125. Done 2026-12-23: interrupt and DMA counters (`PROCESS_DEVICE`, `devctl`), the profile's `max_interrupts_per_second` and `max_dma_kib` in the watchdog, the reset before and after (AI0's; the LB1 test)
-- [ ] AI7b, left: Intel VT-d; interrupt remapping; PCI segments other than 0
+- [ ] AI7b, left: interrupt remapping; PCI segments other than 0. Done 2026-12-23: Intel VT-d (`iommu/vtd.rs`; `run-lb13-vtd-test.sh`, `IOMMU=intel run-lb12-test.sh`, QEMU only)
 - [ ] AI8: pull requests to `gitrustux/drivers`, CI with the GPL similarity check, the rustux.com API (sending reports is done: AI8-lite, `_stepLB5`)
 - [x] AI9: driver packages through the release pipeline, FoxDen > Drivers, rollback of a driver that fails (0.2.62, P2; left: the first real driver package from `gitrustux/drivers`)
 - [ ] AI10: the hardware testing network

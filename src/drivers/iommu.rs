@@ -23,8 +23,9 @@
 //!   each pinned page at its own physical address (identity), so drivers
 //!   and `bti_pin` addresses are unchanged. When the confined driver goes,
 //!   the device stays blocked until a driver gets an ordinary BTI for it.
-//! - AMD-Vi (IVRS) only for now: the desktop PC and the server are AMD;
-//!   Intel's VT-d (DMAR) comes later. PCI segment 0.
+//! - AMD-Vi (IVRS) here; Intel's VT-d (DMAR) in `vtd` (2026-12-23), the
+//!   same service: every device passed through, a confined one through
+//!   its own tables. PCI segment 0.
 //! - Refused DMA is told from the event log (real IOMMUs log a page fault;
 //!   QEMU's amd-iommu refuses without logging, so its tests look at the
 //!   memory instead).
@@ -41,6 +42,8 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+mod vtd;
 
 const PAGE: u64 = 4096;
 /// 65536 device-table entries of 32 bytes
@@ -352,8 +355,8 @@ impl State {
 /// (IVRS) and, when `enable`, turn them on with every device untranslated
 pub fn init(enable: bool) {
     let Some(t) = (unsafe { crate::arch::smp::find_table(b"IVRS") }) else {
-        if enable {
-            log("iommu: none found (no IVRS table: not an AMD system, or the IOMMU is off in the firmware's setup)\n");
+        if !vtd::init(enable) && enable {
+            log("iommu: none found (no IVRS or DMAR table: the IOMMU is off in the firmware's setup, or there is none)\n");
         }
         return;
     };
@@ -420,6 +423,9 @@ pub fn init(enable: bool) {
 /// Confine `rid`'s DMA to what is pinned for it from now on: the
 /// confinement's generation, 0 if there is no IOMMU in use
 pub fn confine(rid: u16) -> u64 {
+    if vtd::on() {
+        return vtd::confine(rid);
+    }
     let mut g = STATE.lock();
     let Some(s) = g.as_mut() else { return 0 };
     let gen = GEN.fetch_add(1, Ordering::Relaxed);
@@ -455,6 +461,9 @@ pub fn confine(rid: u16) -> u64 {
 
 /// An ordinary BTI for `rid`: if it was confined, it is untranslated again
 pub fn release(rid: u16) {
+    if vtd::on() {
+        return vtd::release(rid);
+    }
     let mut g = STATE.lock();
     let Some(s) = g.as_mut() else { return };
     if let Some(d) = s.domains.remove(&rid) {
@@ -473,6 +482,9 @@ pub fn release(rid: u16) {
 /// The confined driver of `rid` is gone: the device is blocked (its
 /// pages unmapped) until `release` or `confine`
 pub fn block(rid: u16, gen: u64) {
+    if vtd::on() {
+        return vtd::block(rid, gen);
+    }
     let mut g = STATE.lock();
     let Some(s) = g.as_mut() else { return };
     let Some(d) = s.domains.get_mut(&rid) else { return };
@@ -495,6 +507,9 @@ pub fn block(rid: u16, gen: u64) {
 
 /// Pages pinned for a confined device: mapped at their own addresses
 pub fn map(rid: u16, pages: &[u64], write: bool) -> bool {
+    if vtd::on() {
+        return vtd::map(rid, pages, write);
+    }
     let mut g = STATE.lock();
     let Some(s) = g.as_mut() else { return false };
     let Some(d) = s.domains.get_mut(&rid) else { return false };
@@ -513,6 +528,9 @@ pub fn map(rid: u16, pages: &[u64], write: bool) -> bool {
 
 /// Pages unpinned: gone from the device's view once no pin holds them
 pub fn unmap(rid: u16, pages: &[u64]) {
+    if vtd::on() {
+        return vtd::unmap(rid, pages);
+    }
     let mut g = STATE.lock();
     let Some(s) = g.as_mut() else { return };
     let Some(d) = s.domains.get_mut(&rid) else { return };
@@ -540,6 +558,9 @@ pub fn unmap(rid: u16, pages: &[u64]) {
 pub fn tick() {
     if !active() {
         return;
+    }
+    if vtd::on() {
+        return vtd::tick();
     }
     let Some(g) = STATE.try_lock() else { return };
     let Some(s) = g.as_ref() else { return };

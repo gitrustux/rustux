@@ -13,8 +13,12 @@
 #     "DMA not confined (no IOMMU in use)", the stray write reaches memory
 # (QEMU's amd-iommu refuses DMA without logging a page fault, so the
 # kernel log's "blocked a DMA write" is for real hardware only.)
+# IOMMU=intel (run-lb13-vtd-test.sh, 2026-12-23): the same with QEMU's
+# intel-iommu (VT-d, interrupt remapping off): every device passed
+# through, and the blocked write is in the kernel log (QEMU records
+# VT-d's faults).
 #
-#   scripts/run-lb13-test.sh [KERNEL.efi]
+#   [IOMMU=intel] scripts/run-lb13-test.sh [KERNEL.efi]
 set -u
 cd "$(dirname "$0")/.."
 EFI=${1:-target/x86_64-unknown-uefi/release/rustux.efi}
@@ -29,6 +33,12 @@ QPID=""
 cleanup() { [ -n "$QPID" ] && kill $QPID 2>/dev/null; [ -n "${LOGDIR:-}" ] && [ -f "$W/dbg.log" ] && cp "$W/dbg.log" "$LOGDIR/last.log"; rm -rf "$W"; }
 trap cleanup EXIT
 fail=0
+IOMMU=${IOMMU:-amd}
+case $IOMMU in
+    amd) QDEV="-device amd-iommu" ;;
+    intel) QDEV="-device intel-iommu,intremap=off${VTD_OPTS:+,$VTD_OPTS}" ;;  # (VTD_OPTS=aw-bits=48: 4-level tables)
+    *) echo "IOMMU=amd or intel"; exit 2 ;;
+esac
 
 log() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$W/dbg.log" 2>/dev/null; }
 N=0
@@ -39,7 +49,7 @@ boot() {  # CMDLINE
     truncate -s 256M "$W/boot.img"; mformat -i "$W/boot.img" -F :: ; mmd -i "$W/boot.img" ::/EFI ::/EFI/BOOT
     mcopy -i "$W/boot.img" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
     if [ -n "$1" ]; then echo "$1" > "$W/cmdline.txt"; mcopy -i "$W/boot.img" "$W/cmdline.txt" ::/EFI/BOOT/cmdline.txt; fi
-    qemu-system-x86_64 -machine q35 -m 1G -smp 2 -bios "$OVMF" -device amd-iommu \
+    qemu-system-x86_64 -machine q35 -m 1G -smp 2 -bios "$OVMF" $QDEV \
         -drive file="$W/boot.img",format=raw -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
         -device edu,dma_mask=0xffffffff,addr=0x6 \
         -display none -debugcon file:"$W/dbg.log" -no-reboot -monitor unix:"$W/mon.sock",server,nowait >/dev/null 2>&1 &
@@ -77,8 +87,15 @@ if wait_for "$PROMPT" 1 180 && wait_for "edu 00:06.0: status: ready" 1 60; then
     wait_for "B1-DONE-42" 1 90
 fi
 log | grep -a "^iommu\|^devmgr\|^edu" | head -12
-expect "iommu: AMD-Vi at 0x"
-expect "on: every device untranslated until one is confined"
+if [ $IOMMU = amd ]; then
+    expect "iommu: AMD-Vi at 0x"
+    expect "on: every device untranslated until one is confined"
+else
+    expect "iommu: VT-d on ("
+    expect "every device passed through until one is confined"
+    expect "iommu: 00:06.0: blocked a DMA write to 0x"
+    count "iommu: VT-d did not complete" 0
+fi
 expect "inet 10.0.2.15/24"
 expect "iommu: 00:06.0: confined (its DMA reaches only what its driver pins)"
 expect "devmgr: DMA confined by the IOMMU: only the memory the driver pins"
@@ -95,10 +112,10 @@ if wait_for "$PROMPT" 1 180 && wait_for "edu 00:06.0: status: ready" 1 60; then
     wait_for "B2-DONE-42" 1 60
 fi
 log | grep -a "^iommu\|^devmgr\|^edu" | head -6
-expect "iommu: AMD-Vi found, not turned on"
+[ $IOMMU = amd ] && expect "iommu: AMD-Vi found, not turned on" || expect "iommu: VT-d found, not turned on"
 expect "devmgr: DMA not confined (no IOMMU in use): the driver can reach all memory"
 count "edu: a DMA write to a page no longer pinned: reached memory (not confined)" 2
 count "blocked (the IOMMU confines this device)" 0
 
-[ $fail = 0 ] && echo "run-lb13-test: all checks passed"
+[ $fail = 0 ] && echo "run-lb13-test: all checks passed ($IOMMU)"
 exit $fail
