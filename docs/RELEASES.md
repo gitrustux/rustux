@@ -173,7 +173,8 @@ older stable images), and each architecture folder there, the folder's
                 "file": "rustica-live-amd64-0.2.55.img",
                 "path": "stable/amd64/rustica-live-amd64-0.2.55.img",
                 "size": 536870912, "sha256": "…",
-                "sha256_file": "stable/amd64/rustica-live-amd64-0.2.55.img.sha256" }
+                "sha256_file": "stable/amd64/rustica-live-amd64-0.2.55.img.sha256",
+                "boot_drivers": null }
             ]
           },
           "arm64": { "sha256sums": "stable/arm64/SHA256SUMS", "images": [] }
@@ -184,7 +185,12 @@ older stable images), and each architecture folder there, the folder's
     }
 
 `date` is the build's (its channel's `BUILDS.txt`; the file's date if it
-is not listed), `size` in bytes. An architecture appears once its folder
+is not listed), `size` in bytes. `boot_drivers` (2026-12-23): the
+boot-critical driver packages built into the image (`DRIVERS.md`
+"Drivers needed to boot"), `[{"name": "...", "version": "..."}]`, `[]`
+for none, `null` for a build noted before; from the build's line in
+`BUILDS.txt`, which ends `boot-drivers amd64:NAME=VERSION,... arm64:-
+riscv64:...` (each architecture built; `-` for none). An architecture appears once its folder
 exists. A test build no newer than the stable one is still listed: the
 page decides what to offer.
 

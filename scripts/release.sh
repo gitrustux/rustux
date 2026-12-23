@@ -47,7 +47,10 @@
 #    (scripts/publish-repo.sh: the signed repository, newest five kept)
 # 4. builds the live image testing/amd64/rustica-live-amd64-V.img
 #    (build-live-image.sh, its packages the same version), its SHA-256
-# 5. notes the build in testing/BUILDS.txt (number, date, commits, image)
+# 5. notes the build in testing/BUILDS.txt (number, date, commits, image,
+#    and since 2026-12-23 "boot-drivers ARCH:NAME=VERSION,... ..." for each
+#    architecture built: the driver packages built into its image, "-" for
+#    none; boot-drivers.sh)
 # 6. keeps the newest five testing images and three stable ones (older
 #    stable images move to html/rustica/archive/ARCH/), writes each
 #    image folder's SHA256SUMS and html/rustica/releases.json (--index
@@ -70,8 +73,10 @@
 # it is). It writes html/rustica/releases.json for the page to read: per
 # channel (stable, testing; archive: the older stable images) and
 # architecture, the images newest first, each with its version, build
-# date, file name, path from html/rustica, size in bytes, SHA-256 and the
-# path of its .sha256 file; and each folder's SHA256SUMS path.
+# date, file name, path from html/rustica, size in bytes, SHA-256, the
+# path of its .sha256 file and boot_drivers (the driver packages built
+# into it, [{"name", "version"}], from BUILDS.txt; null for a build noted
+# before 2026-12-23); and each folder's SHA256SUMS path.
 #
 # The old addresses (the layout before 2026-12-20), kept as symbolic links
 # at least until 0.3.0: an image in testing/, stable/ or archive/ itself
@@ -292,6 +297,8 @@ index() {
     python3 -I - "$OUTPUT_DIR" $ARCHES > "$WORK/releases.json" <<'PY' || die "releases.json was not written"
 import datetime, json, os, re, sys
 root, arches = sys.argv[1], sys.argv[2:]
+# (a deb architecture's name: BUILDS.txt's boot-drivers say amd64, arm64, riscv64)
+boots = {}
 def builds(channel):
     dates = {}
     try:
@@ -299,6 +306,12 @@ def builds(channel):
             w = line.split()
             if len(w) >= 2:
                 dates.setdefault(w[0], w[1])
+            if 'boot-drivers' in w:
+                per = boots.setdefault(w[0], {})
+                for t in w[w.index('boot-drivers') + 1:]:
+                    arch, _, lst = t.partition(':')
+                    per[arch] = [] if lst in ('', '-') else [
+                        {'name': n, 'version': v} for n, _, v in (x.partition('=') for x in lst.split(','))]
     except OSError:
         pass
     return dates
@@ -330,7 +343,8 @@ for channel in ('stable', 'testing', 'archive'):
             images.append({'version': v, 'date': date, 'file': name,
                            'path': '%s/%s/%s' % (channel, arch, name),
                            'size': os.path.getsize(path), 'sha256': sha,
-                           'sha256_file': '%s/%s/%s.sha256' % (channel, arch, name)})
+                           'sha256_file': '%s/%s/%s.sha256' % (channel, arch, name),
+                           'boot_drivers': boots.get(v, {}).get(arch)})
         images.sort(key=lambda i: vkey(i['version']), reverse=True)
         per[arch] = {'sha256sums': '%s/%s/SHA256SUMS' % (channel, arch), 'images': images}
     out['channels'][channel] = per
@@ -586,10 +600,21 @@ elif [ -d /var/lib/labbuild/sdk ]; then
     fi
 fi
 
-# --- 5. the note
-printf '%s  %s  rustux %s  rustica %s  %s  sha256 %s\n' "$V" "$(date -u +%Y-%m-%dT%H:%MZ)" \
+# --- 5. the note (with the boot drivers each image carries: boot_drivers)
+boot_list() {   # ARCH: NAME=VERSION,... of target/boot-drivers/ARCH, or -
+    local d=target/boot-drivers/$1 out="" n
+    for n in $(ls "$d" 2>/dev/null | sort); do
+        [ -f "$d/$n/VERSION" ] || continue
+        out="${out:+$out,}$n=$(head -n 1 "$d/$n/VERSION")"
+    done
+    echo "${out:--}"
+}
+BD="amd64:$(boot_list x86_64)"
+[ $ARM -eq 1 ] && BD="$BD arm64:$(boot_list aarch64)"
+[ $RV -eq 1 ] && BD="$BD riscv64:$(boot_list riscv64)"
+printf '%s  %s  rustux %s  rustica %s  %s  sha256 %s  boot-drivers %s\n' "$V" "$(date -u +%Y-%m-%dT%H:%MZ)" \
     "$(git -C "$PROD" rev-parse --short HEAD)" "$(git -C "$PROD/rustica" rev-parse --short HEAD 2>/dev/null || echo -)" \
-    "rustica-live-amd64-$V.img" "$SUM" >> "$TESTING/BUILDS.txt"
+    "rustica-live-amd64-$V.img" "$SUM" "$BD" >> "$TESTING/BUILDS.txt"
 
 # --- 6. the old images, then releases.json
 prune "$TESTING/amd64" "$KEEP_TESTING" -
