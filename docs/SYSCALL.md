@@ -377,8 +377,11 @@ while it keeps it.
 `object_get_child(rx_handle_t h, uint64_t koid, uint32_t rights, rx_handle_t *out)`
 — needs `ENUMERATE`. From a job: its child job or process with that koid;
 from a process: its thread. `rights` is `RX_RIGHT_SAME_RIGHTS` (the
-default rights of that object type) or a subset of them. `ERR_NOT_FOUND`
-if no such child. `ps` and `kill` walk the job tree with it.
+object type's default rights that the parent handle has too) or a subset
+of them: more than the type's is `ERR_INVALID_ARGS`, more than the parent
+handle's `ERR_ACCESS_DENIED` (as Zircon; until 2026-12-22 the type's
+rights alone were the cap, so a job handle without `DESTROY` gave
+children that could be killed). `ERR_NOT_FOUND` if no such child. `ps` and `kill` walk the job tree with it.
 
 #### OBJECT_GET_PROPERTY (0x0D)
 

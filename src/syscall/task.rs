@@ -611,10 +611,16 @@ pub fn sys_object_get_child(args: SyscallArgs) -> SyscallRet {
             }
             _ => return Err(RxStatus::ERR_WRONG_TYPE),
         };
-        // No more rights than the parent handle has
-        let mut want = if rights & Rights::SAME_RIGHTS != 0 { base } else { rights };
+        // No more rights than the parent handle has (as Zircon: a job
+        // handle without DESTROY gives children that cannot be killed),
+        // within the child type's own (2026-12-22; it was the type's only)
+        let cap = base & have.0;
+        let mut want = if rights & Rights::SAME_RIGHTS != 0 { cap } else { rights };
         if want & !base != 0 {
             return Err(RxStatus::ERR_INVALID_ARGS);
+        }
+        if want & !cap != 0 {
+            return Err(RxStatus::ERR_ACCESS_DENIED);
         }
         // Another user's process or thread: to look at and wait for only
         let foreign = match &child {

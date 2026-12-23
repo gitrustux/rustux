@@ -395,6 +395,14 @@ desktop board): the kernel starts all three controllers and finds all
 three devices, typing works, `evtest` sees relative motion and absolute
 positions.
 
+`scripts/run-console-load-test.sh` (2026-12-22; about 2 minutes): keys
+typed on the console through QEMU's PS/2 keyboard while the system is
+busy. 20 lines typed with it idle, 20 while three loops run (`ps` of every
+process, `cat` of every program, a shell counting), and 20 more typed
+fast (5 ms between keys, past what QEMU's keyboard queue holds) while
+they run: every line's own output comes back. 4 checks. Not tested: a USB
+keyboard (the kernel's own queue) and the desktop's terminal.
+
 ## Window test (step F4)
 
 `scripts/run-window-test.sh` (`WINDOWS.md`): one QEMU boot with a USB

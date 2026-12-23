@@ -58,6 +58,19 @@ static void tasks(void) {
     rx_handle_close(me);
     check("object_get_child of a missing koid -> NOT_FOUND",
           rx_object_get_child(rx_job_default, 1, RX_RIGHT_SAME_RIGHTS, &me) == RX_ERR_NOT_FOUND);
+    /* The child's rights are capped by the parent handle's */
+    rx_handle_t weak = 0;
+    int capped = rx_handle_duplicate(rx_job_default, RX_RIGHT_DUPLICATE | RX_RIGHT_TRANSFER | RX_RIGHT_WAIT |
+                                     RX_RIGHT_INSPECT | RX_RIGHT_ENUMERATE, &weak) == RX_OK &&
+                 rx_object_get_child(weak, b.koid, RX_RIGHT_SAME_RIGHTS, &me) == RX_OK;
+    rx_info_handle_basic_t cb;
+    capped = capped && rx_object_get_info(me, RX_INFO_HANDLE_BASIC, &cb, sizeof cb, 0, 0) == RX_OK &&
+             cb.koid == b.koid && !(cb.rights & RX_RIGHT_DESTROY) && (cb.rights & RX_RIGHT_WAIT);
+    if (capped) rx_handle_close(me);
+    check("object_get_child from a job handle without DESTROY: no DESTROY", capped);
+    check("object_get_child asking more than the parent handle -> ACCESS_DENIED",
+          rx_object_get_child(weak, b.koid, RX_RIGHT_WAIT | RX_RIGHT_DESTROY, &me) == RX_ERR_ACCESS_DENIED);
+    rx_handle_close(weak);
 
     rx_info_task_stats_t st;
     check("TASK_STATS: memory mapped and committed", rx_object_get_info(rx_proc_self, RX_INFO_TASK_STATS, &st, sizeof st, 0, 0) == RX_OK &&
