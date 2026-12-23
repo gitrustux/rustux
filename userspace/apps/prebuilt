@@ -3,4 +3,4 @@
 # userspace/build-rust.sh writes a program's line when it builds it;
 # scripts/fetch-prebuilt.sh gets userspace/apps/bin/NAME from the app's
 # published package (or a handoff) and checks it against this line.
-netsurf org.rustica.browser 103828464 1472ab3c6d1e85b9f1dac967c2397f3f068007c274e59311539194ed6d92ff0e
+netsurf org.rustica.browser 103869424 b918c35292396e2d942c28445caddc4d45258c4e8d6b2d6b69e5cf91993ea9ff

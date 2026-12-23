@@ -653,6 +653,7 @@ dependencies = [
  "fontdue",
  "rustica-window",
  "tiny-skia",
+ "ttf-parser",
  "zune-jpeg 0.4.21",
 ]
 
