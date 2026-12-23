@@ -27,8 +27,8 @@ USAGE
                                  write rboot's entries
     fix                          finish an install a power cut or crash interrupted
     build DIR [-o FILE] | info ./FILE.rpg
-    index REPO [--suite S] [--section S] [--arch A]   (publishing)
-    index --apps REPO [--platform N]                   (an apps repository)
+    index REPO [--suite S] [--section S] [--arch A] [--valid-days N]   (publishing)
+    index --apps REPO [--platform N] [--valid-days N]                   (an apps repository)
     dev digest DIR | dev verify DIR KEY.pub | dev check-package FILE DIR
                                  (outside developers' apps)
     config [outside admin|anyone]  who may install apps from package files
@@ -105,7 +105,9 @@ REPOSITORIES
 
     rpg update fetches each one's dists/SUITE/Release and Release.sig,
     and takes it only if a key in /etc/rpg/keys signed it; then the
-    indexes, whose SHA-256s Release gives. A source that fails keeps the
+    indexes, whose SHA-256s Release gives. A Release past its Valid-Until,
+    or with an older Date than the one rpg had from that source (an old
+    index served again), is refused too. A source that fails keeps the
     lists it had. A downloaded package must have the SHA-256 the index
     gives. A private repository's CA certificate goes in
     /etc/rpg/ca-certificates.pem.
@@ -126,7 +128,9 @@ REPOSITORIES
 
     Publishing: put the packages under REPO/pool (rpg pool-path FILE
     says where), run rpg index REPO (the suite redfox unless --suite
-    says another), then sign:
+    says another; --valid-days N writes a Valid-Until N days on, and
+    the repository must then be indexed and signed again before it), then
+    sign:
 
         openssl pkeyutl -sign -inkey KEY.pem -rawin \
             -in REPO/dists/redfox/Release -out REPO/dists/redfox/Release.sig

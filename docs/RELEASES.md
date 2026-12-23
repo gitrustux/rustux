@@ -364,8 +364,11 @@ server.
 
 ## Not done (yet)
 
-- `Valid-Until` in `Release`: a correctly signed old index served again
-  would hold updates back (rpg does not check a date yet).
+- `Valid-Until` on rustux.com's own repositories: rpg checks it since
+  2026-12-22 (`rpg index --valid-days N`) and refuses a `Release` older
+  than the one it has; `scripts/publish-repo.sh` does not pass
+  `--valid-days` yet, because the repositories would then need signing
+  again on a schedule (before each expiry), not only at each release.
 - `by-hash` index files (Debian's way to make the switch to a new index
   atomic for clients in the middle of an update).
 - The `rustica-release` and `rustica-keyring` packages.

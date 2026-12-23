@@ -271,7 +271,7 @@ rdepends NAME`, `rpg download NAME` (into the current folder, checked),
 `rpg clean` (empties the cache).
 
 **Publishing** (`rpg index REPO [--suite redfox] [--section main] [--arch
-x86_64] [--origin Rustux]`): every `.rpg` under `REPO/pool` read and
+x86_64] [--origin Rustux] [--valid-days N]`): every `.rpg` under `REPO/pool` read and
 checked whole (twice the same name, version and architecture refused),
 `Packages.gz` for each architecture and `Release`; then `Release` is
 signed apart, with the private key and nothing but OpenSSL 3:
@@ -286,9 +286,15 @@ file belongs. Step E5 puts this in the handoffs: `scripts/publish-repo.sh`
 builds, indexes, signs and checks the repository rustux.com serves
 (`RELEASES.md`).
 
-Not yet: a `Valid-Until` in `Release` (a mirror could serve an old,
-correctly signed release, holding back updates), delta downloads,
-signatures on the packages themselves.
+**Freshness** (2026-12-22, from TUF): `rpg update` refuses a `Release`
+whose `Date` is older than the one it already has from that source (an
+old, correctly signed release served again by a mirror or an attacker, to
+hold updates back), and one past its `Valid-Until`, if it has one
+(`--valid-days N` when indexing; off by default, because a repository
+with one stops every client's updates when it is not indexed and signed
+again in time). The source keeps its lists, as for any refused source.
+
+Not yet: delta downloads, signatures on the packages themselves.
 
 ## The system's packages (step E3)
 

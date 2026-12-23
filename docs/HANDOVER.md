@@ -537,9 +537,13 @@ because packagesd was setting up the preinstalled apps at the same time
 (`rpg build` of the browser: 230 MB) while the installer's rpg held the
 system image (fsd holds another 135 MB of boot image). Fixed: packagesd
 marks `/run/rpg-preinstall` and the installer waits for it; rpg no longer
-keeps extra copies of package data. Still, rpg holds every package of one
-install in memory together and `rpg build` compresses in memory: streaming
-both is the thorough fix; 1 GB is the smallest machine tested; Windows' default 100 MiB ESP is why alongside
+keeps extra copies of package data. 2026-12-23: an upgrade's system image
+ran the 1 GB machine out of memory again (install test A2: the whole
+unpacked tar, about 200 MiB, beside its files); rpg now unpacks a package
+as it reads it, one buffer for each file, and sizes a download from its
+Content-Length. Still, rpg holds every package of one install in memory
+together and `rpg build` compresses in memory: streaming both is the
+thorough fix; 1 GB is the smallest machine tested; Windows' default 100 MiB ESP is why alongside
 needs Rustica's own ESP now.
 
 ## Conventions

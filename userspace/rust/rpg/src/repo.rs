@@ -364,6 +364,8 @@ fn update_one(db: &Db, f: &mut Fetcher, s: &Source) -> Result<usize, String> {
     if s.kind == Kind::App && rel.fields.get("Platform") != Some(s.sections[0].as_str()) {
         return Err(format!("Release is for platform {:?}, not {}", rel.fields.get("Platform").unwrap_or("?"), s.sections[0]));
     }
+    let before = std::fs::read_to_string(lists_dir(db).join(format!("{}_Release", s.prefix()))).ok().and_then(|t| parse_release(&t).ok());
+    check_fresh(&rel, before.as_ref(), now_secs())?;
     let mut got: Vec<(String, Vec<u8>)> = Vec::new();
     let mut count = 0;
     for (path, list) in indexes(s) {
@@ -502,6 +504,9 @@ pub struct IndexOpts {
     pub section: String,
     pub archs: Vec<String>,
     pub origin: String,
+    /// --valid-days N: a Valid-Until N days on (none by default: a
+    /// repository with one must be indexed and signed again before then)
+    pub valid_days: Option<u64>,
 }
 
 /// The architectures a repository has an index for: every one Rustux
@@ -568,10 +573,11 @@ pub fn index(repo: &Path, o: &IndexOpts) -> Result<(), String> {
         println!("{}: {} packages", p.display(), mine.len());
     }
     let release = format!(
-        "Origin: {}\nSuite: {}\nDate: {}\nArchitectures: {}\nSections: {}\nSHA256:\n{}\n",
+        "Origin: {}\nSuite: {}\nDate: {}\n{}Architectures: {}\nSections: {}\nSHA256:\n{}\n",
         o.origin,
         o.suite,
         now_text(),
+        valid_line(o.valid_days),
         archs.join(" "),
         o.section,
         sums.join("\n")
@@ -605,7 +611,7 @@ fn json_str(s: &str) -> String {
 /// REPO/platform/LEVEL/Release; each app's icon copied to
 /// REPO/media/ID/. A system package in the pool is refused. Signing is
 /// apart, as for rpg index.
-pub fn index_apps(repo: &Path, level: u32, origin: &str) -> Result<(), String> {
+pub fn index_apps(repo: &Path, level: u32, origin: &str, valid_days: Option<u64>) -> Result<(), String> {
     let pool = repo.join("pool");
     let mut files = Vec::new();
     walk_rpg(&pool, &mut files)?;
@@ -650,6 +656,12 @@ pub fn index_apps(repo: &Path, level: u32, origin: &str) -> Result<(), String> {
         c.set("Filename", &rel);
         c.set("Size", &bytes.len().to_string());
         c.set("SHA256", &sha256_hex(&bytes));
+        // When this version came into the pool (its file's time: publishing
+        // keeps the pool's files as they are), for FoxDen's "Recently
+        // updated" (2026-12-22)
+        if let Some(t) = std::fs::metadata(f).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
+            c.set("Published", &date_text(t.as_secs())[..10]);
+        }
         c.set("App-Name", &m.name);
         c.set("App-Summary", &m.summary);
         if !m.categories.is_empty() {
@@ -723,8 +735,9 @@ pub fn index_apps(repo: &Path, level: u32, origin: &str) -> Result<(), String> {
         println!("{}: {} apps", dist.join(a).join("Apps.gz").display(), mine.len());
     }
     let release = format!(
-        "Origin: {origin}\nSuite: platform\nPlatform: {level}\nDate: {}\nArchitectures: {}\nSHA256:\n{}\n",
+        "Origin: {origin}\nSuite: platform\nPlatform: {level}\nDate: {}\n{}Architectures: {}\nSHA256:\n{}\n",
         now_text(),
+        valid_line(valid_days),
         archs.join(" "),
         sums.join("\n")
     );
@@ -761,8 +774,66 @@ pub fn pool_path(section: &str, name: &str, file: &str) -> String {
 }
 
 /// UTC now, as "2026-11-18 12:34:56 UTC"
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
 fn now_text() -> String {
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    date_text(now_secs())
+}
+
+fn valid_line(days: Option<u64>) -> String {
+    days.map(|d| format!("Valid-Until: {}\n", date_text(now_secs() + d * 86400))).unwrap_or_default()
+}
+
+/// A Release's Date or Valid-Until ("2026-12-22 21:05:00 UTC") as seconds
+/// since 1970
+pub fn parse_date(s: &str) -> Option<u64> {
+    let s = s.trim().strip_suffix(" UTC")?;
+    let (d, tm) = s.split_once(' ')?;
+    let dv: Vec<i64> = d.split('-').map(|x| x.parse().ok()).collect::<Option<_>>()?;
+    let tv: Vec<i64> = tm.split(':').map(|x| x.parse().ok()).collect::<Option<_>>()?;
+    let (&[y, m, dd], &[hh, mi, ss]) = (&dv[..], &tv[..]) else { return None };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&dd) || !(0..24).contains(&hh) || !(0..60).contains(&mi) || !(0..61).contains(&ss) {
+        return None;
+    }
+    // days from the civil date (Howard Hinnant's days_from_civil)
+    let yy = if m <= 2 { y - 1 } else { y };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + dd - 1;
+    let days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    u64::try_from(days * 86400 + hh * 3600 + mi * 60 + ss).ok()
+}
+
+/// A new Release against the clock and the one this computer had from
+/// the same source (2026-12-22, TUF's freshness): refused past its
+/// Valid-Until, and when it is older than the one before (an old index,
+/// correctly signed, served again to hold updates back)
+pub fn check_fresh(new: &Release, before: Option<&Release>, now: u64) -> Result<(), String> {
+    if let Some(v) = new.fields.get("Valid-Until") {
+        let until = parse_date(v).ok_or(format!("Release: a bad Valid-Until {v:?}"))?;
+        if now > until {
+            return Err(format!(
+                "Release expired at {v} (an old index served again, or the repository not signed again in time; or this computer's clock is wrong: it says {})",
+                date_text(now)
+            ));
+        }
+    }
+    let date = |r: &Release| r.fields.get("Date").and_then(parse_date);
+    if let (Some(n), Some(o)) = (date(new), before.and_then(date)) {
+        if n < o {
+            return Err(format!(
+                "Release is older than the one this computer has ({} before {}): an old index served again? (the lists from before are kept)",
+                new.fields.get("Date").unwrap_or("?"),
+                before.and_then(|b| b.fields.get("Date")).unwrap_or("?")
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn date_text(t: u64) -> String {
     let (days, secs) = ((t / 86400) as i64, t % 86400);
     // Days to a civil date (Howard Hinnant's algorithm)
     let z = days + 719468;
@@ -875,6 +946,64 @@ mod tests {
     }
 
     #[test]
+    fn release_freshness() {
+        for t in [0u64, 951_782_400, 1_798_761_599, 1_935_817_689] {
+            assert_eq!(parse_date(&date_text(t)), Some(t));
+        }
+        assert_eq!(parse_date("2026-12-22 21:05:00 UTC"), Some(1_797_973_500));
+        assert_eq!(parse_date("2026-13-01 00:00:00 UTC"), None);
+        assert_eq!(parse_date("2026-12-22 21:05:00"), None);
+        let rel = |extra: &str| parse_release(&format!("Origin: T\nSuite: s\n{extra}SHA256:\n")).unwrap();
+        let (old, new) = (rel("Date: 2026-12-01 00:00:00 UTC\n"), rel("Date: 2026-12-20 00:00:00 UTC\n"));
+        let now = parse_date("2026-12-22 00:00:00 UTC").unwrap();
+        // newer, the same, none before, no Date: taken
+        assert!(check_fresh(&new, Some(&old), now).is_ok());
+        assert!(check_fresh(&new, Some(&new), now).is_ok());
+        assert!(check_fresh(&old, None, now).is_ok());
+        assert!(check_fresh(&rel(""), Some(&new), now).is_ok());
+        // older than the one before: refused
+        assert!(check_fresh(&old, Some(&new), now).unwrap_err().contains("older than the one this computer has"));
+        // Valid-Until: before it taken, past it refused, a bad one refused
+        let v = rel("Date: 2026-12-20 00:00:00 UTC\nValid-Until: 2026-12-27 00:00:00 UTC\n");
+        assert!(check_fresh(&v, Some(&old), now).is_ok());
+        assert!(check_fresh(&v, None, parse_date("2026-12-28 00:00:00 UTC").unwrap()).unwrap_err().contains("expired"));
+        assert!(check_fresh(&rel("Valid-Until: soon\n"), None, now).unwrap_err().contains("bad Valid-Until"));
+    }
+
+    #[test]
+    fn an_old_release_served_again_is_refused() {
+        let t = tmp("replay");
+        let repo = t.dir.join("repo");
+        let apps_key = SigningKey::from_bytes(&[5u8; 32]);
+        let sys_key = SigningKey::from_bytes(&[6u8; 32]);
+        put(&repo, &app_pool_path("org.test.one", "org.test.one_1.0_x86_64.rpg"), &app("org.test.one", "1.0", ""));
+        index_apps(&repo, 1, "Test apps", Some(7)).unwrap();
+        let rp = repo.join("platform/1/Release");
+        let text = std::fs::read_to_string(&rp).unwrap();
+        assert!(text.contains("\nValid-Until: "), "{text}");
+        // as if this one were made a week ago: still valid, its Date older
+        let date = text.lines().find_map(|l| l.strip_prefix("Date: ")).unwrap().to_string();
+        let week_ago = date_text(parse_date(&date).unwrap() - 7 * 86400);
+        std::fs::write(&rp, text.replace(&format!("Date: {date}"), &format!("Date: {week_ago}"))).unwrap();
+        sign(&repo, &apps_key);
+        let old = (std::fs::read(&rp).unwrap(), std::fs::read(repo.join("platform/1/Release.sig")).unwrap());
+        let line = format!("apps file://{}  platform 1", repo.display());
+        let db = client(&t, &apps_key, &sys_key, &line);
+        let mut f = Fetcher::new(db.path("/etc/rpg/ca.pem"));
+        assert_eq!(update(&db, &mut f).unwrap(), 0);
+        // today's: taken
+        index_apps(&repo, 1, "Test apps", Some(7)).unwrap();
+        sign(&repo, &apps_key);
+        assert_eq!(update(&db, &mut f).unwrap(), 0);
+        // last week's served again: refused, today's lists kept
+        std::fs::write(&rp, &old.0).unwrap();
+        std::fs::write(repo.join("platform/1/Release.sig"), &old.1).unwrap();
+        assert_eq!(update(&db, &mut f).unwrap(), 1);
+        let kept = std::fs::read_to_string(lists_dir(&db).join(format!("{}_Release", sources(&db).unwrap()[0].prefix()))).unwrap();
+        assert!(!kept.contains(&week_ago), "{kept}");
+    }
+
+    #[test]
     fn every_architecture_has_an_index() {
         let all = Control::parse("Package: data\nVersion: 1\nArchitecture: all\nDescription: x\n").unwrap();
         assert_eq!(index_archs(&[all]), ["x86_64", "aarch64", "riscv64"]);
@@ -902,7 +1031,7 @@ mod tests {
         let sys_key = SigningKey::from_bytes(&[4u8; 32]);
         put(&repo, &app_pool_path("org.test.one", "org.test.one_1.0_x86_64.rpg"), &app("org.test.one", "1.0", ""));
         put(&repo, &app_pool_path("org.test.two", "org.test.two_2.0_x86_64.rpg"), &app("org.test.two", "2.0", "Permissions: network\n"));
-        index_apps(&repo, 1, "Test apps").unwrap();
+        index_apps(&repo, 1, "Test apps", None).unwrap();
         assert!(repo.join("media/org.test.one/icon.png").is_file());
         let json = {
             let mut s = String::new();
@@ -910,6 +1039,8 @@ mod tests {
             s
         };
         assert!(json.contains("\"App-Name\": \"Test org.test.two\"") && json.contains("\"Permissions\": \"network\""), "{json}");
+        // when each came into the pool (its file's time: today here)
+        assert!(json.contains(&format!("\"Published\": \"{}\"", &now_text()[..10])), "{json}");
         let line = format!("apps file://{}  platform 1", repo.display());
 
         // Signed with the apps key: read, two apps from an app source
@@ -932,7 +1063,7 @@ mod tests {
         assert!(available(&db).unwrap().is_empty());
 
         // Apps.gz changed after signing
-        index_apps(&repo, 1, "Test apps").unwrap();
+        index_apps(&repo, 1, "Test apps", None).unwrap();
         sign(&repo, &apps_key);
         let gz = repo.join(format!("platform/1/{ARCH}/Apps.gz"));
         let mut bytes = std::fs::read(&gz).unwrap();
@@ -942,12 +1073,12 @@ mod tests {
 
         // A system package in the pool: rpg index --apps refuses it
         put(&repo, "pool/h/hello/hello_1.0_x86_64.rpg", &rpg(&format!("Package: hello\nVersion: 1.0\nArchitecture: {ARCH}\nDescription: x\n"), &[]));
-        assert!(index_apps(&repo, 1, "Test apps").unwrap_err().contains("system package"));
+        assert!(index_apps(&repo, 1, "Test apps", None).unwrap_err().contains("system package"));
         std::fs::remove_dir_all(repo.join("pool/h")).unwrap();
 
         // ... and an index that lists one anyway (signed with the apps
         // key) is refused whole
-        index_apps(&repo, 1, "Test apps").unwrap();
+        index_apps(&repo, 1, "Test apps", None).unwrap();
         let mut text = String::new();
         GzDecoder::new(&std::fs::read(&gz).unwrap()[..]).read_to_string(&mut text).unwrap();
         text.push_str(&format!("\nPackage: hello\nVersion: 1.0\nArchitecture: {ARCH}\nDescription: x\nFilename: pool/h/hello/hello_1.0_x86_64.rpg\nSize: 10\nSHA256: {}\n", "0".repeat(64)));
@@ -966,7 +1097,7 @@ mod tests {
         assert!(available(&db).unwrap().is_empty());
 
         // An index for a newer platform than the source line's
-        index_apps(&repo, 1, "Test apps").unwrap();
+        index_apps(&repo, 1, "Test apps", None).unwrap();
         let rel = std::fs::read_to_string(&rel_path).unwrap().replace("Platform: 1", "Platform: 2");
         std::fs::write(&rel_path, rel).unwrap();
         sign(&repo, &apps_key);

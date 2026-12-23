@@ -125,7 +125,7 @@ while IFS= read -r rel; do
     [ -n "$rel" ] || continue
     [ -e "$STAGE/pool/$rel" ] && continue
     mkdir -p "$STAGE/pool/$(dirname "$rel")"
-    ln "$REPO/pool/$rel" "$STAGE/pool/$rel" 2>/dev/null || cp "$REPO/pool/$rel" "$STAGE/pool/$rel"
+    ln "$REPO/pool/$rel" "$STAGE/pool/$rel" 2>/dev/null || cp -p "$REPO/pool/$rel" "$STAGE/pool/$rel"
 done <<< "$KEPT"
 n=$(find "$STAGE/pool" -name '*.rpg' | wc -l)
 "$RPG" index --apps "$STAGE" --platform "$LEVEL" > /dev/null

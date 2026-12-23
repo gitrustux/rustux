@@ -81,7 +81,12 @@ impl Fetcher {
         let agent = self.agent()?.clone();
         match agent.get(url).call() {
             Ok(r) => {
+                // sized from Content-Length, so that a big package is not
+                // grown by doubling (two copies at once)
                 let mut v = Vec::new();
+                if let Some(n) = r.header("Content-Length").and_then(|n| n.trim().parse::<usize>().ok()) {
+                    let _ = v.try_reserve_exact(n.min(1 << 31));
+                }
                 use std::io::Read;
                 r.into_reader().take(1 << 31).read_to_end(&mut v).map_err(|e| Error::Other(format!("reading: {e}")))?;
                 Ok(v)

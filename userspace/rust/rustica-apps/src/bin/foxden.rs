@@ -80,6 +80,9 @@ struct App {
     /// A mod (0.2.62, P1, docs/MODS.md): themes and wallpapers, no
     /// program; "Open" is Settings > Appearance
     is_mod: bool,
+    /// When this version came into its source's pool (YYYY-MM-DD; rpg
+    /// index --apps, 2026-12-22): Home's "Recently updated"
+    published: String,
 }
 
 /// How an origin reads
@@ -97,6 +100,48 @@ impl App {
         let o = if self.installed.is_some() { &self.installed_from } else { &self.from };
         (!o.is_empty() && o != "foxden" && o != "system").then(|| origin_words(o))
     }
+}
+
+/// Days since 1970 of a YYYY-MM-DD date
+fn day_number(d: &str) -> Option<i64> {
+    let mut it = d.splitn(3, '-').map(|x| x.parse::<i64>().ok());
+    let (y, m, dd) = (it.next()??, it.next()??, it.next()??);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&dd) {
+        return None;
+    }
+    let yy = if m <= 2 { y - 1 } else { y };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + dd - 1;
+    Some(era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468)
+}
+
+/// Today (UTC) as YYYY-MM-DD
+fn today() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let z = secs.div_euclid(86400) + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:04}-{m:02}-{d:02}", yoe + era * 400 + if m <= 2 { 1 } else { 0 })
+}
+
+/// Home's "Recently updated": what came into its source in the last 30
+/// days, the newest first, four at most (none without dates: an index
+/// from before 2026-12-22)
+fn recently_updated(all: &[App], today: &str) -> Vec<App> {
+    let Some(now) = day_number(today) else { return Vec::new() };
+    let mut r: Vec<(i64, App)> = all
+        .iter()
+        .filter_map(|a| day_number(&a.published).map(|d| (d, a.clone())))
+        .filter(|(d, _)| (0..=30).contains(&(now - d)))
+        .collect();
+    r.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
+    r.into_iter().take(4).map(|(_, a)| a).collect()
 }
 
 fn stanzas(text: &str) -> Vec<Vec<(String, String)>> {
@@ -181,6 +226,7 @@ fn load_from(args: &[&str]) -> Result<Vec<App>, String> {
             upgradable: get("Upgradable") == "yes",
             version: get("Version"),
             is_mod: get("Kind") == "mod",
+            published: get("Published"),
             source,
             id,
         });
@@ -372,6 +418,7 @@ fn permission_words(p: &str) -> &'static str {
         "camera" => "Use the camera",
         "location" => "Know where you are",
         "system" => "Run outside the sandbox, as your own programs do",
+        "lab" => "Ask FoxLabs' assistant (only what the app sends; off until you allow apps in FoxLabs)",
         _ => "Something this system does not know",
     }
 }
@@ -888,6 +935,7 @@ impl FoxDen {
         }
         featured.truncate(4);
         let ups: Vec<App> = all.iter().filter(|a| a.upgradable).cloned().collect();
+        let recent = recently_updated(&all, &today());
         let cats: BTreeSet<String> = all.iter().flat_map(|a| a.categories.clone()).collect();
         let top = ui.alloc(0.0, 0.0).y;
         let h = (ui.remaining_height() / ui.scale - 8.0).max(80.0);
@@ -898,6 +946,11 @@ impl FoxDen {
             if !featured.is_empty() {
                 ui.label("Featured");
                 clicked = clicked.take().or(self.card_rows(ui, &featured, top, bottom));
+                ui.space(8.0);
+            }
+            if !recent.is_empty() {
+                ui.label("Recently updated");
+                clicked = clicked.take().or(self.card_rows(ui, &recent, top, bottom));
                 ui.space(8.0);
             }
             if !ups.is_empty() {
@@ -1766,5 +1819,28 @@ fn main() {
     if let Err(e) = rustica_ui::run("FoxDen", 900, 640, None, |ui, ctl| f.frame(ui, ctl)) {
         eprintln!("foxden: {e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(name: &str, published: &str) -> App {
+        App { id: format!("org.test.{name}"), name: name.into(), published: published.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn recently_updated_is_the_last_30_days_newest_first() {
+        assert_eq!(day_number("1970-01-01"), Some(0));
+        assert_eq!(day_number("2026-12-22"), Some(20809));
+        assert_eq!(day_number("2026-13-01"), None);
+        assert_eq!(day_number(""), None);
+        let all = [app("old", "2026-10-01"), app("b", "2026-12-20"), app("a", "2026-12-20"), app("new", "2026-12-22"), app("none", ""), app("c", "2026-12-01"), app("d", "2026-11-25")];
+        let names: Vec<String> = recently_updated(&all, "2026-12-22").into_iter().map(|a| a.name).collect();
+        assert_eq!(names, ["new", "a", "b", "c"]);
+        assert!(recently_updated(&all, "not a date").is_empty());
+        assert_eq!(today().len(), 10);
+        assert!(day_number(&today()).is_some());
     }
 }

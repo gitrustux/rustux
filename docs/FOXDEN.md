@@ -29,7 +29,9 @@ Platform: 1                      the platform level it is made for
 The permissions an app may ask for are FOXDEN.md's: `network`,
 `files:documents`, `files:pictures`, `files:music`, `files:videos`,
 `files:downloads`, `files:home`, `removable`, `audio`, `camera`,
-`location`, `system`. The **platform level** is the set of interfaces an
+`location`, `system`, `lab` (since 2026-12-22: FoxLabs' assistant
+through `/svc/lab-app`, `LAB.md` "Questions from apps"; a system whose rpg
+is older refuses an app that asks for it). The **platform level** is the set of interfaces an
 app may rely on (the C library's, the toolkit's, the services); this
 system has level 1, and an app made for a higher one is refused ("a newer
 Rustica runs it").
@@ -89,6 +91,7 @@ uses) starts the manifest's `Exec` with two limits:
 | `audio` | `/svc/sound` (playing sound, `SOUND.md`) |
 | `files:home` | the whole home read-write |
 | `removable` | `/media` |
+| `lab` | `/svc/lab-app` (FoxLabs' assistant for apps; also the apps `/usr/lib/sandbox/lab` lists) |
 
 So an app finds no `/bin` (no shell to start), no other app, nothing of
 the home but its own folders, no service but the window, log and (with
@@ -132,7 +135,8 @@ apps https://rustux.com/download/apps  platform 1
 An app source is laid out by **platform level**, not release:
 `platform/1/Release` (signed), `platform/1/x86_64/Apps.gz` and
 `Apps.json.gz` (every app, with its name, summary, categories,
-permissions and icon from its manifest), `pool/L/ID/`, `media/ID/`
+permissions and icon from its manifest, and `Published`, the day its
+file came into the pool, which publishing keeps), `pool/L/ID/`, `media/ID/`
 (`RELEASES.md` "The apps repository"). `rpg update` reads it as it reads
 a system repository, with two rules of its own:
 
@@ -233,11 +237,12 @@ app's page, `foxden --updates` the Updates page.
 
 - **Home** (0.2.61, A1): in one scroll, **Featured** (the IDs in
   `/usr/share/foxden/featured` that the sources have, at most four; else
-  the first four not installed), **Updates waiting** (when there are),
+  the first four not installed), **Recently updated** (2026-12-22: what
+  came into its source in the last 30 days, the newest first, at most
+  four; the index's `Published` dates), **Updates waiting** (when there are),
   **Categories** (a button each, to the Categories page) and **All
   apps**, as cards (icon, name, two lines of summary; "Installed" quiet,
-  "Update" in the accent, "Not from FoxDen" in brown). Not yet: "Recently
-  updated" (the index has no dates). **Categories**: the apps by their
+  "Update" in the accent, "Not from FoxDen" in brown). **Categories**: the apps by their
   manifests' categories. **Search**: by name, ID, summary, description
   and category.
 - **An app's page**: its icon, Install (or Open, Update, Remove; Remove

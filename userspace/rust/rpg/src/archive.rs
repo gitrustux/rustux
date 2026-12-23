@@ -118,19 +118,35 @@ fn field_octal(f: &[u8]) -> Result<u64, String> {
     u64::from_str_radix(s, 8).map_err(|_| format!("a bad number in a tar header: {s:?}"))
 }
 
-/// The entries of a gzipped tar
+/// The entries of a gzipped tar. Read as it is unpacked, each file into
+/// its own buffer (2026-12-23): the whole tar is never in memory beside
+/// its entries, which for a system image (about 200 MiB) ran a 1 GiB
+/// computer out of memory during an upgrade
 pub fn read(gz: &[u8]) -> Result<Vec<Entry>, String> {
-    // Sized from gzip's trailer (the length modulo 4 GiB), so that a big
-    // package is not grown by doubling: that holds two copies at once
-    let isize = gz.len().checked_sub(4).map_or(0, |i| u32::from_le_bytes(gz[i..].try_into().unwrap()) as usize);
-    let mut tar = Vec::with_capacity(isize.min(1 << 31));
-    GzDecoder::new(gz).read_to_end(&mut tar).map_err(|e| format!("not a gzipped file ({e})"))?;
+    let mut r = GzDecoder::new(gz);
+    let bad = |e: std::io::Error| {
+        if e.kind() == std::io::ErrorKind::UnexpectedEof {
+            "a truncated tar".to_string()
+        } else {
+            format!("not a gzipped file ({e})")
+        }
+    };
     let mut out = Vec::new();
-    let mut at = 0;
     let (mut long_name, mut long_link): (Option<String>, Option<String>) = (None, None);
-    while at + 512 <= tar.len() {
-        let h = &tar[at..at + 512];
-        if h.iter().all(|&b| b == 0) {
+    let mut h = [0u8; 512];
+    loop {
+        // A tar may end without its two zero blocks: the end of the data
+        // at a header's start is the end too
+        let mut got = 0;
+        while got < 512 {
+            match r.read(&mut h[got..]) {
+                Ok(0) => break,
+                Ok(n) => got += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(bad(e)),
+            }
+        }
+        if got < 512 || h.iter().all(|&b| b == 0) {
             break;
         }
         let stored: u64 = field_octal(&h[148..156])?;
@@ -138,7 +154,7 @@ pub fn read(gz: &[u8]) -> Result<Vec<Entry>, String> {
         if stored != sum {
             return Err("a damaged tar header (checksum)".into());
         }
-        let size = field_octal(&h[124..136])? as usize;
+        let size = field_octal(&h[124..136])?;
         let typ = h[156];
         let mut name = field_str(&h[..100]);
         if &h[257..262] == b"ustar" && h[345] != 0 {
@@ -146,17 +162,22 @@ pub fn read(gz: &[u8]) -> Result<Vec<Entry>, String> {
         }
         let link = field_str(&h[157..257]);
         let mode = field_octal(&h[100..108])? as u32;
-        at += 512;
-        let end = at.checked_add(size).filter(|&e| e <= tar.len()).ok_or("a truncated tar")?;
-        let data = &tar[at..end];
-        at += size.div_ceil(512) * 512;
+        // the data, then its padding to the next 512 bytes
+        let mut data = Vec::new();
+        data.try_reserve_exact(size as usize).map_err(|_| format!("{name}: {size} bytes: more than this computer has room for"))?;
+        (&mut r).take(size).read_to_end(&mut data).map_err(bad)?;
+        if (data.len() as u64) < size {
+            return Err("a truncated tar".into());
+        }
+        let pad = (size.div_ceil(512) * 512 - size) as usize;
+        r.read_exact(&mut h[..pad]).map_err(bad)?;
         match typ {
             b'L' => {
-                long_name = Some(field_str(data));
+                long_name = Some(field_str(&data));
                 continue;
             }
             b'K' => {
-                long_link = Some(field_str(data));
+                long_link = Some(field_str(&data));
                 continue;
             }
             b'x' | b'g' => continue, // pax headers: nothing packages need
@@ -166,7 +187,7 @@ pub fn read(gz: &[u8]) -> Result<Vec<Entry>, String> {
         let link = long_link.take().unwrap_or(link);
         let path = name.trim_start_matches("./").trim_end_matches('/').to_string();
         let kind = match typ {
-            b'0' | 0 | b'7' => Kind::File(data.to_vec()),
+            b'0' | 0 | b'7' => Kind::File(data),
             b'5' => Kind::Dir,
             b'2' => Kind::Symlink(link),
             t => return Err(format!("{path}: a tar entry of type {:?} (packages hold files, directories and symbolic links)", t as char)),
@@ -176,6 +197,8 @@ pub fn read(gz: &[u8]) -> Result<Vec<Entry>, String> {
         }
         out.push(Entry { path, mode, kind });
     }
+    // the rest, so that gzip's own check (its CRC and length) is made
+    std::io::copy(&mut r, &mut std::io::sink()).map_err(bad)?;
     Ok(out)
 }
 
@@ -201,5 +224,27 @@ mod tests {
             assert_eq!(a.kind, b.kind);
         }
         assert!(read(b"not gzip").is_err());
+    }
+
+    #[test]
+    fn damaged_archives_are_refused() {
+        let big = vec![Entry { path: "data/f".into(), mode: 0o644, kind: Kind::File((0..300_000u32).map(|i| (i * 7 % 251) as u8).collect()) }];
+        let gz = write(&big);
+        // cut short: in the middle of the file's data
+        assert!(read(&gz[..gz.len() / 2]).is_err());
+        // a changed byte in gzip's trailer (its CRC): refused
+        let mut c = gz.clone();
+        let n = c.len();
+        c[n - 6] ^= 1;
+        assert!(read(&c).is_err());
+        // a tar without its two zero blocks at the end: still read
+        let mut tar = Vec::new();
+        GzDecoder::new(&gz[..]).read_to_end(&mut tar).unwrap();
+        tar.truncate(tar.len() - 1024);
+        let mut e = GzEncoder::new(Vec::new(), Compression::fast());
+        e.write_all(&tar).unwrap();
+        let back = read(&e.finish().unwrap()).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].kind, big[0].kind);
     }
 }

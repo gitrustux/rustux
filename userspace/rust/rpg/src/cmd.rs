@@ -787,7 +787,7 @@ pub fn key(ctx: &Ctx, args: &[String]) -> Result<(), String> {
 }
 
 pub fn index(args: &[String]) -> Result<(), String> {
-    let mut o = repo::IndexOpts { suite: "redfox".into(), section: "main".into(), archs: Vec::new(), origin: "Rustux".into() };
+    let mut o = repo::IndexOpts { suite: "redfox".into(), section: "main".into(), archs: Vec::new(), origin: "Rustux".into(), valid_days: None };
     let mut dir = None;
     let mut apps = false;
     let mut level = crate::app::PLATFORM;
@@ -805,6 +805,7 @@ pub fn index(args: &[String]) -> Result<(), String> {
             "--section" => o.section = val(i)?,
             "--arch" => o.archs.push(val(i)?),
             "--origin" => o.origin = val(i)?,
+            "--valid-days" => o.valid_days = Some(val(i)?.parse().ok().filter(|d| *d >= 1).ok_or("--valid-days: a number of days, 1 or more")?),
             d if !d.starts_with('-') && dir.is_none() => {
                 dir = Some(d.to_string());
                 i += 1;
@@ -817,7 +818,7 @@ pub fn index(args: &[String]) -> Result<(), String> {
     let dir = dir.ok_or("index which repository? (rpg index DIR: DIR/pool/... holds the .rpg files)")?;
     if apps {
         let origin = if o.origin == "Rustux" { "Rustux apps".to_string() } else { o.origin.clone() };
-        return repo::index_apps(std::path::Path::new(&dir), level, &origin);
+        return repo::index_apps(std::path::Path::new(&dir), level, &origin, o.valid_days);
     }
     repo::index(std::path::Path::new(&dir), &o)
 }
