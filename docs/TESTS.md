@@ -1031,6 +1031,24 @@ The crash scan's parsing has a unit test in diag.rs (`previous_boot`).
 Not tested: real firmware (whether it keeps RAM; its variable store's
 limits), aarch64 and riscv64 beyond booting with it.
 
+## Helix test (0.2.63, 2026-12-22)
+
+`scripts/run-helix-test.sh` (T2, `userspace/rust/helix/RUSTICA.md`; about
+4 minutes): hx in QEMU. At the console: `hx --version`, `--grammar fetch`
+says the grammars are built in, `hx --health` finds the parser and the
+highlight queries of all 21 grammars of `grammars.list`, a Rust file
+opened is highlighted (several colours) with its status line, `:q`; a new
+file: `i`, text, Esc, `:wq` (the file holds it), opened again, `x d`,
+`:wq` (empty); Helix's log without a panic or error. Booted again into the
+desktop: `terminal -e hx`, the file in the default theme's own 24-bit
+colours (background, comment, keyword, number, string, each by its RGB
+value), `x` and Space y put the line on the desktop's clipboard (OSC 52,
+read back with `wintest p`), `:q` ends hx. 14 checks. `runtests helix`
+(every build, every architecture): the version, the grammars, the Rust
+and Python health, the clipboard provider. Not tested: the pickers
+(Space f and the global search), splits, macros, long files, other
+themes; aarch64 and riscv64 beyond `runtests helix`.
+
 ## Site suite test (0.2.63, 2026-12-22)
 
 `scripts/run-site-suite-test.sh` (AI2b R5, `docs/LAB.md` "The site suite

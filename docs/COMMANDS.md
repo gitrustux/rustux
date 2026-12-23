@@ -72,6 +72,7 @@ uses).
 | `appctl` | start an installed app in its sandbox (FoxDen step FD2, `man appctl`): `run ID`, `open ID FILE...` (with those files in its view: Files opening a file with an app, step FD6b), `view ID [FILE...]` (the paths it sees), `permissions ID`; `--dir DIR` instead of an ID: developer mode, an app in a folder, not installed (step FD7c); what Applications uses |
 | `netcfg` | Rustux's own (`/etc/network.conf`, applied at once): `IFACE dhcp`, `static` or `off`, `dns`, `search`, `apply` |
 | `fwctl` | Rustux's own (no iptables or nftables syntax): `allow`, `deny`, `append`, `delete`, `default`, `enable`, `disable`, `reload`, `save` |
+| `hx` | Helix 25.07.1 (`man hx`): 21 tree-sitter grammars linked in (no YAML yet), no git gutter, no language servers; `--grammar fetch`/`build` only say the grammars are built in |
 | `termscp` | termscp 0.19.1: FTP and FTPS only (no SFTP, SCP, S3, SMB, WebDAV, Kubernetes), no keyring (bookmarks' passwords in its own encrypted file), no self-update |
 | `ss` | `-t -u -l -a -n -H`; no `-p` (processes), `-e`, filters; Recv-Q/Send-Q are smoltcp's buffers |
 | `fdisk` | listing only (`fdisk -l`); tables are changed with `gpt` |

@@ -1,0 +1,5 @@
+# Sourced by build-rust.sh (in userspace/): the grammars first, the
+# runtime's place at build time (helix-loader's HELIX_DEFAULT_RUNTIME)
+bash rust/helix/fetch-grammars.sh || exit 1
+export HELIX_DEFAULT_RUNTIME=/usr/share/helix/runtime
+CARGO_ARGS=(--no-default-features)

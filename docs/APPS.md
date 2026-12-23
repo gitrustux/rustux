@@ -60,7 +60,9 @@ the text console's sequences (`DISPLAY.md`): cursor movement, erasing,
 inserting and deleting lines and characters, scrolling regions, the
 alternate screen, 16, 256 and true colours (kept as they are, not
 approximated), bold, dim, underline and reverse; cursor position and
-device attribute reports; OSC 0/2 titles. A scrollback of 5000 lines.
+device attribute reports; OSC 0/2 titles; OSC 52 puts a program's text on
+the clipboard (0.2.63, for Helix's Space y; a program may write it, never
+read it). A scrollback of 5000 lines.
 
 Wide characters (0.2.62, S2: Chinese, Japanese and Korean, most emoji)
 take two cells, with the width table of the C library's `wcwidth`
@@ -331,9 +333,23 @@ Applications in their sandbox:
   guacable.com, the local marketplace, in a window of its own, signed in
   apart from the web browser. Comes with the system (x86_64).
 
+## Helix (0.2.63, T2)
+
+- **Helix** (`/bin/hx`, Helix 25.07.1 ported: `userspace/rust/helix/RUSTICA.md`,
+  `man hx`): a modal code editor in Terminal, with tree-sitter
+  highlighting, indentation and text objects for 21 grammars linked in
+  (Rustica loads no libraries at run time): Rust, C, C++, Python,
+  JavaScript, TypeScript, TSX, JSON, TOML, Markdown, Bash, HTML, CSS, Go,
+  Lua, Make, diff, INI, XML, comments, and the languages written in them.
+  Its runtime (queries, themes, the tutor) is `/usr/share/helix/runtime`.
+  In Terminal (true colour) its themes' own colours; at the console, 16.
+  Space y copies to the desktop's clipboard (OSC 52). Not yet: YAML (a
+  C++ scanner), the git gutter, language servers. About 26 MB.
+
 ## Tests
 
 - `runtests terminal` (QEMU, every build): pseudo-terminals (`ptytest`).
+- `runtests helix` and `scripts/run-helix-test.sh` (QEMU): Helix (`TESTS.md`).
 - `scripts/run-apps-test.sh` (QEMU with a USB tablet and a USB stick):
   Terminal (a command, a second tab, top, tabs closing), Files (copy to
   the stick mounted from the side bar, paste, rename, trash, new folder,

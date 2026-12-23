@@ -9,7 +9,8 @@
 //! kernel's `drivers/display/console.rs`), with true colour kept as is:
 //!
 //! - UTF-8 text; BS, HT, LF/VT/FF (with CR: newline mode, as the console),
-//!   CR, BEL; ESC 7/8, D, M, E, c; OSC 0/2 sets the title
+//!   CR, BEL; ESC 7/8, D, M, E, c; OSC 0/2 sets the title; OSC 52 sets
+//!   the clipboard (programs may write it, never read it)
 //! - CSI A B C D E F G ` H f d e a (cursor), J K X (erase), L M (lines),
 //!   @ P (characters), S T (scroll), r (region), s u, m (bold, dim, italic
 //!   as normal, underline, reverse, 16, 256 and true colours), ?25 (cursor),
@@ -26,6 +27,8 @@
 use std::collections::VecDeque;
 
 pub const SCROLLBACK: usize = 5000;
+/// The longest OSC sequence kept (OSC 52 carries the clipboard)
+const OSC_MAX: usize = 1 << 20;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Color {
@@ -106,6 +109,8 @@ pub struct Term {
     utf8: Vec<u8>,
     /// Set by OSC 0 or 2
     pub title: String,
+    /// Text a program put on the clipboard (OSC 52), for the window to take
+    pub clipboard: Option<String>,
     /// Answers to the program (cursor position, device attributes)
     pub replies: Vec<u8>,
     /// Lines pushed into the scrollback since this was last cleared
@@ -143,6 +148,7 @@ impl Term {
             osc: Vec::new(),
             utf8: Vec::new(),
             title: String::new(),
+            clipboard: None,
             replies: Vec::new(),
             scrolled: 0,
             dirty: true,
@@ -358,7 +364,8 @@ impl Term {
                 match b {
                     0x07 => self.end_osc(),
                     0x1B => self.state = State::OscEsc,
-                    _ if self.osc.len() < 512 => self.osc.push(b),
+                    // (the clipboard's text comes this way: up to 1 MiB)
+                    _ if self.osc.len() < OSC_MAX => self.osc.push(b),
                     _ => {}
                 }
                 return;
@@ -521,6 +528,19 @@ impl Term {
         if let Some((n, t)) = s.split_once(';') {
             if n == "0" || n == "2" {
                 self.title = t.chars().take(80).collect();
+            }
+            // OSC 52;TARGETS;BASE64: the clipboard set (Helix's, tmux's,
+            // vim's "termcode" clipboard); "?" (asking for it) is not
+            // answered: a program may not read what was copied elsewhere
+            if n == "52" {
+                if let Some((_, data)) = t.split_once(';') {
+                    use base64::Engine;
+                    if data != "?" {
+                        if let Ok(b) = base64::engine::general_purpose::STANDARD.decode(data.trim()) {
+                            self.clipboard = Some(String::from_utf8_lossy(&b).into_owned());
+                        }
+                    }
+                }
             }
         }
     }
@@ -964,6 +984,20 @@ mod tests {
         assert_eq!(t.title, "hello");
         t.feed(b"\x1b[?1049l");
         assert_eq!(row(&t, 0), "main");
+    }
+
+    #[test]
+    fn clipboard_by_osc52() {
+        let mut t = Term::new(10, 2);
+        // "hello, helix" in base64, ended by BEL; then by ESC backslash
+        t.feed(b"\x1b]52;c;aGVsbG8sIGhlbGl4\x07");
+        assert_eq!(t.clipboard.take().as_deref(), Some("hello, helix"));
+        t.feed(b"\x1b]52;c;b3RoZXI=\x1b\\");
+        assert_eq!(t.clipboard.take().as_deref(), Some("other"));
+        // Asking for the clipboard is not answered
+        t.feed(b"\x1b]52;c;?\x07");
+        assert!(t.clipboard.is_none() && t.replies.is_empty());
+        assert_eq!(row(&t, 0), "");
     }
 
     #[test]

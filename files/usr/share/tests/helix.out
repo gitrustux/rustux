@@ -1,0 +1,5 @@
+helix 25.07.1
+On Rustica the grammars are built into hx: rust, c, cpp, python, javascript, typescript, tsx, json, toml, markdown, markdown_inline, bash, html, css, go, lua, make, diff, ini, xml, comment
+4
+2
+System clipboard provider: termcode

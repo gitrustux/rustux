@@ -1,0 +1,44 @@
+hx - Helix, a code editor in the terminal
+
+USAGE
+    hx [OPTIONS] [FILE[:LINE[:COLUMN]]]...
+
+    A modal editor (as vi, but select first, then act): Normal mode moves
+    and selects, i and a insert, Esc goes back; :w saves, :q quits, :wq
+    both. Space opens a menu of pickers (files, buffers, symbols, a
+    search of the folder). Run it in Terminal; at the console it works
+    with 16 colours.
+
+    Syntax highlighting, indentation and text objects (tree-sitter) for
+    the grammars built in: Rust, C, C++, Python, JavaScript, TypeScript,
+    TSX, JSON, TOML, Markdown, Bash, HTML, CSS, Go, Lua, Make, diff, INI,
+    XML and comments, and the languages written in them (JSONC, JSX,
+    PKGBUILD, Starlark, systemd units, .env files, ...). Not yet: YAML.
+
+    --tutor            the tutorial (start here)
+    --health [WHAT]    what works: a language (rust), "clipboard",
+                       "languages", or everything
+    -c, --config FILE  another config.toml
+    -v                 a more detailed log (-vv, -vvv)
+    -V, --version      the version
+    --vsplit, --hsplit open the files side by side or one above another
+
+FILES
+    ~/.config/helix/config.toml      settings (theme = "NAME", ...)
+    ~/.config/helix/languages.toml   languages added or changed
+    ~/.cache/helix/helix.log         the log
+    /usr/share/helix/runtime         queries, themes and the tutor
+
+    :theme NAME changes the colours (Tab lists them). Copying to the
+    system clipboard (Space y) goes through Terminal (OSC 52); pasting
+    from it is Ctrl+Shift+V in Terminal.
+
+NOTES
+    Helix 25.07.1 ported to Rustica: the grammars are linked into hx
+    (Rustica loads no libraries at run time), so hx --grammar fetch and
+    build only say so; no git diff in the gutter yet; language servers
+    and debuggers (rust-analyzer, clangd, lldb-dap) are not on Rustica.
+    The source and what changed: userspace/rust/helix/RUSTICA.md.
+
+SEE ALSO
+    edit (a small editor), terminal

@@ -262,6 +262,9 @@ impl App {
                     let r = std::mem::take(&mut t.term.replies);
                     t.pty.write(&r);
                 }
+                if let Some(text) = t.term.clipboard.take() {
+                    self.win.set_clipboard(&text);
+                }
                 // Keep a scrolled-back view on the same lines
                 if t.view > 0 {
                     t.view = (t.view + t.term.scrolled).min(t.term.scrollback.len());

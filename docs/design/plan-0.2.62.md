@@ -304,6 +304,16 @@ As built, R8: `scripts/diag-inbox.sh --html FILE`, the text grouping
 `/var/www`); putting it on rustux.com is left to the owner. Checked by
 hand on a made-up inbox (escaping, counts, the refusal); no script test.
 
+As built, T2 (2026-12-22; `userspace/rust/helix/RUSTICA.md`): Helix
+25.07.1 as `hx`. tokio, crossterm and the TTY needed no change (termscp
+had paved the way); the work was the grammars: 21 linked in by a crate
+of our own (`rustica-grammars`, from GitHub tarballs checked by sha256),
+tree-house-bindings without libloading. Smaller than feared: one C
+library addition (`static_assert`), one Helix fix (the executable's path
+not required). Also Terminal's OSC 52, for Helix's clipboard. Left out:
+YAML (its scanner is C++), gix (the git gutter). The image grows by
+about 27 MB (hx 26 MB, its runtime 1.9 MB).
+
 Helix is in this group, not 0.2.62, because it is the largest single
 item here and carries the most risk (tokio, and some 20 grammars as C
 built in); it should not hold up the others. It can start as soon as
