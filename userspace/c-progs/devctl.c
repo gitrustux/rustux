@@ -152,7 +152,12 @@ static int events(int last, int json) {
 }
 
 static int simple(uint32_t op, const char *where, const char *program) {
-    char req[256];
+    char req[32 + RX_DRV_PATH_MAX];
+    if ((where && strlen(where) >= 32) || (program && strlen(program) >= RX_DRV_PATH_MAX)) {
+        fprintf(stderr, "%s: %s is too long (%d bytes at most)\n", prog, program && strlen(program) >= RX_DRV_PATH_MAX ? "the program's path" : "the address",
+                program && strlen(program) >= RX_DRV_PATH_MAX ? RX_DRV_PATH_MAX - 1 : 31);
+        return 1;
+    }
     size_t len = (size_t)snprintf(req, sizeof req, "%s", where ? where : "");
     if (program) len += (size_t)snprintf(req + len + 1, sizeof req - len - 1, "%s", program) + 1;
     if (hw_connect() < 0) {
@@ -172,6 +177,10 @@ static int simple(uint32_t op, const char *where, const char *program) {
     }
     if (r == -EACCES) {
         fprintf(stderr, "%s: %s must be root's and not writable by others (an absolute path)\n", prog, program);
+        return 1;
+    }
+    if (r == -ENAMETOOLONG) {
+        fprintf(stderr, "%s: the program's path is too long (%d bytes at most)\n", prog, RX_DRV_PATH_MAX - 1);
         return 1;
     }
     if (r == -ENOTSUP) {

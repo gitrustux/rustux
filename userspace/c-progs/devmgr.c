@@ -166,18 +166,18 @@ static volatile uint8_t *ecam_bus[256]; // mapped 1 MiB windows
 struct pci {
     rx_pci_info_t info;
     uint32_t bar_raw[6];
-    char prog[128];         // driver from /etc/drivers ("" if none)
+    char prog[RX_DRV_PATH_MAX];  // driver from /etc/drivers ("" if none)
     rx_handle_t chan;       // our end of the device channel
     rx_handle_t proc;       // the driver process
     uint64_t started;       // when it was (re)started, ns
     int quick_fails;
     int given_up;
     int display;            // the driver serves the screen ("display" in /etc/drivers)
-    char source[48];        // the file that named its driver
+    char source[RX_DRV_PATH_MAX]; // the file that named its driver
     int override, package;  // from a later file with "override"; from /drivers/ID
     int by_hand, unbound;   // devctl bind; devctl unbind
     int pending;            // when its process ends: 1 stay idle, 2 start prog (bind, restore)
-    char failed[128];       // a driver package's program that kept failing (FoxLabs AI9): the
+    char failed[RX_DRV_PATH_MAX]; // a driver package's program that kept failing (FoxLabs AI9): the
     struct stat failed_st;  //   next line's driver runs instead, until that file changes
     uint8_t pm;             // the power management capability's offset (0 if none)
     uint32_t resets;        // function resets between its drivers (AI0, AI7)
@@ -461,7 +461,7 @@ static int word(char **s, char *out, size_t cap) {
 // "override", or where nothing earlier names the device. A program that
 // is not root's, or that others may change, is refused (outside /bin).
 struct conf_line {
-    char pat[64], prog[128], src[48];
+    char pat[64], prog[RX_DRV_PATH_MAX], src[RX_DRV_PATH_MAX];
     int display, override, package;
 };
 #define MAX_CONF 256
@@ -472,7 +472,7 @@ static int nconf;
 struct usb_rule {
     unsigned long v[3];
     int n;
-    char prog[128];
+    char prog[RX_DRV_PATH_MAX];
 };
 static struct usb_rule usb_rules[32];
 static int nusb_rules;
@@ -487,12 +487,29 @@ static int prog_ok(const char *path) {
 
 // demote: the lines only as a fallback (no "override": conf_boot)
 static void conf_file(const char *path, int package, int demote) {
+    // (paths whole, never cut: devctl shows them as they are)
+    if (strlen(path) >= RX_DRV_PATH_MAX) {
+        printf("devmgr: %.60s...: its path is longer than %d bytes; not read\n", path, RX_DRV_PATH_MAX - 1);
+        return;
+    }
     FILE *f = fopen(path, "r");
     if (!f) return;
-    char line[256];
+    char line[512];
     while (fgets(line, sizeof line, f)) {
-        char pat[64], prog[128], flag[16], *s = line;
-        if (line[0] == '#' || !word(&s, pat, sizeof pat) || !word(&s, prog, sizeof prog)) continue;
+        if (!strchr(line, '\n') && !feof(f)) {   // a line too long: left out, whole
+            int c;
+            while ((c = fgetc(f)) != EOF && c != '\n') {}
+            printf("devmgr: %s: a line longer than %zu bytes; left out\n", path, sizeof line - 2);
+            continue;
+        }
+        char pat[64], prog[RX_DRV_PATH_MAX], flag[16], *s = line;
+        if (line[0] == '#' || !word(&s, pat, sizeof pat)) continue;
+        while (*s == ' ' || *s == '\t') s++;
+        if (strcspn(s, " \t\r\n") >= sizeof prog) {
+            printf("devmgr: %s: a program path longer than %zu bytes; left out\n", path, sizeof prog - 1);
+            continue;
+        }
+        if (!word(&s, prog, sizeof prog)) continue;
         int display = 0, override = 0;
         while (word(&s, flag, sizeof flag)) {
             if (!strcmp(flag, "display")) display = 1;
@@ -918,7 +935,7 @@ static void driver_ended(struct pci *p) {
 
 struct usbdev {
     rx_usb_info_t info;
-    char prog[128];
+    char prog[RX_DRV_PATH_MAX];
     rx_handle_t proc;
     uint64_t started;
     int quick_fails, given_up, present;
@@ -1583,7 +1600,7 @@ static int rescan(void) {
         if (p->failed[0] && p->proc && !p->pending && !p->unbound && !p->by_hand) {
             // On a fallback: the failing driver's file changed (a new
             // version, rpg rollback, removed): the configured one again
-            char was[128];
+            char was[RX_DRV_PATH_MAX];
             snprintf(was, sizeof was, "%s", p->prog);
             apply_conf(p);
             if (!p->failed[0] && strcmp(was, p->prog)) {
@@ -1599,7 +1616,7 @@ static int rescan(void) {
             continue;
         }
         if (p->proc || p->unbound || p->by_hand || p->pending || (p->info.flags & RX_PCI_FLAG_KERNEL)) continue;
-        char before[128];
+        char before[RX_DRV_PATH_MAX];
         snprintf(before, sizeof before, "%s", p->prog);
         apply_conf(p);
         if (!p->prog[0] || (p->given_up && !strcmp(before, p->prog))) continue;
@@ -1814,12 +1831,16 @@ static void client_request(int c) {
             reply(ch, hdr.txid, -EPERM, 0, 0, 0);
             break;
         }
-        char where[32] = { 0 }, prog[128] = { 0 };
+        char where[32] = { 0 }, prog[RX_DRV_PATH_MAX] = { 0 };
         size_t wl = strnlen(body, blen < 31 ? blen : 31);
         memcpy(where, body, wl);
         if (hdr.op == RX_DM_OP_BIND && wl + 1 < blen) {
             size_t pl = blen - wl - 1;
-            memcpy(prog, body + wl + 1, pl < 127 ? pl : 127);
+            if (pl > sizeof prog - 1) {   // (a path cut short would be another program)
+                reply(ch, hdr.txid, -ENAMETOOLONG, 0, 0, 0);
+                break;
+            }
+            memcpy(prog, body + wl + 1, pl);
         }
         reply(ch, hdr.txid, bind_op(hdr.op, where, prog), 0, 0, 0);
         break;

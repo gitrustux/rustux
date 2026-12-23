@@ -206,6 +206,10 @@ packages' files:
 
 - not installed as a package: the image's copy drives the device from
   the start (`devctl ADDRESS`: "a driver package, the image's copy");
+  `devctl` shows the program's and the file's paths whole (up to 159
+  bytes, `RX_DRV_PATH_MAX`, since 2026-12-23: before, 95 and 47, cut
+  short); devmgr leaves out a line whose program path is longer, and a
+  drivers file whose own path is, saying so, rather than cut it;
 - installed, the same version (`/drivers/NAME/VERSION`, which
   fetch-drivers.sh writes in every package): the package's lines are not
   read, and the driver keeps running (no restart of the system disk's

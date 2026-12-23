@@ -1177,7 +1177,9 @@ kernel (`RUSTUX_BOOT_DRIVERS`, into `$BOOT_TARGET`): at boot the image's
 copy (`/boot/drivers/test-edu/edu`) drives the device; `rpg install` of
 the same version leaves the same driver process; 1.1 takes it and ends 5
 times, and devmgr falls back to the image's copy rather than `/bin/edu`;
-`rpg remove`: the image's copy again. 9 checks.
+`rpg remove`: the image's copy again; the package's long name (37
+characters): `devctl` shows the whole 64-byte path of its drivers.conf.
+10 checks.
 
 `scripts/run-drivers-test.sh` (QEMU, the console, an edu device): the
 two repositories made so (test-edu 1.0, a copy of `/bin/edu`, and the

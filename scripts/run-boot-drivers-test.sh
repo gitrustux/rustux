@@ -1,20 +1,21 @@
 #!/bin/bash
 # Boot-critical driver packages in the image (FoxLabs AI9, docs/DRIVERS.md
 # "Drivers needed to boot", docs/TESTS.md). On the build machine: a sample
-# drivers checkout (test-edu, "Boot: yes": a copy of /bin/edu, "override")
+# drivers checkout (test-edu-boot-driver-with-a-long-name, "Boot: yes";
+# a long name: devctl shows whole paths: a copy of /bin/edu, "override")
 # published with a throwaway key (repo1: 1.0; repo2: 1.1 too, whose driver
 # ends at once: a copy of /bin/hello); scripts/boot-drivers.sh takes repo1's
 # into a folder, and a kernel is built with it (RUSTUX_BOOT_DRIVERS, into
 # $BOOT_TARGET, default target/boot-drivers-test). Boots it in QEMU (the
 # console, an edu device), then:
 #   - at boot, before any package: the image's copy drives the edu device
-#     (/boot/drivers/test-edu/edu, "the image's copy")
-#   - rpg install test-edu (1.0, the same version): devmgr reads the files
+#     (/boot/drivers/test-edu-boot-driver-with-a-long-name/edu, "the image's copy")
+#   - rpg install test-edu-boot-driver-with-a-long-name (1.0, the same version): devmgr reads the files
 #     again and leaves the device as it was (the same driver process)
 #   - rpg upgrade to 1.1: devctl restore gives the device to the package's
 #     driver; it ends 5 times: devmgr falls back to the image's copy (not
 #     /etc/drivers' /bin/edu)
-#   - rpg remove test-edu: the image's copy again
+#   - rpg remove test-edu-boot-driver-with-a-long-name: the image's copy again
 # Exit status 0 if all is well.
 #
 #   scripts/run-boot-drivers-test.sh
@@ -43,10 +44,10 @@ mkdir -p "$D"
 openssl pkey -in "$K/test.key" -pubout -out "$D/archive.pem"
 S=$W/src
 sample() {  # sample VERSION PROGRAM
-    rm -rf "$S"; mkdir -p "$S/drivers/test-edu/RPG"
-    printf 'Package: test-edu\nVersion: %s\nArchitecture: any\nKind: driver\nBoot: yes\nSection: drivers\nMaintainer: The Rustux Authors\nDescription: the edu test device, needed to boot\n' "$1" > "$S/drivers/test-edu/RPG/control"
-    echo "1234:11e8 /drivers/test-edu/edu override" > "$S/drivers/test-edu/drivers.conf"
-    printf 'cp "%s" "$DEST/edu"\n' "$PWD/userspace/bin/$2" > "$S/drivers/test-edu/build.sh"
+    rm -rf "$S"; mkdir -p "$S/drivers/test-edu-boot-driver-with-a-long-name/RPG"
+    printf 'Package: test-edu-boot-driver-with-a-long-name\nVersion: %s\nArchitecture: any\nKind: driver\nBoot: yes\nSection: drivers\nMaintainer: The Rustux Authors\nDescription: the edu test device, needed to boot\n' "$1" > "$S/drivers/test-edu-boot-driver-with-a-long-name/RPG/control"
+    echo "1234:11e8 /drivers/test-edu-boot-driver-with-a-long-name/edu override" > "$S/drivers/test-edu-boot-driver-with-a-long-name/drivers.conf"
+    printf 'cp "%s" "$DEST/edu"\n' "$PWD/userspace/bin/$2" > "$S/drivers/test-edu-boot-driver-with-a-long-name/build.sh"
 }
 P=(--key "$K/test.key" --pub "$K/test.pub")
 sample 1.0 edu
@@ -142,39 +143,41 @@ for _ in range(10):
     if 'READY42' in log()[n:]:
         break
 
+N = 'test-edu-boot-driver-with-a-long-name'
 out = sh('devctl')
 EDU = re.search(r'\n(\S+)\s+edu\s', out)
 EDU = EDU.group(1) if EDU else '00:00.0'
-out = sh('devctl %s; ls /boot/drivers/test-edu; cat /boot/drivers/test-edu/drivers.conf /boot/drivers/test-edu/VERSION' % EDU)
-check(re.search(r'edu\s+running', out) is not None and 'program: /boot/drivers/test-edu/edu' in out and "the image's copy" in out,
-      'at boot: the image\'s copy of test-edu drives the edu device (%s)' % EDU)
-check('1234:11e8 /boot/drivers/test-edu/edu override' in out and '\n1.0' in out, 'in the image: /boot/drivers/test-edu, its drivers.conf and VERSION 1.0')
+out = sh('devctl %s; ls /boot/drivers/test-edu-boot-driver-with-a-long-name; cat /boot/drivers/test-edu-boot-driver-with-a-long-name/drivers.conf /boot/drivers/test-edu-boot-driver-with-a-long-name/VERSION' % EDU)
+check(re.search(r'edu\s+running', out) is not None and 'program: /boot/drivers/test-edu-boot-driver-with-a-long-name/edu' in out and "the image's copy" in out,
+      'at boot: the image\'s copy of test-edu-boot-driver-with-a-long-name drives the edu device (%s)' % EDU)
+check('from:    /boot/drivers/%s/drivers.conf (override)' % N in out, 'devctl shows the whole path of the file that named it (%d bytes: no cut at 48)' % len('/boot/drivers/%s/drivers.conf' % N))
+check('1234:11e8 /boot/drivers/test-edu-boot-driver-with-a-long-name/edu override' in out and '\n1.0' in out, 'in the image: /boot/drivers/test-edu-boot-driver-with-a-long-name, its drivers.conf and VERSION 1.0')
 pid1 = re.search(r'pid:\s+(\d+)', out)
 pid1 = pid1.group(1) if pid1 else '?'
 
 # 1. The same version installed: left as it was
 out = sh('mount LABEL=DRVREPO /mnt; rpg key add /mnt/archive.pem drivers-test; '
-         'echo "file:///mnt/repo1  testing  main" > /etc/rpg/sources.list.d/drivers.list; rpg update; rpg install -y test-edu', 90)
-check('test-edu 1.0: installed' in out and 'devmgr:' in out, 'rpg install test-edu 1.0 (devmgr read the files again)')
+         'echo "file:///mnt/repo1  testing  main" > /etc/rpg/sources.list.d/drivers.list; rpg update; rpg install -y test-edu-boot-driver-with-a-long-name', 90)
+check('test-edu-boot-driver-with-a-long-name 1.0: installed' in out and 'devmgr:' in out, 'rpg install test-edu-boot-driver-with-a-long-name 1.0 (devmgr read the files again)')
 out = sh('sleep 2; devctl %s' % EDU)
 pid2 = re.search(r'pid:\s+(\d+)', out)
-check('program: /boot/drivers/test-edu/edu' in out and pid2 is not None and pid2.group(1) == pid1,
+check('program: /boot/drivers/test-edu-boot-driver-with-a-long-name/edu' in out and pid2 is not None and pid2.group(1) == pid1,
       'the same version: the image\'s copy still drives it, the same process (%s, %s)' % (pid1, pid2.group(1) if pid2 else '?'))
 out = sh('devctl restore %s; sleep 2; devctl %s' % (EDU, EDU))
-check('program: /boot/drivers/test-edu/edu' in out and re.search(r'edu\s+running', out) is not None, 'devctl restore: still the image\'s copy')
+check('program: /boot/drivers/test-edu-boot-driver-with-a-long-name/edu' in out and re.search(r'edu\s+running', out) is not None, 'devctl restore: still the image\'s copy')
 
 # 2. 1.1 (it ends at once): the package's, then a fallback to the image's copy
 out = sh('echo "file:///mnt/repo2  testing  main" > /etc/rpg/sources.list.d/drivers.list; rpg update; rpg upgrade -y', 90)
-check('test-edu: 1.0 -> 1.1' in out, 'rpg upgrade: test-edu 1.1')
+check('test-edu-boot-driver-with-a-long-name: 1.0 -> 1.1' in out, 'rpg upgrade: test-edu-boot-driver-with-a-long-name 1.1')
 out = sh('devctl restore %s; sleep 5; devctl %s; devctl events -n 8' % (EDU, EDU), 40)
-check('/drivers/test-edu/edu' in out and 'ended 5 times' in out, 'devctl restore: 1.1\'s driver (/drivers/test-edu/edu) runs and keeps ending')
-check(re.search(r'edu\s+running', out) is not None and 'program: /boot/drivers/test-edu/edu' in out and 'a fallback' in out
-      and 'falling back to /boot/drivers/test-edu/edu' in out, 'devmgr falls back to the image\'s copy (not /bin/edu)')
+check('/drivers/test-edu-boot-driver-with-a-long-name/edu' in out and 'ended 5 times' in out, 'devctl restore: 1.1\'s driver (/drivers/test-edu-boot-driver-with-a-long-name/edu) runs and keeps ending')
+check(re.search(r'edu\s+running', out) is not None and 'program: /boot/drivers/test-edu-boot-driver-with-a-long-name/edu' in out and 'a fallback' in out
+      and 'falling back to /boot/drivers/test-edu-boot-driver-with-a-long-name/edu' in out, 'devmgr falls back to the image\'s copy (not /bin/edu)')
 
 # 3. Removed: the image's copy again
-out = sh('rpg remove -y test-edu; sleep 2; devctl restore %s; sleep 2; devctl %s' % (EDU, EDU), 60)
-check('program: /boot/drivers/test-edu/edu' in out and 'a fallback' not in out and re.search(r'edu\s+running', out) is not None,
-      'rpg remove test-edu: the image\'s copy drives it, no fallback')
+out = sh('rpg remove -y test-edu-boot-driver-with-a-long-name; sleep 2; devctl restore %s; sleep 2; devctl %s' % (EDU, EDU), 60)
+check('program: /boot/drivers/test-edu-boot-driver-with-a-long-name/edu' in out and 'a fallback' not in out and re.search(r'edu\s+running', out) is not None,
+      'rpg remove test-edu-boot-driver-with-a-long-name: the image\'s copy drives it, no fallback')
 
 if fails:
     print('run-boot-drivers-test: %d checks failed' % fails)

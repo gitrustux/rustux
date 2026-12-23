@@ -159,8 +159,9 @@ typedef struct {
 typedef struct {
     char where[24];
     char driver[32];        // its name ("" if none)
-    char program[96];       // the program's path
-    char source[48];        // the file that named it ("/etc/drivers", "/etc/drivers.d/x.conf", "/drivers/x/drivers.conf", "bound by hand")
+    char program[160];      // the program's path, whole (devmgr refuses a longer one)
+    char source[160];       // the file that named it, whole ("/etc/drivers", "/etc/drivers.d/x.conf",
+                            // "/drivers/x/drivers.conf", "/boot/drivers/x/drivers.conf", "bound by hand")
     uint64_t koid;          // its process (0 if not running)
     int64_t started;        // UTC ns of its last start (0 if never)
     int64_t last_code;      // how it last ended
@@ -176,6 +177,7 @@ typedef struct {
 // Reply: u32 count, then count rx_drv_state_t (every PCI device, every
 // USB device with a driver, the display)
 #define RX_DM_OP_DRIVER_STATE  5
+#define RX_DRV_PATH_MAX       160   // program and source, with their NUL (2026-12-23: 96 and 48 before)
 
 typedef struct {
     uint64_t seq;           // from 1, never reused while devmgr runs
