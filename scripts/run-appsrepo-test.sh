@@ -263,7 +263,7 @@ out = console('rpg source remove 1; rm -f /etc/rpg/sources.list.d/drivers.list; 
 check('syskey platform 1: REFUSED: the signature of Release is not by a trusted apps key' in out, 'an apps index signed with the archive key is refused')
 check('withsys platform 1: REFUSED: ' in out and 'hello: a system package in an app source: refused' in out, 'an apps index listing a system package is refused')
 check('tampered platform 1: REFUSED: ' in out and "differs from Release's" in out, 'Apps.gz changed after signing is refused')
-check('an app in a system repository: refused' in out and 'org.test.sneaky' not in out.split('APPS-2')[-1].split('S3-42')[0], 'an app in a system repository is refused')
+check('an app or mod in a system repository: refused' in out and 'org.test.sneaky' not in out.split('APPS-2')[-1].split('S3-42')[0], 'an app in a system repository is refused')
 
 # 4. A newer version from the apps source
 out = console('rpg source remove 1; rm -f /etc/rpg/sources.list.d/drivers.list; rpg source add apps file:///mnt/good2 platform 1; rpg update; rpg upgrade -y; rpg list --apps; echo S4-$((40+2))', 150, r'S4-42\r?\n')
