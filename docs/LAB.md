@@ -5,8 +5,8 @@ state and events, diagnostic reports, and later an AI assistant that
 helps diagnose failures and write drivers. The plan, with its steps
 AI0-AI11 and the rules they follow (opt-in, the AI proposes and people
 decide, nothing leaves the computer without the user's approval), is
-`LABS.md` in the project's planning documents. This file describes what
-is built, step by step.
+`LABS.md` (in docs/ since 2026-12-23; before, a private planning
+document). This file describes what is built, step by step.
 
 ## AI0: driver plumbing (2026-12-10, `_stepLB1`)
 

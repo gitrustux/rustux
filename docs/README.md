@@ -259,7 +259,7 @@ the numbered system release, publishes its packages and the live image
 | Kernel | `ARCHITECTURE.md`, `OBJECTS.md`, `SYSCALL.md`, `CONCURRENCY.md`, `PORTING.md`, `design/` (original design notes) |
 | Userspace base | `USERSPACE.md` (C library, processes, shell), `RUST.md`, `CXX.md`, `COMMANDS.md`, `FS.md` (filesystems, fsd, ext4, FAT), `USERS.md`, `SERVICES.md` |
 | Booting and installing | `BOOT.md` (rboot, efibootmgr, bootctl), `INSTALL.md` |
-| Hardware | `DRIVERS.md`, `DISPLAY.md`, `INPUT.md`, `SOUND.md`, `NETWORK.md`, `usb-keyboard.md` |
+| Hardware | `DRIVERS.md`, `LABS.md` (FoxLabs' plan, AI0-AI11) and `LAB.md` (what is built), `DISPLAY.md`, `INPUT.md`, `SOUND.md`, `NETWORK.md`, `usb-keyboard.md` |
 | Desktop | `WINDOWS.md`, `GUI.md`, `SESSION.md`, `APPS.md` |
 | Apps and packages | `PACKAGES.md`, `FOXDEN.md`, `BROWSER.md` |
 | Server | `SERVER.md` (nginx, PHP, SQLite) |
