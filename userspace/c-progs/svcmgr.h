@@ -73,7 +73,16 @@ typedef struct {
     // (0700; the unit's user's without system_user)
     char system_user[32], groups[64], state_dir[48];
     int type, restart, restart_ms, start_limit, targets, console, system_job, log_console, keep_processes;
-    int enabled_default; // enabled=yes (units of /usr/lib/svc)
+    // enabled=yes: on unless /etc/svc/disabled/NAME (1); enabled=server
+    // (2026-12-23): so only on the Server edition (2): an installed
+    // system's /var/lib/rustica/edition says server, or, on the live image
+    // (no edition), a multi-user boot rather than the desktop's: sshd.
+    // /etc/svc/enabled/NAME turns either on everywhere, disabled/NAME off
+    int enabled_default;
+    // restart_prevent=CODE (systemd's RestartPreventExitStatus): an exit
+    // with this code is not restarted (the program refused to run: sshd
+    // where the random numbers are too weak for keys); 0: none
+    int restart_prevent;
     // (SV2b, 2026-12-08) stop_signal: sent first on stop (a database
     // shuts down cleanly), the job killed after stop_timeout; 0: killed at
     // once. reload_signal: what svc reload UNIT sends (0: it restarts)
@@ -487,7 +496,8 @@ static void unit_parse(ucfg_t *c, const char *name, const char *text, const char
         else if (!strcmp(k, "system_job")) c->system_job = yes;
         else if (!strcmp(k, "keep_processes")) c->keep_processes = yes;
         else if (!strcmp(k, "log")) c->log_console = !strcmp(v, "console");
-        else if (!strcmp(k, "enabled")) c->enabled_default = yes;
+        else if (!strcmp(k, "enabled")) c->enabled_default = !strcmp(v, "server") ? 2 : yes;
+        else if (!strcmp(k, "restart_prevent") || !strcmp(k, "restartpreventexitstatus")) c->restart_prevent = atoi(v);
         else if (!strcmp(k, "schedule") || !strcmp(k, "oncalendar")) {
             sched_t sc;
             if (sched_parse(v, &sc) < 0) ulog(LOG_WARNING, "%s:%d: schedule: not understood: %s (see man svc)", where, lineno, v);
@@ -520,6 +530,20 @@ static int valid_unit_name(const char *s) {
 
 static int unit_active(const unit_t *u) {
     return u->state == U_WAITING || u->state == U_STARTING || u->state == U_RUNNING || u->state == U_STOPPING || u->state == U_RESTART_WAIT;
+}
+
+// The Server edition (enabled=server): what the installed system's
+// /var/lib/rustica/edition says (the installer and the edition packages
+// write it); the live image has none: its multi-user boot, not the desktop
+static int server_edition(void) {
+    char ed[16] = {0};
+    int fd = open("/var/lib/rustica/edition", O_RDONLY);
+    if (fd >= 0) {
+        ssize_t n = read(fd, ed, sizeof ed - 1);
+        close(fd);
+        if (n > 0) return !strncmp(ed, "server", 6);
+    }
+    return svc_target == TGT_MULTI;
 }
 
 // Read /etc/svc (again): new units are added, changed ones take the new
@@ -560,11 +584,10 @@ static void svc_load(void) {
                 u->vendor = vendor;
                 struct stat st;
                 snprintf(path, sizeof path, "%s/enabled/%s", SVC_DIR, name);
-                u->enabled = stat(path, &st) == 0;
-                if (!u->enabled && u->c.enabled_default) {
-                    snprintf(path, sizeof path, "%s/disabled/%s", SVC_DIR, name);
-                    u->enabled = stat(path, &st) != 0;
-                }
+                int on = stat(path, &st) == 0;
+                snprintf(path, sizeof path, "%s/disabled/%s", SVC_DIR, name);
+                int off = stat(path, &st) == 0;
+                u->enabled = on || (!off && (u->c.enabled_default == 1 || (u->c.enabled_default == 2 && server_edition())));
             }
             closedir(d);
         }
@@ -1048,6 +1071,10 @@ static void unit_ended(unit_t *u) {
         return;
     }
     int again = u->c.restart == R_ALWAYS || (u->c.restart == R_ON_FAILURE && code != 0);
+    if (u->c.restart_prevent && code == u->c.restart_prevent) {  // it refused to run: not again
+        unit_fail(u, "it refused to run (code %lld; logs -u %s says why)", (long long)code, u->c.name);
+        return;
+    }
     if (!again) {
         if (code != 0) {
             unit_fail(u, "it %s", how);
@@ -1329,7 +1356,23 @@ static int set_enabled(unit_t *u, int on) {
         reply_add("%s is built in (there is no %s); it cannot be enabled or disabled\n", u->c.name, SVC_DIR);
         return -EINVAL;
     }
-    char path[128];
+    char path[128], other[128];
+    if (u->c.enabled_default == 2) {
+        // On by the edition alone: either choice is kept as a mark
+        // (enabled/NAME or disabled/NAME), the other removed
+        mkdir(SVC_DIR "/enabled", 0755);
+        mkdir(SVC_DIR "/disabled", 0755);
+        snprintf(path, sizeof path, "%s/%s/%s", SVC_DIR, on ? "enabled" : "disabled", u->c.name);
+        snprintf(other, sizeof other, "%s/%s/%s", SVC_DIR, on ? "disabled" : "enabled", u->c.name);
+        int fd = open(path, O_WRONLY | O_CREAT, 0644);
+        if (fd < 0) return -errno;
+        close(fd);
+        if (unlink(other) < 0 && errno != ENOENT) return -errno;
+        if (u->enabled != on) reply_add("%s %s (%s)\n", on ? "Enabled" : "Disabled", u->c.name, path);
+        u->enabled = on;
+        ulog(LOG_INFO, "%s %s", u->c.name, on ? "enabled" : "disabled");
+        return 0;
+    }
     if (u->c.enabled_default) {
         // The image enables it: disabling leaves a mark in /etc/svc/disabled
         mkdir(SVC_DIR "/disabled", 0755);

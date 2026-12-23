@@ -565,10 +565,11 @@ static int set_time(int64_t ns, uint32_t uid) {
     }
     rx_status_t s = rx_clock_set_utc_rtc(resource, ns, rtc);
     if (s != RX_OK && s != RX_ERR_NOT_SUPPORTED && s != RX_ERR_OUT_OF_RANGE) return -EIO;
-    static int said;
+    // Every time (timesyncd sets it at most every 6 hours): once a boot
+    // hid a `date -s` after timesyncd's, riscv64's clock test saw no line
     if (s == RX_OK) {
         ulog(LOG_INFO, "clock set by uid %u to %lld; the hardware clock too (%s)", uid, (long long)t, local ? "local time" : "UTC");
-    } else if (!said++) {
+    } else {
         // (the wall clock is set: only the hardware clock is not)
         ulog(LOG_INFO, "clock set by uid %u to %lld; the hardware clock %s", uid, (long long)t,
              s == RX_ERR_NOT_SUPPORTED ? "is not written on this machine" : "cannot hold that year");

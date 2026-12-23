@@ -61,9 +61,17 @@ In the release notes, or fixed first:
 - [ ] Saved browser passwords are plain text: saving off by default until
   they are encrypted (section 6), or a clear warning.
 - [ ] arm64 and riscv64: `getrandom` is not strong enough for keys
-  (section 8): the images called previews, `sshd` not started there
-  until it is (today `files/etc/svc/sshd.svc` starts it on every
-  architecture, its host keys made from that source).
+  (section 8): the images called previews. Done in 0.2.62 (2026-12-23):
+  `sshd` refuses to run there (exit 78, not restarted, no host key made)
+  until `RNDR`/`Zkr` are read; the notes must say so, and that sshd is
+  off by default on the Desktop edition, on for the Server.
+- [ ] The notes must also say: systems installed before 0.2.62 keep
+  their sshd setting (`/etc/svc/enabled/sshd`, the old unit), so sshd
+  stays on there, Desktop included, until `svc disable sshd`; on an older
+  arm64 or riscv64 install the old unit starts the refusing sshd again
+  until its start limit, then shows it failed (`svc disable sshd` ends
+  it). A host key made before 0.2.62 on arm64 or riscv64 came from the
+  weak source: remove `/etc/ssh/ssh_host_ed25519_key*` there.
 - [ ] Known rough spots: MariaDB's error at every start (the fix
   unconfirmed), the app hang after the Image Viewer, Gmail and Drive.
 
@@ -192,7 +200,8 @@ In the release notes, or fixed first:
 - [ ] riscv64 on a board (U-Boot's UEFI on the VisionFive 2: the menu,
   the framebuffer) (hold: buying, JH7110).
 - [ ] The CPU's random generator on aarch64 (`RNDR`) and riscv64 (`Zkr`):
-  `getrandom` there is not enough for keys yet.
+  `getrandom` there is not enough for keys yet; `sshd` refuses to run
+  there until then (lift it in `random_strong_enough()`, `rust/sshd`).
 - [ ] The ACPI PLIC path on riscv64 is untested (kept).
 - [ ] **G, mobile**: on the ARM64 port (touch, power, phone hardware;
   long term).

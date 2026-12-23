@@ -23,10 +23,10 @@ logd running enabled
 mounts exited enabled
 netd running enabled
 rescue-shell inactive enabled
-sshd running enabled
 boot-complete exited static
 emergency inactive static
 Target multi-user; 20
+enabled
 hello from the test
 "priority":4,"unit":"svctest","message":"hello from the test"}
 1

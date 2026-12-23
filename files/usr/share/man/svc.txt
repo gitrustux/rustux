@@ -35,6 +35,12 @@ UNIT FILES
     restart=no|on-failure|always    when it ends (default no)
     restart_delay=SECONDS  before a restart (default 1; 0.2 works)
     start_limit=N          fail after N starts in 30 s (default 5; 0: never)
+    restart_prevent=CODE   an exit with CODE is never restarted: the
+                           program refused to run (sshd: 78)
+    enabled=yes|server     enabled unless /etc/svc/disabled/NAME exists;
+                           server: only on the Server edition
+                           (/var/lib/rustica/edition; the live image: a
+                           multi-user boot, not the desktop's)
     needs=UNIT...          start those first; fail if they fail
     after=UNIT...          start after those, if they start at all
     ready=/svc/NAME        up once that service answers (others wait)

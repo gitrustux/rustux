@@ -157,7 +157,10 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
     typed 20 'lsblk'
     typed 20 'ip addr'
     typed 30 'ping -c 3 10.0.2.2'
-    typed 20 'echo failed-services: $(svc list | grep -c failed)'
+    typed 20 'echo failed-services: $(svc list | tr -s " " | cut -d" " -f1,2 | grep -v "^sshd " | grep -c " failed$")'
+    # sshd refuses to run until the random numbers are strong enough for keys
+    typed 20 'svc status sshd'
+    typed 20 'logs -u sshd'
     typed 20 'efibootmgr -t 4; efibootmgr | head -1'
     typed 60 'echo nvme-md5: $(blk read nvme0n1 -n 4194304 | md5sum)'
     typed 60 'seq 1 30000 > /tmp/a; blk write sata0 < /tmp/a; echo sata-written'
@@ -177,6 +180,9 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
   wait "$pid" 2>/dev/null
   LOG=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log" | tr -d '\r\0')
   LOGS+="--- $name"$'\n'"$LOG"$'\n'
+  # each boot's console, for a look after a failure (LOGDIR: where; not
+  # TMPDIR, which makes the sockets' paths too long for QEMU when long)
+  cp "$log" "${LOGDIR:-/tmp}/run-riscv64-test-$name.log" 2>/dev/null
   check 'Rustux \(riscv64\): starting' "the firmware runs the kernel (a UEFI application made by elf2efi)"
   check 'rustux: riscv64, SBI [0-9]+\.[0-9]+ .*debug console: (DBCN|legacy)' "SBI: its version and the debug console"
   if [ "$where" = acpi ]; then
@@ -269,7 +275,11 @@ boot() { # NAME MACHINE WHERE [CPU-OPTIONS]: the firmware tables the kernel must
     check '^vda +0 +[0-9]+M +0 disk' "R6: lsblk lists the virtio disk"
     check 'inet 10\.0\.2\.15/24 .*eth0' "R6: netd: eth0 has its address (DHCP over virtio-net, Rust programs)"
     check '^3 packets transmitted, 3 received' "R6: ping the gateway: 3 replies"
-    check '^failed-services: 0$' "R6: no service failed (svc list)"
+    check '^failed-services: 0$' "R6: no service failed (svc list) but sshd, which refuses to run"
+    check 'Reason: it refused to run \(code 78' "sshd refused to run, not restarted (svc status)"
+    check 'sshd: not started: on riscv64 .*no host key was made' "sshd says why: the random numbers (Zkr not read yet), no host key made"
+    n=$(printf '%s\n' "$LOG" | grep -c 'sshd .*restarting it')
+    if [ "$n" = 0 ]; then echo "  ok   sshd was not started again"; else echo "  FAIL sshd was started again ($n times)"; fails=$((fails + 1)); fi
     check '^Timeout: 4 seconds' "R8: efibootmgr writes a firmware variable and reads it back"
     check 'nvme 01:00\.0: interrupts: INTx' "R6: the NVMe disk behind a PCIe root port on its wired interrupt"
     check "^nvme-md5: $(head -c 4194304 "$W/disk.img" | md5sum | cut -d' ' -f1) " "R6: the NVMe disk's first 4 MiB read are the host's"

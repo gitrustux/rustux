@@ -528,4 +528,6 @@ In the order of the aarch64 step:
 `rx_arch_hw_random()` returns 0 on aarch64 and riscv64 until the port
 reads the CPU's generator (`RNDR`, `Zkr`) or asks the kernel; `getrandom`
 then mixes only the cycle counter and the clocks, which is not enough
-for keys.
+for keys. Until then `sshd` refuses to run there (2026-12-23, it exits
+with 78 before making a host key, `NETWORK.md` "SSH"): reading the
+generator lifts that, in `random_strong_enough()` of `rust/sshd`.

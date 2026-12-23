@@ -27,7 +27,13 @@ never reach installations made before it. A file of the same name in
 `/etc/svc` replaces the image's. Such a unit with `enabled=yes` is enabled
 unless `/etc/svc/disabled/NAME` exists (`svc disable` makes it, `svc
 enable` removes it); the others are enabled by `/etc/svc/enabled/NAME`.
-The first is `packagesd`, the installer service.
+The first is `packagesd`, the installer service. A unit with
+`enabled=server` (2026-12-23, `sshd`) is enabled on the Server edition
+only: where `/var/lib/rustica/edition` says `server` (an installed
+system; the installer and the edition packages write it), or on the live
+image, which has none, on a multi-user boot but not the desktop's; `svc
+enable` and `svc disable` leave `/etc/svc/enabled/NAME` or
+`/etc/svc/disabled/NAME`, which win over the edition.
 
 | Key | Meaning (default) |
 |-----|-------------------|
@@ -38,6 +44,7 @@ The first is `packagesd`, the installer service.
 | `restart` | `no`, `on-failure` (a code other than 0, killed, crashed), `always` (no) |
 | `restart_delay` | seconds before a restart, decimals allowed (1) |
 | `start_limit` | more starts than this within 30 s fail it; 0 never (5) |
+| `restart_prevent` | (2026-12-23, systemd's `RestartPreventExitStatus`) an exit code that is never restarted: the program refused to run, and the unit is failed with "it refused to run" (`sshd`: 78 on aarch64 and riscv64, `NETWORK.md` "SSH"; none) |
 | `needs` | units started first; it fails if one of them fails; they are started even if not enabled |
 | `after` | units it waits for if they are starting anyway (ordering only) |
 | `ready` | a service path (`/svc/log`): the unit counts as up once it can be connected to (10 s at most); without it, as soon as the program runs |
@@ -81,7 +88,7 @@ The image's units:
 | `rescue-shell` | a root shell, no login | rescue |
 | `installer` | `rustica-install` on the console (step 20) | install |
 | `netd` | the network service, `ready=/svc/net` (`NETWORK.md`) | multi-user |
-| `sshd` | the SSH server, after netd (`NETWORK.md`) | multi-user |
+| `sshd` | the SSH server, after netd (`NETWORK.md`); `enabled=server`: on for the Server edition, off for the Desktop; refuses to run on aarch64 and riscv64 for now | multi-user |
 | `emergency` | built in, never in a file: a root shell when nothing else can hold the console | none |
 | `packagesd` | the installer service, `/svc/packages`: updates for the desktop and the daily check (package step E6, `man updates`); from `/usr/lib/svc`, `enabled=yes` | multi-user |
 | `labd` | FoxLabs' AI service, `/svc/lab` (`LAB.md` "AI3"): as root to publish, then the system user `lab`; from `/usr/lib/svc`, `enabled=yes` | multi-user |

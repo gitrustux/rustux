@@ -9,7 +9,10 @@ i=0; while [ "$(svc is-active boot-complete)" != exited ] && [ $i -lt 60 ]; do s
 svc is-active logd authd console mounts
 svc is-enabled authd emergency
 svc get-default
-svc list | tr -s ' ' | cut -d' ' -f1-3 | grep -v '^$'
+# (sshd apart: it runs on x86-64, and refuses to elsewhere until the
+# random numbers are strong enough for keys; enabled on a multi-user boot)
+svc list | tr -s ' ' | cut -d' ' -f1-3 | grep -v '^$' | grep -v '^sshd '
+svc is-enabled sshd
 # logger, and logs by unit, as text and JSON
 logger -t svctest -p warning hello from the test
 sleep 1

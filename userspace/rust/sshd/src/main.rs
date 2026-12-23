@@ -702,7 +702,30 @@ fn listen(addr: String, key: Arc<SignKey>, cfg: Arc<Config>) {
     }
 }
 
+/// The exit code of a refusal to run (EX_CONFIG): sshd.svc's
+/// restart_prevent, so init does not start it again
+const REFUSED: i32 = 78;
+
+/// On aarch64 and riscv64 the system's random numbers come from the cycle
+/// counter and the clocks only, until the C library reads the CPU's
+/// generator (RNDR, Zkr; docs/PORTING.md): too weak for a host key or a
+/// session's keys, so sshd does not run there (2026-12-23)
+fn random_strong_enough() -> Result<(), String> {
+    if cfg!(target_arch = "aarch64") || cfg!(target_arch = "riscv64") {
+        let gen = if cfg!(target_arch = "aarch64") { "RNDR" } else { "Zkr" };
+        return Err(format!(
+            "not started: on {} this system's random numbers are not yet strong enough for SSH keys (the CPU's generator, {gen}, is not read yet); no host key was made. sshd runs on x86-64; here it will once that is in",
+            std::env::consts::ARCH
+        ));
+    }
+    Ok(())
+}
+
 fn main() {
+    if let Err(e) = random_strong_enough() {
+        log(&e);
+        std::process::exit(REFUSED);
+    }
     if std::env::args().any(|a| a == "-d") {
         let _ = log::set_logger(&DEBUG_LOG);
         log::set_max_level(log::LevelFilter::Debug);

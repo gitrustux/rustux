@@ -864,6 +864,20 @@ sshd's log. (Skipped without `ssh` on the host.) Since 2026-11-26 it also checks
 controllers only. The rtl8125 driver has no QEMU test (no such emulated
 card).
 
+## sshd's defaults test (2026-12-23)
+
+`scripts/run-sshd-default-test.sh` (`NETWORK.md` "SSH", `SERVICES.md`
+`enabled=server`): the live system in QEMU x86-64, booted twice. A
+multi-user boot (the Server's): sshd enabled and running; with
+`/var/lib/rustica/edition` "desktop" written and `svc reload` (an
+installed Desktop at its text console), disabled. A `desktop` boot, at
+the text console (Ctrl+Alt+F1): the desktop running, sshd disabled and
+not started; `svc enable sshd` leaves `/etc/svc/enabled/sshd` only, and
+it starts; `svc disable sshd` leaves `/etc/svc/disabled/sshd` only; with
+the edition "server" the disabled mark still wins, and with the mark gone
+sshd is enabled. sshd's refusal on aarch64 and riscv64 is in
+`run-arm64-test.sh` and `run-riscv64-test.sh`. About two minutes.
+
 ## App packages test (FoxDen step FD1)
 
 `scripts/run-apppkg-test.sh` (QEMU, the live desktop; it needs cargo): an
@@ -1346,7 +1360,9 @@ userspace/build.sh` first, then checks the boot (firmware, memory, the
 interrupt controller, the timer, the CPUs), six copies of the EL0 test
 program, `/bin/init` up to the shell with a USB keyboard on QEMU's xHCI
 (PCI through ECAM), and `libctest`, `objtest`, `ipctest`, `threadtest`,
-`systest` and `smptest` typed at the shell; in the GICv3 boot also the
+`systest` and `smptest` typed at the shell, `sshd` refusing to run
+(2026-12-23: `svc status sshd` "it refused to run", its "not started"
+line in `logs -u sshd`, no restart); in the GICv3 boot also the
 command tests (`runtests`, the test disk attached as on x86-64) but
 `cxx`, which waits for libc++ on aarch64; in both boots
 `edutest` (MSI through the ITS, then GICv2m). The kernel
@@ -1413,7 +1429,9 @@ driver falling back to polling), a USB keyboard on QEMU's xHCI (the
 kernel's driver) typed on through QEMU's monitor (`sendkey`), and, typed on the serial terminal (a
 socket; by the UART's receive interrupt), `echo`, `lsblk`, `ip addr`
 and `ping 10.0.2.2` (netd on virtio-net: the Rust programs from
-`ARCH=riscv64 build-rust.sh`), no service failed, the command tests
+`ARCH=riscv64 build-rust.sh`), no service failed but `sshd`, which
+refuses to run (2026-12-23: `svc status sshd` "it refused to run", its
+"not started" line in `logs -u sshd`, no restart), the command tests
 (`runtests`, all but cxx, on the test disk from `make-test-disk.py`,
 `snapshot=on`; up to 25 min), then `mkfs.ext2 -I` and `fsck.ext2` on the
 disk; the NVMe disk's first 4 MiB read (the host's md5), the SATA disk
@@ -1428,7 +1446,12 @@ for it) on virtio-blk: the firmware starts rboot as
 pressing 2 on the serial terminal, the kernel reading `system.img`
 from beside it (`bootfs=`), the shell's prompt. On the ACPI boot QEMU 8.2 has no MCFG (as no PLIC), so
 PCI is not tested there; the test says so. An early trap, a kernel
-exception or a program's fault fails it. Needs socat. Before booting, it
+exception or a program's fault fails it. Needs socat. It does not build
+userspace: run `ARCH=riscv64 userspace/build.sh` first after a change
+there (the image holds what is built). Each boot's console is kept in
+`$LOGDIR` (`/tmp`) as `run-riscv64-test-NAME.log`; set LOGDIR, not
+TMPDIR, to a long path: QEMU's sockets are in TMPDIR and a Unix
+socket's path is at most 107 characters. Before booting, it
 checks that the kernel never uses gp (`llvm-objdump`: only the trap
 frame's save and restore, and a new program's zero). The device-tree
 boots are the ones that count (the first board has one); the ACPI boot

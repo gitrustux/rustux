@@ -1,7 +1,14 @@
 # The SSH server (docs/NETWORK.md): logins and commands over the network,
 # with passwords or keys (~/.ssh/authorized_keys); /etc/ssh/sshd_config
+# (2026-12-23) On by default on the Server edition, off on the Desktop
+# (/var/lib/rustica/edition; the live image: on a multi-user boot, off on
+# the desktop's): `svc enable sshd` turns it on there. On aarch64 and
+# riscv64 it refuses to run (exit 78, not restarted) until the random
+# numbers are strong enough for keys.
 description=SSH server (port 22)
 exec=/bin/sshd
 after=netd
 restart=always
+restart_prevent=78
+enabled=server
 target=multi-user

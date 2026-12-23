@@ -49,6 +49,8 @@ Planned as 0.2.62 and 0.2.63 (`docs/design/plan-0.2.62.md`); the next
 - Scheduled jobs for system units (`man svc`).
 - Job control: Ctrl+Z, `jobs`, `fg`, `bg`; SIGSTOP and SIGCONT in the
   kernel.
+- Every setting of the clock is logged (once a boot before: a `date -s`
+  after timesyncd's had no line).
 - `--json` for 18 uutils commands (`ls stat wc du df id whoami uname date
   pwd nproc realpath readlink env printenv md5sum sha256sum cksum`).
 - `which`, `file`, `tree`; `date -s` sets the clock, the x86 RTC written.
@@ -59,6 +61,19 @@ Planned as 0.2.62 and 0.2.63 (`docs/design/plan-0.2.62.md`); the next
   `sysinfod` reads every process); the boot thread's stack aligned as
   the ABI wants; `kill` reaches processes the caller's job handle
   cannot.
+
+**SSH**
+- `sshd` is off by default on the Desktop edition and on for the Server
+  (all architectures; `enabled=server`, by `/var/lib/rustica/edition`,
+  on the live image by its boot); `svc enable sshd` turns it on.
+  Systems installed earlier keep their setting: sshd stays on there
+  until `svc disable sshd`.
+- On arm64 and riscv64 `sshd` refuses to run, with a message, and makes
+  no host key, until the kernel reads the CPU's random generator (`RNDR`,
+  `Zkr`): `getrandom` there is too weak for keys. Its unit does not
+  restart it (`restart_prevent=78`); older installs' unit does, until its
+  start limit. A host key made there by an earlier build came from that
+  weak source: remove it.
 
 **Packages**
 - Mod packages (`Kind: mod`): themes and wallpapers (`MODS.md`).

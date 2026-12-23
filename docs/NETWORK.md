@@ -401,6 +401,23 @@ size, window changes, and a window and packets larger than its embedded
 defaults. curve25519-sha256 or mlkem768x25519 key exchange, an Ed25519
 host key, chacha20-poly1305 or aes256-ctr; OpenSSH's clients connect.
 
+- **When it runs** (2026-12-23): on by default on the Server edition,
+  off on the Desktop (`enabled=server`, `SERVICES.md`; the edition from
+  `/var/lib/rustica/edition`, on the live image its boot: multi-user or
+  the desktop); `svc enable sshd` and `svc start sshd` turn it on, `svc
+  disable sshd` off. Systems installed before 0.2.62 keep their
+  `/etc/svc/sshd.svc` and `/etc/svc/enabled/sshd`, so sshd stays on
+  there until `svc disable sshd`.
+- **Not on aarch64 and riscv64 yet:** there `getrandom` mixes only the
+  cycle counter and the clocks until the kernel reads the CPU's
+  generator (`RNDR`, `Zkr`; `PORTING.md`), too weak for a host key, so
+  sshd makes none: it logs "not started: on aarch64 this system's random
+  numbers are not yet strong enough for SSH keys ..." and exits with 78,
+  which its unit does not restart (`restart_prevent=78`; `svc status
+  sshd`: failed, "it refused to run"). On an arm64 or riscv64 system
+  installed before 0.2.62 the old unit has no `restart_prevent`: init
+  starts it again until its start limit (5 in 30 s), then it is failed;
+  `svc disable sshd` ends that.
 - **Listening:** `[::]:22` (IPv4 too), `/etc/ssh/sshd_config` for the
   port, addresses and the rest (`man sshd_config`); it listens again when
   netd restarts.

@@ -7,6 +7,12 @@ USAGE
     SSH client (ssh, PuTTY, ...). Started by the service sshd
     (svc status sshd), on port 22 of every address, IPv4 and IPv6.
 
+    On by default on the Server edition, off on the Desktop: sudo svc
+    enable sshd, then sudo svc start sshd, turns it on. On aarch64 and
+    riscv64 it does not run yet: the system's random numbers are not
+    strong enough for its keys there until the CPU's generator (RNDR, Zkr)
+    is read, so it says so and stops, making no host key.
+
     Logging in: a password (the user's, as for login), or a key in the
     user's ~/.ssh/authorized_keys (Ed25519 keys: lines "ssh-ed25519 AAAA...
     comment", as ssh-keygen -t ed25519 makes them). root may log in with a

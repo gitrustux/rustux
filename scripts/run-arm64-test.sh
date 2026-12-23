@@ -104,6 +104,11 @@ boot() {
   for t in $(seq 60); do grep -aqE 'edu [0-9a-f:.]+: status: ready' "$W/serial.log" && break; sleep 1; done
   type_line edutest
   for t in $(seq 60); do grep -aqE "^edu: [0-9]+ passed" "$W/serial.log" && break; sleep 1; done
+  # sshd refuses to run until the random numbers are strong enough for keys
+  type_line "svc status sshd"
+  for t in $(seq 20); do grep -aqE "Reason: " "$W/serial.log" && break; sleep 1; done
+  type_line "logs -u sshd"
+  sleep 3
   if [ "$1" = 3 ]; then
     type_line "runtests -v $RUNTESTS"
     for t in $(seq 1500); do grep -aqE '^runtests: [0-9]+ passed' "$W/serial.log" && break; sleep 1; done
@@ -150,6 +155,10 @@ check '^\[USER\] all 6 test programs exited' 'A5b: every program exited'
 if [ "$GV" = 3 ]; then msi="GICv3 ITS"; else msi="GICv2m"; fi
 check "^\\[IRQ\\] MSI: $msi" "A6: devices' MSIs through the $msi"
 check '^edu: [0-9]+ passed, 0 failed' "A6: edu's MSI and DMA (edutest typed at the shell)"
+check 'Reason: it refused to run \(code 78' "sshd refused to run, not restarted (svc status)"
+check 'sshd: not started: on aarch64 .*no host key was made' "sshd says why: the random numbers (RNDR not read yet), no host key made"
+n=$(printf '%s\n' "$LOG" | grep -c 'sshd .*restarting it')
+if [ "$n" = 0 ]; then echo "  ok   sshd was not started again"; else echo "  FAIL sshd was started again ($n times)"; fails=$((fails + 1)); fi
 check '^\[USB\]   00:[0-9a-f]+\.[0-9a-f] 1B36:000D xHCI' 'A5c: PCI through ECAM: the xHCI controller'
 check '^\[USB\] 1 keyboard' 'A5c: a USB keyboard'
 check '\[PMM\] .*\(and [0-9]+ MiB of boot services memory held\)' 'boot services memory held from the start'
