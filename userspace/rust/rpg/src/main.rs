@@ -87,7 +87,7 @@ const USAGE: &str = "usage: rpg [--root DIR] COMMAND ...
   info ./FILE.rpg              a package file's control fields and files
   index REPO [--suite S] [--section S] [--arch A]   Packages.gz and Release for REPO/pool
   index --apps REPO [--platform N]   an apps repository: Apps.gz, Apps.json.gz, Release, media/
-  newest [--keep N] VERSION...  the newest (N) of these versions, by rpg's ordering (for scripts)
+  newest [--keep N | --all] VERSION...  the newest (N, or all: sorted) of these versions, by rpg's ordering (for scripts)
   dev digest DIR | dev verify DIR KEY.pub | dev check-package FILE.rpg DIR   an outside developer's app (FoxDen)
   config [outside admin|anyone]      who may install apps from package files (not from FoxDen)
   boot list | boot status | boot update   the system images, how each one started, and rboot's entries

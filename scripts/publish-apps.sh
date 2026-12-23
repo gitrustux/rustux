@@ -66,12 +66,8 @@ have=$(openssl pkey -in "$KEY" -pubout -outform DER 2>/dev/null | tail -c 32 | o
 [ -n "$have" ] || die "$KEY: not an Ed25519 private key openssl can read"
 [ "$have" = "$want" ] || die "$KEY is not the apps key the image trusts ($PUB): refused, nothing changed"
 
-# --- rpg for this computer
-if [ -z "${RPG:-}" ]; then
-    HOSTT=$(rustc -vV | sed -n 's/^host: //p')
-    (cd userspace/rust/rpg && cargo build -q --release --target "$HOSTT" --target-dir "$PWD/../../build/rpg-host")
-    RPG=$PWD/userspace/build/rpg-host/$HOSTT/release/rpg
-fi
+# --- rpg for this computer, and versions in its order (rpg_sort, rpg_newest)
+. scripts/rpg-host.sh
 export RPG
 
 # --- 2. the apps, into the staging folder only
@@ -112,12 +108,26 @@ if [ ${#NEW[@]} -eq 0 ] && [ -f "$REPO/platform/$LEVEL/Release.sig" ]; then
 fi
 
 # --- 3. each app's newest KEEP versions, indexed and signed in the
-# staging folder (ID_VERSION_ARCH.rpg: IDs have no "_")
+# staging folder (ID_VERSION_ARCH.rpg: IDs have no "_"), by rpg's order of
+# the versions in their control files (2026-12-23: sort -V of the file
+# names' before, which leave the epoch out)
 keep() { # the pool files to keep, relative to the pool (L/ID/FILE)
     find "$REPO/pool" "$STAGE/pool" -name '*.rpg' -printf '%P\n' 2>/dev/null | sort -u > "$T/all"
-    for id in $(awk -F/ '{ print $(NF-1) }' "$T/all" | sort -u); do
-        grep "/$id/" "$T/all" | while IFS= read -r rel; do echo "$(basename "$rel" | cut -d_ -f2) $rel"; done |
-            sort -V -k1,1 | tail -n "$KEEP" | cut -d' ' -f2
+    local id rel f v
+    while IFS= read -r rel; do
+        f=$STAGE/pool/$rel; [ -f "$f" ] || f=$REPO/pool/$rel
+        v=$(tar -xzOf "$f" control | sed -n 's/^Version: *//p' | head -n 1)
+        [ -n "$v" ] || die "$rel: no Version in its control file" >&2
+        printf '%s\t%s\t%s\n' "$(basename "$(dirname "$rel")")" "$v" "$rel"
+    done < "$T/all" > "$T/vers"
+    local newest
+    for id in $(cut -f1 "$T/vers" | sort -u); do
+        # (a version rpg refuses stops it: never "keep nothing")
+        newest=$(awk -F'\t' -v i="$id" '$1 == i { print $2 }' "$T/vers" | rpg_newest "$KEEP") || die "$id: its versions (above)" >&2
+        [ -n "$newest" ] || die "$id: no version to keep" >&2
+        for v in $newest; do
+            awk -F'\t' -v i="$id" -v v="$v" '$1 == i && $2 == v { print $3 }' "$T/vers"
+        done
     done
 }
 KEPT=$(keep)

@@ -45,11 +45,8 @@ SYSTEM_IMG=${SYSTEM_IMG:-$(dirname "$KERNEL")/system.img}
 RBOOT_EFI=${RBOOT_EFI:-rboot/target/$EFI_TARGET/release/rboot.efi}
 [ -f "$KERNEL" ] || { echo "no kernel at $KERNEL (build it first)"; exit 2; }
 [ -f "$RBOOT_EFI" ] || { echo "no rboot at $RBOOT_EFI (build it first)"; exit 2; }
-if [ -z "${RPG:-}" ]; then
-    HOSTT=$(rustc -vV | sed -n 's/^host: //p')
-    (cd userspace/rust/rpg && cargo build -q --release --target "$HOSTT" --target-dir "$PWD/../../build/rpg-host")
-    RPG=$PWD/userspace/build/rpg-host/$HOSTT/release/rpg
-fi
+# rpg for this computer, unless $RPG (and rpg_newest, rpg_sort)
+. scripts/rpg-host.sh
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 T=$(mktemp -d)

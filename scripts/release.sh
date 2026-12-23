@@ -112,6 +112,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PROD=$PWD
+# (versions in rpg's order only: rpg_sort, rpg_newest, rpg_newer; RPG for
+# the scripts it runs too)
+. scripts/rpg-host.sh
+export RPG
 SERIES=0.2
 REPO_DIR="${RX_REPO:-/var/www/rustux.com/html/download/rustica}"
 # The driver packages' repository (FoxLabs AI9: publish-drivers.sh), beside it
@@ -229,7 +233,7 @@ link() {   # TARGET NAME: NAME a link to TARGET, unless it is one already
     [ "$(readlink "$2" 2>/dev/null)" = "$1" ] || ln -sfn "$1" "$2"
 }
 newest() {   # DIR ARCH: the newest image's file name in DIR (none: empty)
-    ls "$1" 2>/dev/null | sed -n "s/^rustica-live-$2-\(.*\)\.img\$/\1/p" | sort -V | tail -n 1 | sed "s/.*/rustica-live-$2-&.img/"
+    ls "$1" 2>/dev/null | sed -n "s/^rustica-live-$2-\(.*\)\.img\$/\1/p" | rpg_newest | sed "s/.*/rustica-live-$2-&.img/"
 }
 old_links() {
     local f d t n
@@ -259,7 +263,7 @@ old_links() {
 # the folder $3, or are deleted (-)
 prune() {   # DIR KEEP TO [ARCH: amd64]
     local dir=$1 keep=$2 to=$3 a=${4:-amd64} v
-    for v in $(ls "$dir" 2>/dev/null | sed -n "s/^rustica-live-$a-\(.*\)\.img\$/\1/p" | sort -V | head -n -"$keep"); do
+    for v in $(ls "$dir" 2>/dev/null | sed -n "s/^rustica-live-$a-\(.*\)\.img\$/\1/p" | rpg_sort | head -n -"$keep"); do
         if [ "$to" = - ]; then
             rm -f "$dir/rustica-live-$a-$v.img" "$dir/rustica-live-$a-$v.img.sha256"
         else
@@ -283,8 +287,9 @@ index() {
                 [ -f "$f" ] && [ ! -L "$f" ] || continue
                 [ -f "$f.sha256" ] || (cd "$d/$a" && sha256sum "${f##*/}" > "${f##*/}.sha256")
             done
-            find "$d/$a" -maxdepth 1 -type f -name "rustica-live-$a-*.img.sha256" -printf '%f\n' | sort -V \
-                | (cd "$d/$a" && xargs -r cat) > "$WORK/sums"
+            find "$d/$a" -maxdepth 1 -type f -name "rustica-live-$a-*.img.sha256" -printf '%f\n' \
+                | sed -n "s/^rustica-live-$a-\(.*\)\.img\.sha256\$/\1/p" | rpg_sort \
+                | while IFS= read -r v; do cat "$d/$a/rustica-live-$a-$v.img.sha256"; done > "$WORK/sums"
             # (written only when it changes: a second run touches nothing,
             # not even the folder)
             if ! cmp -s "$WORK/sums" "$d/$a/SHA256SUMS"; then
@@ -294,9 +299,9 @@ index() {
             fi
         done
     done
-    python3 -I - "$OUTPUT_DIR" $ARCHES > "$WORK/releases.json" <<'PY' || die "releases.json was not written"
-import datetime, json, os, re, sys
-root, arches = sys.argv[1], sys.argv[2:]
+    python3 -I - "$OUTPUT_DIR" "$RPG" $ARCHES > "$WORK/releases.json" <<'PY' || die "releases.json was not written"
+import datetime, json, os, re, subprocess, sys
+root, rpg, arches = sys.argv[1], sys.argv[2], sys.argv[3:]
 # (a deb architecture's name: BUILDS.txt's boot-drivers say amd64, arm64, riscv64)
 boots = {}
 def builds(channel):
@@ -315,8 +320,11 @@ def builds(channel):
     except OSError:
         pass
     return dates
-def vkey(v):
-    return [(0, int(x), '') if x.isdigit() else (1, 0, x) for x in re.split(r'[.-]', v)]
+def rpg_order(vs):
+    # (rpg's order, oldest first: rpg newest --all)
+    if not vs:
+        return []
+    return subprocess.run([rpg, 'newest', '--all'] + vs, check=True, capture_output=True, text=True).stdout.split()
 out = {'generated': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'),
        'channels': {}}
 for channel in ('stable', 'testing', 'archive'):
@@ -345,7 +353,8 @@ for channel in ('stable', 'testing', 'archive'):
                            'size': os.path.getsize(path), 'sha256': sha,
                            'sha256_file': '%s/%s/%s.sha256' % (channel, arch, name),
                            'boot_drivers': boots.get(v, {}).get(arch)})
-        images.sort(key=lambda i: vkey(i['version']), reverse=True)
+        rank = {v: k for k, v in enumerate(rpg_order([i['version'] for i in images]))}
+        images.sort(key=lambda i: rank[i['version']], reverse=True)
         per[arch] = {'sha256sums': '%s/%s/SHA256SUMS' % (channel, arch), 'images': images}
     out['channels'][channel] = per
 json.dump(out, sys.stdout, indent=2)
@@ -375,17 +384,15 @@ fi
 # --- promote: the newest testing build (or V) to stable
 if [ "$MODE" = promote ]; then
     layout
-    [ -n "$V" ] || V=$(awk '{ print $1 }' "$TESTING/BUILDS.txt" | sort -V | tail -n 1)
+    [ -n "$V" ] || V=$(awk '{ print $1 }' "$TESTING/BUILDS.txt" | rpg_newest)
     [ -n "$V" ] || die "no testing build to promote"
     line=$(awk -v v="$V" '$1 == v' "$TESTING/BUILDS.txt" | tail -n 1)
     [ -n "$line" ] || die "$V is not a testing build (testing/BUILDS.txt)"
     IMG="rustica-live-amd64-$V.img"
     [ -f "$TESTING/amd64/$IMG" ] || die "$TESTING/amd64/$IMG is gone (only the newest $KEEP_TESTING testing images are kept)"
-    newest=$(awk '{ print $1 }' "$STABLE/BUILDS.txt" | sort -V | tail -n 1)
-    if [ -n "$newest" ]; then
-        if [ "$newest" = "$V" ] || [ "$(printf '%s\n%s\n' "$newest" "$V" | sort -V | tail -n 1)" != "$V" ]; then
-            die "$V is not newer than the stable $newest"
-        fi
+    newest=$(awk '{ print $1 }' "$STABLE/BUILDS.txt" | rpg_newest)
+    if [ -n "$newest" ] && ! rpg_newer "$V" "$newest"; then
+        die "$V is not newer than the stable $newest"
     fi
     echo "Promote $V to stable (the stable now: ${newest:-none})"
     echo "  $line"
@@ -412,13 +419,13 @@ fi
 # --- the number
 # (a test: the published repository's numbers and the test's own)
 # (a folder that is not there yet, the test's own: nothing from it)
-nums() { { find "$PUBLISHED_REPO/pool" "$REPO_DIR/pool" -name "$1" -printf '%f\n' 2>/dev/null || true; } | cut -d_ -f2 | sort -u -V | tail -n 1; }
+nums() { { find "$PUBLISHED_REPO/pool" "$REPO_DIR/pool" -name "$1" -printf '%f\n' 2>/dev/null || true; } | cut -d_ -f2 | rpg_newest; }
 newest=$(nums "rustica-system-${SERIES}.*_*_*.rpg")
 any=$(nums 'rustica-system-*_*_*.rpg')
 if [ -z "$V" ]; then
     if [ -n "$newest" ]; then V="${SERIES}.$(( ${newest##*.} + 1 ))"; else V="${SERIES}.1"; fi
 fi
-if [ -n "$any" ] && [ "$(printf '%s\n%s\n' "$any" "$V" | sort -V | tail -n 1)" != "$V" ] || [ "$any" = "$V" ]; then
+if [ -n "$any" ] && ! rpg_newer "$V" "$any"; then
     # (the same number again is allowed only to build a missing image of
     # a published build, as the image step's message says)
     if ! { [ "$any" = "$V" ] && [ ! -f "$TESTING/amd64/rustica-live-amd64-$V.img" ]; }; then
@@ -592,7 +599,9 @@ elif [ -d /var/lib/labbuild/sdk ]; then
     # (the full kernel: the builder's QEMU starts it directly, with no
     # boot partition to read an image from)
     if scripts/make-sdk.sh --version "$V" --efi "$KX/rustux-full.efi" /var/lib/labbuild/sdk; then
-        ls -d /var/lib/labbuild/sdk/rustica-sdk-*/ 2>/dev/null | sort -V | head -n -3 | xargs -r rm -rf
+        for v in $(ls -d /var/lib/labbuild/sdk/rustica-sdk-*/ 2>/dev/null | sed -n 's|.*/rustica-sdk-\(.*\)/$|\1|p' | rpg_sort | head -n -3); do
+            rm -rf "/var/lib/labbuild/sdk/rustica-sdk-$v"
+        done
         rm -f /var/lib/labbuild/sdk/rustica-sdk-*.tar.gz.old
         bash /var/lib/labbuild/bin/setup.sh --self-test "$PROD" || echo "release: the builder's self-test failed (above); the release itself is fine"
     else

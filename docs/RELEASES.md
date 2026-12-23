@@ -42,7 +42,13 @@ download/rustica/
 
 The **newest three versions** are in the index and the pool (`--keep`): a
 client that read the index a moment before a publish still finds its
-packages, and rpg upgrade always has the newest.
+packages, and rpg upgrade always has the newest. "Newest" is rpg's order
+everywhere (2026-12-23: `scripts/rpg-host.sh`, `PACKAGES.md`): the kept
+versions, the build number's check, `--promote`'s choice and check, the
+fixed image names, releases.json (newest first) and SHA256SUMS (oldest
+first). A version older than the newest `--keep` already listed is
+refused by `publish-repo.sh` (it would leave at once; before, it was
+indexed beside them).
 
 ## Publishing
 

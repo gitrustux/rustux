@@ -91,12 +91,8 @@ have=$(openssl pkey -in "$KEY" -pubout -outform DER 2>/dev/null | tail -c 32 | o
 [ -n "$have" ] || die "$KEY: not an Ed25519 private key openssl can read"
 [ "$have" = "$want" ] || die "$KEY is not the archive key the image trusts ($PUB): refused, nothing changed"
 
-# --- rpg for this computer
-if [ -z "${RPG:-}" ]; then
-    HOSTT=$(rustc -vV | sed -n 's/^host: //p')
-    (cd userspace/rust/rpg && cargo build -q --release --target "$HOSTT" --target-dir "$PWD/../../build/rpg-host")
-    RPG=$PWD/userspace/build/rpg-host/$HOSTT/release/rpg
-fi
+# --- rpg for this computer, and versions in its order (rpg_sort, rpg_newest)
+. scripts/rpg-host.sh
 export RPG
 
 # --- 2. the packages: into the staging folder only (the pool gets them
@@ -108,7 +104,7 @@ trap 'rm -rf "$T" "$STAGE"' EXIT
 # to change; and the system versions it lists
 indexed() { find "$REPO/dists/${1:-$SUITE}" -name Packages.gz -exec zcat {} + 2>/dev/null | sed -n 's/^Filename: //p'; }
 indexed_all() { find "$REPO/dists" -name Packages.gz -exec zcat {} + 2>/dev/null | sed -n 's/^Filename: //p'; }
-sys_versions() { indexed "$1" | sed -n 's|.*/rustica-system-[^/_]*_\([^_]*\)_.*|\1|p' | sort -u -V; }
+sys_versions() { indexed "$1" | sed -n 's|.*/rustica-system-[^/_]*_\([^_]*\)_.*|\1|p' | rpg_sort; }
 # (stable: published once V is in both of its suites)
 missing=""
 for su in $SUITES; do
@@ -149,7 +145,10 @@ fi
 # (NAME_VERSION_ARCH.rpg: names have no "_", architectures may: x86_64)
 # (this suite's: the versions its index lists, and V; stable's: those of
 # both its suites, so that blackfox starts with what redfox has)
-versions=$( { for su in $SUITES; do sys_versions "$su"; done; echo "$V"; } | sort -u -V | tail -n "$KEEP")
+versions=$( { for su in $SUITES; do sys_versions "$su"; done; echo "$V"; } | rpg_newest "$KEEP")
+# (V older than the newest KEEP already listed would leave at once)
+grep -qxF "$V" <<< "$versions" ||
+    die "$V is older than the newest $KEEP versions $(echo $SUITES | tr ' ' ',') lists ($(echo $versions | tr ' ' ',')), by rpg's ordering: nothing published"
 # The system's packages (rustica-*, rboot) are kept for the newest KEEP
 # versions; other packages (the server's) are all kept
 system_pkg() { case $(basename "$1") in rustica-*|rboot_*) return 0 ;; esac; return 1; }

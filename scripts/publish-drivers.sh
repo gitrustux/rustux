@@ -69,11 +69,8 @@ have=$(openssl pkey -in "$KEY" -pubout -outform DER 2>/dev/null | tail -c 32 | o
 [ -n "$have" ] || die "$KEY: not an Ed25519 private key openssl can read"
 [ "$have" = "$want" ] || die "$KEY is not the archive key the image trusts ($PUB): refused, nothing changed"
 
-if [ -z "${RPG:-}" ]; then
-    HOSTT=$(rustc -vV | sed -n 's/^host: //p')
-    (cd userspace/rust/rpg && cargo build -q --release --target "$HOSTT" --target-dir "$PWD/../../build/rpg-host")
-    RPG=$PWD/userspace/build/rpg-host/$HOSTT/release/rpg
-fi
+# rpg for this computer, unless $RPG (and rpg_newest, rpg_sort)
+. scripts/rpg-host.sh
 
 T=$(mktemp -d)
 STAGE="$REPO/.staging"

@@ -41,11 +41,8 @@ die() { echo "boot-drivers: $*"; rm -rf "${OUT:?}"/*; exit 1; }
 case $ARCH in x86_64|aarch64|riscv64) ;; *) echo "boot-drivers: --arch $ARCH: x86_64, aarch64 or riscv64"; exit 2 ;; esac
 mkdir -p "$OUT"
 rm -rf "${OUT:?}"/*
-if [ -z "${RPG:-}" ]; then
-    HOSTT=$(rustc -vV | sed -n 's/^host: //p')
-    (cd userspace/rust/rpg && cargo build -q --release --target "$HOSTT" --target-dir "$PWD/../../build/rpg-host") || die "rpg did not build"
-    RPG=$PWD/userspace/build/rpg-host/$HOSTT/release/rpg
-fi
+# rpg for this computer, unless $RPG (and rpg_newest, rpg_sort)
+. scripts/rpg-host.sh
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 D=$REPO/dists/$SUITE

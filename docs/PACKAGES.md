@@ -282,10 +282,18 @@ openssl pkeyutl -sign -inkey rustux-archive-2026.key -rawin \
 ```
 
 `rpg pool-path FILE.rpg [SECTION]` prints where in the pool a package
-file belongs; `rpg newest [--keep N] VERSION...` (2026-12-23) the newest
-N of the versions given (default 1, oldest first), by rpg's own order
-(the epoch, then Debian's rules: `1:0.1` is newer than `2.0`, `1.0~rc1`
-older than `1.0`), for scripts that would otherwise use `sort -V`. Step E5 puts this in the handoffs: `scripts/publish-repo.sh`
+file belongs; `rpg newest [--keep N | --all] VERSION...` (2026-12-23) the
+newest N of the versions given (default 1; `--all`: every one, a repeat
+once, equal ones such as `1.0` and `1.00` both), oldest first, by rpg's
+own order (the epoch, then Debian's rules: `1:0.1` is newer than `2.0`,
+`1.0~rc1` older than `1.0`, `1.0+b1` newer than `1.0-1`, `1.0a` newer
+than `1.0-9`). It is the only order the scripts use for package
+versions: they source `scripts/rpg-host.sh` (rpg built for this computer,
+`rpg_sort`, `rpg_newest [N]`, `rpg_newer A B`), and none uses `sort -V`
+on them (it disagrees on those last three; `scripts/run-version-order-test.sh`,
+`TESTS.md`). The SDK numbers on the lab builder (`lab-builder/setup.sh`,
+`labbuildd.py`, `rx-checkbin`: `0.2.N` alone, no rpg there) keep their
+own numeric sort. Step E5 puts this in the handoffs: `scripts/publish-repo.sh`
 builds, indexes, signs and checks the repository rustux.com serves
 (`RELEASES.md`).
 

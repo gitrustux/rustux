@@ -47,7 +47,8 @@ for t in qemu-system-x86_64 mkfs.fat fsck.fat mcopy e2fsck socat python3; do
     command -v $t >/dev/null || { echo "$t is needed"; exit 2; }
 done
 case $(realpath -m "$OLD") in /var/www/*) echo "use a copy of the released image, not the published file"; exit 2 ;; esac
-NEWV=$(find "$REPO/pool" -name 'rustica-system-*_*_x86_64.rpg' -printf '%f\n' | cut -d_ -f2 | sort -V | tail -1)
+. scripts/rpg-host.sh
+NEWV=$(find "$REPO/pool" -name 'rustica-system-*_*_x86_64.rpg' -printf '%f\n' | cut -d_ -f2 | rpg_newest)
 [ -n "$NEWV" ] || { echo "$REPO: no x86-64 system image"; exit 2; }
 
 W=$(mktemp -d)

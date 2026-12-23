@@ -1065,14 +1065,18 @@ pub fn pool_path(args: &[String]) -> Result<(), String> {
 
 /// The newest of the versions given, by rpg's own ordering (for the
 /// publishing side's scripts: boot-drivers.sh, publish-drivers.sh):
-/// rpg newest [--keep N] VERSION...: the newest N (default 1), one a line,
-/// oldest first; a version given twice counts once
+/// rpg newest [--keep N | --all] VERSION...: the newest N (default 1;
+/// --all: every one, so the versions in rpg's order), one a line, oldest
+/// first; a version given twice counts once (equal ones, as 1.0 and 1.00,
+/// both stay, in the order given: a sort, so a list of files loses none)
 pub fn newest(args: &[String]) -> Result<(), String> {
     let mut keep = 1usize;
     let mut vs: Vec<&str> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        if a == "--keep" {
+        if a == "--all" {
+            keep = usize::MAX;
+        } else if a == "--keep" {
             keep = it.next().and_then(|n| n.parse().ok()).filter(|n| *n > 0).ok_or("--keep N (1 or more)")?;
         } else if version::valid(a) {
             vs.push(a);
@@ -1081,10 +1085,11 @@ pub fn newest(args: &[String]) -> Result<(), String> {
         }
     }
     if vs.is_empty() {
-        return Err("newest of which versions? (rpg newest [--keep N] VERSION...)".into());
+        return Err("newest of which versions? (rpg newest [--keep N | --all] VERSION...)".into());
     }
-    vs.sort_by(|a, b| version::compare(a, b));
-    vs.dedup_by(|a, b| version::compare(a, b) == std::cmp::Ordering::Equal);
+    let mut seen = std::collections::BTreeSet::new();
+    vs.retain(|v| seen.insert(*v));
+    vs.sort_by(|a, b| version::compare(a, b));   // (stable: equal ones as given)
     for v in &vs[vs.len().saturating_sub(keep)..] {
         println!("{v}");
     }

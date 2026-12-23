@@ -1,0 +1,151 @@
+#!/bin/bash
+# Versions in rpg's order, everywhere (2026-12-23, docs/PACKAGES.md "rpg
+# newest", docs/TESTS.md): each script that picks or keeps versions,
+# given versions where rpg's order (Debian's: an epoch first, "~" before
+# everything, letters before other signs) and sort -V's differ, picks
+# rpg's. On this computer only, with throwaway keys. Each case first
+# checks that sort -V would pick otherwise (so the case proves something).
+#   0. rpg newest: 1.0+b1 over 1.0-1, 1.0a over 1.0-9, 1:0.1 over 2.0 (sort
+#      -V takes the others), and 1.0.0-10 over 1.0.0-9, 1.0 over 1.0~rc1,
+#      1.0.0 over 1.0 (where they agree)
+#   1. publish-repo.sh --keep 2 with 0.2.900-9, 0.2.900a, 0.2.900+b1:
+#      the last two kept; 0.2.900-10 then refused (older than both)
+#   2. publish-apps.sh --keep 2 with the Calculator 2.0, 1:0.1-1, 1:0.1+b1
+#      (the file names say 0.1-1 and 0.1+b1): the last two kept
+#   3. publish-drivers.sh --keep 2 with 1.0-9, 1.0a, 1.0+b1: 1.0a and
+#      1.0+b1 kept; boot-drivers.sh, given 1.0-9 and 1.0a, takes 1.0a
+#   4. release.sh --test: --index (the newest image's fixed name,
+#      releases.json newest first, SHA256SUMS oldest first); --promote
+#      (the newest testing build, 0.2.900+b2 over 0.2.900-10; stable keeps
+#      three, 0.2.900-9 to the archive); a promotion of 0.2.900-1 after
+#      0.2.900+b2 refused; a build numbered 0.2.900-1 after 0.2.900+b2 was
+#      published refused, 0.2.900+b3 taken
+# Exit status 0 if all is well.
+#
+#   scripts/run-version-order-test.sh
+#
+# Needs openssl, cargo, the x86-64 kernel and rboot built (publish-repo.sh).
+set -u
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+. scripts/rpg-host.sh
+export RPG
+W=$(mktemp -d)
+trap '[ -n "${KEEP:-}" ] && echo "kept $W" || rm -rf "$W"' EXIT
+fails=0
+check() {
+    if eval "$1"; then echo "  ok   $2"; else echo "  FAIL $2"; fails=$((fails + 1)); [ -f "$W/out" ] && sed 's/^/    saw: /' "$W/out" | tail -8; fi
+}
+# The newest of the versions given, by sort -V (what the scripts used)
+sortv_newest() { printf '%s\n' "$@" | sort -V | tail -n "${N:-1}" | sort; }
+rpg_of() { printf '%s\n' "$@" | rpg_newest "${N:-1}" | sort; }
+differs() { [ "$(sortv_newest "$@")" != "$(rpg_of "$@")" ]; }
+key() {   # NAME: W/NAME.key and W/NAME.pub (rpg's form)
+    (umask 077; openssl genpkey -algorithm ed25519 -out "$W/$1.key")
+    echo "rpg-ed25519 $(openssl pkey -in "$W/$1.key" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n') $1" > "$W/$1.pub"
+}
+
+# 0. rpg newest
+for c in "1.0-1 1.0+b1 1.0+b1 differ" "1.0-9 1.0a 1.0a differ" "2.0 1:0.1 1:0.1 differ" \
+         "1.0.0-9 1.0.0-10 1.0.0-10 agree" "1.0~rc1 1.0 1.0 agree" "1.0 1.0.0 1.0.0 agree"; do
+    read -r a b want how <<< "$c"
+    got=$(rpg_of "$a" "$b")
+    if [ "$how" = differ ]; then
+        check '[ "$got" = "$want" ] && differs "$a" "$b"' "rpg newest $a $b: $want (sort -V: $(sortv_newest "$a" "$b"))"
+    else
+        check '[ "$got" = "$want" ] && ! differs "$a" "$b"' "rpg newest $a $b: $want (sort -V agrees)"
+    fi
+done
+
+# 1. publish-repo.sh: the system's versions kept
+key archive
+R=$W/web1/download/rustica
+for v in 0.2.900-9 0.2.900a 0.2.900+b1; do
+    scripts/publish-repo.sh --key "$W/archive.key" --pub "$W/archive.pub" --suite testing --keep 2 --version "$v" "$R" > "$W/out" 2>&1 || true
+done
+kept=$(zcat "$R/dists/testing/main/x86_64/Packages.gz" | sed -n 's/^Package: rustica-system-//p' | sort | tr '\n' ' ')
+N=2 check '[ "$kept" = "0.2.900+b1 0.2.900a " ] && [ -z "$(find "$R/pool" -name "*_0.2.900-9_*")" ] && N=2 differs 0.2.900-9 0.2.900a 0.2.900+b1' \
+    "publish-repo.sh --keep 2: 0.2.900a and 0.2.900+b1 kept, 0.2.900-9 gone from the pool (kept: $kept; sort -V: $(N=2 sortv_newest 0.2.900-9 0.2.900a 0.2.900+b1 | tr '\n' ' '))"
+# an older version than both: refused (sort -V would take 0.2.900-10 as the newest)
+scripts/publish-repo.sh --key "$W/archive.key" --pub "$W/archive.pub" --suite testing --keep 2 --version 0.2.900-10 "$R" > "$W/out" 2>&1
+r=$?
+kept=$(zcat "$R/dists/testing/main/x86_64/Packages.gz" | sed -n 's/^Package: rustica-system-//p' | sort | tr '\n' ' ')
+check '[ $r != 0 ] && grep -q "0.2.900-10 is older than the newest 2" "$W/out" && [ "$kept" = "0.2.900+b1 0.2.900a " ] && [ -z "$(find "$R/pool" -name "*_0.2.900-10_*")" ]' \
+    "publish-repo.sh: 0.2.900-10 after 0.2.900+b1 refused, nothing changed (kept: $kept; sort -V's newest: $(sortv_newest 0.2.900a 0.2.900+b1 0.2.900-10))"
+
+# 2. publish-apps.sh: the Calculator's versions kept
+key apps
+A=$W/web1/download/apps
+cp -r userspace/apps "$W/apps-src"
+export APPS_SRC=$W/apps-src
+C=$W/apps-src/org.rustica.calculator/RPG/control
+for v in 2.0 1:0.1-1 1:0.1+b1; do
+    sed -i "s/^Version: .*/Version: $v/" "$C"
+    scripts/publish-apps.sh --key "$W/apps.key" --pub "$W/apps.pub" --keep 2 "$A" > "$W/out" 2>&1 || true
+done
+kept=$(zcat "$A"/platform/*/x86_64/Apps.gz | awk '/^Package: org.rustica.calculator$/ { p = 1 } /^$/ { p = 0 } p && /^Version: / { print $2 }' | sort | tr '\n' ' ')
+check '[ "$kept" = "1:0.1+b1 1:0.1-1 " ] && [ -z "$(find "$A/pool" -name "*calculator_2.0_*")" ]' \
+    "publish-apps.sh --keep 2: the Calculator's 1:0.1-1 and 1:0.1+b1 kept, 2.0 gone (kept: $kept; sort -V of the file names: $(N=2 sortv_newest 2.0 0.1-1 0.1+b1 | tr '\n' ' '))"
+
+# 3. publish-drivers.sh and boot-drivers.sh
+S=$W/drivers-src
+D=$W/web1/download/drivers
+for v in 1.0-9 1.0a 1.0+b1; do
+    rm -rf "$S"; mkdir -p "$S/drivers/order-test/RPG" "$S/drivers/order-test/files"
+    printf 'Package: order-test\nVersion: %s\nArchitecture: x86_64\nKind: driver\nBoot: yes\nMaintainer: The Rustux Authors\nDescription: the version order test\n' "$v" > "$S/drivers/order-test/RPG/control"
+    printf '#!/bin/shell\ntrue\n' > "$S/drivers/order-test/files/drv"
+    echo "1234:0002 /drivers/order-test/drv" > "$S/drivers/order-test/drivers.conf"
+    rm -rf "$W/dp"; scripts/fetch-drivers.sh --arch x86_64 "$S" "$W/dp" > "$W/out" 2>&1
+    scripts/publish-drivers.sh --key "$W/archive.key" --pub "$W/archive.pub" --keep 2 --add "$W/dp" "$D" > "$W/out" 2>&1 || true
+    if [ "$v" = 1.0a ]; then   # the repository holds 1.0-9 and 1.0a
+        scripts/boot-drivers.sh --pub "$W/archive.pub" --arch x86_64 "$D" "$W/boot" > "$W/out" 2>&1
+        check '[ "$(cat "$W/boot/order-test/VERSION" 2>/dev/null)" = 1.0a ] && differs 1.0-9 1.0a' "boot-drivers.sh: 1.0a over 1.0-9 (sort -V: $(sortv_newest 1.0-9 1.0a))"
+    fi
+done
+kept=$(zcat "$D/dists/testing/main/x86_64/Packages.gz" | sed -n 's/^Version: //p' | sort | tr '\n' ' ')
+N=2 check '[ "$kept" = "1.0+b1 1.0a " ] && differs 1.0-9 1.0a 1.0+b1' "publish-drivers.sh --keep 2: 1.0a and 1.0+b1 kept (kept: $kept; sort -V: $(N=2 sortv_newest 1.0-9 1.0a 1.0+b1 | tr '\n' ' '))"
+
+# 4. release.sh --test
+T=$W/rel
+O=$T/html/rustica
+img() {   # CHANNEL VERSION: a stand-in image
+    mkdir -p "$O/$1/amd64"
+    echo "image $2" > "$O/$1/amd64/rustica-live-amd64-$2.img"
+    (cd "$O/$1/amd64" && sha256sum "rustica-live-amd64-$2.img" > "rustica-live-amd64-$2.img.sha256")
+}
+for v in 0.2.900-9 0.2.900a 0.2.900+b1; do img testing $v; done
+scripts/release.sh --test "$T" --index > "$W/out" 2>&1
+check '[ "$(readlink "$O/testing/rustica-live-amd64.img")" = amd64/rustica-live-amd64-0.2.900+b1.img ] && differs 0.2.900-9 0.2.900a 0.2.900+b1' \
+    "release.sh --index: the newest image's fixed name points at 0.2.900+b1 (sort -V: $(sortv_newest 0.2.900-9 0.2.900a 0.2.900+b1))"
+order=$(python3 -c 'import json, sys; print(" ".join(i["version"] for i in json.load(open(sys.argv[1]))["channels"]["testing"]["amd64"]["images"]))' "$O/releases.json" 2>/dev/null)
+check '[ "$order" = "0.2.900+b1 0.2.900a 0.2.900-9" ]' "release.sh --index: releases.json newest first ($order)"
+sums=$(awk '{ print $2 }' "$O/testing/amd64/SHA256SUMS" 2>/dev/null | sed 's/rustica-live-amd64-//; s/\.img$//' | tr '\n' ' ')
+check '[ "$sums" = "0.2.900-9 0.2.900a 0.2.900+b1 " ]' "release.sh --index: SHA256SUMS oldest first ($sums)"
+# --promote: stable holds three; the newest testing build (by rpg) promoted
+for v in 0.2.900-9 0.2.900a 0.2.900+b1; do
+    img stable $v
+    echo "$v  2026-12-23T00:00Z  rustux test  rustica -  rustica-live-amd64-$v.img  sha256 -" >> "$O/stable/BUILDS.txt"
+done
+for v in 0.2.900+b2 0.2.900-10; do
+    img testing $v
+    echo "$v  2026-12-23T00:00Z  rustux test  rustica -  rustica-live-amd64-$v.img  sha256 -" >> "$O/testing/BUILDS.txt"
+done
+scripts/publish-repo.sh --key "$T/key/test-archive.key" --pub "$T/key/test-archive.pub" --suite testing --version 0.2.900+b2 "$T/html/download/rustica" > "$W/out" 2>&1
+scripts/release.sh --test "$T" --promote > "$W/out" 2>&1
+check 'grep -q "0.2.900+b2 is the stable build" "$W/out" && differs 0.2.900+b2 0.2.900-10' "release.sh --promote: the newest testing build, 0.2.900+b2, not 0.2.900-10 (sort -V: $(sortv_newest 0.2.900+b2 0.2.900-10))"
+st=$(ls "$O/stable/amd64" | sed -n 's/^rustica-live-amd64-\(.*\)\.img$/\1/p' | sort | tr '\n' ' ')
+check '[ "$st" = "0.2.900+b1 0.2.900+b2 0.2.900a " ] && [ -f "$O/archive/amd64/rustica-live-amd64-0.2.900-9.img" ]' \
+    "release.sh --promote: stable keeps three, its oldest by rpg (0.2.900-9) to the archive (stable: $st; sort -V's oldest: $(printf '%s\n' 0.2.900-9 0.2.900a 0.2.900+b1 0.2.900+b2 | sort -V | head -n 1))"
+# a promotion that is not newer than the stable build
+img testing 0.2.900-1
+echo "0.2.900-1  2026-12-23T00:00Z  rustux test  rustica -  rustica-live-amd64-0.2.900-1.img  sha256 -" >> "$O/testing/BUILDS.txt"
+scripts/release.sh --test "$T" --promote 0.2.900-1 --dry-run > "$W/out" 2>&1
+check 'grep -q "0.2.900-1 is not newer than the stable 0.2.900+b2" "$W/out" && differs 0.2.900+b2 0.2.900-1' "release.sh --promote 0.2.900-1: refused, not newer than 0.2.900+b2 (sort -V: $(sortv_newest 0.2.900+b2 0.2.900-1))"
+# the build's number against what is published (0.2.900+b2)
+scripts/release.sh --test "$T" --version 0.2.900-1 --dry-run > "$W/out" 2>&1
+check 'grep -q "version 0.2.900-1 is not higher than the newest published (0.2.900+b2)" "$W/out" && differs 0.2.900+b2 0.2.900-1' "release.sh --version 0.2.900-1: refused, 0.2.900+b2 is published (sort -V's newest: $(sortv_newest 0.2.900+b2 0.2.900-1))"
+scripts/release.sh --test "$T" --version 0.2.900+b3 --dry-run > "$W/out" 2>&1
+check 'grep -q "This build: 0.2.900+b3" "$W/out"' "release.sh --version 0.2.900+b3: taken"
+
+[ $fails = 0 ] && echo "run-version-order-test: all checks passed" || echo "run-version-order-test: $fails checks failed"
+[ $fails = 0 ]

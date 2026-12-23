@@ -1561,6 +1561,27 @@ blackfox,redfox already". The package counts the checks expect come from
 the tree (the server packages listed in `make-server-packages.sh`, the
 apps), so a new package does not break them.
 
+## Version order test (2026-12-23)
+
+`scripts/run-version-order-test.sh` runs on the host alone (no QEMU; it
+needs openssl, cargo, the kernel and rboot built), with throwaway keys:
+each script that picks or keeps package versions, given versions where
+rpg's order and `sort -V`'s differ, picks rpg's; each check also checks
+that `sort -V` would have picked otherwise. `rpg newest`: `1.0+b1` over
+`1.0-1`, `1.0a` over `1.0-9`, `1:0.1` over `2.0`, and the pairs where the
+two agree (`1.0.0-10` over `1.0.0-9`, `1.0` over `1.0~rc1`, `1.0.0` over
+`1.0`: these prove nothing about the scripts, so they are not used
+there). `publish-repo.sh --keep 2` after `0.2.900-9`, `0.2.900a`,
+`0.2.900+b1` keeps the last two (`-9` gone from the pool), then refuses
+`0.2.900-10`; `publish-apps.sh --keep 2` keeps the Calculator's `1:0.1-1`
+and `1:0.1+b1` over `2.0`; `publish-drivers.sh --keep 2` keeps `1.0a` and
+`1.0+b1` over `1.0-9`, and `boot-drivers.sh` takes `1.0a` over `1.0-9`;
+`release.sh --test`: `--index` (the fixed name at `0.2.900+b1`,
+releases.json and SHA256SUMS in rpg's order), `--promote` (`0.2.900+b2`
+over `0.2.900-10`; stable keeps three, `0.2.900-9` to the archive), a
+promotion of `0.2.900-1` after `0.2.900+b2` refused, `--version
+0.2.900-1` refused and `0.2.900+b3` taken. 19 checks.
+
 ## Packages test (steps E1 and E2)
 
 `cargo test` in `userspace/rust/rpg` checks versions (Debian's order),
