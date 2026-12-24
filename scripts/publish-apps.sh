@@ -20,6 +20,20 @@
 #    FOXDEN_APPS: a checkout of the foxden-apps repository's main, its
 #    apps' releases fetched and checked (scripts/fetch-outside-apps.sh)
 #    and added so; run it again after its publish workflow released more.
+# 2b. Each app's sources (0.3.0, the owner: published, and required), in
+#    APPSDIR/source/ID/VERSION/ (README.txt, SHA256SUMS): the project's
+#    apps name the tree they were built from (source/rustux-COMMIT-src.tar.gz,
+#    this repository at HEAD, git archive, made once a commit) and the
+#    third-party archive (source/thirdparty/, from where make-sources.sh
+#    finds it: Servo, SpiderMonkey and the copyleft crates the apps use);
+#    an outside app (--outside, --add) carries the ID_VERSION-src.tar.gz
+#    beside it (fetch-outside-apps.sh makes it: its folder as its
+#    developer signed it), else it is refused. A version
+#    published before (with its sources: kept; without: left out of the
+#    index, said so). Sources leave with their versions, and an archive
+#    when no README names it. Uncommitted changes are refused unless
+#    RX_SOURCES_DIRTY=1; RX_SOURCES_TEST=1 (the tests, never under
+#    /var/www) goes without the third-party archive.
 # 3. A new index of each app's newest N versions (default 2) is made in
 #    the staging folder (rpg index --apps: platform/1/, media/), Release
 #    signed with the key, then checked as a client would: rpg update, with
@@ -78,6 +92,7 @@ indexed() { find "$REPO/platform/$LEVEL" -name Apps.gz -exec zcat {} + 2>/dev/nu
 rm -rf "$STAGE"
 mkdir -p "$STAGE/pool"
 scripts/build-apps.sh "$T/new" > /dev/null
+OWN=$(cd "$T/new" && ls *.rpg)
 if [ -n "$OUTSIDE" ]; then
     [ -z "$ADD" ] || die "--add or --outside, not both"
     ADD=$T/outside
@@ -102,8 +117,76 @@ for f in "$T"/new/*.rpg; do
     install -m 644 "$f" "$STAGE/$rel"
     NEW+=("$rel")
 done
-if [ ${#NEW[@]} -eq 0 ] && [ -f "$REPO/platform/$LEVEL/Release.sig" ]; then
-    echo "publish-apps: every app is published already (published packages never change): nothing to do"
+# --- 2b. the sources of every app made here (new, or published already
+# without them)
+ctl() { tar -xzOf "$1" control | sed -n "s/^$2: *//p" | head -n 1; }
+# has_source ROOT ID V: its README and SHA256SUMS, and each archive the
+# README names (../../NAME) published or made in this run
+has_source() {
+    local n
+    [ -f "$1/$2/$3/README.txt" ] && (cd "$1/$2/$3" && sha256sum --quiet -c SHA256SUMS 2>/dev/null) || return 1
+    for n in $(grep -o '\.\./\.\./[^ ]*' "$1/$2/$3/README.txt" | sed 's|^\.\./\.\./||'); do
+        [ -f "$REPO/source/$n" ] || [ -f "$STAGE/source/$n" ] || return 1
+    done
+}
+COMMIT=$(git rev-parse HEAD)
+[ -n "$(git status --porcelain --untracked-files=no)" ] && [ "${RX_SOURCES_DIRTY:-}" != 1 ] && die "uncommitted changes: commit them first (the apps' sources are HEAD)"
+TREE=rustux-${COMMIT:0:12}-src.tar.gz
+TPLINE=""
+SRCMADE=0
+mkdir -p "$STAGE/source"
+for f in "$T"/new/*.rpg; do
+    id=$(ctl "$f" Package) v=$(ctl "$f" Version)
+    [ -n "$id" ] && [ -n "$v" ] || die "$(basename "$f"): no Package or Version"
+    has_source "$REPO/source" "$id" "$v" && continue
+    d=$STAGE/source/$id/$v
+    mkdir -p "$d"
+    if grep -qxF "$(basename "$f")" <<< "$OWN"; then
+        if [ ! -f "$STAGE/source/$TREE" ] && [ ! -f "$REPO/source/$TREE" ]; then
+            git archive --format=tar --prefix="rustux-${COMMIT:0:12}/" HEAD -- . ':(exclude)userspace/bin' ':(exclude)userspace/apps/bin' ':(exclude)userspace/server/bin' \
+                | gzip -n -9 > "$STAGE/source/$TREE"
+        fi
+        tsum=$(sha256sum "$STAGE/source/$TREE" 2>/dev/null || sha256sum "$REPO/source/$TREE")
+        tsum=${tsum%% *}
+        if [ -z "$TPLINE" ]; then
+            if [ "${RX_SOURCES_TEST:-}" = 1 ]; then
+                case $REPO/ in /var/www/*) die "RX_SOURCES_TEST=1 is for the tests: not under /var/www" ;; esac
+                TPLINE="-"
+            else
+                TPLINE=$(scripts/make-sources.sh --into "$STAGE/source/thirdparty" | tail -n 1) || die "the third-party sources are missing (above): nothing published"
+                # (published already: the staging copy is not needed)
+                tpn=${TPLINE%% *}
+                [ -f "$REPO/source/thirdparty/$tpn" ] && rm -f "$STAGE/source/thirdparty/$tpn"
+            fi
+        fi
+        {
+            echo "The sources of $id $v (rustux commit $COMMIT):"
+            echo "  ../../$TREE"
+            echo "      SHA-256 $tsum"
+            echo "      the tree it was built from: its package userspace/apps/$id, its"
+            echo "      program from userspace/rust (MIT; docs/BUILDING.md says how)"
+            if [ "$TPLINE" = - ]; then
+                echo "  (a test: no third-party archive)"
+            else
+                echo "  ../../thirdparty/${TPLINE%% *}"
+                echo "      SHA-256 ${TPLINE##* }"
+                echo "      the sources the build fetches (Servo, SpiderMonkey, the copyleft"
+                echo "      crates), shared with the system's builds"
+            fi
+            echo "Its licences: /apps/$id/licenses once installed."
+        } > "$d/README.txt"
+    else
+        src="$ADD/${id}_${v}-src.tar.gz"
+        [ -f "$src" ] || die "$id $v: no sources beside it ($src): nothing published"
+        cp "$src" "$d/$id-$v-src.tar.gz"
+        printf 'The sources of %s %s: %s-%s-src.tar.gz, as its developer gave them.
+' "$id" "$v" "$id" "$v" > "$d/README.txt"
+    fi
+    (cd "$d" && sha256sum -- * > "$T/sums" && mv -f "$T/sums" SHA256SUMS)
+    SRCMADE=$((SRCMADE + 1))
+done
+if [ ${#NEW[@]} -eq 0 ] && [ "$SRCMADE" -eq 0 ] && [ -f "$REPO/platform/$LEVEL/Release.sig" ]; then
+    echo "publish-apps: every app is published already, with its sources (published packages never change): nothing to do"
     exit 0
 fi
 
@@ -118,6 +201,11 @@ keep() { # the pool files to keep, relative to the pool (L/ID/FILE)
         f=$STAGE/pool/$rel; [ -f "$f" ] || f=$REPO/pool/$rel
         v=$(tar -xzOf "$f" control | sed -n 's/^Version: *//p' | head -n 1)
         [ -n "$v" ] || die "$rel: no Version in its control file" >&2
+        # (0.3.0: a version without its sources is not kept)
+        if ! has_source "$STAGE/source" "$(basename "$(dirname "$rel")")" "$v" && ! has_source "$REPO/source" "$(basename "$(dirname "$rel")")" "$v"; then
+            echo "publish-apps: $(basename "$(dirname "$rel")") $v has no sources: left out" >&2
+            continue
+        fi
         printf '%s\t%s\t%s\n' "$(basename "$(dirname "$rel")")" "$v" "$rel"
     done < "$T/all" > "$T/vers"
     local newest
@@ -140,7 +228,7 @@ done <<< "$KEPT"
 n=$(find "$STAGE/pool" -name '*.rpg' | wc -l)
 "$RPG" index --apps "$STAGE" --platform "$LEVEL" > /dev/null
 openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$STAGE/platform/$LEVEL/Release" -out "$STAGE/platform/$LEVEL/Release.sig"
-chmod -R a+rX "$STAGE/platform" "$STAGE/pool" "$STAGE/media"
+chmod -R a+rX "$STAGE/platform" "$STAGE/pool" "$STAGE/media" "$STAGE/source"
 # As a client: only the public key, rpg update from the staging folder
 C=$T/client
 mkdir -p "$C/etc/rpg/keys/apps"
@@ -161,6 +249,23 @@ for d in platform media; do
     mv "$STAGE/$d" "$REPO/$d"
     rm -rf "$REPO/$d.old"
 done
+# (the sources: archives first, then each version's README, so a README
+# never names an archive not there yet)
+mkdir -p "$REPO/source/thirdparty"
+for f in "$STAGE"/source/*.tar.gz "$STAGE"/source/thirdparty/*.tar.gz; do
+    [ -f "$f" ] || continue
+    r=${f#"$STAGE/source/"}
+    [ -f "$REPO/source/$r" ] || { install -m 644 "$f" "$REPO/source/$r.part" && mv -f "$REPO/source/$r.part" "$REPO/source/$r"; }
+done
+for d in "$STAGE"/source/*/*/; do
+    [ -f "$d/README.txt" ] || continue
+    r=${d#"$STAGE/source/"}
+    r=${r%/}
+    mkdir -p "$REPO/source/$(dirname "$r")"
+    rm -rf "${REPO:?}/source/$r"
+    mv "$d" "$REPO/source/$r"
+done
+chmod -R a+rX "$REPO/source"
 gone=0
 while IFS= read -r f; do
     rel=${f#"$REPO/pool/"}
@@ -169,6 +274,19 @@ while IFS= read -r f; do
     gone=$((gone + 1))
 done < <(find "$REPO/pool" -name '*.rpg')
 find "$REPO/pool" -mindepth 1 -type d -empty -delete
+# Sources whose version left the pool go, then archives no README names
+kept_vers=$(while IFS= read -r rel; do [ -n "$rel" ] && f=$REPO/pool/$rel && echo "$(basename "$(dirname "$rel")")/$(ctl "$f" Version)"; done <<< "$KEPT")
+for d in "$REPO"/source/*/*/; do
+    r=${d#"$REPO/source/"}
+    r=${r%/}
+    case $r in thirdparty/*) continue ;; esac
+    grep -qxF "$r" <<< "$kept_vers" || rm -rf "${REPO:?}/source/$r"
+done
+find "$REPO/source" -mindepth 1 -maxdepth 1 -type d -empty -delete
+for f in "$REPO"/source/*.tar.gz "$REPO"/source/thirdparty/*.tar.gz; do
+    [ -f "$f" ] || continue
+    grep -qsF "/${f##*/}" "$REPO"/source/*/*/README.txt || rm -f "$f"
+done
 msg="publish-apps: published in $REPO: $n packages (${#NEW[@]} new): $(find "$REPO/pool" -name '*.rpg' -printf '%f\n' | sed 's/_\(x86_64\|aarch64\|riscv64\|all\)\.rpg$//; s/_/ /' | sort | paste -sd, - | sed 's/,/, /g')"
 [ "$gone" -gt 0 ] && msg="$msg; $gone files of older versions removed"
 echo "$msg"

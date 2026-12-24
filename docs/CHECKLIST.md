@@ -90,6 +90,30 @@ Blockers before 0.3.0:
   and 0.2.62 pass. To do: the next handoff carries the third-party
   archive (270 MB, in parts) into `step/src`. Not tested: a build from the
   tarballs alone.
+  The owner (2026-12-24, decision 2), done the same day:
+  - stable 0.2.11 and 0.2.62's sources from BUILDS.txt's commits:
+    `release.sh --sources V` (`make-sources.sh --commit C`). 0.2.11
+    fetched nothing (no Servo, SpiderMonkey or MariaDB, no copyleft
+    crate; its ports in git): its README names no archive. 0.2.62 has
+    HEAD's third-party inputs (the same ports and Cargo.lock files): HEAD's
+    archive. Made into the scratchpad: 38 MB and 65 MB.
+  - the testing images before 0.3.0 withdrawn: `release.sh
+    --withdraw-testing 0.3.0`, for the handoff after the 0.3.0 build.
+  - server-package versions without sources out of the pool:
+    `publish-repo.sh --sources` (release.sh passes it), each build's
+    `PACKAGES.txt`; at 0.3.0 the versions older than 0.2.62's go (0.2.11's
+    nginx 1.30.8-3, php 8.5.13-3 and sqlite3 3.54.1-1 stay).
+  - `publish-apps.sh` publishes each app's sources and requires them
+    (`source/ID/VERSION/`): the tree and the third-party archive for the
+    project's apps, the signed folder for outside ones; a version
+    published before without them is left out (so after 0.3.0's handoff
+    each app has one version, its newest).
+  Tested: `run-publish-test.sh`, `run-outside-test.sh`,
+  `run-version-order-test.sh` (which the sources requirement of 61c29e33
+  had broken: its stand-in builds had none; they have stand-in sources
+  now), and the new modes in a `--test` folder with stand-in images (the
+  sources of both builds made and in releases.json, the withdrawal of 4
+  images, none of 0.3.0's). Not run on the server: the handoff does that.
 - [ ] The pre-release review (step 3 above). Done 2026-12-24 in a fresh
   session: `~/incoming/REVIEW-0.3.0.md`, "ship after fixes". Each finding
   checked against the code here:

@@ -326,6 +326,27 @@ put in place), with two differences: an app is published when its
 with other contents is refused), and each app's newest **two** versions
 are kept.
 
+Each app's **sources** (0.3.0), published with it and required:
+
+```
+download/apps/source/ID/VERSION/README.txt, SHA256SUMS
+download/apps/source/rustux-COMMIT-src.tar.gz      the tree (git archive of HEAD), once a commit
+download/apps/source/thirdparty/rustux-thirdparty-FP.tar.gz   Servo, SpiderMonkey, the copyleft crates
+download/apps/source/io.github.alice.dice/1.0.0/io.github.alice.dice-1.0.0-src.tar.gz
+```
+
+A project app's README names the tree it was built from and the
+third-party archive (from where `make-sources.sh` finds it: the step's
+`src/`, or the system's `html/rustica/source/thirdparty/`); an outside
+app's is its folder as its developer signed it
+(`fetch-outside-apps.sh` makes `ID_VERSION-src.tar.gz` beside the
+package; `--add` refuses a package without one). An app version
+published already without sources (every one before 0.3.0) gets them if
+this commit builds it again (the same file); one it does not is left out
+of the index, said so. Sources leave with their version, and an archive
+when no README names it. Uncommitted changes are refused (the sources are
+HEAD).
+
 **The apps key**, `rustux-apps-2026` (Ed25519; key ID
 `2f06e52fed979364`), signs the apps repository only: the image trusts it
 in `/etc/rpg/keys/apps/`, where rpg looks for app sources' keys and
@@ -372,6 +393,8 @@ before anything of the build is published):
     html/rustica/source/V/README.txt, SHA256SUMS what is where; README.txt
                                                  names the third-party archive
                                                  and its SHA-256
+    html/rustica/source/V/PACKAGES.txt           the server packages built
+                                                 from it (name, version)
     html/rustica/source/thirdparty/rustux-thirdparty-FP.tar.gz
         what the build fetches and git does not keep: Servo's crates with
         our changes, SpiderMonkey (rustux.patch applied), MariaDB's and
@@ -395,14 +418,43 @@ the archive (in parts) and its `apply.sh` puts it in
 against git's SHA-256. If it is missing, `release.sh` stops before
 anything is built (`--dry-run` says so too).
 
-The apps (FoxDen) are published from the same commit as the release of
-their handoff, so a build's sources are the browser's too.
-
 Nothing is published without them (0.3.0): `release.sh` checks
 `source/V` after making it (the tarball as its SHA256SUMS says, the
 third-party archive its README names) before publishing the packages,
 again after the index, and `--promote V` refuses a V whose sources are not
-there (every build before 0.3.0 has none).
+there.
+
+**The builds before 0.3.0** (the owner, 2026-12-24). The stable ones get
+their sources from the rustux commit their `BUILDS.txt` line names:
+
+```
+scripts/release.sh --sources 0.2.11
+scripts/release.sh --sources 0.2.62
+```
+
+(`make-sources.sh --commit C`.) A commit from before the third-party
+list either fetched nothing (0.2.11: no Servo, SpiderMonkey or MariaDB
+port, no copyleft crate in its Cargo.lock files; its ports' sources are
+in git, and its README says it names no archive) or must have HEAD's
+third-party inputs (0.2.62: the same ports and Cargo.lock files), and then
+shares HEAD's archive; anything else is refused. The testing images
+before 0.3.0 are withdrawn after 0.3.0 is built (the stable and archive
+copies stay, and BUILDS.txt keeps their lines):
+
+```
+scripts/release.sh --withdraw-testing 0.3.0 [--dry-run]
+```
+
+**The server packages** keep their own versions (`make-server-packages.sh`),
+and every version used to stay in the pool. Since 0.3.0 `release.sh`
+passes `publish-repo.sh --sources html/rustica/source`: a server
+package's version stays only while a build's `PACKAGES.txt` lists it (or
+this run makes it). The others leave the index at once and the pool when
+no index lists them; at 0.3.0 that is every version older than 0.2.62's
+and 0.2.11's.
+
+**The apps** have sources of their own in the apps repository
+(`publish-apps.sh`, "The apps repository" below).
 
 ## Licences (0.3.0)
 

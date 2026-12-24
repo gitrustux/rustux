@@ -85,8 +85,11 @@ cp -r "$W/x" "$W/y"; rm "$W/y/hidden"; sed -i 's/^Developer: .*/Developer: io.gi
 grep -q 'io.github.alice.dice 1.0.0 by io.github.alice: signed, the folder built' "$W/fetch.out"; hcheck $? "fetch-outside-apps.sh checks and takes it"
 # (the repository two folders below a web root, as on the server: the key
 # must not be inside it)
+# (RX_SOURCES_TEST: no third-party archive here; the tree as it is)
+export RX_SOURCES_TEST=1 RX_SOURCES_DIRTY=1
 scripts/publish-apps.sh --key "$W/apps.key" --pub "$W/apps.pub" --add "$W/fetched" "$W/web/download/apps" > "$W/publish.out" 2>&1
 grep -q 'io.github.alice.dice 1.0.0' "$W/publish.out"; hcheck $? "publish-apps.sh --add publishes it with the project's apps"
+tar -tzf "$W/web/download/apps/source/io.github.alice.dice/1.0.0/io.github.alice.dice-1.0.0-src.tar.gz" 2>/dev/null | grep -q '^io.github.alice.dice/manifest$'; hcheck $? "its sources are published beside it (its folder as signed, from fetch-outside-apps.sh)"
 cp -r "$W/web/download/apps" "$D/good"
 mkdir -p "$W/own"; cp userspace/apps/org.rustica.calculator/icon.png "$W/own/org.rustica.fake_1.0_x86_64.rpg"
 ! scripts/publish-apps.sh --key "$W/apps.key" --pub "$W/apps.pub" --add "$W/own" "$W/web/download/other" > "$W/own.out" 2>&1 && grep -q "project's own namespace" "$W/own.out"; hcheck $? "publish-apps.sh --add refuses the project's own namespace"

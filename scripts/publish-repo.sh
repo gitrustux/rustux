@@ -39,6 +39,13 @@
 #    the old one (two renames), and pool files of older versions go. A
 #    failed run leaves the repository as it was.
 #
+# --sources DIR (0.3.0, release.sh: html/rustica/source): a server
+# package's version stays in the pool only while a build's sources there
+# list it (DIR/V/PACKAGES.txt, make-sources.sh), or this run makes it:
+# the others leave this suite's index at once and the pool when no index
+# lists them (a version from before sources were published, or whose
+# builds have all gone). Without it every server version is kept.
+#
 # --arm64: the aarch64 system packages of V too (their kernel and rboot
 # built: make-system-packages.sh with RUSTUX_ARCH=arm64), in the same pool
 # and signed index (PORTING.md A8). --riscv64: the riscv64 ones the same
@@ -48,7 +55,7 @@
 # rboot built (as make-system-packages.sh says).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-KEY="" PUB=files/etc/rpg/keys/rustux-archive-2026.pub KEEP=3 V="" REPO="" SUITE=stable PROMOTE=0 ARM=0 RV=0
+KEY="" PUB=files/etc/rpg/keys/rustux-archive-2026.pub KEEP=3 V="" REPO="" SUITE=stable PROMOTE=0 ARM=0 RV=0 SRCDIR=""
 while [ $# -gt 0 ]; do
     case $1 in
         --key) KEY=$2; shift 2 ;;
@@ -59,6 +66,7 @@ while [ $# -gt 0 ]; do
         --promote) PROMOTE=1; shift ;;
         --arm64) ARM=1; shift ;;
         --riscv64) RV=1; shift ;;
+        --sources) SRCDIR=$2; shift 2 ;;
         -*) echo "publish-repo: $1?"; exit 2 ;;
         *) REPO=$1; shift ;;
     esac
@@ -150,13 +158,27 @@ versions=$( { for su in $SUITES; do sys_versions "$su"; done; echo "$V"; } | rpg
 grep -qxF "$V" <<< "$versions" ||
     die "$V is older than the newest $KEEP versions $(echo $SUITES | tr ' ' ',') lists ($(echo $versions | tr ' ' ',')), by rpg's ordering: nothing published"
 # The system's packages (rustica-*, rboot) are kept for the newest KEEP
-# versions; other packages (the server's) are all kept
+# versions; other packages (the server's) are all kept, or with --sources
+# those whose sources are published
 system_pkg() { case $(basename "$1") in rustica-*|rboot_*) return 0 ;; esac; return 1; }
+SOURCED=""
+[ -n "$SRCDIR" ] && SOURCED=$(cat "$SRCDIR"/*/PACKAGES.txt 2>/dev/null || true)
+has_source() {   # FILE: its name and version listed (or no --sources)
+    local b
+    [ -n "$SRCDIR" ] || return 0
+    b=$(basename "$1" .rpg)
+    grep -qxF "$(cut -d_ -f1 <<< "$b") $(cut -d_ -f2 <<< "$b")" <<< "$SOURCED"
+}
+dropped=0
 while IFS= read -r f; do
     ver=$(basename "$f" | cut -d_ -f2)
     system_pkg "$f" && ! grep -qxF "$ver" <<< "$versions" && continue
     rel=${f#"$REPO"/}
     [ -e "$STAGE/$rel" ] && continue
+    if ! system_pkg "$f" && ! has_source "$f"; then
+        dropped=$((dropped + 1))
+        continue
+    fi
     mkdir -p "$STAGE/$(dirname "$rel")"
     ln "$f" "$STAGE/$rel" 2>/dev/null || cp "$f" "$STAGE/$rel"
 done < <(find "$REPO/pool" -name '*.rpg' 2>/dev/null)
@@ -202,17 +224,24 @@ for su in $SUITES; do
     mv "$STAGE/dists/$su" "$REPO/dists/$su"
     rm -rf "$REPO/dists/$su.old"
 done
-# A system version's files go when no suite lists it any more
+# A system version's files go when no suite lists it any more; with
+# --sources, a server package without sources too (once no index lists it)
 listed=$(for d in "$REPO"/dists/*/; do sys_versions "$(basename "$d")"; done | sort -u)
+listed_files=$(indexed_all | sort -u)
 gone=0
 while IFS= read -r f; do
     ver=$(basename "$f" | cut -d_ -f2)
-    system_pkg "$f" || continue
-    grep -qxF "$ver" <<< "$listed" && continue
+    if system_pkg "$f"; then
+        grep -qxF "$ver" <<< "$listed" && continue
+    else
+        has_source "$f" && continue
+        grep -qxF "${f#"$REPO"/}" <<< "$listed_files" && continue
+    fi
     rm -f "$f"
     gone=$((gone + 1))
 done < <(find "$REPO/pool" -name '*.rpg')
 find "$REPO/pool" -mindepth 1 -type d -empty -delete
 msg="publish-repo: $V published in $REPO ($(echo $SUITES | tr ' ' ',')): $n packages, versions $(echo $versions | tr ' ' ',')"
 [ "$gone" -gt 0 ] && msg="$msg; $gone package files of older versions removed"
+[ "$dropped" -gt 0 ] && msg="$msg; $dropped server package versions without published sources left out of the index"
 echo "$msg"

@@ -45,6 +45,11 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
 - **Sources beside the binaries**: every build publishes its sources
   (`html/rustica/source/V/`, and the third-party archive they share),
   `scripts/make-sources.sh` from `release.sh` (`RELEASES.md` "Sources").
+  The stable builds before it, 0.2.11 and 0.2.62, got theirs from their
+  commits; the testing images before 0.3.0 are withdrawn. Each app's
+  sources are published with it in the apps repository, and an app or
+  server-package version without published sources leaves the
+  repository (the older versions of each).
 - The installer's disk list fits its frame (the owner's laptop: the NVMe
   line and the partitions' types were cut off).
 - **The pre-release review** (`~/incoming/REVIEW-0.3.0.md`, 2026-12-24):

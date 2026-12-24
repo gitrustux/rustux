@@ -17,10 +17,14 @@
 #     on the server before the first publish into it) gets redfox's
 #     versions with the next promotion;
 #   - a package changed on the server is refused by the client;
+#   - --sources (0.3.0): an old server package version (sqlite3 0.0.1-1,
+#     published before) whose sources no build lists leaves the index and
+#     the pool; the versions a build's PACKAGES.txt lists stay;
 #   - the apps repository (FoxDen step FD3, scripts/publish-apps.sh): its
 #     own key (the archive key refused), a client installs and upgrades an
 #     app from it, two versions of each app kept, a published version
-#     never changes.
+#     never changes; each app's sources published beside it (0.3.0), gone
+#     with its version, and a version without them left out.
 # Needs openssl, cargo, the kernel and rboot built.
 set -u
 cd "$(dirname "$0")/.."
@@ -94,6 +98,22 @@ f=$(find "$R/pool" -name 'rboot_0.1.5_*.rpg'); printf 'x' >> "$f"
 rm -rf "$C/var/cache/rpg"
 rpg --root "$C" download rboot > "$W/out" 2>&1; check 'grep -qi "differs\|refused\|SHA-256" "$W/out"' "a package changed on the server is refused"
 
+# --sources (0.3.0): server package versions without published sources
+# leave the index, then the pool. An old sqlite3 published as before:
+O=$W/old-srv
+mkdir -p "$O/RPG" "$O/opt/share/doc/sqlite3"
+echo old > "$O/opt/share/doc/sqlite3/README"
+printf 'Package: sqlite3\nVersion: 0.0.1-1\nArchitecture: x86_64\nSection: server\nMaintainer: The Rustux Authors\nDescription: an old version\n' > "$O/RPG/control"
+rpg build "$O" -o "$W/sqlite3_0.0.1-1_x86_64.rpg" > /dev/null || echo "rpg build failed for the old sqlite3"
+orel=$(rpg pool-path "$W/sqlite3_0.0.1-1_x86_64.rpg")
+mkdir -p "$R/$(dirname "$orel")"; install -m 644 "$W/sqlite3_0.0.1-1_x86_64.rpg" "$R/$orel"
+pubs --suite testing --keep 5 --version 0.1.6
+check 'zcat "$R"/dists/testing/main/x86_64/Packages.gz | grep -q "sqlite3_0.0.1-1_x86_64.rpg"' "without --sources every server version is kept (the old sqlite3 indexed)"
+mkdir -p "$W/src/0.1.7"
+for c in userspace/server/*/RPG/control; do awk '/^Package: /{p=$2} /^Version: /{v=$2} END{print p, v}' "$c"; done > "$W/src/0.1.7/PACKAGES.txt"
+pubs --suite testing --keep 5 --sources "$W/src" --version 0.1.7
+check 'grep -q "1 server package versions without published sources left out of the index" "$W/out" && ! zcat "$R"/dists/testing/main/x86_64/Packages.gz | grep -q "sqlite3_0.0.1-1" && [ ! -e "$R/$orel" ] && [ -n "$(find "$R/pool" -name "sqlite3_$(sed -n "s/^Version: //p" userspace/server/sqlite3/RPG/control)_*")" ]' "--sources: the old sqlite3 (no sources) left the index and the pool, the current one stays"; tail -1 "$W/out"
+
 # The apps repository (FoxDen step FD3): scripts/publish-apps.sh with an
 # apps key of its own, from a copy of userspace/apps (versions raised there)
 openssl genpkey -algorithm ed25519 -out "$W/apps.key" 2>/dev/null; chmod 600 "$W/apps.key"
@@ -101,7 +121,8 @@ echo "rpg-ed25519 $(openssl pkey -in "$W/apps.key" -pubout -outform DER | tail -
 A=$W/www/html/download/apps
 cp -r userspace/apps "$W/apps-src"
 export APPS_SRC=$W/apps-src
-apub() { scripts/publish-apps.sh --key "$1" --pub "$W/apps-key" "$A" > "$W/out" 2>&1; }
+# (RX_SOURCES_TEST: no third-party archive here; the tree as it is)
+apub() { RX_SOURCES_TEST=1 RX_SOURCES_DIRTY=1 scripts/publish-apps.sh --key "$1" --pub "$W/apps-key" "$A" > "$W/out" 2>&1; }
 cp "$W/apps.key" "$W/www/html/keys/apps.key"
 apub "$W/www/html/keys/apps.key"; check 'grep -q "inside the web root" "$W/out" && [ ! -d "$A/platform" ]' "apps: a key inside the web root is refused"
 apub "$W/test.key"; check 'grep -q "is not the apps key" "$W/out" && [ ! -d "$A/platform" ]' "apps: the archive key is refused for apps"
@@ -112,13 +133,22 @@ cp "$W/apps-key" "$CA/etc/rpg/keys/apps/apps.pub"
 echo "apps file://$A  platform 1" > "$CA/etc/rpg/sources.list"
 rpg --root "$CA" update > "$W/out" 2>&1; check 'grep -q "platform 1: $NA apps" "$W/out"' "apps: a client reads the signed apps index"
 rpg --root "$CA" install -y org.rustica.calculator > "$W/out" 2>&1; check 'grep -q "asks for: nothing" "$W/out" && [ -x "$CA/apps/org.rustica.calculator/bin/calculator" ]' "apps: the client installs the Calculator from it"
+CS=$A/source/org.rustica.calculator/$(sed -n 's/^Version: *//p' userspace/apps/org.rustica.calculator/RPG/control)
+TREE=$(grep -o 'rustux-[0-9a-f]*-src\.tar\.gz' "$CS/README.txt" 2>/dev/null | head -1)
+check '[ -n "$TREE" ] && [ -f "$A/source/$TREE" ] && (cd "$CS" && sha256sum --quiet -c SHA256SUMS) && [ "$(ls -d "$A"/source/*/*/ | wc -l)" = "$NA" ]' "apps: each app's sources (source/ID/VERSION: README, the tree it was built from)"
 apub "$W/apps.key"; check 'grep -q "published already" "$W/out"' "apps: publishing again does nothing"
 V0=$(sed -n 's/^Version: *//p' userspace/apps/org.rustica.calculator/RPG/control)
 sed -i 's/^Version: .*/Version: 9.0.1/' "$W/apps-src/org.rustica.calculator/RPG/control"
 apub "$W/apps.key"; check 'grep -q "$((NA + 1)) packages (1 new)" "$W/out"' "apps: a new version of one app is added"
 sed -i 's/^Version: .*/Version: 9.0.2/' "$W/apps-src/org.rustica.calculator/RPG/control"
 apub "$W/apps.key"; check 'grep -q "$((NA + 1)) packages (1 new).*1 files of older versions removed" "$W/out" && [ -z "$(find "$A/pool" -name "*calculator_${V0}_*")" ]' "apps: two versions of each app kept, the oldest gone"; tail -1 "$W/out"
+check '[ ! -e "$CS" ] && [ -d "$A/source/org.rustica.calculator/9.0.2" ]' "apps: the oldest version's sources gone with it"
 rpg --root "$CA" update > /dev/null 2>&1; rpg --root "$CA" upgrade -y > "$W/out" 2>&1; check 'grep -q "org.rustica.calculator $V0 -> 9.0.2" "$W/out"' "apps: the client's rpg upgrade brings the new version"
+# A version published without sources (before 0.3.0) is left out: 9.0.2's
+# taken away, 9.0.3 published: 9.0.3 and 9.0.1 kept
+rm -rf "$A/source/org.rustica.calculator/9.0.2"
+sed -i 's/^Version: .*/Version: 9.0.3/' "$W/apps-src/org.rustica.calculator/RPG/control"
+apub "$W/apps.key"; check 'grep -q "org.rustica.calculator 9.0.2 has no sources: left out" "$W/out" && [ -z "$(find "$A/pool" -name "*calculator_9.0.2_*")" ] && [ -n "$(find "$A/pool" -name "*calculator_9.0.1_*")" ] && [ -n "$(find "$A/pool" -name "*calculator_9.0.3_*")" ]' "apps: a version without its sources is left out (9.0.3 and 9.0.1 kept)"; tail -1 "$W/out"
 sed -i 's/^Summary: .*/Summary: changed after publishing/' "$W/apps-src/org.rustica.calculator/manifest"
 apub "$W/apps.key"; check 'grep -q "never published twice" "$W/out"' "apps: a published version with other contents is refused"
 check '[ ! -e "$A/.staging" ] && [ ! -e "$A/platform.old" ]' "apps: nothing left behind"

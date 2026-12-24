@@ -85,7 +85,7 @@ export APPS_SRC=$W/apps-src
 C=$W/apps-src/org.rustica.calculator/RPG/control
 for v in 2.0 1:0.1-1 1:0.1+b1; do
     sed -i "s/^Version: .*/Version: $v/" "$C"
-    scripts/publish-apps.sh --key "$W/apps.key" --pub "$W/apps.pub" --keep 2 "$A" > "$W/out" 2>&1 || true
+    RX_SOURCES_TEST=1 RX_SOURCES_DIRTY=1 scripts/publish-apps.sh --key "$W/apps.key" --pub "$W/apps.pub" --keep 2 "$A" > "$W/out" 2>&1 || true
 done
 kept=$(zcat "$A"/platform/*/x86_64/Apps.gz | awk '/^Package: org.rustica.calculator$/ { p = 1 } /^$/ { p = 0 } p && /^Version: / { print $2 }' | sort | tr '\n' ' ')
 check '[ "$kept" = "1:0.1+b1 1:0.1-1 " ] && [ -z "$(find "$A/pool" -name "*calculator_2.0_*")" ]' \
@@ -116,6 +116,11 @@ img() {   # CHANNEL VERSION: a stand-in image
     mkdir -p "$O/$1/amd64"
     echo "image $2" > "$O/$1/amd64/rustica-live-amd64-$2.img"
     (cd "$O/$1/amd64" && sha256sum "rustica-live-amd64-$2.img" > "rustica-live-amd64-$2.img.sha256")
+    # (and stand-in sources: 0.3.0 promotes no build without them)
+    mkdir -p "$O/source/$2"
+    echo "sources $2" | gzip -n > "$O/source/$2/rustux-$2-src.tar.gz"
+    printf 'The sources of %s (a stand-in)\n  (no third-party archive: this build fetched no sources; a test)\n' "$2" > "$O/source/$2/README.txt"
+    (cd "$O/source/$2" && sha256sum "rustux-$2-src.tar.gz" README.txt > SHA256SUMS)
 }
 for v in 0.2.900-9 0.2.900a 0.2.900+b1; do img testing $v; done
 scripts/release.sh --test "$T" --index > "$W/out" 2>&1

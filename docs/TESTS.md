@@ -1516,8 +1516,8 @@ verify` passes; `scripts/build-outside-app.sh` builds it from source and
 `rpg dev check-package` passes; a folder changed after signing, a package
 with a file the folder lacks and an app outside its developer's namespace
 are refused; `scripts/fetch-outside-apps.sh --from` takes it and
-`publish-apps.sh --add` publishes it beside the project's apps (the
-project's namespace refused). In QEMU: `rpg show` lists its developer and
+`publish-apps.sh --add` publishes it beside the project's apps, with its
+sources (its signed folder; the project's namespace refused). In QEMU: `rpg show` lists its developer and
 source, it installs and runs sandboxed (12+30*2 = 72), and a 1.0.1 of the
 same ID from another developer is refused by `rpg upgrade`. Needs cargo
 with rust-src and gcc (the build), like `userspace/build-rust.sh`.
@@ -1610,7 +1610,12 @@ refused by the client (`RELEASES.md`). Since 2026-12-20 (the stable
 suite's rename): `--suite stable` publishes into blackfox and redfox, each
 signed and read by a client under its own name; an empty `dists/blackfox`
 gets redfox's versions on a promote; a second promote says "published in
-blackfox,redfox already". The package counts the checks expect come from
+blackfox,redfox already". Since 0.3.0: with `--sources` an old server
+package version no build's `PACKAGES.txt` lists leaves the index and the
+pool, and the apps' sources (`source/ID/VERSION`, the tree they were built
+from) come with them, go with their version, and a version without them
+is left out (`RX_SOURCES_TEST=1`: no third-party archive in the tests).
+The package counts the checks expect come from
 the tree (the server packages listed in `make-server-packages.sh`, the
 apps), so a new package does not break them.
 

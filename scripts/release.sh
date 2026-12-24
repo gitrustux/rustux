@@ -7,6 +7,8 @@
 #   scripts/release.sh [--key KEYFILE] [--version V] [--arm64] [--riscv64] [--dry-run]
 #   scripts/release.sh --promote [V] [--key KEYFILE] [--dry-run]
 #   scripts/release.sh --index
+#   scripts/release.sh --sources V [--dry-run]
+#   scripts/release.sh --withdraw-testing V [--dry-run]
 #   scripts/release.sh --test DIR [--version V] [--arm64] [--riscv64] [--promote [V]]
 #
 # --test DIR (2026-12-18): a release made as a development account can,
@@ -55,6 +57,14 @@
 #    complete (its tarball as SHA256SUMS says, the third-party archive its
 #    README names). A build's sources are kept while one of its images is
 #    (testing, stable, archive)
+#    --sources V (0.3.0): the sources of a build published before
+#    builds had them (the owner: stable 0.2.11 and 0.2.62), made from the
+#    rustux commit its BUILDS.txt line names (make-sources.sh --commit),
+#    into source/V; an image of V must be published. Then the index.
+#    --withdraw-testing V (0.3.0): every testing image older than V
+#    removed, every architecture (the stable and archive copies stay);
+#    their sources go with them unless another channel still has the
+#    build. BUILDS.txt keeps its lines. Then the index.
 # 3. publishes the system packages as version V into `testing`
 #    (scripts/publish-repo.sh: the signed repository, newest five kept)
 # 4. builds the live image testing/amd64/rustica-live-amd64-V.img
@@ -156,8 +166,10 @@ while [ $# -gt 0 ]; do
         --promote) MODE=promote; shift; case ${1:-} in [0-9]*) V=$1; shift ;; esac ;;
         # (--page: its name before releases.json replaced the page)
         --index|--page) MODE=index; shift ;;
+        --sources) MODE=sources; V=${2:-}; [ -n "$V" ] || { echo "release.sh: --sources V"; exit 2; }; shift 2 ;;
+        --withdraw-testing) MODE=withdraw; V=${2:-}; [ -n "$V" ] || { echo "release.sh: --withdraw-testing V"; exit 2; }; shift 2 ;;
         -h|--help) sed -n "2,/^set -euo/p" "$0" | sed "\$d"; exit 0 ;;
-        *) echo "release.sh: $1? (--key PATH, --version V, --arm64, --riscv64, --promote [V], --index, --dry-run, --test DIR)"; exit 2 ;;
+        *) echo "release.sh: $1? (--key PATH, --version V, --arm64, --riscv64, --promote [V], --index, --sources V, --withdraw-testing V, --dry-run, --test DIR)"; exit 2 ;;
     esac
 done
 # The published repository: where the number comes from (only read in a test)
@@ -300,6 +312,9 @@ sources_complete() {
     [ -f "$d/rustux-$1-src.tar.gz" ] && [ -f "$d/README.txt" ] || { echo "release: no $d/rustux-$1-src.tar.gz or README.txt" >&2; return 1; }
     (cd "$d" && sha256sum --quiet -c SHA256SUMS) || { echo "release: $d: the checksums do not match" >&2; return 1; }
     t=$(grep -o 'rustux-thirdparty-[0-9a-f]*\.tar\.gz' "$d/README.txt" | head -n 1)
+    # (a build that fetched nothing names no archive: make-sources.sh
+    # --commit says so, 0.2.11)
+    [ -z "$t" ] && grep -qF "(no third-party archive: this build fetched no sources;" "$d/README.txt" && return 0
     [ -n "$t" ] && [ -f "$SOURCES/thirdparty/$t" ] || { echo "release: the third-party archive ${t:-?} $d/README.txt names is not in $SOURCES/thirdparty" >&2; return 1; }
 }
 
@@ -440,6 +455,54 @@ if [ "$MODE" = index ]; then
     exit 0
 fi
 
+# --- the sources of a build published before builds had them (0.3.0)
+if [ "$MODE" = sources ]; then
+    layout
+    if sources_complete "$V" 2>/dev/null; then
+        echo "The sources of $V are published already: $SOURCES/$V"
+        exit 0
+    fi
+    line=$(cat "$STABLE/BUILDS.txt" "$TESTING/BUILDS.txt" 2>/dev/null | awk -v v="$V" '$1 == v' | tail -n 1)
+    [ -n "$line" ] || die "$V is in neither BUILDS.txt: no such build"
+    c=$(awk '{ for (i = 1; i < NF; i++) if ($i == "rustux") { print $(i + 1); exit } }' <<< "$line")
+    [ -n "$c" ] || die "$V's BUILDS.txt line names no rustux commit: $line"
+    have=0
+    for i in "$TESTING"/*/rustica-live-*-"$V".img "$STABLE"/*/rustica-live-*-"$V".img "$ARCHIVE"/*/rustica-live-*-"$V".img; do
+        [ -f "$i" ] && have=1 && break
+    done
+    [ $have -eq 1 ] || die "no image of $V is published: its sources would be removed again at once (sources_prune)"
+    git -C "$PROD" cat-file -e "$c^{commit}" 2>/dev/null || die "rustux commit $c (of $V) is not in $PROD"
+    echo "The sources of $V: rustux $c -> $SOURCES/$V"
+    [ $DRY -eq 1 ] && { echo "(--dry-run: nothing made)"; exit 0; }
+    scripts/make-sources.sh --commit "$c" "$SOURCES/$V" "$V" "$SOURCES/thirdparty" || die "the sources of $V were not made (above)"
+    sources_complete "$V" || die "the sources of $V are not complete (above)"
+    index
+    say "The sources of $V are published: $SOURCES/$V"
+    exit 0
+fi
+
+# --- withdraw the testing images older than V (0.3.0: the builds before
+# 0.3.0, which have no sources of their own)
+if [ "$MODE" = withdraw ]; then
+    layout
+    n=0
+    for a in $ARCHES; do
+        for f in "$TESTING/$a"/rustica-live-"$a"-*.img; do
+            [ -f "$f" ] && [ ! -L "$f" ] || continue
+            v=${f##*/rustica-live-$a-}
+            v=${v%.img}
+            rpg_newer "$V" "$v" || continue
+            echo "  testing/$a/${f##*/}"
+            n=$((n + 1))
+            [ $DRY -eq 1 ] || rm -f "$f" "$f.sha256"
+        done
+    done
+    [ $DRY -eq 1 ] && { echo "(--dry-run: $n images would go; nothing changed)"; exit 0; }
+    index
+    say "$n testing images older than $V withdrawn"
+    exit 0
+fi
+
 # --- promote: the newest testing build (or V) to stable
 if [ "$MODE" = promote ]; then
     layout
@@ -459,7 +522,7 @@ if [ "$MODE" = promote ]; then
     [ $DRY -eq 1 ] && { echo "(--dry-run: nothing changed)"; exit 0; }
     [ -r "$KEY" ] || die "no archive key at $KEY (--key PATH)"
     say "Publishing $V in the stable channel"
-    scripts/publish-repo.sh --key "$KEY" "${PUB_ARGS[@]}" --suite stable --keep "$KEEP_STABLE" --promote --version "$V" "$REPO_DIR" || die "publishing failed; the stable index is as it was"
+    scripts/publish-repo.sh --key "$KEY" "${PUB_ARGS[@]}" --sources "$SOURCES" --suite stable --keep "$KEEP_STABLE" --promote --version "$V" "$REPO_DIR" || die "publishing failed; the stable index is as it was"
     # each architecture's image of V that was built (amd64 always)
     for a in $ARCHES; do
         i="rustica-live-$a-$V.img"
@@ -663,7 +726,7 @@ sources_complete "$V" || die "the sources of $V are not complete (above); nothin
 # --- 3. the system packages, published as V in the testing channel
 say "Publishing the system as $V (testing)"
 SYSTEM_KERNEL_AMD64="$KX/rustux.efi" SYSTEM_KERNEL_ARM64="$KA/rustux.efi" SYSTEM_KERNEL_RISCV64="$KR/rustux.efi" \
-    scripts/publish-repo.sh --key "$KEY" "${PUB_ARGS[@]}" --suite testing --keep "$KEEP_TESTING" --version "$V" $([ $ARM -eq 1 ] && echo --arm64) $([ $RV -eq 1 ] && echo --riscv64) "$REPO_DIR" || die "publishing failed; the previous index is still in place"
+    scripts/publish-repo.sh --key "$KEY" "${PUB_ARGS[@]}" --sources "$SOURCES" --suite testing --keep "$KEEP_TESTING" --version "$V" $([ $ARM -eq 1 ] && echo --arm64) $([ $RV -eq 1 ] && echo --riscv64) "$REPO_DIR" || die "publishing failed; the previous index is still in place"
 # The drivers' repository: its signed indexes made if there are none (the
 # image's sources.list.d/drivers.list reads it); driver packages are published
 # apart (scripts/publish-drivers.sh --add, docs/DRIVERS.md)

@@ -20,6 +20,8 @@
 #     (2026-12-23: Ubuntu's gh 2.45 answered "unknown command", which read
 #     as a failed check). RX_SKIP_PROVENANCE=1 skips it on purpose, said
 #     on each app's line; gh's own words are shown when a check fails.
+# Beside each package, ID_VERSION-src.tar.gz: its folder as signed (its
+# sources, for publish-apps.sh).
 # An app whose release is not there yet (the workflow still running) is
 # skipped with a word; any other problem stops it (exit 1), nothing in
 # OUTDIR. Prints a line per app.
@@ -76,6 +78,10 @@ for c in "$SRC"/apps/*/RPG/control; do
         fi
         how="provenance checked"
     fi
+    # Its sources (0.3.0, publish-apps.sh requires them): the folder its
+    # developer signed, which the package was checked to be built from
+    tar -C "$SRC/apps" --sort=name --owner=0 --group=0 --numeric-owner -cf - "$id" | gzip -n -9 > "$T/${id}_${v}-src.tar.gz"
+    mv "$T/${id}_${v}-src.tar.gz" "$OUT/${id}_${v}-src.tar.gz"
     mv "$T/$f" "$OUT/$f"
     echo "fetch-outside-apps: $id $v by $dev: signed, the folder built, $how"
     n=$((n + 1))
