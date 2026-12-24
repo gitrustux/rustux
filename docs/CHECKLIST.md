@@ -82,9 +82,14 @@ Blockers before 0.3.0:
   stable and archive had no 0.2.63); fixed, checked with `--index` on that
   tree (0.2.63 kept, a version without images removed, releases.json
   `source/0.2.63/`), and release.sh now stops if the build's sources are
-  gone after the index. To do: a whole `release.sh --test` run again, and
-  the next handoff carries the third-party archive (270 MB, in parts) into
-  `step/src`.
+  gone after the index. The whole `release.sh --test --arm64 --riscv64`
+  run again at 68675e34 (2026-12-24): rc 0, `source/0.2.63/` (65 MB
+  tarball, README, SHA256SUMS) and the third-party archive kept,
+  releases.json `source/0.2.63/` for all three images; the install tests
+  (amd64 all parts, arm64 and riscv64 A1-A4) and the upgrades from 0.2.11
+  and 0.2.62 pass. To do: the next handoff carries the third-party
+  archive (270 MB, in parts) into `step/src`. Not tested: a build from the
+  tarballs alone.
 - [ ] The pre-release review (step 3 above).
 - [x] Selecting several items, as other desktops do (the owner, on the PC,
   2026-12-24). Done 2026-12-24: the desktop and Files, `scripts/run-select-test.sh`
