@@ -121,6 +121,14 @@ Blockers before 0.3.0:
     "Licences"; MuPDF is not shipped: Document Viewer is hayro), sources
     required for publishing and promoting; M2 off and H1 as it is, both
     in the notes (INFO.md); M3 and M4 warnings done.
+    The licence texts gone over again (2026-12-24, item 6): 125 entries
+    said "no copy here" (MPL-2.0 for 120 crates, LGPL-2.1-or-later 3,
+    BSL-1.0 2); the standard texts are now in `scripts/licence-texts/`
+    and copied, so none is left. ICU in SpiderMonkey (the browser,
+    jstest) is ICU 78's own `LICENSE` with its data notices, not the
+    Rust crate's. The wallpapers are credited as made with Claude for the
+    project; the startup sound as Pixabay's "Startup sound variation (6)"
+    under the Pixabay Content License (`/usr/share/licenses/startup-sound`).
   - The race search the owner asked for (2026-12-24; there are no ports,
     FIFOs or futexes in this kernel):
     - Every copy to or from user memory (52 checks, then a copy): another
@@ -166,10 +174,13 @@ Blockers before 0.3.0:
     `screen` permission for apps would let it from a terminal too: the
     owner to decide.
   - Found on the way: `run-network-test.sh` gave QEMU 512 MB, and since
-    the licence files (61c29e33, the image 221 MB) the firmware no longer
-    loads the kernel there: no boot at all. Now 1 GB (every other test
-    has 1 GB or more). Real computers are not near that, but no minimum
-    is written down yet. Its connection to the guest's Rust server is
+    the licence files (61c29e33) the firmware no longer loads the tests'
+    kernel there, the full one with its 221 MB image inside: no boot at
+    all. Now 1 GB (every other test has 1 GB or more). The images are not
+    affected: they carry the split kernel (B6; 0.2.62's amd64 image:
+    `rustux.efi` 0.5 MB, `system.img` 208 MB), and 0.2.62's boots to its
+    shell in 512 MB. The minimum written down (the owner, 2026-12-24): 1 GB,
+    2 GB recommended (`INSTALL.md`). Its connection to the guest's Rust server is
     tried again while it resets (a 3 s race, seen with the old kernel
     too); its other failures in four runs were keys lost by QEMU's
     sendkey (`fe;:2`, `ht://`), the last run all 66 checks.

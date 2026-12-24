@@ -83,18 +83,18 @@ skrifa 0.42.1  MIT OR Apache-2.0  texts/a14f7d685a79-LICENSE-APACHE texts/8a62fa
 smallvec 1.16.6  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0b28172679e0-LICENSE-MIT
 stable_deref_trait 1.2.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/5e05b024f653-LICENSE-MIT
 strict-num 0.1.1  MIT  texts/3085885678bb-LICENSE
-symphonia 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
-symphonia-bundle-flac 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
-symphonia-bundle-mp3 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
-symphonia-codec-aac 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>, Kostya Shishkov <kostya.shiskov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
-symphonia-codec-pcm 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
-symphonia-codec-vorbis 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
-symphonia-core 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
-symphonia-format-isomp4 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
-symphonia-format-ogg 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
-symphonia-format-riff 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>, dedobbin <dedobbindedobbin@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
-symphonia-metadata 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
-symphonia-utils-xiph 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+symphonia 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 texts/fab3dd6bdab2-MPL-2.0.txt)
+symphonia-bundle-flac 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 texts/fab3dd6bdab2-MPL-2.0.txt)
+symphonia-bundle-mp3 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 texts/fab3dd6bdab2-MPL-2.0.txt)
+symphonia-codec-aac 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>, Kostya Shishkov <kostya.shiskov@gmail.com>; the texts: MPL-2.0 texts/fab3dd6bdab2-MPL-2.0.txt)
+symphonia-codec-pcm 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 texts/fab3dd6bdab2-MPL-2.0.txt)
+symphonia-codec-vorbis 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 texts/fab3dd6bdab2-MPL-2.0.txt)
+symphonia-core 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 texts/fab3dd6bdab2-MPL-2.0.txt)
+symphonia-format-isomp4 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 texts/fab3dd6bdab2-MPL-2.0.txt)
+symphonia-format-ogg 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 texts/fab3dd6bdab2-MPL-2.0.txt)
+symphonia-format-riff 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>, dedobbin <dedobbindedobbin@gmail.com>; the texts: MPL-2.0 texts/fab3dd6bdab2-MPL-2.0.txt)
+symphonia-metadata 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 texts/fab3dd6bdab2-MPL-2.0.txt)
+symphonia-utils-xiph 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 texts/fab3dd6bdab2-MPL-2.0.txt)
 syn 2.0.119  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
 syn 3.0.10  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
 synstructure 0.14.0  MIT  texts/219920e865ee-LICENSE

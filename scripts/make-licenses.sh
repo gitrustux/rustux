@@ -87,7 +87,15 @@ def tracked_inputs():
     for p in ["userspace/ports/mozjs/recipe.sh", "userspace/ports/servo/recipe.sh", "userspace/ports/mariadb/recipe.sh",
               "userspace/ports/thirdparty-sources", "rust-toolchain.toml"]:
         ins[p] = None
+    # the standard texts kept here for crates without their own
+    for p in glob.glob(f"{TEXTS}/*"): ins[p] = None
     return {p: sha(open(p, "rb").read()) for p in sorted(ins)}
+
+# Standard licence texts for crates that carry none, where neither another
+# crate nor the toolchain has a copy (BSL-1.0, LGPL-2.1-or-later, MPL-2.0:
+# Debian's common-licenses and boost.org, verbatim), and texts a vendored
+# source lacks (ICU's LICENSE, from its git at the vendored commit)
+TEXTS = "scripts/licence-texts"
 
 LIC = re.compile(r"^(licen[cs]e|copying|notice|copyright|unlicense|readme\.ijg$|ftl\.txt$)", re.I)
 SKIP = {"test", "tests", "testing", "python", "tools", "fuzzing", "pgo", "examples", "benches", "target", ".git"}
@@ -232,6 +240,8 @@ def write_crates(dest, locks):
                 t = by_id.get(atom)
                 if not t:
                     std = os.path.join(os.popen("rustc --print sysroot").read().strip(), f"share/doc/rust/licenses/{atom}.txt")
+                    if not os.path.isfile(std):
+                        std = f"{TEXTS}/{atom}.txt"
                     if os.path.isfile(std):
                         b = open(std, "rb").read()
                         t = f"texts/{sha(b)[:12]}-{atom}.txt"

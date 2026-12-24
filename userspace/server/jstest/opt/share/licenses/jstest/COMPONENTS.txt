@@ -24,8 +24,8 @@ spidermonkey  (MPL-2.0 (and the code it carries: its files))
     files: zlib.h.licence.txt, LICENSE, js-src-devtools-iongraph-LICENSE, js-src-irregexp-LICENSE.v8, js-src-xsum-LICENSE, js-src-zydis-Zycore-LICENSE, js-src-zydis-Zydis-LICENSE, mfbt-double-conversion-LICENSE, modules-fdlibm-src-LICENSE, mozglue-static-lz4-LICENSE, nsprpub-LICENSE, nsprpub-pkg-solaris-common_files-copyright, third_party-fmt-LICENSE, third_party-function2-LICENSE.txt, third_party-gemmology-LICENSE, third_party-xsimd-LICENSE
 
 icu  (Unicode-3.0)
-    ICU 78 in SpiderMonkey (intl/icu). The crate carries ICU's sources without its LICENSE file; this is the same Unicode License v3 text, from ICU4X's icu_locale crate. ICU's own LICENSE (github.com/unicode-org/icu) also lists the notices of the data it includes
-    files: icu_locale-2.1.1-LICENSE
+    ICU 78 in SpiderMonkey (intl/icu). The crate carries ICU's sources without its LICENSE file; this is ICU's own, from github.com/unicode-org/icu at the vendored commit (intl/icu/GIT-INFO: 21d1eb0f): the Unicode License v3 and the notices of the data it includes
+    files: icu-78-LICENSE
 
 jstest-crates  (each crate's own: CRATES.txt)
     files: CRATES.txt (120 crates)

@@ -86,6 +86,7 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   `debuglog_write` option `RX_LOG_WRITE_NO_SCREEN`).
 
 What the 0.3.0 notes must say (besides the above):
+- Memory: 1 GB at least, 2 GB recommended (`INSTALL.md`).
 - Updates: the repositories' signed indexes carry no expiry date
   (Valid-Until). rpg refuses an index older than the one it has, so an
   update is never rolled back; but someone who can stand between a

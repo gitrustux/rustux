@@ -96,8 +96,9 @@ wire.bind(('127.0.0.1', 0))
 B = wire.getsockname()[1]
 s2 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s2.bind(('127.0.0.1', 0)); A = s2.getsockname()[1]; s2.close()
 
-# (1G: with 512M the firmware no longer loads the kernel, its boot image
-# 221 MB since the licence files, 2026-12-24)
+# (1G: with 512M the firmware no longer loads the tests' kernel, the full
+# one with its 221 MB image inside, since the licence files, 2026-12-24;
+# the images' split kernel is not affected)
 qemu = subprocess.Popen(['qemu-system-x86_64', '-machine', 'q35', '-m', '1G', '-smp', '2', '-bios', OVMF,
     '-drive', f'file={W}/boot.img,format=raw', '-display', 'none', '-debugcon', f'file:{LOG}', '-no-reboot',
     '-monitor', f'unix:{MON},server,nowait',

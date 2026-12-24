@@ -10,6 +10,11 @@ The live image is the install image. Its boot menu (rboot, BOOT.md) has
   installer on the console (`installer.svc`), nothing else;
 - the recovery entry for the first, and "Firmware setup".
 
+**Memory** (0.3.0): 1 GB at least, 2 GB recommended. The live system
+runs from memory (its `system.img`, about 220 MB, is read in whole), and
+the desktop needs the rest; the text system alone starts in 512 MB
+(0.2.62's image, QEMU), but nothing is tested below 1 GB.
+
 `rustica-install` (as root) also runs from a live session. When the
 installer started by init ends without restarting, the live system takes
 the console (`svc isolate multi-user`).

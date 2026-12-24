@@ -19,7 +19,8 @@ reads. Any of them goes with any theme (Settings > Appearance).
   arctic.qoi                 aurora over ice (1044x860)
   sakura.qoi                 cherry blossom under the moon (1000x667)
 
-The pictures were given to the project by its owner (the fox 2026-11-24,
+The pictures were made for the project with Claude (Anthropic's AI) and
+given to it by its owner (the fox 2026-11-24,
 replaced and joined by the others 2026-11-25, the black fox 2026-12-02,
 the fox in the stars and cosmic 2026-12-21) and turned into QOI with
 scripts/make-wallpaper.py (the last two from the owner's PNGs with the

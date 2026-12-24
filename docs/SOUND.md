@@ -109,7 +109,9 @@ restart of soundd, the codec answering through the command ring.
 ## System sounds (2026-12-03)
 
 Sounds for what the system does: **startup** (once a start, when the
-desktop's screen first appears: the owner's own `startup.mp3`), **login**
+desktop's screen first appears: `startup.mp3`, the owner's choice,
+"Startup sound variation (6)" from Pixabay under its Content License,
+`/usr/share/licenses/startup-sound`), **login**
 (a session starts, but not right after the startup sound), **logout**,
 **shutdown** (restart and shut down too; both wait for their sound, at most
 2.5 s), **notification** (a notification shown, at most once in 1.5 s),

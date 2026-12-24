@@ -120,11 +120,18 @@ dest = ["server:fonts-cjk"]
 files = ["font:userspace/server/fonts-cjk/opt/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"]
 
 [[component]]
-name = "wallpapers-and-sounds"
-licence = "given to the project by its owner"
+name = "wallpapers"
+licence = "made for the project with Claude (Anthropic's AI), given to it by its owner"
 dest = ["image"]
 files = ["files/usr/share/backgrounds/README"]
-note = "the wallpapers (README) and the startup sound; the icons and the other sounds are drawn by scripts/make-system-icons.py and make-system-sounds.py (Rustux's)"
+note = "every wallpaper in /usr/share/backgrounds (README); the icons and the sounds but the startup sound are drawn by scripts/make-system-icons.py and make-system-sounds.py (Rustux's)"
+
+[[component]]
+name = "startup-sound"
+licence = "Pixabay Content License"
+dest = ["image"]
+files = ["scripts/licence-texts/startup-sound.txt"]
+note = "startup.mp3: Startup sound variation (6), by the Pixabay contributor 47313572 (the owner's choice, 2026-12-24)"
 
 # --- the Web Browser (org.rustica.browser): NetSurf, Servo, SpiderMonkey
 
@@ -220,8 +227,8 @@ note = "Servo's JavaScript engine (mozjs_sys), with zlib (zlib.h's notice); Mozi
 name = "icu"
 licence = "Unicode-3.0"
 dest = ["app:org.rustica.browser", "server:jstest"]
-files = ["cargo:icu_locale-2.1.1/LICENSE"]
-note = "ICU 78 in SpiderMonkey (intl/icu). The crate carries ICU's sources without its LICENSE file; this is the same Unicode License v3 text, from ICU4X's icu_locale crate. ICU's own LICENSE (github.com/unicode-org/icu) also lists the notices of the data it includes"
+files = ["scripts/licence-texts/icu-78-LICENSE"]
+note = "ICU 78 in SpiderMonkey (intl/icu). The crate carries ICU's sources without its LICENSE file; this is ICU's own, from github.com/unicode-org/icu at the vendored commit (intl/icu/GIT-INFO: 21d1eb0f): the Unicode License v3 and the notices of the data it includes"
 
 [[component]]
 name = "browser-crates"

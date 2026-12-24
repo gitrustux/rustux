@@ -93,7 +93,7 @@ clang-sys 1.9.1  Apache-2.0  texts/cfc7749b96f6-LICENSE.txt
 clap 4.6.7  MIT OR Apache-2.0  texts/249fdb669446-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
 clap_builder 4.6.7  MIT OR Apache-2.0  texts/249fdb669446-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
 clap_lex 1.1.1  MIT OR Apache-2.0  texts/249fdb669446-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
-clipboard-win 5.4.0  BSL-1.0  (no licence file in the crate; its authors: Douman <douman@gmx.se>; the texts: BSL-1.0 (no copy here: spdx.org/licenses/BSL-1.0))
+clipboard-win 5.4.0  BSL-1.0  (no licence file in the crate; its authors: Douman <douman@gmx.se>; the texts: BSL-1.0 texts/c9bff7573892-BSL-1.0.txt)
 clru 0.6.2  MIT  texts/7109978a83ec-LICENSE
 cmake 0.1.58  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
 cmov 0.5.4  Apache-2.0 OR MIT  texts/cfc7749b96f6-LICENSE-APACHE texts/70c9d40f1f95-LICENSE-MIT
@@ -179,7 +179,7 @@ equivalent 1.0.2  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/736
 equivalent 1.0.3  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/7365cc8878a1-LICENSE-MIT
 errno 0.3.10  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/8764a5976757-LICENSE-MIT
 errno 0.3.14  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/8764a5976757-LICENSE-MIT
-error-code 3.2.0  BSL-1.0  (no licence file in the crate; its authors: Douman <douman@gmx.se>; the texts: BSL-1.0 (no copy here: spdx.org/licenses/BSL-1.0))
+error-code 3.2.0  BSL-1.0  (no licence file in the crate; its authors: Douman <douman@gmx.se>; the texts: BSL-1.0 texts/c9bff7573892-BSL-1.0.txt)
 etcetera 0.10.0  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
 faccess 0.2.4  MIT  texts/5d2a49de34ab-LICENSE.txt
 fancy-regex 0.19.2  MIT  texts/3bc70e239e91-LICENSE
@@ -535,8 +535,8 @@ quote 1.0.40  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e0
 quote 1.0.42  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
 quote 1.0.43  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
 quote 1.0.47  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
-r-efi 5.3.0  MIT OR Apache-2.0 OR LGPL-2.1-or-later  (no licence file in the crate; its authors: not given; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE; LGPL-2.1-or-later (no copy here: spdx.org/licenses/LGPL-2.1-or-later))
-r-efi 6.0.0  MIT OR Apache-2.0 OR LGPL-2.1-or-later  (no licence file in the crate; its authors: not given; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE; LGPL-2.1-or-later (no copy here: spdx.org/licenses/LGPL-2.1-or-later))
+r-efi 5.3.0  MIT OR Apache-2.0 OR LGPL-2.1-or-later  (no licence file in the crate; its authors: not given; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE; LGPL-2.1-or-later texts/dc626520dcd5-LGPL-2.1-or-later.txt)
+r-efi 6.0.0  MIT OR Apache-2.0 OR LGPL-2.1-or-later  (no licence file in the crate; its authors: not given; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE; LGPL-2.1-or-later texts/dc626520dcd5-LGPL-2.1-or-later.txt)
 rand 0.10.3  MIT OR Apache-2.0  texts/90eb64f0279b-COPYRIGHT texts/35242e7a83f6-LICENSE-APACHE texts/209fbbe0ad52-LICENSE-MIT
 rand 0.8.5  MIT OR Apache-2.0  texts/90eb64f0279b-COPYRIGHT texts/35242e7a83f6-LICENSE-APACHE texts/209fbbe0ad52-LICENSE-MIT
 rand 0.8.8  MIT OR Apache-2.0  texts/90eb64f0279b-COPYRIGHT texts/35242e7a83f6-LICENSE-APACHE texts/209fbbe0ad52-LICENSE-MIT
