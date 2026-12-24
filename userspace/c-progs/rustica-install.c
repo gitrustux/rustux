@@ -947,9 +947,11 @@ static void choose(void) {
             memset(t, 0, sizeof *t);
             char sz[16];
             human(d->info.block_count * d->info.block_size, sz, sizeof sz);
-            snprintf(t->label, sizeof t->label, "%-10s %7s  %s%s", d->info.name, sz, d->info.model[0] ? d->info.model : d->info.driver,
-                     (d->info.flags & RX_BLOCK_FLAG_READONLY) && !strcmp(d->info.driver, "nvme") ? "  (internal NVMe disk)" : "");
+            snprintf(t->label, sizeof t->label, "%-10s %7s  %s", d->info.name, sz, d->info.model[0] ? d->info.model : d->info.driver);
             size_t k = 0;
+            // (on the note's line: the label's would not fit 76 columns, 0.3.0)
+            if ((d->info.flags & RX_BLOCK_FLAG_READONLY) && !strcmp(d->info.driver, "nvme"))
+                k += (size_t)snprintf(t->note + k, sizeof t->note - k, "Internal NVMe disk: written only once you allow it\n");
             if (d->live) {
                 k += (size_t)snprintf(t->note + k, sizeof t->note - k, "The installation medium: not offered");
                 t->off = 1;
@@ -964,7 +966,12 @@ static void choose(void) {
                     const part_t *p = &d->parts[q];
                     human(p->info.block_count * p->info.block_size, sz, sizeof sz);
                     const char *ty = (p->info.flags & RX_BLOCK_FLAG_GPT) ? rx_gpt_type_name(p->info.type_guid) : "MBR partition";
-                    k += (size_t)snprintf(t->note + k, sizeof t->note - k, "\n  %-12s %7s  %-18s %-5s %s", p->info.name, sz, ty, p->has_fs ? p->fs.type : "", p->info.label);
+                    // name, size, type, filesystem, label: within the 69
+                    // columns a note has (the label cut short; Windows'
+                    // labels that only repeat the type left out)
+                    const char *lb = p->info.label;
+                    if (!strcmp(lb, "Basic data partition") || !strcmp(lb, "EFI system partition") || !strcmp(lb, "Microsoft reserved partition")) lb = "";
+                    k += (size_t)snprintf(t->note + k, sizeof t->note - k, "\n  %-11s %6s  %-28.28s %-5s %.12s", p->info.name, sz, ty, p->has_fs ? p->fs.type : "", lb);
                 }
                 if (d->nparts > 6 && k < sizeof t->note - 40) k += (size_t)snprintf(t->note + k, sizeof t->note - k, "\n  and %d more", d->nparts - 6);
                 if (d->free_last && k < sizeof t->note - 40) {
