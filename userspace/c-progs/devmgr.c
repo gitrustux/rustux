@@ -71,6 +71,21 @@ struct drvout {
 };
 
 static rx_handle_t ring_log;    // into the kernel log, as drivers' own handles wrote
+// Drivers' lines go into the log only, not on the screen (0.3.0: the PC's
+// igc wrote "no link yet" over the installer's questions); `logs`, hwinfo
+// and the debug port have them. drivers=screen on the kernel command line
+// puts them on the screen too, as before
+static uint32_t ring_opts = RX_LOG_WRITE_NO_SCREEN;
+
+static void ring_opts_read(void) {
+    FILE *f = fopen("/run/cmdline", "r");
+    if (!f) return;
+    char line[1024];
+    if (fgets(line, sizeof line, f))
+        for (char *save = 0, *w = strtok_r(line, " \n", &save); w; w = strtok_r(0, " \n", &save))
+            if (!strcmp(w, "drivers=screen")) ring_opts = 0;
+    fclose(f);
+}
 
 #define MAX_EVENTS 500
 static rx_hw_event_t events[MAX_EVENTS];
@@ -93,7 +108,12 @@ static void out_line(struct drvout *o, const char *where, const char *drv, const
     if (ring_log) {
         char buf[LINE_LEN + 2];
         int n = snprintf(buf, sizeof buf, "%s\n", line);
-        rx_debuglog_write(ring_log, 0, buf, (uint64_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1));
+        uint64_t len = (uint64_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1);
+        // (a kernel older than the option refuses it: then as before)
+        if (rx_debuglog_write(ring_log, ring_opts, buf, len) == RX_ERR_INVALID_ARGS && ring_opts) {
+            ring_opts = 0;
+            rx_debuglog_write(ring_log, 0, buf, len);
+        }
     } else {
         printf("%s\n", line);
     }
@@ -2005,6 +2025,7 @@ int main(void) {
         return 1;
     }
     rx_debuglog_create(resource, RX_LOG_FLAG_RING, &ring_log);
+    ring_opts_read();
     scan_bus(use_ecam ? ecam_start : 0, 0);
     read_drivers();
     event("devmgr", "", "%d PCI functions found", ndevs);

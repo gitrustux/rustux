@@ -381,6 +381,9 @@ static inline rx_status_t rx_debuglog_write(rx_handle_t h, uint32_t options, con
 // With RX_LOG_FLAG_RING (root resource) what is written also goes into the
 // kernel log (dmesg, logs -k): devmgr's handles for its drivers' output
 #define RX_LOG_FLAG_RING 0x1u
+// debuglog_write's option: into the log and the debug port, not on the
+// screen (devmgr writes drivers' output so: 0.3.0)
+#define RX_LOG_WRITE_NO_SCREEN 0x1u
 static inline rx_status_t rx_debuglog_read(rx_handle_t h, uint32_t options, void *buf, uint64_t len) {
     return RX_SYS(0x55, h, options, buf, len);
 }

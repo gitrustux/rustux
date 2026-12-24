@@ -50,10 +50,13 @@ below). devmgr leaves display and USB controllers alone.
 6. It publishes `/svc/devmgr` and starts the drivers named in
    `/etc/drivers`. It prints nothing unless something goes wrong.
    A driver's standard output and error (2026-11-26) are a debug log
-   handle made with `RX_LOG_FLAG_RING`: what it prints goes on the text
-   console as before and into the kernel log, so `dmesg` and the system
-   log (`logs -k`) have it (`logs | grep igc`); its standard input is
-   devmgr's.
+   handle made with `RX_LOG_FLAG_RING`: what it prints goes into the
+   kernel log, so `dmesg` and the system log (`logs -k`) have it (`logs |
+   grep igc`); its standard input is devmgr's. Since 0.3.0 it is not on
+   the screen (`RX_LOG_WRITE_NO_SCREEN`: the laptop's igc wrote "no link
+   yet" over the installer's questions); `drivers=screen` on the kernel
+   command line puts it there too, as before. devmgr's own lines (a
+   driver that ended and is restarted) are still on the screen.
 
 Who may use a disk (step 17): devmgr connects a client to a block device
 (`CONNECT_BLOCK`) only if the request's sender is root or in group `disk`
@@ -92,7 +95,8 @@ then does not start `/bin/display`, unless that driver keeps failing
 (`DISPLAY.md`). The driver is started with the device's address as its
 argument (`edu 00:03.0`), standard output and error into a pipe to devmgr
 (FoxLabs AI0, 2026-12-10: devmgr forwards every line to the kernel log, so
-`dmesg` and `logs -k` have them as before, and keeps the last 20; the
+`dmesg` and `logs -k` have them as before, but not the screen since 0.3.0
+unless `drivers=screen`, and keeps the last 20; the
 environment has `RX_STDOUT_LINES=1`, so the C library sends stdout a line
 at a time), the namespace, and one handle, `PA_USER0`: the device channel.
 

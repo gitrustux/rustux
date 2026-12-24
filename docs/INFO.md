@@ -47,6 +47,12 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   `scripts/make-sources.sh` from `release.sh` (`RELEASES.md` "Sources").
 - The installer's disk list fits its frame (the owner's laptop: the NVMe
   line and the partitions' types were cut off).
+- **Drivers' messages stay off the screen** (the owner's laptop install,
+  2026-12-24: igc's "no link yet" written over the installer's questions,
+  every few seconds with no cable). They are in `dmesg`, `logs -k`,
+  `devctl lines` and the debug port as before; `drivers=screen` on the
+  kernel command line shows them too (`DRIVERS.md`; the kernel's
+  `debuglog_write` option `RX_LOG_WRITE_NO_SCREEN`).
 
 What the 0.3.0 notes must say (besides the above):
 - arm64 and riscv64 are previews: their random numbers are not strong

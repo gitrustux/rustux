@@ -16,7 +16,8 @@ restart.
 
 - **Each driver's output** comes through a pipe to devmgr instead of a
   debug log handle. devmgr forwards every line to the kernel log (so
-  `dmesg` and `logs -k` have them, as before) and keeps the last 20
+  `dmesg` and `logs -k` have them, as before; off the screen since 0.3.0
+  unless `drivers=screen`, `DRIVERS.md`) and keeps the last 20
   (`devctl lines WHERE`). Drivers get `RX_STDOUT_LINES=1` in their
   environment, so the C library sends their stdout a line at a time into
   the pipe (it would otherwise be fully buffered).

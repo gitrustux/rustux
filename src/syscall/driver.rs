@@ -66,6 +66,9 @@ pub const LOG_FLAG_READABLE: usize = 0x4000_0000;
 pub const LOG_FLAG_RING: usize = 0x1;
 /// Option of debuglog_read: the previous boot's log (the crash log, AI2b R3)
 pub const LOG_READ_PREVIOUS: usize = 0x1;
+/// debuglog_write's option: into the log and the debug port, not on the
+/// screen (devmgr, for drivers' output: 0.3.0)
+pub const LOG_WRITE_NO_SCREEN: usize = 0x1;
 
 /// debuglog_create(resource, options, *out) — a debug log handle: for
 /// writing (needs the root resource) or, with LOG_FLAG_READABLE, for
@@ -89,7 +92,7 @@ pub fn sys_debuglog_create(args: SyscallArgs) -> SyscallRet {
 }
 
 /// debuglog_write(handle, options, *buf, len) — print `len` bytes (at most
-/// 4096) on the kernel console
+/// 4096) on the kernel console; with LOG_WRITE_NO_SCREEN not on the screen
 pub fn sys_debuglog_write(args: SyscallArgs) -> SyscallRet {
     let (h, options, buf, len) = (args.arg_u32(0), args.arg(1), args.arg(2), args.arg(3));
     ret((|| {
@@ -98,11 +101,11 @@ pub fn sys_debuglog_write(args: SyscallArgs) -> SyscallRet {
         if !rights.has(Rights::WRITE) {
             return Err(RxStatus::ERR_ACCESS_DENIED);
         }
-        if options != 0 || len > crate::kobj::debuglog::MAX_WRITE {
+        if options & !LOG_WRITE_NO_SCREEN != 0 || len > crate::kobj::debuglog::MAX_WRITE {
             return Err(RxStatus::ERR_INVALID_ARGS);
         }
         let bytes = user::read_bytes(buf, len)?;
-        log.write(&bytes);
+        log.write_to(&bytes, options & LOG_WRITE_NO_SCREEN == 0);
         Ok(0)
     })())
 }

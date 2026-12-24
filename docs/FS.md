@@ -57,6 +57,7 @@ are `init`'s arguments and are in `/run/cmdline`:
 | `rescue`, `single` | the rescue target (step 18, `SERVICES.md`) |
 | `autologin=USER` | log USER in without a password (step 17) |
 | `quiet` | the kernel's own boot lines stay off the screen (still in `dmesg`) (step 19) |
+| `drivers=screen` | drivers' output on the screen as well as in the kernel log (off the screen since 0.3.0: devmgr, `DRIVERS.md`), for a machine whose drivers must be watched as it boots |
 | `noefi` | no UEFI runtime services: no firmware variables, for firmware that misbehaves (step 19, `BOOT.md`) |
 | `bootmem=keep` | the firmware's boot services memory is not given to the page allocator (2026-12-21, `BOOT.md` "Boot services memory"), for firmware that still uses it |
 | `bootfs=PATH` | the boot image from that file on the kernel's EFI partition instead of the one built in (step 19) |

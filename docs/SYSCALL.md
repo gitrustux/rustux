@@ -1422,7 +1422,10 @@ by `smptest`.
 needs the root resource and the handle writes (rights BASIC + READ + WRITE
 + SIGNAL): `debuglog_write(rx_handle_t h, uint32_t options, const void
 *buf, size_t len)` (0x54, needs `WRITE`, `len` at most 4096) prints the
-bytes on the kernel console and the debug port. `init`, the console
+bytes on the kernel console and the debug port; with `options`
+`RX_LOG_WRITE_NO_SCREEN` (0x1, 0.3.0) not on the screen, only into the
+log (a handle made with `RX_LOG_FLAG_RING`) and the debug port: devmgr
+writes its drivers' output so. Other options: `ERR_INVALID_ARGS`. `init`, the console
 service, prints everything the programs write through it. With
 `RX_LOG_FLAG_READABLE` (0x40000000) it needs no resource and the handle
 only reads the **kernel log**: `debuglog_read(rx_handle_t h, uint32_t

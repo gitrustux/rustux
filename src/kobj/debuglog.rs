@@ -46,7 +46,15 @@ impl DebugLog {
     }
 
     pub fn write(&self, bytes: &[u8]) {
-        crate::drivers::display::write_bytes(bytes);
+        self.write_to(bytes, true);
+    }
+
+    /// As [`write`](Self::write); with `screen` false the bytes go only into
+    /// the log (and the debug port), not on the screen's console
+    pub fn write_to(&self, bytes: &[u8], screen: bool) {
+        if screen {
+            crate::drivers::display::write_bytes(bytes);
+        }
         if self.ring {
             // The ring and the debug port
             crate::klog::write(bytes);
