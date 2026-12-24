@@ -29,7 +29,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 static rx_handle_t dev, irq, bti;
 static volatile uint8_t *regs;
@@ -170,6 +172,51 @@ static void run_checks(void) {
         rx_pmt_unpin(pmt);
         int after = rx_object_get_info(bti, RX_INFO_BTI, &bi, sizeof bi, 0, 0) == RX_OK ? (int)bi.pmo_count : -1;
         check(pinned == 1 && after == 0, "the BTI counts pinned ranges (1, then 0 after pmt_unpin)");
+    }
+    if (vmo) rx_handle_close(vmo);
+
+    // A fork while a page is pinned (0.3.0): the parent's page must stay
+    // the one the device was given. Shared copy-on-write, the parent's
+    // first write would move it to a fresh copy while the device kept the
+    // old page, now the child's. The child waits on a pipe, so the page
+    // still has two owners when the parent writes.
+    vmo = pmt = 0;
+    uint64_t pin1 = 0;
+    ok = rx_vmo_create(4096, 0, &vmo) == RX_OK &&
+         rx_bti_pin(bti, RX_BTI_PERM_READ | RX_BTI_PERM_WRITE, vmo, 0, 4096, &pin1, &pmt) == RX_OK &&
+         rx_vmar_map(rx_vmar_root, RX_VM_PERM_READ | RX_VM_PERM_WRITE, 0, vmo, 0, 4096, &va) == RX_OK;
+    if (ok && pin1 < (1ull << 32)) {
+        uint8_t *b = (uint8_t *)va;
+        memset(b, 0x22, 4096);
+        int fds[2];
+        pid_t child = pipe(fds) == 0 ? fork() : -1;
+        if (child == 0) {
+            char c;
+            close(fds[1]);
+            while (read(fds[0], &c, 1) < 0) {}
+            _exit(0);
+        }
+        int moved = 1;
+        if (child > 0) {
+            close(fds[0]);
+            memset(b, 0x33, 4096);
+            // device memory 0x40000 <- the pinned page <- back over zeros
+            int a = dma(pin1, 0x40000, 4096, 0);
+            memset(b, 0, 4096);
+            int c = dma(0x40000, pin1, 4096, 1);
+            moved = !a || !c;
+            for (int k = 0; k < 4096; k++) moved |= b[k] != 0x33;
+            close(fds[1]);
+            waitpid(child, 0, 0);
+        } else {
+            close(fds[0]);
+            close(fds[1]);
+        }
+        check(child > 0 && !moved, "a fork while a page is pinned leaves the page the parent's (the device sees its writes)");
+        rx_vmar_unmap(rx_vmar_root, va, 4096);
+        rx_pmt_unpin(pmt);
+    } else {
+        check(0, "a fork while a page is pinned (the VMO could not be pinned below 4 GiB)");
     }
     if (vmo) rx_handle_close(vmo);
 

@@ -154,7 +154,7 @@ o = boot('', ['-device', 'edu,dma_mask=0xffffffff'], [
 for i, x in enumerate(o):
     open('%s/out%02d.txt' % (W, i), 'w').write(x)
 R = reqs()
-check('edu-rs: 7 passed, 0 failed' in o[0] and 'edu-rs' in o[0] and 'ready (Rust, rustica-driver)' in o[0] and 'edu: 10 passed, 0 failed' in o[0],
+check('edu-rs: 7 passed, 0 failed' in o[0] and 'edu-rs' in o[0] and 'ready (Rust, rustica-driver)' in o[0] and 'edu: 11 passed, 0 failed' in o[0],
       'edu-rs (rustica-driver) passes its checks; devctl restore brings edu back', o[0])
 check(o[1].count(': good (') == 5 and 'rm is not one of the test commands' in o[1] and 'EXIT=1' in o[1], 'the shipped profiles are good; a command outside the list is refused', o[1])
 check('project alc298-hp made' in o[2] and all(d in o[2] for d in ('base', 'src', 'tests', 'docs', 'history', 'project.toml')) and re.search(r'-r--r--r-- .* hda\.c', o[2]) and 'good (audio' in o[2],

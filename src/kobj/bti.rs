@@ -90,10 +90,11 @@ impl Pmt {
     /// Release the pages (also done when the last handle goes): first out
     /// of the device's view, then free to move on
     pub fn unpin(&self) {
-        if self.vmo.lock().take().is_some() {
+        if let Some(vmo) = self.vmo.lock().take() {
             if self.bti.confined {
                 crate::drivers::iommu::unmap(self.bti.rid(), &self.mapped);
             }
+            vmo.unpin();
             self.bti.pinned.fetch_sub(1, Ordering::AcqRel);
             self.bti.pinned_bytes.fetch_sub(self.size, Ordering::AcqRel);
         }

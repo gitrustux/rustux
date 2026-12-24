@@ -1146,7 +1146,10 @@ required. Commits and pins `[offset, offset + size)` (page multiples) and
 writes each page's device address to `addrs` (`size / 4096` entries), or
 just the first with `RX_BTI_CONTIGUOUS` (8, contiguous VMOs only). The
 pages stay put until `pmt_unpin` or the PMT handle (object type 26) is
-closed. Physical VMOs cannot be pinned (`ERR_NOT_SUPPORTED`).
+closed. Physical VMOs cannot be pinned (`ERR_NOT_SUPPORTED`). A process
+that forks while one of its VMOs has pins gives the child a copy of that
+VMO at once, not pages shared copy-on-write: the pinned pages stay the
+parent's (0.3.0).
 
 #### PMT_UNPIN (0x89)
 

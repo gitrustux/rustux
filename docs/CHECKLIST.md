@@ -153,10 +153,14 @@ Blockers before 0.3.0:
       the copy above): no race found.
     - Left, low: a timer `set` while an old deadline fires may signal
       once early; after a copy-on-write fault another CPU may read the
-      old page until the shootdown (a moment); pinned DMA pages of a
-      driver that forks can move to the child (only drivers pin; none
-      forks); `process_set_creds` of another process checks "not started"
+      old page until the shootdown (a moment); `process_set_creds` of another process checks "not started"
       before setting (root only).
+    - Fixed after the report (the owner, 2026-12-24, item 7): a driver
+      that forked with pages pinned shared them copy-on-write, so its
+      next write moved its page to a copy while the device kept the old
+      one, now the child's. A VMO with pins is now copied at once at a
+      fork (the pin counted under the pages' lock). `edutest` checks it
+      (11 checks): it failed on the old kernel, passes now.
   - The compositor review: the messages are bounds-checked throughout,
     but nothing told apps in their sandbox apart. Any app could become
     the panel (close, hide and list every window), read or set the

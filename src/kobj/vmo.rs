@@ -165,6 +165,10 @@ pub struct Vmo {
     pages: SpinMutex<PageList>,
     pub kind: VmoKind,
     cache: AtomicU32,
+    /// Pinned ranges (bti_pin) not let go yet: while any, a fork copies
+    /// this VMO at once instead of sharing its pages copy-on-write, so a
+    /// page a device writes to never moves to the child (0.3.0)
+    pins: AtomicU32,
 }
 
 fn round_up(v: u64) -> Option<u64> {
@@ -182,7 +186,7 @@ impl Vmo {
     }
 
     fn with(size: u64, pages: PageList, kind: VmoKind) -> Self {
-        Self { signals: SignalState::new(0), size, pages: SpinMutex::new(pages), kind, cache: AtomicU32::new(cache::CACHED) }
+        Self { signals: SignalState::new(0), size, pages: SpinMutex::new(pages), kind, cache: AtomicU32::new(cache::CACHED), pins: AtomicU32::new(0) }
     }
 
     /// A VMO over device memory [base, base + size); the caller has checked
@@ -266,12 +270,28 @@ impl Vmo {
     }
 
     /// Physical addresses of the pages in [offset, offset+len) (page
-    /// aligned), committing them; for pinning
+    /// aligned), committing them, and the VMO counted as pinned until
+    /// [`unpin`](Self::unpin) (both under the pages' lock: a fork at the
+    /// same time sees the pin, or finds the pages not taken yet)
     pub fn phys_pages(&self, offset: u64, len: u64) -> Result<Vec<u64>, RxStatus> {
         if offset % PAGE != 0 || len % PAGE != 0 || len == 0 {
             return Err(RxStatus::ERR_INVALID_ARGS);
         }
-        self.commit_range(offset, len)
+        self.check_range(offset, len)?;
+        let mut pages = self.pages.lock();
+        let count = (len / PAGE) as usize;
+        let mut out = Vec::new();
+        out.try_reserve_exact(count).map_err(|_| RxStatus::ERR_NO_MEMORY)?;
+        for i in (offset / PAGE) as usize..(offset / PAGE) as usize + count {
+            out.push(Self::commit(&mut pages, i)?);
+        }
+        self.pins.fetch_add(1, Ordering::AcqRel);
+        Ok(out)
+    }
+
+    /// A range [`phys_pages`](Self::phys_pages) pinned is let go
+    pub fn unpin(&self) {
+        self.pins.fetch_sub(1, Ordering::AcqRel);
     }
 
     pub fn size(&self) -> u64 {
@@ -467,6 +487,12 @@ impl Vmo {
         }
         let child = Vmo::new(self.size())?;
         let mut src = self.pages.lock();
+        if self.pins.load(Ordering::Acquire) != 0 {
+            // (pinned for a device: copied now, its pages stay this VMO's)
+            drop(src);
+            drop(child);
+            return self.snapshot(0, self.size());
+        }
         let mut dst = child.pages.lock();
         for i in 0..src.len() {
             let e = src.get(i);

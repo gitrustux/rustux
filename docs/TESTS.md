@@ -68,7 +68,8 @@ checks to a program does not change `programs.out`.
 The command tests boot QEMU with `-device edu,dma_mask=0xffffffff`, QEMU's
 educational PCI device, so `devices.sh` also runs `edutest`: the `edu`
 driver (started by `devmgr`) maps the device's registers, takes an MSI
-interrupt and does DMA in both directions (10 checks). `blktest` (16
+interrupt and does DMA in both directions, the last after a fork with
+a page pinned (11 checks). `blktest` (16
 checks, block protocol against RAM disks) and `drvtest` (driver calls
 refused without the root resource) need no device. Without the `edu`
 device, `devices.sh` skips `edutest`, so the laptop runs it too.

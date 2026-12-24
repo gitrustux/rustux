@@ -550,7 +550,7 @@ the tests raise the mask to 4 GiB (buffers come from below 4 GiB).
 
 | Program | Checks |
 |---------|--------|
-| `edutest` | asks the `edu` driver to run its checks: no root resource, identification and liveness registers through the BAR VMO, the factorial unit, an MSI raised by the device, DMA both ways with a contiguous buffer and with pinned pages, the BTI's pinned count (10 checks) |
+| `edutest` | asks the `edu` driver to run its checks: no root resource, identification and liveness registers through the BAR VMO, the factorial unit, an MSI raised by the device, DMA both ways with a contiguous buffer and with pinned pages, the BTI's pinned count, a fork with a page pinned (11 checks) |
 | `blktest` | block protocol against RAM disks it starts: info, read/write, range and size errors, flush, VMO transfers, read-only devices, removal (16 checks) |
 | `drvtest` | every driver call refused without the root resource, the USB calls included (17 checks) |
 | `devices.sh` | in `runtests`: lspci, lspci --json, blktest, ramdisk + lsblk, edutest when an edu device is present |
