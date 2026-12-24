@@ -96,7 +96,9 @@ wire.bind(('127.0.0.1', 0))
 B = wire.getsockname()[1]
 s2 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s2.bind(('127.0.0.1', 0)); A = s2.getsockname()[1]; s2.close()
 
-qemu = subprocess.Popen(['qemu-system-x86_64', '-machine', 'q35', '-m', '512M', '-smp', '2', '-bios', OVMF,
+# (1G: with 512M the firmware no longer loads the kernel, its boot image
+# 221 MB since the licence files, 2026-12-24)
+qemu = subprocess.Popen(['qemu-system-x86_64', '-machine', 'q35', '-m', '1G', '-smp', '2', '-bios', OVMF,
     '-drive', f'file={W}/boot.img,format=raw', '-display', 'none', '-debugcon', f'file:{LOG}', '-no-reboot',
     '-monitor', f'unix:{MON},server,nowait',
     '-netdev', f'user,id=n0,hostfwd=tcp:127.0.0.1:{FWD_NC}-:8080,hostfwd=tcp:127.0.0.1:{FWD_RUST}-:8081,hostfwd=tcp:127.0.0.1:{FWD_SSH}-:22', '-device', 'virtio-net-pci,netdev=n0,mac=52:54:00:12:34:56',
@@ -329,16 +331,23 @@ try:
     check('from the host' in out and b'rustica' in got, 'the host reaches nc -l in the guest, both ways', out + ' / host got ' + got.decode('latin1'))
     out = run('nettest serve 8081 &', 3)
     got = b''
-    try:
-        c = socket.create_connection(('127.0.0.1', FWD_RUST), timeout=10)
-        c.sendall(b'a line from the host\n')
-        while True:
-            x = c.recv(4096)
-            if not x: break
-            got += x
-        c.close()
-    except OSError as e:
-        got = repr(e).encode()
+    # (again while QEMU's forwarding resets the connection: the server is
+    # not listening yet, 3 s were not always enough)
+    for attempt in range(6):
+        got = b''
+        try:
+            c = socket.create_connection(('127.0.0.1', FWD_RUST), timeout=10)
+            c.sendall(b'a line from the host\n')
+            while True:
+                x = c.recv(4096)
+                if not x: break
+                got += x
+            c.close()
+        except OSError as e:
+            got = repr(e).encode()
+        if got and not got.startswith(b'ConnectionResetError'):
+            break
+        time.sleep(1)
     check(got == b'rust got: a line from the host\n', 'the host reaches a Rust TcpListener in the guest', got.decode('latin1'))
     out = run('sudo -u nobody nc -l 80')
     check('Permission denied' in out, 'nobody may not listen on port 80', out)

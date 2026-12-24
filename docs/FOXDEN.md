@@ -116,8 +116,11 @@ FD5's, with the FoxDen app.)
 
 What the sandbox does not do yet: the user's own file permissions still
 apply inside it (an app acts as its user), so it is a narrowing, not a
-separate account; windows are not marked as an app's; and the window and
-log services serve apps as they serve everyone.
+separate account; and the log service serves apps as it serves everyone.
+The compositor tells an app in its sandbox apart since 0.3.0 (the kernel
+marks its messages, `RX_SENDER_SANDBOXED`): it cannot be the panel or the
+desktop, and reaches the clipboard and screenshots only while one of its
+windows has the focus (`WINDOWS.md`).
 
 `scripts/run-sandbox-test.sh` (`TESTS.md`) runs two apps that try to get
 out: everything they should not reach is refused, what their permissions

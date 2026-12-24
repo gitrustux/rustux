@@ -560,13 +560,21 @@ mod alloc_free_u64s {
     }
 }
 
-fn handle_exception_regs(vector: u64, code: Option<u64>, frame: &InterruptFrame, regs: Option<&mut rustux::arch::amd64::uexc::ExcRegs>) {
+fn handle_exception_regs(vector: u64, code: Option<u64>, frame: &InterruptFrame, mut regs: Option<&mut rustux::arch::amd64::uexc::ExcRegs>) {
     let cr2 = rustux::arch::cpu::fault_address();
     let name = EXCEPTION_NAMES.get(vector as usize).copied().unwrap_or("exception");
     let user = frame.cs & 3 == 3;
     // Demand paging (step F1): a user page not present yet is committed and
     // mapped, and the instruction runs again. Error code bit 0: present
     // (a protection fault), bit 1: write, bit 4: instruction fetch.
+    // A fault in the kernel's copy to or from user memory (the buffer
+    // unmapped by another thread after the check): the call fails
+    if !user && matches!(vector, 13 | 14) {
+        if let (Some(to), Some(r)) = (rustux::arch::usercopy::fixup(frame.rip), regs.as_deref_mut()) {
+            r.rip = to;
+            return;
+        }
+    }
     let mut oom = false;
     if vector == 14 && user {
         let c = code.unwrap_or(0);

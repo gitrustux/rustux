@@ -45,18 +45,27 @@ pub struct Sender {
     pub euid: u32,
     pub egid: u32,
     pub ngroups: u32,
-    pub _pad: u32,
+    /// SENDER_SANDBOXED: written from a job with the sandbox policy (an
+    /// app in its sandbox, FOXDEN.md); was padding until 0.3.0
+    pub flags: u32,
     pub groups: [u32; crate::kobj::task::MAX_GROUPS],
 }
 
 impl Sender {
     /// Messages the kernel itself writes
-    pub const KERNEL: Sender = Sender { pid: 0, uid: 0, gid: 0, euid: 0, egid: 0, ngroups: 0, _pad: 0, groups: [0; crate::kobj::task::MAX_GROUPS] };
+    pub const KERNEL: Sender = Sender { pid: 0, uid: 0, gid: 0, euid: 0, egid: 0, ngroups: 0, flags: 0, groups: [0; crate::kobj::task::MAX_GROUPS] };
 
-    pub fn of(koid: u64, c: &crate::kobj::task::Creds) -> Sender {
-        Sender { pid: koid, uid: c.ruid, gid: c.rgid, euid: c.euid, egid: c.egid, ngroups: c.ngroups, _pad: 0, groups: c.groups }
+    pub fn of(koid: u64, c: &crate::kobj::task::Creds, sandboxed: bool) -> Sender {
+        let flags = if sandboxed { SENDER_SANDBOXED } else { 0 };
+        Sender { pid: koid, uid: c.ruid, gid: c.rgid, euid: c.euid, egid: c.egid, ngroups: c.ngroups, flags, groups: c.groups }
     }
 }
+
+/// [`Sender::flags`]: the writer runs under the sandbox policy, so a
+/// server can give an app in its sandbox less than the user's own programs
+/// (the compositor: the clipboard and screenshots only while one of its
+/// windows has the focus)
+pub const SENDER_SANDBOXED: u32 = 1;
 
 /// `channel_read` option: also return the sender
 pub const READ_CREDS: usize = 1;

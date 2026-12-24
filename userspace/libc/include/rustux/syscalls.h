@@ -242,9 +242,11 @@ static inline rx_status_t rx_process_set_creds_of(rx_handle_t proc, const rx_cre
 typedef struct {
     uint64_t pid;
     uint32_t uid, gid, euid, egid;
-    uint32_t ngroups, _pad;
+    uint32_t ngroups, flags;   // flags: RX_SENDER_SANDBOXED (0.3.0; padding before)
     uint32_t groups[RX_MAX_GROUPS];
 } rx_sender_t;
+// The writer is an app in its sandbox (its job has RX_JOB_SANDBOX)
+#define RX_SENDER_SANDBOXED 1u
 #define RX_CHANNEL_READ_CREDS 1u
 static inline rx_status_t rx_channel_read_creds(rx_handle_t h, void *bytes, rx_handle_t *handles,
                                                 uint32_t num_bytes, uint32_t num_handles,

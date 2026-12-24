@@ -527,8 +527,10 @@ list opens, Enter opens the file with the first app). 20 checks.
 
 `scripts/run-ap1-test.sh` (2026-12-10, `APPS.md`): the apps of AP1, in
 one QEMU boot with `desktop`: the Clock, Notes and Screenshot put in at the
-first start; Screenshot `--now` saves a PNG in `~/Pictures/Screenshots`,
-Print Screen another (the compositor tells the panel, which starts it);
+first start; Screenshot `--now` typed at the console is refused (0.3.0:
+no Print Screen before it, no window of its own), Print Screen saves a PNG
+in `~/Pictures/Screenshots` (the compositor tells the panel, which starts
+it with `--now`);
 a note typed in Notes is in its folder; the Clock starts with a world
 clock and an alarm due the next minute, which rings; the Log Viewer reads
 this boot's log as root. `AP1_SHOTS=DIR` keeps screendumps. 10 checks.
@@ -1374,7 +1376,10 @@ userspace/build.sh` first, then checks the boot (firmware, memory, the
 interrupt controller, the timer, the CPUs), six copies of the EL0 test
 program, `/bin/init` up to the shell with a USB keyboard on QEMU's xHCI
 (PCI through ECAM), and `libctest`, `objtest`, `ipctest`, `threadtest` (since
-0.3.0 also two threads reading one channel, with small and large buffers),
+0.3.0 also two threads reading one channel, with small and large buffers;
+a buffer unmapped and protected by another thread while the kernel copies
+into it, which stopped the machine before; `vmar_protect` against an
+unmap, which left page-table entries behind),
 `systest` and `smptest` typed at the shell, `sshd` refusing to run
 (2026-12-23: `svc status sshd` "it refused to run", its "not started"
 line in `logs -u sshd`, no restart); in the GICv3 boot also the

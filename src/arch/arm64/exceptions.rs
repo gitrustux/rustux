@@ -259,6 +259,14 @@ extern "C" fn arm64_exception(frame: &mut Frame, kind: u64) {
             return;
         }
     }
+    // A data abort in the kernel's copy to or from user memory (the
+    // buffer unmapped by another thread after the check): the call fails
+    if (kind == 0 || kind == 4) && class == 0x25 {
+        if let Some(to) = crate::arch::usercopy::fixup(frame.elr) {
+            frame.elr = to;
+            return;
+        }
+    }
     // brk #0x5254 ("RT"): the boot self-test's breakpoint; step over it
     if class == 0x3c && esr & 0xffff == 0x5254 {
         crate::klog::write(b"exceptions: the self-test breakpoint came back with its ESR\n");

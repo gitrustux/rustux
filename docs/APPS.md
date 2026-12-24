@@ -251,7 +251,11 @@ Applications in their sandbox:
   opened, shown in Files, its path copied, deleted. The compositor takes
   the picture (`RX_WINDOW_SCREENSHOT` in `<rustux/window.h>`): the app gets the pixels
   and nothing else of the screen, its own window left out. **Print
-  Screen** takes the whole screen at once (`screenshot --now`).
+  Screen** takes the whole screen at once (`screenshot --now`). As an
+  app in its sandbox it is given the screen only while its window has
+  the focus or just after Print Screen (0.3.0, `WINDOWS.md`): `appctl run
+  org.rustica.screenshot --now` typed in a terminal is refused ("No
+  screenshot: Operation not permitted").
 - **Log Viewer** (`/bin/logviewer`, in the menu under System): the system
   log (`logs`) as a table: this boot, the one before or all; everything,
   warnings or errors; a source and words to search; kept up to date every

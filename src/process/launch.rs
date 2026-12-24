@@ -124,7 +124,10 @@ pub fn start_thread(thread: &Arc<Thread>, first: bool, entry: u64, sp: u64, arg1
         crate::klog::write(b"[TASKS] out of thread ids: every one of the system's 4096 is in use\n");
         return Err(RxStatus::ERR_NO_MEMORY);
     };
-    if let Err(e) = process.add_thread(tid, first).and_then(|_| thread.set_running(tid)) {
+    // (a thread another caller started meanwhile: its id comes off the
+    // process's list again, or the process would wait for it at its end
+    // forever; the 0.3.0 race search)
+    if let Err(e) = process.add_thread(tid, first).and_then(|_| thread.set_running(tid).inspect_err(|_| process.forget_thread(tid))) {
         drop(table);
         free_stack();
         return Err(e);

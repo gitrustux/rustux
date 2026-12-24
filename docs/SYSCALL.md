@@ -630,6 +630,14 @@ permissions is never filled in: the C library puts one page of it under
 every thread stack (a guard page), so a stack overflow kills the process.
 `TASK_STATS` counts committed pages only.
 
+**A buffer taken away during a call** (0.3.0): the kernel checks a
+buffer, then copies, and another thread of the program may unmap or
+protect the buffer in between. The copy (`arch::usercopy`) is the only
+way the kernel touches user memory, and a page fault in it fails the call
+with `ERR_INVALID_ARGS` (what was copied before stays copied). Until 0.3.0
+the fault came in kernel mode and stopped the machine: any program could
+do it.
+
 #### VMAR_UNMAP (0x15)
 
 `vmar_unmap(rx_handle_t vmar, uint64_t addr, uint64_t len)` — removes
@@ -643,7 +651,11 @@ if the range is not inside the VMAR.
 
 Sets the permissions (options as for `vmar_map`) of a range that must be
 completely mapped (`ERR_NOT_FOUND` otherwise). `ERR_ACCESS_DENIED` if a
-mapping was made through handles that lacked the right.
+mapping was made through handles that lacked the right. From no access
+back to some, the committed pages go back into the page tables under the
+address space's lock (until 0.3.0 after it: an unmap by another thread in
+between left entries for a range no longer mapped, which could point at
+freed pages).
 
 ---
 
@@ -841,7 +853,9 @@ With `options` `CHANNEL_READ_CREDS` (1, step 17), `actual` must have
 room for the two counts and an `rx_sender_t` after them: who wrote the
 message (its process koid, real and effective user and group ids, and
 supplementary groups, as they were when it wrote it; pid 0 for messages
-the kernel writes). Servers decide what a request may do by it
+the kernel writes), and `flags`: `RX_SENDER_SANDBOXED` (1, 0.3.0; the
+padding before) when the writer's job has the sandbox policy, an app in
+its sandbox (the compositor gives such an app less, `WINDOWS.md`). Servers decide what a request may do by it
 (`rx_channel_read_creds()`): the filesystem servers, devmgr, init's
 `/svc/system`, authd.
 

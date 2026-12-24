@@ -51,6 +51,9 @@ bash scripts/check-ports.sh --quick || { echo "run-riscv64-test: portable code n
 BUILD=(--release --target "$T" -Zbuild-std=core,alloc,compiler_builtins -Zbuild-std-features=compiler-builtins-mem)
 fails=0
 if [ "$#" -eq 0 ]; then
+  # (the C programs rebuilt first, as the aarch64 test does: the kernel
+  # embeds them, and a stale threadtest failed runtests, 2026-12-24)
+  ARCH=riscv64 bash userspace/build.sh >/dev/null 2>&1 || { echo "run-riscv64-test: userspace/build.sh failed for riscv64"; exit 1; }
   RUSTC_BOOTSTRAP=1 cargo build "${BUILD[@]}" --bin rustux --features uefi_kernel >/dev/null 2>&1 \
     || { echo "run-riscv64-test: the kernel's build failed"; exit 1; }
   python3 scripts/elf2efi.py "$ELF" "$EFI" || { echo "run-riscv64-test: elf2efi failed"; exit 1; }

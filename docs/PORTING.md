@@ -71,6 +71,15 @@ console. On x86-64 that is `src/arch/amd64/cpu.rs`; a port adds its own
 file and one `pub use` line. `src/arch/arm64` is the aarch64 port (below);
 `src/arch/riscv64` the start of riscv64's (R1, below).
 
+User memory is copied by `crate::arch::usercopy` (`src/arch/usercopy.rs`,
+0.3.0): a small copy routine per architecture, and `fixup(pc)`, which
+each architecture's exception handler asks for a fault in kernel mode
+(x86-64's page and protection faults, aarch64's data aborts at EL1,
+riscv64's load and store faults in S-mode): in the copy, the handler
+resumes at its failure exit and the syscall fails instead of the machine
+stopping. A port adds the routine (a leaf: every load and store between
+`rx_user_copy` and `rx_user_copy_end`) and the handler's three lines.
+
 ## The rules
 
 These are checked, so the work above stays done:

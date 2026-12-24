@@ -319,6 +319,12 @@ impl Process {
         Ok(())
     }
 
+    /// Undo [`add_thread`](Self::add_thread) for a thread that did not
+    /// start after all
+    pub fn forget_thread(&self, tid: u32) {
+        self.inner.lock().threads.retain(|&t| t != tid);
+    }
+
     /// Check that a thread could be added (before allocating anything)
     pub fn can_add_thread(&self, first: bool) -> Result<(), RxStatus> {
         match (self.inner.lock().state, first) {

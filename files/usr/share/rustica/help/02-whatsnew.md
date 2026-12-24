@@ -7,6 +7,7 @@
 - Every component's licence is in `/usr/share/licenses` (and each app's and server package's own folder), and the complete source of each version is published beside its images.
 - `rpg update` warns about a source on plain `http://`.
 - Drivers' messages no longer appear on the screen over the installer or the text console (`dmesg` and `logs` still have them).
+- Safer: a program can no longer stop the whole computer through a buffer taken away while the system works on it, and apps in their sandbox see the clipboard or take screenshots only while you are using them, and can no longer act as the panel.
 
 ## 0.2.62
 

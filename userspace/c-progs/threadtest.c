@@ -15,6 +15,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <rustux/process.h>
 #include <rustux/syscalls.h>
 
 static int passed, failed;
@@ -182,6 +183,118 @@ static void channel_race(void) {
     check("two threads reading one channel: none given a message past its buffer", race_bad == 0 && race_got == RACE_MSGS);
 }
 
+// A buffer unmapped while the kernel copies into it (the 0.3.0 race
+// search): the kernel checked the buffer, then copied, and another thread
+// unmapping it in between made the copy fault in kernel mode, which
+// stopped the machine. Now the call fails (or completes) and the system
+// goes on.
+#define UNMAP_ROUNDS 3000
+#define UNMAP_LEN (1024 * 1024)
+static volatile uint64_t unmap_addr;
+static volatile int unmap_done;
+static rx_handle_t unmap_vmo;
+static void *unmap_flipper(void *a) {
+    (void)a;
+    for (int i = 0; i < UNMAP_ROUNDS; i++) {
+        uint64_t got;
+        // (replaced in one step, and no access: a hole would let another
+        // mapping of this process land there)
+        rx_vmar_map(rx_vmar_root, RX_VM_PERM_READ | RX_VM_PERM_WRITE | RX_VM_SPECIFIC | RX_VM_SPECIFIC_OVERWRITE,
+                    unmap_addr - RX_ROOT_VMAR_BASE, unmap_vmo, 0, UNMAP_LEN, &got);
+        rx_vmar_protect(rx_vmar_root, 0, unmap_addr, UNMAP_LEN);
+        rx_vmar_protect(rx_vmar_root, RX_VM_PERM_READ, unmap_addr, UNMAP_LEN);
+        rx_vmar_protect(rx_vmar_root, RX_VM_PERM_READ | RX_VM_PERM_WRITE, unmap_addr, UNMAP_LEN);
+    }
+    __atomic_store_n(&unmap_done, 1, __ATOMIC_SEQ_CST);
+    return 0;
+}
+static void *unmap_copier(void *a) {
+    rx_handle_t src = (rx_handle_t)(uintptr_t)a;
+    long calls = 0;
+    while (!__atomic_load_n(&unmap_done, __ATOMIC_SEQ_CST)) {
+        rx_vmo_read(src, (void *)unmap_addr, 0, UNMAP_LEN);
+        rx_vmo_write(src, (void *)unmap_addr, 0, UNMAP_LEN);
+        calls++;
+    }
+    return (void *)calls;
+}
+static void unmap_race(void) {
+    rx_handle_t src;
+    uint64_t addr;
+    if (rx_vmo_create(UNMAP_LEN, 0, &src) != RX_OK || rx_vmo_create(UNMAP_LEN, 0, &unmap_vmo) != RX_OK ||
+        rx_vmar_map(rx_vmar_root, RX_VM_PERM_READ | RX_VM_PERM_WRITE, 0, unmap_vmo, 0, UNMAP_LEN, &addr) != RX_OK) {
+        check("VMOs for the unmap race", 0);
+        return;
+    }
+    unmap_addr = addr;
+    pthread_t t[3];
+    pthread_create(&t[0], 0, unmap_flipper, 0);
+    pthread_create(&t[1], 0, unmap_copier, (void *)(uintptr_t)src);
+    pthread_create(&t[2], 0, unmap_copier, (void *)(uintptr_t)src);
+    void *c1, *c2;
+    pthread_join(t[0], 0);
+    pthread_join(t[1], &c1);
+    pthread_join(t[2], &c2);
+    rx_vmar_unmap(rx_vmar_root, unmap_addr, UNMAP_LEN);
+    rx_handle_close(src);
+    rx_handle_close(unmap_vmo);
+    check("a buffer unmapped while the kernel copies: the system goes on", (long)c1 + (long)c2 > 0);
+}
+
+// vmar_protect from no access back to access, against an unmap (the
+// 0.3.0 race search): the pages went back into the page tables after the
+// address space's lock was let go, so an unmap in between left entries
+// for a range no longer mapped, pointing at pages that could be freed.
+// After each unmap the range must be gone: the kernel refuses it as a
+// buffer. (At a fixed address far above what the process allocates, so
+// nothing else lands in the hole.)
+#define PROT_ROUNDS 4000
+#define PROT_PAGES 256
+#define PROT_ADDR 0x3000000000ull
+static rx_handle_t prot_vmo;
+static volatile int prot_done, prot_stale;
+static void *prot_flipper(void *a) {
+    (void)a;
+    while (!__atomic_load_n(&prot_done, __ATOMIC_SEQ_CST)) {
+        rx_vmar_protect(rx_vmar_root, 0, PROT_ADDR, PROT_PAGES * 4096);
+        rx_vmar_protect(rx_vmar_root, RX_VM_PERM_READ | RX_VM_PERM_WRITE, PROT_ADDR, PROT_PAGES * 4096);
+    }
+    return 0;
+}
+static void protect_race(void) {
+    rx_handle_t src;
+    uint64_t got;
+    static char page[4096];
+    if (rx_vmo_create(PROT_PAGES * 4096, 0, &prot_vmo) != RX_OK || rx_vmo_create(4096, 0, &src) != RX_OK) {
+        check("VMOs for the protect race", 0);
+        return;
+    }
+    // (every page committed: only those go back into the page tables)
+    for (int i = 0; i < PROT_PAGES; i++) rx_vmo_write(prot_vmo, page, (uint64_t)i * 4096, 4096);
+    int mapped = 0;
+    pthread_t t;
+    pthread_create(&t, 0, prot_flipper, 0);
+    for (int i = 0; i < PROT_ROUNDS; i++) {
+        if (rx_vmar_map(rx_vmar_root, RX_VM_PERM_READ | RX_VM_PERM_WRITE | RX_VM_SPECIFIC, PROT_ADDR - RX_ROOT_VMAR_BASE, prot_vmo, 0,
+                        PROT_PAGES * 4096, &got) != RX_OK)
+            continue;
+        mapped++;
+        // (long enough for the other thread's protects to meet the unmap)
+        for (volatile int k = 0; k < 20000; k++) {}
+        rx_vmar_unmap(rx_vmar_root, PROT_ADDR, PROT_PAGES * 4096);
+        // (a protect caught in its window finishes meanwhile)
+        for (volatile int k = 0; k < 2000; k++) {}
+        if (rx_vmo_write(src, (void *)PROT_ADDR, 0, 4096) == RX_OK) prot_stale++;
+    }
+    __atomic_store_n(&prot_done, 1, __ATOMIC_SEQ_CST);
+    pthread_join(t, 0);
+    rx_vmar_unmap(rx_vmar_root, PROT_ADDR, PROT_PAGES * 4096);
+    rx_handle_close(src);
+    rx_handle_close(prot_vmo);
+    if (prot_stale) printf("  (%d of %d unmapped ranges still in the page tables)\n", prot_stale, mapped);
+    check("vmar_protect against an unmap: nothing left in the page tables", mapped > 0 && prot_stale == 0);
+}
+
 int main(void) {
     printf("threadtest: threads, locks and thread-local storage\n");
     pthread_t t[8];
@@ -324,6 +437,8 @@ int main(void) {
     check("600 threads alive at once, then joined", made == MANY && alive == MANY && joined == MANY);
 
     channel_race();
+    unmap_race();
+    protect_race();
 
     printf("threadtest: %d passed, %d failed\n", passed, failed);
     return failed;

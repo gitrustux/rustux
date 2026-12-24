@@ -136,6 +136,9 @@ static void use_theme(const theme_t *t) {
 typedef struct {
     int used;
     rx_handle_t ch;
+    uint64_t owner;             // the process that made it (its koid): an app in its sandbox
+                                // reaches the clipboard and screenshots only while one of
+                                // its own windows has the focus
     char title[RX_WINDOW_MAX_TITLE + 1];
     uint32_t cursor;            // the pointer's shape over its content (RX_WINDOW_CURSOR_*)
     char app[64];               // the app it belongs to (SET_APP), for the panel's icons
@@ -2469,6 +2472,31 @@ static void lock_key(const rx_input_event_t *e) {
     add_damage(((int)PW - LOCK_W) / 2, ((int)PH - LOCK_H) / 2, LOCK_W, LOCK_H);
 }
 
+// May an app in its sandbox (sender s) use what shows what other windows
+// hold, the clipboard and screenshots? Only while it is the app the user
+// works in: one of its own windows has the focus (the 0.3.0 review; the
+// user's own programs always may, as the clip command does)
+static int sandbox_may(const rx_sender_t *s) {
+    if (!(s->flags & RX_SENDER_SANDBOXED)) return 1;
+    return focus >= 0 && wins[focus].used && wins[focus].owner == s->pid;
+}
+
+// Print Screen pressed (when): the panel then starts the Screenshot app,
+// which has no window then; its request in the next 10 s is the user's
+static uint64_t printscreen_at;
+static int shot_may(const rx_sender_t *s) {
+    if (sandbox_may(s)) return 1;
+    if (printscreen_at && rx_clock_get_monotonic() - printscreen_at < 10000000000ull) {
+        printscreen_at = 0;
+        return 1;
+    }
+    return 0;
+}
+
+// Windows an app in its sandbox may have open at once (the table is
+// everyone's: one app must not take every place in it)
+#define SANDBOX_MAX_WINDOWS 8
+
 // A client channel's messages: 0 if the client is gone
 static int client_messages(int k) {
     static char buf[sizeof(rx_window_req_t) + RX_WINDOW_MAX_CLIPBOARD];
@@ -2476,9 +2504,12 @@ static int client_messages(int k) {
         window_t *w = &wins[k];
         uint32_t nb = 0, nh = 0;
         rx_handle_t h = 0;
-        rx_status_t s = rx_channel_read(w->ch, 0, buf, &h, sizeof buf, 1, &nb, &nh);
+        // (with its sender: what an app in its sandbox may do is less)
+        rx_sender_t from;
+        rx_status_t s = rx_channel_read_creds(w->ch, buf, &h, sizeof buf, 1, &nb, &nh, &from);
         if (s == RX_ERR_SHOULD_WAIT) return 1;
         if (s != RX_OK) return 0;
+        int boxed = (from.flags & RX_SENDER_SANDBOXED) != 0;
         if (nb < sizeof(rx_window_req_t)) {
             if (nh) rx_handle_close(h);
             continue;
@@ -2534,6 +2565,10 @@ static int client_messages(int k) {
             }
             break;
         case RX_WINDOW_CLIPBOARD_SET:
+            if (!sandbox_may(&from)) {
+                vlog("clipboard: not set by \"%s\" (an app in its sandbox, not the focused one)\n", w->title);
+                break;
+            }
             clipboard_len = plen < RX_WINDOW_MAX_CLIPBOARD ? plen : RX_WINDOW_MAX_CLIPBOARD;
             memcpy(clipboard, payload, clipboard_len);
             clipboard[clipboard_len] = 0;
@@ -2544,10 +2579,13 @@ static int client_messages(int k) {
             rx_window_event_t ev;
             memset(&ev, 0, sizeof ev);
             ev.op = RX_WINDOW_CLIPBOARD_GET | RX_WINDOW_REPLY;
-            ev.n = (uint32_t)clipboard_len;
+            // (empty for an app in its sandbox not being used)
+            size_t cl = sandbox_may(&from) ? clipboard_len : 0;
+            if (cl < clipboard_len) vlog("clipboard: not given to \"%s\" (an app in its sandbox, not the focused one)\n", w->title);
+            ev.n = (uint32_t)cl;
             memcpy(out, &ev, sizeof ev);
-            memcpy(out + sizeof ev, clipboard, clipboard_len);
-            rx_channel_write(w->ch, 0, out, (uint32_t)(sizeof ev + clipboard_len), 0, 0);
+            memcpy(out + sizeof ev, clipboard, cl);
+            rx_channel_write(w->ch, 0, out, (uint32_t)(sizeof ev + cl), 0, 0);
             break;
         }
         case RX_WINDOW_POPUP_SHOW:
@@ -2599,6 +2637,13 @@ static int client_messages(int k) {
             if (!w->panel) set_fullscreen(k, r.flags != 0);
             break;
         case RX_WINDOW_SET_ROLE:
+            // The desktop and the panel are the session's own programs:
+            // the panel closes, hides and shows every window and is told
+            // their titles
+            if (boxed) {
+                vlog("window \"%s\": an app in its sandbox cannot be the desktop or the panel\n", w->title);
+                break;
+            }
             if (r.flags == RX_WINDOW_ROLE_DESKTOP && !w->panel && !w->desktop) {
                 // The desktop's icons: the work area, below every window
                 damage_window(w);
@@ -2736,7 +2781,8 @@ static int pending_message(int i) {
     rx_handle_t ch = pending[i];
     uint32_t nb = 0, nh = 0;
     rx_handle_t h = 0;
-    rx_status_t s = rx_channel_read(ch, 0, buf, &h, sizeof buf, 1, &nb, &nh);
+    rx_sender_t from;
+    rx_status_t s = rx_channel_read_creds(ch, buf, &h, sizeof buf, 1, &nb, &nh, &from);
     if (s == RX_ERR_SHOULD_WAIT) return 1;
     pending[i] = pending[--npending];
     if (s != RX_OK) {
@@ -2753,8 +2799,12 @@ static int pending_message(int i) {
         return 0;
     }
     if (nb >= sizeof r && (r.op == RX_WINDOW_CLIPBOARD_SET || r.op == RX_WINDOW_CLIPBOARD_GET) && session_user[0]) {
-        // The clipboard without a window (the clip command, 2026-12-09)
-        if (r.op == RX_WINDOW_CLIPBOARD_SET) {
+        // The clipboard without a window (the clip command, 2026-12-09);
+        // an app in its sandbox only while it is the focused one
+        int may = sandbox_may(&from);
+        if (!may) vlog("clipboard: refused to an app in its sandbox without the focus\n");
+        if (r.op == RX_WINDOW_CLIPBOARD_SET && !may) {
+        } else if (r.op == RX_WINDOW_CLIPBOARD_SET) {
             size_t plen = nb - sizeof r;
             clipboard_len = plen < RX_WINDOW_MAX_CLIPBOARD ? plen : RX_WINDOW_MAX_CLIPBOARD;
             memcpy(clipboard, buf + sizeof r, clipboard_len);
@@ -2765,23 +2815,28 @@ static int pending_message(int i) {
             rx_window_event_t ev;
             memset(&ev, 0, sizeof ev);
             ev.op = RX_WINDOW_CLIPBOARD_GET | RX_WINDOW_REPLY;
-            ev.n = (uint32_t)clipboard_len;
+            size_t cl = may ? clipboard_len : 0;
+            ev.n = (uint32_t)cl;
             memcpy(out, &ev, sizeof ev);
-            memcpy(out + sizeof ev, clipboard, clipboard_len);
-            rx_channel_write(ch, 0, out, (uint32_t)(sizeof ev + clipboard_len), 0, 0);
+            memcpy(out + sizeof ev, clipboard, cl);
+            rx_channel_write(ch, 0, out, (uint32_t)(sizeof ev + cl), 0, 0);
         }
         if (nh) rx_handle_close(h);
         rx_handle_close(ch);
         return 0;
     }
     if (nb >= sizeof r && r.op == RX_WINDOW_SCREENSHOT && session_user[0]) {
-        // A screenshot (AP1): answered when taken; one at a time
+        // A screenshot (AP1): answered when taken; one at a time. An app in
+        // its sandbox (the Screenshot app is one) only while it is the
+        // focused one: the user asked it, not an app in the background
         if (nh) rx_handle_close(h);
-        if (shot.phase || locked) {
+        int refused = !shot_may(&from);
+        if (refused) vlog("screenshot: refused to an app in its sandbox without the focus\n");
+        if (shot.phase || locked || refused) {
             rx_window_event_t ev;
             memset(&ev, 0, sizeof ev);
             ev.op = RX_WINDOW_SCREENSHOT | RX_WINDOW_REPLY;
-            ev.status = -EBUSY;
+            ev.status = refused ? -EPERM : -EBUSY;
             rx_channel_write(ch, 0, &ev, sizeof ev, 0, 0);
             rx_handle_close(ch);
             return 0;
@@ -2799,9 +2854,19 @@ static int pending_message(int i) {
         return 0;
     }
     int k = -EINVAL;
-    if (nb >= sizeof r && r.op == RX_WINDOW_CREATE && nh) {
+    int boxed = (from.flags & RX_SENDER_SANDBOXED) != 0;
+    if (nb >= sizeof r && r.op == RX_WINDOW_CREATE && nh && boxed) {
+        int n = 0;
+        for (int j = 0; j < MAX_WINDOWS; j++) n += wins[j].used && wins[j].owner == from.pid;
+        if (n >= SANDBOX_MAX_WINDOWS) {
+            vlog("window refused: an app in its sandbox has %d open\n", n);
+            k = -ENOSPC;
+        }
+    }
+    if (k == -EINVAL && nb >= sizeof r && r.op == RX_WINDOW_CREATE && nh) {
         k = new_window(ch, &r, buf + sizeof r, nb - (uint32_t)sizeof r, h);
         nh = 0;
+        if (k >= 0) wins[k].owner = from.pid;
     }
     if (nh) rx_handle_close(h);
     rx_window_event_t ev;
@@ -3390,6 +3455,7 @@ static void key_event(const rx_input_event_t *e) {
         vlog("print screen\n");
         for (int k = 0; k < MAX_WINDOWS; k++)
             if (wins[k].used && wins[k].panel) send_simple(&wins[k], RX_WINDOW_EV_DESKTOP, RX_WINDOW_DESKTOP_SCREENSHOT);
+        printscreen_at = rx_clock_get_monotonic();
         return;
     }
     if (pressed && (e->code == 0x7F || e->code == 0x80 || e->code == 0x81)) {

@@ -37,6 +37,9 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 pub const PAGE: u64 = 4096;
+
+/// What a page not committed yet reads as
+static ZEROS: [u8; PAGE as usize] = [0; PAGE as usize];
 /// Largest VMO: 64 GiB (W6, 2026-12-08: a JIT reserves 2 GiB for its
 /// code and WebAssembly 8 GiB a memory, guard included; the page list
 /// costs 16 bytes per 2 MiB until used, 512 KiB at most)
@@ -317,7 +320,8 @@ impl Vmo {
         Ok(e)
     }
 
-    /// Copy `len` bytes at `offset` to `dst`.
+    /// Copy `len` bytes at `offset` to `dst` (user memory, checked: a fault
+    /// in the copy fails the call, ERR_INVALID_ARGS; or kernel memory).
     ///
     /// # Safety
     /// `dst` must be valid for `len` bytes of writes.
@@ -333,18 +337,18 @@ impl Vmo {
             let in_page = pos % PAGE;
             let n = (PAGE - in_page).min(len - done);
             let p = phys(pages.get((pos / PAGE) as usize));
-            if p == 0 {
-                core::ptr::write_bytes(dst.add(done as usize), 0, n as usize);
-            } else {
-                let src = (kernel_map::phys_to_virt(p) + in_page) as *const u8;
-                core::ptr::copy(src, dst.add(done as usize), n as usize);
-            }
+            // (to user memory: crate::syscall::user::copy, which fails if
+            // the program unmapped it meanwhile)
+            let src = if p == 0 { ZEROS.as_ptr() } else { (kernel_map::phys_to_virt(p) + in_page) as *const u8 };
+            crate::syscall::user::copy(dst.add(done as usize), src, n as usize)?;
             done += n;
         }
         Ok(())
     }
 
-    /// Copy `len` bytes from `src` to `offset`, committing pages as needed.
+    /// Copy `len` bytes from `src` to `offset`, committing pages as needed
+    /// (`src` as `dst` of [`Vmo::read_to`]; what came before a failed copy
+    /// stays written).
     ///
     /// # Safety
     /// `src` must be valid for `len` bytes of reads.
@@ -361,7 +365,7 @@ impl Vmo {
             let n = (PAGE - in_page).min(len - done);
             let p = Self::commit(&mut pages, (pos / PAGE) as usize)?;
             let dst = (kernel_map::phys_to_virt(p) + in_page) as *mut u8;
-            core::ptr::copy(src.add(done as usize), dst, n as usize);
+            crate::syscall::user::copy(dst, src.add(done as usize), n as usize)?;
             done += n;
         }
         Ok(())

@@ -316,22 +316,36 @@ impl Aspace {
                 }
             }
         }
-        drop(inner);
-        crate::arch::smp::tlb_shootdown(pml4);
         // Pages of a mapping that had no access were never put in the page
-        // tables: those already committed go in now, the rest on first touch
+        // tables: those already committed go in now, the rest on first
+        // touch. Under the lock (the 0.3.0 race search): with it let go
+        // first, another thread could unmap the range meanwhile and its
+        // VMO go away, and these entries would then point at freed pages.
+        // (Adding entries needs no shootdown, so the lock is not held for
+        // one.)
+        let mut r = Ok(());
         for (va, vmo, off) in remap {
-            let (p, cow) = super::vmo::cow_split(vmo.present_pages(off, PAGE)?[0]);
+            let (p, cow) = match vmo.present_pages(off, PAGE) {
+                Ok(v) => super::vmo::cow_split(v[0]),
+                Err(e) => {
+                    r = Err(e);
+                    break;
+                }
+            };
             if p != 0 {
                 let mut f = pte_flags(perms, vmo.cache_policy());
                 if cow {
                     f &= !kernel_map::PTE_WRITABLE;
                 }
-                unsafe { kernel_map::map_4k(pml4, va, p, f, alloc_table_page) }
-                    .map_err(|_| RxStatus::ERR_NO_MEMORY)?;
+                if unsafe { kernel_map::map_4k(pml4, va, p, f, alloc_table_page) }.is_err() {
+                    r = Err(RxStatus::ERR_NO_MEMORY);
+                    break;
+                }
             }
         }
-        Ok(())
+        drop(inner);
+        crate::arch::smp::tlb_shootdown(pml4);
+        r
     }
 
     /// Demand paging: the page holding `va` was touched and is not in the

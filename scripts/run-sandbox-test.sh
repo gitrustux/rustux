@@ -18,6 +18,11 @@
 #      /svc/lab, the firmware's names of the computer, links
 #      out of the view, the calls the job policy refuses; the network,
 #      ~/Documents and /svc/lab-app only for Abacus), and each one's window comes;
+#      the compositor (0.3.0): without a focused window of its own an app
+#      gets neither the clipboard (put there by `clip` at the console) nor
+#      a screenshot and cannot set the clipboard; with its window focused
+#      it gets the clipboard; its window's SET_ROLE PANEL is refused (it
+#      stays where it is);
 #   3. Abacus's file is in ~/Documents, nothing was planted in /apps;
 #   4. the console works throughout.
 # Exit status 0 if all is well.
@@ -55,8 +60,8 @@ mkapp() {   # ID NAME PERMISSIONS EXEC-ARGS
     printf 'Platform: 1\n' >> "$A/manifest"
     "$RPG" build "$A" -o "$W/disk/$1.rpg" > /dev/null || { echo "rpg build of $1 failed"; exit 2; }
 }
-mkapp org.rustica.sandtest.plain Aardvark "" "color=00a0ff at=200,200 hold=40"
-mkapp org.rustica.sandtest.full Abacus "network files:documents lab" "net docs lab color=ff8000 at=700,200 hold=40"
+mkapp org.rustica.sandtest.plain Aardvark "" "color=00a0ff at=200,200 hold=40 clip=sandclip"
+mkapp org.rustica.sandtest.full Abacus "network files:documents lab" "net docs lab color=ff8000 at=700,200 hold=40 clip=sandclip"
 truncate -s 16M "$W/app.fat"; mkfs.fat -n APPDISK "$W/app.fat" >/dev/null
 mcopy -i "$W/app.fat" "$W/disk/"*.rpg ::
 
@@ -237,7 +242,9 @@ nf = len(re.findall(r'sandtest: \S+ FAIL', out))
 check(m is not None and int(m.group(1)) < int(m.group(2)) and nf >= 10, 'outside the sandbox the same program gets out (%d checks fail)' % nf)
 del reached[:]
 
-# 2. Applications: Aardvark first, Abacus second
+# 2. Applications: Aardvark first, Abacus second (the clipboard holds
+# "sandclip": what each may get, sandtest clip=)
+console('clip sandclip; echo CLIP-DONE', 5, r'CLIP-DONE\r?\n')
 qmp_click(25, 782)
 time.sleep(4)
 key('ret'); time.sleep(4)
@@ -258,6 +265,9 @@ m2 = re.search(r'sandtest: %s passed (\d+) of (\d+)' % re.escape(F), out)
 check(m1 is not None and m1.group(1) == m1.group(2), 'Aardvark (no permissions): every check passes (%s)' % (m1.group(0) if m1 else 'no result'))
 check(m2 is not None and m2.group(1) == m2.group(2), 'Abacus (network, files:documents, lab): every check passes (%s)' % (m2.group(0) if m2 else 'no result'))
 check(len(reached) == 1, 'only Abacus reached 10.0.2.2 (%d connections)' % len(reached))
+out = console('logs | grep -c "an app in its sandbox cannot be the desktop or the panel"; logs | grep -c "screenshot: refused to an app in its sandbox"; clip; echo COMP-DONE', 6, r'COMP-DONE\r?\n')
+check(re.search(r'\n2\r?\n2\r?\nsandclip\r?\nCOMP-DONE', out) is not None,
+      'the compositor: neither app became the panel, nor got a screenshot without the focus, nor set the clipboard')
 
 # 3. What they left
 out = console('ls /root/Documents; ls /apps/%s; cat /root/.local/share/apps/%s/result | tail -1; echo LS-DONE' % (P, P), 6, r'LS-DONE\r?\n')

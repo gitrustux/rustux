@@ -22,6 +22,8 @@ pub mod msi;
 /// PCI wired interrupts (arch::intx)
 pub mod intx;
 pub mod context;
+/// The copy to and from user memory, fault-safe (arch::usercopy)
+pub mod usercopy;
 pub mod arm64;
 pub mod riscv64;
 

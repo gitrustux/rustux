@@ -62,6 +62,20 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   and the server packages (fonts-cjk too) have new versions for it. release.sh refuses to
   build with stale licence files and to publish or promote a build
   without its sources.
+- **The race search and the compositor review** (the owner's step
+  before 0.3.0; `CHECKLIST.md` has each finding). Fixed: a program could
+  stop the whole machine by unmapping or protecting a buffer from one
+  thread while another passed it to a call (the kernel's copy faulted in
+  kernel mode; now the call fails, `arch::usercopy`, every architecture);
+  `vmar_protect` from no access back against an unmap left page-table
+  entries for pages that could be freed; a thread started twice at once
+  kept its process from ever ending. `threadtest`'s two new checks
+  failed every run without the fixes and pass with them. The compositor
+  now tells apps in their sandbox apart (the kernel marks their messages,
+  `RX_SENDER_SANDBOXED`): such an app can no longer make itself the
+  panel (which closes and hides every window), and gets the clipboard
+  and screenshots only while one of its own windows has the focus (or
+  just after Print Screen); 8 windows at most (`WINDOWS.md`).
 - `rpg update` warns about a plain `http://` source (M3); labd's log says
   once a run when `api=` is plain `http://` (M4).
 - **Drivers' messages stay off the screen** (the owner's laptop install,

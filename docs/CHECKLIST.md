@@ -120,9 +120,61 @@ Blockers before 0.3.0:
     each component's own files (`make-licenses.sh`, RELEASES.md
     "Licences"; MuPDF is not shipped: Document Viewer is hayro), sources
     required for publishing and promoting; M2 off and H1 as it is, both
-    in the notes (INFO.md); M3 and M4 warnings done. Still to do before
-    0.3.0: the kernel searched for other check-then-take races, and the
-    compositor's handling of client messages reviewed.
+    in the notes (INFO.md); M3 and M4 warnings done.
+  - The race search the owner asked for (2026-12-24; there are no ports,
+    FIFOs or futexes in this kernel):
+    - Every copy to or from user memory (52 checks, then a copy): another
+      thread unmapping or protecting the buffer in between made the
+      kernel fault in kernel mode, which stops the machine. Any program
+      could; `threadtest` stopped QEMU 2 runs of 2. Fixed: one copy
+      routine per architecture whose faults fail the call
+      (`arch::usercopy`, `SYSCALL.md`); passes 3 of 3, about 950 faults
+      caught a run.
+    - `vmar_protect` from no access back put the pages in the page tables
+      after letting go of the lock: an unmap in between left entries,
+      for pages its VMO could then free (a use-after-free a program could
+      read and write). `threadtest` found 95 and 142 of 4000 ranges left
+      without the fix; fixed (under the lock), 0 with it.
+    - Two threads starting one thread at once: the loser's id stayed in
+      the process's list, so the process never ended. Fixed by reading
+      (`forget_thread`), not tested.
+    - Sockets, channel writes (handles taken under the table's lock),
+      waits (registered before looking; a wake-up is kept until the
+      block), interrupts (the table's slot cleared under its lock before
+      the object goes), the display claim, VMO read/write (now through
+      the copy above): no race found.
+    - Left, low: a timer `set` while an old deadline fires may signal
+      once early; after a copy-on-write fault another CPU may read the
+      old page until the shootdown (a moment); pinned DMA pages of a
+      driver that forks can move to the child (only drivers pin; none
+      forks); `process_set_creds` of another process checks "not started"
+      before setting (root only).
+  - The compositor review: the messages are bounds-checked throughout,
+    but nothing told apps in their sandbox apart. Any app could become
+    the panel (close, hide and list every window), read or set the
+    clipboard at any time and take full-screen screenshots silently.
+    Fixed: the kernel marks a message from a sandboxed job
+    (`RX_SENDER_SANDBOXED`, in the padding of `rx_sender_t`); the
+    compositor refuses `SET_ROLE` from one, gives it the clipboard and
+    screenshots only while one of its windows has the focus or in the
+    10 s after Print Screen, and 8 windows at most. `run-sandbox-test.sh`
+    checks it. Left: a sandboxed app can still go full screen (and draw
+    what it likes there) and lock the screen.
+    Changed for the user: `appctl run org.rustica.screenshot --now`
+    typed in a terminal is refused (no window, no Print Screen); Print
+    Screen and the app's own window work (`run-ap1-test.sh`). A
+    `screen` permission for apps would let it from a terminal too: the
+    owner to decide.
+  - Found on the way: `run-network-test.sh` gave QEMU 512 MB, and since
+    the licence files (61c29e33, the image 221 MB) the firmware no longer
+    loads the kernel there: no boot at all. Now 1 GB (every other test
+    has 1 GB or more). Real computers are not near that, but no minimum
+    is written down yet. Its connection to the guest's Rust server is
+    tried again while it resets (a 3 s race, seen with the old kernel
+    too); its other failures in four runs were keys lost by QEMU's
+    sendkey (`fe;:2`, `ht://`), the last run all 66 checks.
+    `run-riscv64-test.sh` rebuilds the C programs first, as the aarch64
+    test does (it used stale ones).
 - [x] Selecting several items, as other desktops do (the owner, on the PC,
   2026-12-24). Done 2026-12-24: the desktop and Files, `scripts/run-select-test.sh`
   (19 checks); the shell-ui, desktop, ui and window tests pass with it:

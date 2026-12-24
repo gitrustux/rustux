@@ -1,7 +1,8 @@
 #!/bin/bash
 # The AP1 apps' test (2026-12-10, CHECKLIST item 5; docs/TESTS.md). Boots
 # Rustux in QEMU with "desktop" and a USB tablet and checks the apps that
-# came with AP1: Screenshot (--now, Print Screen), Notes (a note kept as
+# came with AP1: Screenshot (Print Screen; --now from the console is
+# refused, 0.3.0), Notes (a note kept as
 # typed), the Clock (an alarm due in the next minute rings) and the Log
 # Viewer (root reads the log). AP1_SHOTS=DIR keeps screendumps.
 # Exit status 0 if all is well.
@@ -234,19 +235,22 @@ n = len(log()); console('for i in $(seq 120); do test -f /apps/org.rustica.scree
 check(wait(r'APPS-42', 150, n) is not None, 'the Clock, Notes and Screenshot are installed with the system')
 keep('desktop')
 
-# 1. Screenshot without a window (Print Screen's way)
+# 1. Screenshot without a window, started at the console: refused since
+# 0.3.0 (an app in its sandbox takes the screen only while it has the
+# focus, or just after Print Screen: WINDOWS.md); it says why
 n = len(log()); console('appctl run org.rustica.screenshot --now', 6)
+m = (wait(r'screenshot: [^\n]*not permitted', 20, n) or applog(r'screenshot: [^\n]*not permitted', 4))
+check(m is not None, 'Screenshot --now from the console: refused (no Print Screen, no window of its own)')
+# Print Screen: the compositor tells the panel, which starts it with --now
+n = len(log())
+key('print')
 m = (wait(r'screenshot: saved to (/root/Pictures/Screenshots/Screenshot [^\n]*?\.png)', 20, n) or applog(r'screenshot: saved to (/root/Pictures/Screenshots/Screenshot [^\n]*?\.png)', 4))
-check(m is not None, 'Screenshot --now: the whole screen saved in Pictures/Screenshots')
+check(m is not None, 'Print Screen: the whole screen saved in Pictures/Screenshots')
 if m:
     out = console("od -A n -t x1 -N 8 '%s'; wc -c < '%s'" % (m.group(1), m.group(1)), 3)
     check('89 50 4e 47' in out, 'the screenshot is a PNG file')
-# Print Screen itself: the compositor tells the panel, which starts it
-n = len(log())
-key('print')
-time.sleep(5)
 out = console('ls /root/Pictures/Screenshots | wc -l', 2)
-check(re.search(r'\n\s*2\s*\n', out) is not None, 'Print Screen takes a screenshot (two in the folder)')
+check(re.search(r'\n\s*1\s*\n', out) is not None, 'one screenshot in the folder')
 
 # 2. Notes: a note typed is kept in its folder
 n = len(log()); console('appctl run org.rustica.notes &', 2)

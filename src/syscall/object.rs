@@ -482,7 +482,8 @@ pub fn sys_channel_write(args: SyscallArgs) -> SyscallRet {
         let sender = {
             let p = current_process()?;
             let c = *p.creds.lock();
-            channel::Sender::of(p.koid, &c)
+            let sandboxed = p.job.policy() & crate::kobj::task::POLICY_SANDBOX != 0;
+            channel::Sender::of(p.koid, &c, sandboxed)
         };
         chan.write(channel::Message { data, handles: taken, sender }).map_err(|(e, _msg)| e)?;
         Ok(0)

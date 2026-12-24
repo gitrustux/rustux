@@ -254,7 +254,8 @@ int rx_window_lock(rx_window_t *win);
 // A notification, with or without a window (win 0: a connection of its own)
 int rx_window_notify(rx_window_t *win, const char *text);
 // A screenshot (RX_WINDOW_SCREENSHOT): 0 with *pixels (malloc'd: free it),
-// *w, *h; 1 cancelled; a negative errno
+// *w, *h; 1 cancelled; a negative errno (-EPERM: an app in its sandbox
+// without the focus, 0.3.0, WINDOWS.md; -EBUSY: another one is being taken)
 int rx_window_screenshot(uint32_t mode, uint32_t delay_ms, const char *hide_app, uint32_t **pixels, uint32_t *w, uint32_t *h);
 // A pop-up surface (RX_WINDOW_POPUP_SHOW): its own buffer
 typedef struct {

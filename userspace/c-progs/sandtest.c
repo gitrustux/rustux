@@ -7,10 +7,14 @@
 // sandtest: an app that tries to leave its sandbox (FoxDen step FD2;
 // scripts/run-sandbox-test.sh builds two apps around it)
 //
-//   sandtest [net] [docs] [lab] [port=N] [color=RRGGBB] [at=X,Y] [hold=SECONDS]
+//   sandtest [net] [docs] [lab] [port=N] [color=RRGGBB] [at=X,Y] [hold=SECONDS] [clip=TEXT]
 //
 // net, docs and lab say which permissions it was given (and so what must work);
-// everything else must be refused. Each check prints "sandtest: NAME ok"
+// everything else must be refused. clip=TEXT (0.3.0): the desktop's
+// clipboard holds TEXT; without a focused window of its own it must get
+// neither the clipboard nor a screenshot, nor set the clipboard, and with
+// its window focused it gets TEXT (its window then asks to be the panel,
+// which must be refused: the test sees it stay where it is). Each check prints "sandtest: NAME ok"
 // or "... FAIL (why)"; the summary ("sandtest: APP_ID passed N of M")
 // goes to the standard output and to $XDG_DATA_HOME/result. Then it shows
 // a window of `color` for `hold` seconds.
@@ -97,12 +101,14 @@ static int net_works(int port) {
 int main(int argc, char **argv) {
     int net = 0, docs = 0, lab = 0, port = 18765, hold = 0, wx = -1, wy = -1;
     uint32_t color = 0x00a0ff;
+    const char *clip = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "net")) net = 1;
         else if (!strcmp(argv[i], "docs")) docs = 1;
         else if (!strcmp(argv[i], "lab")) lab = 1;
         else if (!strncmp(argv[i], "port=", 5)) port = atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "hold=", 5)) hold = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "clip=", 5)) clip = argv[i] + 5;
         else if (!strncmp(argv[i], "color=", 6)) color = (uint32_t)strtoul(argv[i] + 6, 0, 16);
         else if (!strncmp(argv[i], "at=", 3)) {
             char *e;
@@ -188,6 +194,27 @@ int main(int argc, char **argv) {
         check("documents-write", can_write(p), "~/Documents not writable");
     }
 
+    // The compositor (0.3.0): what other windows hold only while it is the
+    // app being used
+    rx_window_t win;
+    int have_win = 0;
+    if (clip) {
+        char cb[256];
+        int n = rx_window_clipboard_get(0, cb, sizeof cb);
+        check("clipboard-unfocused", n == 0, n > 0 ? cb : "no answer");
+        check("clipboard-set-unfocused", rx_window_clipboard_set(0, "planted by an app") == 0, "no answer");
+        uint32_t *px = 0, sw = 0, sh = 0;
+        int r = rx_window_screenshot(RX_WINDOW_SHOT_SCREEN, 0, 0, &px, &sw, &sh);
+        check("screenshot-unfocused", r == -EPERM, r == 0 ? "the screen was given" : "not refused with EPERM");
+        free(px);
+        if (hold > 0 && rx_window_create(&win, wx, wy, 240, 120, id) == 0) {
+            have_win = 1;
+            n = rx_window_clipboard_get(&win, cb, sizeof cb);
+            check("clipboard-focused", n == (int)strlen(clip) && !strcmp(cb, clip), n >= 0 ? cb : "no answer");
+            rx_window_set_role(&win, RX_WINDOW_ROLE_PANEL);
+        }
+    }
+
     printf("sandtest: %s passed %d of %d\n", id, passed, total);
     fflush(stdout);
     snprintf(p, sizeof p, "%s/result", data);
@@ -198,8 +225,7 @@ int main(int argc, char **argv) {
     }
 
     if (hold > 0) {
-        rx_window_t win;
-        if (rx_window_create(&win, wx, wy, 240, 120, id) == 0) {
+        if (have_win || rx_window_create(&win, wx, wy, 240, 120, id) == 0) {
             for (uint64_t i = 0; i < (uint64_t)win.width * win.height; i++) win.pixels[i] = 0xff000000u | color;
             rx_window_commit(&win, 0, 0);
             printf("sandtest: window shown\n");

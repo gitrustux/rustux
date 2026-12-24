@@ -389,6 +389,14 @@ fn handle(frame: &mut Frame) {
             return;
         }
     }
+    // A fault in the kernel's copy to or from user memory (the buffer
+    // unmapped by another thread after the check): the call fails
+    if !frame.from_user() && matches!(cause, 5 | 7 | EXC_LOAD_PAGE_FAULT | EXC_STORE_PAGE_FAULT) {
+        if let Some(to) = crate::arch::usercopy::fixup(frame.sepc) {
+            frame.sepc = to;
+            return;
+        }
+    }
     // the boot self-test's `ebreak` (4 bytes): stepped over
     if cause == EXC_BREAKPOINT && !frame.from_user() && unsafe { core::ptr::read_unaligned(frame.sepc as *const u32) } == 0x0010_0073 {
         BREAKPOINTS.fetch_add(1, Ordering::AcqRel);

@@ -66,6 +66,19 @@ animation to what the screen takes.
 | `LOCK` | lock the screen (`SESSION.md`) |
 | `POPUP_SHOW`, `POPUP_COMMIT`, `POPUP_HIDE` | (2026-12-04) the window's pop-up: a surface of its own (a VMO, as `CREATE`'s buffer) shown above every window at x, y relative to the window's content, moved only to stay on the screen, so a menu can reach past the window's edges. `COMMIT` copies in its pixels again; one per window. Its pointer events come on the window's channel as the window's, in the window's coordinates as if the pop-up were where it asked to be; a press anywhere but the pop-up or the window's content, the window losing the focus, minimised, tiled, maximised or made full screen hides it and sends `EV_POPUP_DISMISS` (113). `rx_window_popup_show`, `_commit`, `_hide`; `Window::popup_show` and `Event::PopupDismiss` in Rust; rustica-ui uses it for menus that do not fit the window (`GUI.md`) |
 
+**Apps in their sandbox** (0.3.0, the review): the compositor reads every
+message with its sender (`CHANNEL_READ_CREDS`); one from a job with the
+sandbox policy (`RX_SENDER_SANDBOXED`, `FOXDEN.md`) may do less than the
+user's own programs. It cannot take `SET_ROLE` (the panel closes, hides
+and shows every window and is told their titles; the desktop is the
+session's). The clipboard (`CLIPBOARD_SET` and `GET`, with or without a
+window) and screenshots (`SCREENSHOT`, answered `-EPERM`) are its only
+while one of its own windows has the focus (made by the same process),
+or, for a screenshot, in the 10 s after Print Screen (the panel then
+starts the Screenshot app with `--now`, which has no window; one
+request). A `GET` refused is answered with no text. It may have 8 windows
+open at once (the table holds 32 for everyone).
+
 Clients: `rx_window_*` in libc (`src/window.c`) for C, the
 `rustica-window` crate (`userspace/rust/rustica-window`, a safe wrapper of
 it) for Rust. `rx_window_wake(ch)` (step F7; `Window::waker()` in Rust)
