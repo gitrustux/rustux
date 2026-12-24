@@ -1,0 +1,5 @@
+# The third-party sources of the builds (scripts/make-sources.sh): the
+# archive's name, bytes and SHA-256. make-sources.sh --thirdparty writes
+# this line; release.sh publishes the archive beside each build's sources
+# (html/rustica/source/thirdparty/), from where a handoff put it.
+rustux-thirdparty-a4cdb83e2f03f7fa.tar.gz 282853650 6499c3c94925e68285353bed4fcfe99dc8869263eac18b9be213c02937e621ee

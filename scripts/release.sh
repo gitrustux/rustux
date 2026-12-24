@@ -43,6 +43,14 @@
 #    /etc/os-release (Settings > About, rpg, uname's users): the split
 #    kernel and its system.img for the packages and the live image, the
 #    full kernel for FoxLabs' SDK (B6: docs/BOOT.md "The boot partition")
+# 2b. (0.3.0) makes the build's sources (scripts/make-sources.sh):
+#    html/rustica/source/V/ (rustux-V-src.tar.gz: this commit; README.txt,
+#    SHA256SUMS) and the third-party archive git names
+#    (userspace/ports/thirdparty-sources: Servo, SpiderMonkey, MariaDB,
+#    the copyleft crates) in source/thirdparty/, taken from there or from
+#    /var/www/rustux.com/step/src where a handoff put it; checked before
+#    anything is built (--dry-run too). A build's sources are kept while
+#    one of its images is (testing, stable, archive)
 # 3. publishes the system packages as version V into `testing`
 #    (scripts/publish-repo.sh: the signed repository, newest five kept)
 # 4. builds the live image testing/amd64/rustica-live-amd64-V.img
@@ -76,7 +84,8 @@
 # date, file name, path from html/rustica, size in bytes, SHA-256, the
 # path of its .sha256 file and boot_drivers (the driver packages built
 # into it, [{"name", "version"}], from BUILDS.txt; null for a build noted
-# before 2026-12-23); and each folder's SHA256SUMS path.
+# before 2026-12-23), source (its sources' folder, "source/V/"; null for a
+# build before 0.3.0); and each folder's SHA256SUMS path.
 #
 # The old addresses (the layout before 2026-12-20), kept as symbolic links
 # at least until 0.3.0: an image in testing/, stable/ or archive/ itself
@@ -181,6 +190,9 @@ fi
 TESTING="$OUTPUT_DIR/testing"
 STABLE="$OUTPUT_DIR/stable"
 ARCHIVE="$OUTPUT_DIR/archive"
+# Each build's sources (0.3.0, make-sources.sh): source/V/, and the
+# third-party archive they share in source/thirdparty/
+SOURCES="$OUTPUT_DIR/source"
 ARCHES="amd64 arm64 riscv64"
 
 # --- the download folders (2026-12-05): images and BUILDS.txt that were
@@ -273,11 +285,34 @@ prune() {   # DIR KEEP TO [ARCH: amd64]
     done
 }
 
+# --- the sources kept (0.3.0): a build's while one of its images is
+# published (testing, stable or the archive); a third-party archive while
+# a build's README.txt names it
+sources_prune() {
+    local d v f
+    [ -d "$SOURCES" ] || return 0
+    for d in "$SOURCES"/*/; do
+        v=$(basename "$d")
+        [ "$v" = thirdparty ] && continue
+        ls "$TESTING"/*/rustica-live-*-"$v".img "$STABLE"/*/rustica-live-*-"$v".img "$ARCHIVE"/*/rustica-live-*-"$v".img >/dev/null 2>&1 && continue
+        echo "  the sources of $v: no image of it left, removed"
+        rm -rf "${SOURCES:?}/${v:?}"
+    done
+    for f in "$SOURCES"/thirdparty/rustux-thirdparty-*.tar.gz; do
+        [ -f "$f" ] || continue
+        grep -qsF "${f##*/}" "$SOURCES"/*/README.txt && continue
+        echo "  ${f##*/}: no build names it, removed"
+        rm -f "$f"
+        sed -i "/ ${f##*/}\$/d" "$SOURCES/thirdparty/SHA256SUMS"
+    done
+}
+
 # --- releases.json and each folder's SHA256SUMS, from the images there
 # (the date from the channel's BUILDS.txt; an image it does not list: the
 # file's date). The site's download page reads releases.json.
 index() {
     local d a WORK
+    sources_prune
     WORK=$(mktemp -d)   # (where the new files are made and compared)
     for d in "$TESTING" "$STABLE" "$ARCHIVE"; do
         for a in $ARCHES; do
@@ -352,7 +387,9 @@ for channel in ('stable', 'testing', 'archive'):
                            'path': '%s/%s/%s' % (channel, arch, name),
                            'size': os.path.getsize(path), 'sha256': sha,
                            'sha256_file': '%s/%s/%s.sha256' % (channel, arch, name),
-                           'boot_drivers': boots.get(v, {}).get(arch)})
+                           'boot_drivers': boots.get(v, {}).get(arch),
+                           # (its sources, make-sources.sh: null for a build before 0.3.0)
+                           'source': ('source/%s/' % v) if os.path.isdir(os.path.join(root, 'source', v)) else None})
         rank = {v: k for k, v in enumerate(rpg_order([i['version'] for i in images]))}
         images.sort(key=lambda i: rank[i['version']], reverse=True)
         per[arch] = {'sha256sums': '%s/%s/SHA256SUMS' % (channel, arch), 'images': images}
@@ -458,6 +495,10 @@ done
 rm -rf "$SRV"
 [ -z "$twice" ] || die "published already with other contents:$twice (a version is never published twice): raise its version in userspace/server/NAME/RPG/control (the -N); nothing built"
 echo "  the server packages: each new, or the published file itself"
+# The sources go out with the build (0.3.0): the third-party archive git
+# names must be at hand (published already, or brought by the handoff
+# into /var/www/rustux.com/step/src), checked before anything is built
+scripts/make-sources.sh --check "$SOURCES/thirdparty" || die "the build's third-party sources are missing (above); nothing built"
 [ $DRY -eq 1 ] && { echo "(--dry-run: nothing built or published)"; exit 0; }
 
 # --- 1. checks
@@ -584,6 +625,13 @@ fi
 KX=target/release-kernels/x86_64-unknown-uefi
 KA=target/release-kernels/aarch64-unknown-uefi
 KR=target/release-kernels/$RV_T
+
+# --- 2b. the sources (0.3.0, make-sources.sh): source/V/ (this commit,
+# git archive) and the third-party archive, before any of the build is
+# published (the tree was checked clean in 1.: what the builds rewrote
+# since is not in the archive, HEAD is)
+say "The sources $V"
+RX_SOURCES_DIRTY=1 scripts/make-sources.sh "$SOURCES/$V" "$V" "$SOURCES/thirdparty" || die "the sources were not made (above); nothing published"
 
 # --- 3. the system packages, published as V in the testing channel
 say "Publishing the system as $V (testing)"

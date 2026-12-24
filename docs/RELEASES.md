@@ -180,7 +180,7 @@ older stable images), and each architecture folder there, the folder's
                 "path": "stable/amd64/rustica-live-amd64-0.2.55.img",
                 "size": 536870912, "sha256": "…",
                 "sha256_file": "stable/amd64/rustica-live-amd64-0.2.55.img.sha256",
-                "boot_drivers": null }
+                "boot_drivers": null, "source": null }
             ]
           },
           "arm64": { "sha256sums": "stable/arm64/SHA256SUMS", "images": [] }
@@ -196,7 +196,9 @@ boot-critical driver packages built into the image (`DRIVERS.md`
 "Drivers needed to boot"), `[{"name": "...", "version": "..."}]`, `[]`
 for none, `null` for a build noted before; from the build's line in
 `BUILDS.txt`, which ends `boot-drivers amd64:NAME=VERSION,... arm64:-
-riscv64:...` (each architecture built; `-` for none). An architecture appears once its folder
+riscv64:...` (each architecture built; `-` for none). `source` (0.3.0):
+the build's sources' folder (`source/V/`, "Sources" below), `null` for a
+build before. An architecture appears once its folder
 exists. A test build no newer than the stable one is still listed: the
 page decides what to offer.
 
@@ -354,6 +356,47 @@ scripts/publish-drivers.sh --key /root/keys/rustux-archive-2026.key --promote NA
 
 (`docs/DRIVERS.md` "Driver packages": the checkout's layout, the checks,
 rollback.)
+
+## Sources (0.3.0)
+
+The images and packages carry programs whose licences ask for their
+source beside them: NetSurf and MariaDB (GPL-2.0), the browser (GPL-2.0,
+with NetSurf), TinyCC (LGPL-2.1), Servo, SpiderMonkey, Helix and the
+crates they use (MPL-2.0). With GitHub on hold, every build publishes its
+sources beside its images (`scripts/make-sources.sh`, from `release.sh`
+before anything of the build is published):
+
+    html/rustica/source/V/rustux-V-src.tar.gz    this repository at the build's
+                                                 commit (git archive, without
+                                                 the built programs)
+    html/rustica/source/V/README.txt, SHA256SUMS what is where; README.txt
+                                                 names the third-party archive
+                                                 and its SHA-256
+    html/rustica/source/thirdparty/rustux-thirdparty-FP.tar.gz
+        what the build fetches and git does not keep: Servo's crates with
+        our changes, SpiderMonkey (rustux.patch applied), MariaDB's and
+        fmt's release archives, and the crates.io crates under a copyleft
+        licence a build used (about 270 MB; shared by the builds whose
+        README.txt names it)
+
+About 65 MB a build, and the third-party archive once until it changes.
+A build's folder stays while one of its images does (testing, stable or
+the archive); a third-party archive while a build names it
+(`release.sh`'s index step removes the rest). `releases.json` gives each
+image's `source`.
+
+The third-party archive is made where the browser and MariaDB are built
+(this machine, not production, which takes their programs prebuilt):
+`scripts/make-sources.sh --thirdparty DIR` writes it and its line in
+`userspace/ports/thirdparty-sources` (name, bytes, SHA-256), committed as
+`userspace/apps/prebuilt` is. When that line changes, the handoff carries
+the archive (in parts) and its `apply.sh` puts it in
+`/var/www/rustux.com/step/src/`, where `release.sh` takes it from, checked
+against git's SHA-256. If it is missing, `release.sh` stops before
+anything is built (`--dry-run` says so too).
+
+The apps (FoxDen) are published from the same commit as the release of
+their handoff, so a build's sources are the browser's too.
 
 ## Retiring a release: archive.rustux.com
 
