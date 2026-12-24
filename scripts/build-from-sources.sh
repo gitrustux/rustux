@@ -26,13 +26,15 @@
 # --compare DIR: what was published (a folder holding the release's .rpg
 #   files anywhere below it, e.g. a copy of html/download): each package
 #   built is compared with the published one of the same name, file by
-#   file, and the kernels and system images with the rustica-system
-#   package's.
+#   file (a version not published: with the newest one that is), and the
+#   kernels and system images with the rustica-system package's.
+# --compare-only: no build; the comparison alone, of an earlier run's
+#   --out (its report kept up to the comparison, which is made again).
 # Exit status 0 if every step built.
 set -u
 cd "$(dirname "$0")/.."
 TOP=$PWD
-TPA="" V="" ARCHS=x86_64 OUT=build-report COMPARE=""
+TPA="" V="" ARCHS=x86_64 OUT=build-report COMPARE="" ONLY=""
 while [ $# -gt 0 ]; do
     case $1 in
         --third-party) TPA=$2; shift 2 ;;
@@ -40,19 +42,30 @@ while [ $# -gt 0 ]; do
         --arch) ARCHS=$2; shift 2 ;;
         --out) OUT=$2; shift 2 ;;
         --compare) COMPARE=$2; shift 2 ;;
-        *) echo "build-from-sources: $1? (--third-party ARCHIVE, --version V, --arch LIST, --out DIR, --compare DIR)"; exit 2 ;;
+        --compare-only) ONLY=1; shift ;;
+        *) echo "build-from-sources: $1? (--third-party ARCHIVE, --version V, --arch LIST, --out DIR, --compare DIR, --compare-only)"; exit 2 ;;
     esac
 done
-[ -n "$TPA" ] && [ -f "$TPA" ] || { echo "build-from-sources: --third-party ARCHIVE (the rustux-thirdparty-*.tar.gz its README names)"; exit 2; }
+if [ -n "$ONLY" ]; then
+    [ -n "$COMPARE" ] || { echo "build-from-sources: --compare-only needs --compare DIR"; exit 2; }
+else
+    [ -n "$TPA" ] && [ -f "$TPA" ] || { echo "build-from-sources: --third-party ARCHIVE (the rustux-thirdparty-*.tar.gz its README names)"; exit 2; }
+fi
 [ -n "$V" ] || V=$(basename "$TOP" | sed -n 's/^rustux-//p')
 [ -n "$V" ] || { echo "build-from-sources: --version V (the folder is not rustux-V)"; exit 2; }
 mkdir -p "$OUT/logs" "$OUT/packages"
 OUT=$(cd "$OUT" && pwd)
-TPA=$(cd "$(dirname "$TPA")" && pwd)/$(basename "$TPA")
+[ -z "$TPA" ] || TPA=$(cd "$(dirname "$TPA")" && pwd)/$(basename "$TPA")
 [ -z "$COMPARE" ] || COMPARE=$(cd "$COMPARE" && pwd)
 R=$OUT/REPORT.txt
-: > "$R"
 FAILS=0
+K=$OUT/kernels
+if [ -n "$ONLY" ]; then
+    [ -f "$R" ] || { echo "build-from-sources: no $R (--compare-only: an earlier run's --out)"; exit 2; }
+    sed -i '/^--- against what was published/,$d; /^build-from-sources: /d' "$R"
+    sed -i '${/^$/d}' "$R"
+    FAILS=$(grep -c '^FAILED' "$R")
+fi
 say() { echo "$*" | tee -a "$R"; }
 # step NAME COMMAND...: its output in logs/NAME.log, a line in the report
 step() {
@@ -70,6 +83,8 @@ step() {
     fi
     return $rc
 }
+if [ -z "$ONLY" ]; then
+: > "$R"
 say "Rustica $V from its sources ($(date -u +%Y-%m-%dT%H:%MZ)), in $TOP"
 say "third-party archive: $(basename "$TPA") ($(sha256sum "$TPA" | cut -c1-16)...)"
 say "rustc: $(rustc -V 2>&1)"
@@ -174,6 +189,7 @@ done
 say ""
 n=$(grep -l -i -E "could not resolve|failed to connect|network is unreachable|temporary failure in name resolution|curl: \([0-9]+\)" "$OUT"/logs/*.log 2>/dev/null | wc -l)
 say "steps whose logs show a download tried: $n$( [ "$n" -gt 0 ] && echo " ($(grep -l -i -E "could not resolve|failed to connect|network is unreachable|temporary failure in name resolution|curl: \([0-9]+\)" "$OUT"/logs/*.log | xargs -n1 basename | sed 's/\.log$//' | tr '\n' ' '))")"
+fi
 
 # --- against what was published
 if [ -n "$COMPARE" ]; then
@@ -190,20 +206,32 @@ if [ -n "$COMPARE" ]; then
             elif cmp -s "$W/b/$f" "$W/p/$f"; then same=$((same + 1))
             else diff=$((diff + 1)); fi
         done < <(cd "$W/b" && find . -type f | sort)
-        echo "differs: $same files identical, $diff differ ($(while read -r f; do [ -f "$W/p/$f" ] && ! cmp -s "$W/b/$f" "$W/p/$f" && echo "${f#./}"; done < <(cd "$W/b" && find . -type f | sort) | grep -v '^files$\|^control$' | head -5 | tr '\n' ' ')), $only not in the published one"
+        echo "differs: $same files identical, $diff differ ($(while read -r f; do [ -f "$W/p/$f" ] && ! cmp -s "$W/b/$f" "$W/p/$f" && echo "${f#./}"; done < <(cd "$W/b" && find . -type f | sort) | head -5 | tr '\n' ' ' | sed 's/ $//')), $only not in the published one"
     }
     for b in "$OUT"/packages/*/*.rpg; do
         [ -f "$b" ] || continue
         p=$(find "$COMPARE" -name "$(basename "$b")" -type f 2>/dev/null | head -1)
+        if [ -n "$p" ]; then say "$(basename "$b"): $(pkgcmp "$b" "$p")"; continue; fi
+        # (NAME_VERSION_ARCH.rpg: the newest published version of NAME;
+        # the architecture x86_64 has a _ of its own)
+        arch=$(basename "$b" .rpg | sed -E 's/.*_(all|x86_64|aarch64|riscv64)$/\1/')
+        n=$(basename "$b" .rpg | sed -E 's/_[^_]+_(all|x86_64|aarch64|riscv64)$//')
+        p=$(find "$COMPARE" -name "${n}_*_$arch.rpg" -type f 2>/dev/null | awk -F/ '{ print $NF "\t" $0 }' | sort -V | tail -1 | cut -f2)
         if [ -z "$p" ]; then say "$(basename "$b"): not published"; continue; fi
-        say "$(basename "$b"): $(pkgcmp "$b" "$p")"
+        say "$(basename "$b"): not published; against $(basename "$p"): $(pkgcmp "$b" "$p")"
     done
     for a in x86_64 aarch64 riscv64; do
         [ -d "$K/$a" ] || continue
         p=$(find "$COMPARE" -name "rustica-system-${V}_${V}_$a.rpg" -type f 2>/dev/null | head -1)
-        [ -n "$p" ] || { say "rustica-system-$V ($a): not published"; continue; }
+        pv=$V
+        if [ -z "$p" ]; then
+            p=$(find "$COMPARE" -name "rustica-system-*_$a.rpg" -type f 2>/dev/null | awk -F/ '{ print $NF "\t" $0 }' | sort -V | tail -1 | cut -f2)
+            [ -n "$p" ] || { say "rustica-system-$V ($a): not published"; continue; }
+            pv=$(basename "$p" | sed 's/^rustica-system-\([^_]*\)_.*/\1/')
+            say "rustica-system-$V ($a): not published; against $pv's"
+        fi
         rm -rf "$W/s"; mkdir -p "$W/s"; tar -xzf "$p" -C "$W/s" data 2>/dev/null
-        for pair in "rustux.efi:rustux-$V.efi" "system.img:system-$V.img"; do
+        for pair in "rustux.efi:rustux-$pv.efi" "system.img:system-$pv.img"; do
             mine=${pair%%:*} theirs=$(find "$W/s" -name "${pair##*:}" -type f | head -1)
             [ -f "$K/$a/$mine" ] || { say "$a $mine: not built"; continue; }
             [ -n "$theirs" ] || { say "$a $mine: not in the published package"; continue; }

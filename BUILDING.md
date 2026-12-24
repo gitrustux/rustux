@@ -151,7 +151,17 @@ for each part) says what built and what did not, any download tried, and,
 against `html/download`, which packages, kernels and system images are
 the same as the published ones. The work folder takes about 60 GB.
 Builds from before 2026-12-24 have no `build-from-sources.sh` and an
-archive without `vendor/`.
+archive without `vendor/`. `--compare-only` makes the comparison again
+from an earlier run's report folder.
+
+Tried 2026-12-24 on this machine with `build-from-sources.sh` (not in
+Docker: none for this account; cargo offline, a fresh `HOME`, dead
+proxies), from `make-sources.sh`'s files at the commit that has it and
+the archive `rustux-thirdparty-7b6eaf3dce36f942`: all three
+architectures, about 75 minutes. Everything built but PHP (its parser:
+re2c, below) and MariaDB (`libgnutls28-dev` is not on this machine; the
+image has it), and so their two server packages; no download was tried.
+The run's own `run.sh` in Docker has not been tried.
 
 The first try, by hand:
 

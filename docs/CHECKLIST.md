@@ -88,6 +88,14 @@ Items under a hold are marked **(hold: ...)**.
     1.30.8-8, sqlite3 3.54.1-5, tcc 0.9.28~rc-3; run-server-test and
     run-tcc-test pass). Open: PHP (its parser needs re2c, which this
     machine still lacks), path-independent builds (after 0.3.0).
+  - `scripts/build-from-sources.sh` and, for the owner as root,
+    `scripts/source-build/run.sh` (Docker, `--network none`; BUILDING.md).
+    Tried here without Docker (all three architectures, from
+    make-sources' files and the new archive): all built but PHP's port
+    (no parser) and MariaDB's (no GnuTLS here) and their packages; no
+    download tried. run.sh itself untested (no Docker for this account).
+    The old archive (a4cdb83e) moved from `~/handoff/src` to the
+    scratchpad, the new one and its six 100 MB parts in its place.
   - The third-party archive moved from the scratchpad to
     `~/handoff/src/` (and its three parts to `~/handoff/src/parts/`),
     SHA-256 checked.
