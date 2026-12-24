@@ -59,7 +59,7 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   `/opt/share/licenses/PKG`, with COMPONENTS.txt and SOURCES.txt
   (`scripts/licenses.toml`, `make-licenses.sh`; `RELEASES.md`
   "Licences"). The apps (but the browser's 4.1.0-20, not published yet)
-  and the server packages have new versions for it. release.sh refuses to
+  and the server packages (fonts-cjk too) have new versions for it. release.sh refuses to
   build with stale licence files and to publish or promote a build
   without its sources.
 - `rpg update` warns about a plain `http://` source (M3); labd's log says
