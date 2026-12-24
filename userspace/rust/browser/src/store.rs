@@ -74,6 +74,9 @@ pub struct Settings {
     pub indexeddb: bool,
     /// The ad and tracker blocker (block.rs): on unless turned off
     pub block_ads: bool,
+    /// Offer to save passwords (passwords.rs; 0.3.0): off unless turned
+    /// on, since they are kept unencrypted. Those saved still fill in.
+    pub save_passwords: bool,
 }
 
 pub const ZOOMS: [i32; 13] = [30, 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
@@ -97,6 +100,7 @@ impl Settings {
             intersection_observer: true,
             indexeddb: true,
             block_ads: true,
+            save_passwords: false,
         };
         if let Ok(text) = std::fs::read_to_string(config_dir().join("browser.conf")) {
             for l in text.lines() {
@@ -119,6 +123,7 @@ impl Settings {
                     "intersection_observer" => s.intersection_observer = on,
                     "indexeddb" => s.indexeddb = on,
                     "block_ads" => s.block_ads = on,
+                    "save_passwords" => s.save_passwords = on,
                     _ => {}
                 }
             }
@@ -128,7 +133,7 @@ impl Settings {
 
     pub fn save(&self) {
         let text = format!(
-            "# The web browser's settings\nhome={}\nsearch={}\nbookmarks_bar={}\nstartup={}\njavascript={}\nimages={}\ncookies={}\ndo_not_track={}\nreferer={}\nzoom={}\nfont_size={}\nrenderer={}\nintersection_observer={}\nindexeddb={}\nblock_ads={}\n",
+            "# The web browser's settings\nhome={}\nsearch={}\nbookmarks_bar={}\nstartup={}\njavascript={}\nimages={}\ncookies={}\ndo_not_track={}\nreferer={}\nzoom={}\nfont_size={}\nrenderer={}\nintersection_observer={}\nindexeddb={}\nblock_ads={}\nsave_passwords={}\n",
             self.home,
             self.engine,
             self.bookmarks_bar as u8,
@@ -143,7 +148,8 @@ impl Settings {
             self.renderer,
             self.intersection_observer as u8,
             self.indexeddb as u8,
-            self.block_ads as u8
+            self.block_ads as u8,
+            self.save_passwords as u8
         );
         let _ = std::fs::write(config_dir().join("browser.conf"), text);
     }

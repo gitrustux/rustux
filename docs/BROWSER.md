@@ -604,6 +604,13 @@ own data folder (its sandbox's; the file 0600), not encrypted: whoever
 can read your files can read them, as with other browsers without a main
 password. Servo only (not the NetSurf engine).
 
+Since 4.1.0-20 (0.3.0) nothing is offered unless **Settings > Privacy >
+Offer to save passwords** is on (`save_passwords=1` in `browser.conf`; off
+by default, the reason under it: they are not encrypted). Passwords
+saved before still fill in, and Library > Passwords still lists them.
+`run-browser-test.sh` step 13 checks both: no offer by default, then with
+the setting on Save, and the next start fills them in.
+
 ## Search results through a redirect (2026-12-04)
 
 DuckDuckGo's HTML page links each result through its redirect,

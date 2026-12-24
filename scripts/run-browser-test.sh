@@ -1129,9 +1129,19 @@ mon('sendkey alt-f4')
 time.sleep(2)
 browser_ended('/tmp/ns9b.log')
 
-# 13. Saved passwords (2026-12-09): a sign-in page sent, the bar under
-# the page offers to save it, Save; the browser started again fills in the
-# site's sign-in fields
+# 13. Saved passwords (2026-12-09): by default (0.3.0) a sign-in page sent
+# is not offered; with Settings > Privacy > "Offer to save passwords" on
+# (save_passwords=1), the bar under the page offers to save it, Save; the
+# browser started again fills in the site's sign-in fields
+console('browser https://10.0.2.2:%s/login.html > /tmp/ns10a.log 2>&1 &' % HS)
+desktop()
+wait_colour(0x405060, 30000, 60)
+time.sleep(10)
+mon('sendkey alt-f4')
+n = console('for i in $(seq 60); do grep -q ended /tmp/ns10a.log && break; sleep 1; done; echo OFFERS-$(grep -c "passwords: offered" /tmp/ns10a.log)-END', 3)
+m = wait(r'OFFERS-(\d+)-END', 90, n)
+check(m is not None and m.group(1) == '0', 'by default a sign-in form sent is not offered to be saved (passwords unencrypted)')
+console('mkdir -p /root/.config/apps/org.rustica.browser; echo save_passwords=1 >> /root/.config/apps/org.rustica.browser/browser.conf')
 console('browser https://10.0.2.2:%s/login.html > /tmp/ns10.log 2>&1 &' % HS)
 desktop()
 wait_colour(0x405060, 30000, 60)

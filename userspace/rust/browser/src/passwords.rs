@@ -13,7 +13,9 @@
 //! browser its own; the file 0600): site, user name, password, each
 //! base64, a line each; sites never to offer for in passwords-never.txt.
 //! Not encrypted: whoever can read the user's files can read them, as
-//! with other browsers without a main password. Nothing is offered or
+//! with other browsers without a main password. So nothing is offered
+//! unless Settings > Privacy > "Offer to save passwords" is on (OFFER;
+//! off by default, 0.3.0); those saved before still fill in. Nothing is offered or
 //! filled in a private window. A message from a page names no site: the
 //! site is always the address of the page that sent it (top level only),
 //! and only https pages (or this computer's) are filled in.
@@ -40,6 +42,9 @@ pub struct Offer {
     /// A password kept for this site and user already (an update)
     pub update: bool,
 }
+
+/// Whether a sent password is offered to be saved (the setting)
+pub static OFFER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 thread_local!(static OFFERS: RefCell<Vec<Offer>> = const { RefCell::new(Vec::new()) });
 
@@ -165,7 +170,7 @@ pub fn message(msg: &str, page: Option<&url::Url>, private: bool) -> Option<Stri
     }
     if let Some(json) = rest.strip_prefix("save ") {
         let (Some(user), Some(pass)) = (json_field(json, "u"), json_field(json, "p")) else { return Some(String::new()) };
-        if pass.is_empty() || is_never(&site) {
+        if pass.is_empty() || is_never(&site) || !OFFER.load(std::sync::atomic::Ordering::Relaxed) {
             return Some(String::new());
         }
         let kept = list();

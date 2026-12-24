@@ -3,6 +3,7 @@
 ## 0.3.0
 
 - Choose several icons on the desktop as on other desktops: a rectangle dragged on the empty desktop, Ctrl or Shift and a click, Ctrl+A; open, cut, copy, trash or drag them together. In Files, a rectangle from beside the names; Files and the desktop share copy and paste.
+- Web Browser: it no longer offers to save passwords unless you turn that on (Settings > Privacy), as saved passwords are not encrypted. Those saved before are still filled in.
 
 ## 0.2.62
 

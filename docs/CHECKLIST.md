@@ -66,7 +66,10 @@ Blockers before 0.3.0:
 - [ ] Source beside the binaries: NetSurf (GPL-2) and Servo (MPL-2.0),
   and every other port whose licence asks for it, either through GitHub
   (hold: GitHub, to lift for the release) or as source tarballs beside
-  the images.
+  the images. Made 2026-12-24 (b78680bb): `scripts/make-sources.sh`,
+  `release.sh` step 2b, `RELEASES.md` "Sources"; to do: a
+  `release.sh --test` run with it, and the next handoff carries the
+  third-party archive (270 MB, in parts) into `step/src`.
 - [ ] The pre-release review (step 3 above).
 - [x] Selecting several items, as other desktops do (the owner, on the PC,
   2026-12-24). Done 2026-12-24: the desktop and Files, `scripts/run-select-test.sh`
@@ -85,10 +88,13 @@ Blockers before 0.3.0:
     owner's decision, 2026-12-24).
 
 In the release notes, or fixed first:
-- [ ] Saved browser passwords are plain text: saving off by default until
-  they are encrypted (section 6), or a clear warning.
+- [x] Saved browser passwords are plain text: saving off by default until
+  they are encrypted (section 6), or a clear warning. Done 2026-12-24:
+  Web Browser 4.1.0-20, Settings > Privacy > "Offer to save passwords",
+  off, the reason beside it (`run-browser-test.sh` 96 checks).
 - [ ] arm64 and riscv64: `getrandom` is not strong enough for keys
-  (section 8): the images called previews. Done in 0.2.62 (2026-12-23):
+  (section 8): the images called previews. The 0.3.0 notes drafted in
+  `INFO.md` "0.3.0" (this item, the next and the rough spots). Done in 0.2.62 (2026-12-23):
   `sshd` refuses to run there (exit 78, not restarted, no host key made)
   until `RNDR`/`Zkr` are read; the notes must say so, and that sshd is
   off by default on the Desktop edition, on for the Server.

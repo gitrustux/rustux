@@ -27,7 +27,42 @@ stable once tried, all architectures with the same number from one run
 
 ---
 
-## 0.2.62 (2026-12-23, handoff `_step62`, not published yet)
+## 0.3.0 (in progress: the first public stable release)
+
+The path and the blockers: `CHECKLIST.md` 1b. Done so far:
+- **Several items chosen at once** (the owner's request, 2026-12-24): on
+  the desktop a rectangle dragged on empty space, Ctrl+click, Shift+click,
+  Shift+arrows, Ctrl+A; open, cut, copy, trash or drag them together. In
+  Files the rectangle from beside the names or below the rows, and a drag
+  of several chosen rows takes them all (it took one). Files and the
+  desktop share Cut, Copy and Paste. Pointer events carry the modifier
+  keys (`RX_WINDOW_PTR_MODS`). `run-select-test.sh` (`SESSION.md`,
+  `APPS.md`).
+- **Saved browser passwords** (Web Browser 4.1.0-20): no longer offered by
+  default, as they are kept unencrypted; Settings > Privacy > "Offer to
+  save passwords" turns it on, with the reason beside it; passwords saved
+  before still fill in.
+- **Sources beside the binaries**: every build publishes its sources
+  (`html/rustica/source/V/`, and the third-party archive they share),
+  `scripts/make-sources.sh` from `release.sh` (`RELEASES.md` "Sources").
+- The installer's disk list fits its frame (the owner's laptop: the NVMe
+  line and the partitions' types were cut off).
+
+What the 0.3.0 notes must say (besides the above):
+- arm64 and riscv64 are previews: their random numbers are not strong
+  enough for keys yet (no `RNDR`/`Zkr`), so `sshd` refuses to run there
+  (exit 78, not restarted, no host key made).
+- `sshd` is off by default on the Desktop edition, on for the Server.
+  Systems installed before 0.2.62 keep their setting (`svc disable sshd`
+  turns it off); an older arm64 or riscv64 install starts the refusing
+  sshd until its start limit, then shows it failed (`svc disable sshd`).
+  A host key made before 0.2.62 on arm64 or riscv64 came from the weak
+  source: remove `/etc/ssh/ssh_host_ed25519_key*` there.
+- Known rough spots: MariaDB's error at every start (the fix
+  unconfirmed), the app hang after the Image Viewer, Gmail and Drive in
+  the browser.
+
+## 0.2.62 (2026-12-24: testing at 01:19Z, promoted to stable the same day; handoffs `_step62`, `_step62b`)
 
 Planned as 0.2.62 and 0.2.63 (`docs/design/plan-0.2.62.md`): one build
 carries both. Built from main (riscv64-r1 fast-forwarded into it; the

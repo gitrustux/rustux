@@ -92,6 +92,7 @@ impl Browser {
         ns::option("font_size", s.font_size);
         ns::option("font_min_size", (s.font_size * 2 / 3).max(60));
         ns::option("clear_cookies_on_exit", (s.cookies == "session") as i32);
+        crate::passwords::OFFER.store(s.save_passwords, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn settings_changed(&mut self) {
@@ -326,6 +327,16 @@ impl Browser {
             say(&format!("setting images {}", im as u8));
         }
         ui.dim_label("Pages loaded from now on follow these; Reload a page to apply them to it.");
+        ui.space(10.0);
+
+        ui.heading("Passwords");
+        let mut sp = self.settings.save_passwords;
+        if ui.checkbox(&mut sp, "Offer to save passwords") {
+            self.settings.save_passwords = sp;
+            self.settings_changed();
+            say(&format!("setting save_passwords {}", sp as u8));
+        }
+        ui.dim_label("Saved passwords are kept unencrypted in your files: anyone who can read them can read the passwords. Those saved already are still filled in (Library > Passwords lists and removes them).");
         ui.space(10.0);
 
         ui.heading("Tracking");
