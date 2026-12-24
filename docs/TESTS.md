@@ -919,7 +919,11 @@ root here, so nothing else would stop them). Only Abacus reaches the
 test's server at 10.0.2.2, reads and writes `~/Documents`, and has
 `/svc/lab-app` in its view (`appctl view`) and an answer from it to
 `status` (`rx_lab_app`; Aardvark gets ENOENT).
-Both windows come. As a control, the same `sandtest` started at the
+Both windows come. The compositor (0.3.0): with the clipboard set at the
+console and no window of their own focused, neither gets the clipboard
+nor a screenshot (`EPERM`) nor sets the clipboard; focused, each reads
+it; neither becomes the panel; of 9 more windows each gets 7 (8 at
+most). As a control, the same `sandtest` started at the
 console without `appctl` must fail most of its checks.
 
 ## Apps repository test (FoxDen step FD3)

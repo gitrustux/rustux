@@ -13,6 +13,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <rustux/process.h>
@@ -295,6 +297,57 @@ static void protect_race(void) {
     check("vmar_protect against an unmap: nothing left in the page tables", mapped > 0 && prot_stale == 0);
 }
 
+// One thread started by two threads at once (the 0.3.0 race search): the
+// loser's id stayed in the process's list of threads, so the process never
+// ended. Done in a child (fork), which must then exit in time.
+#define START_ROUNDS 300
+static rx_handle_t start_th;
+static volatile int start_go, start_ok;
+static uint8_t start_stack[START_ROUNDS][1024] __attribute__((aligned(16)));
+static int start_round;
+static void start_entry(void) { rx_thread_exit(); }
+static void *start_racer(void *a) {
+    (void)a;
+    while (!__atomic_load_n(&start_go, __ATOMIC_ACQUIRE)) {}
+    uint64_t sp = (uint64_t)(uintptr_t)(start_stack[start_round] + sizeof start_stack[0] - 16);
+    if (rx_thread_start(start_th, (uint64_t)(uintptr_t)start_entry, sp, 0, 0) == RX_OK)
+        __atomic_add_fetch(&start_ok, 1, __ATOMIC_SEQ_CST);
+    return 0;
+}
+static void start_race(void) {
+    pid_t child = fork();
+    if (child == 0) {
+        int bad = 0;
+        for (start_round = 0; start_round < START_ROUNDS; start_round++) {
+            if (rx_thread_create(rx_proc_self, "racer", 5, 0, &start_th) != RX_OK) { bad = 1; break; }
+            start_go = 0;
+            start_ok = 0;
+            pthread_t a, b;
+            pthread_create(&a, 0, start_racer, 0);
+            pthread_create(&b, 0, start_racer, 0);
+            __atomic_store_n(&start_go, 1, __ATOMIC_RELEASE);
+            pthread_join(a, 0);
+            pthread_join(b, 0);
+            bad |= start_ok != 1;
+            rx_handle_close(start_th);
+        }
+        _exit(bad ? 2 : 0);
+    }
+    int st = -1, gone = 0;
+    for (int i = 0; i < 300 && child > 0 && !gone; i++) {
+        gone = waitpid(child, &st, WNOHANG) == child;
+        if (!gone) usleep(20000);
+    }
+    if (child > 0 && !gone) {
+        printf("  (the child did not end in 6 s)\n");
+        // (killed; on the old kernel it never ends, so not waited for long)
+        kill(child, SIGKILL);
+        for (int i = 0; i < 100 && waitpid(child, &st, WNOHANG) != child; i++) usleep(20000);
+    }
+    check("a thread started by two threads at once: started once, the process still ends",
+          child > 0 && gone && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+
 int main(void) {
     printf("threadtest: threads, locks and thread-local storage\n");
     pthread_t t[8];
@@ -439,6 +492,7 @@ int main(void) {
     channel_race();
     unmap_race();
     protect_race();
+    start_race();
 
     printf("threadtest: %d passed, %d failed\n", passed, failed);
     return failed;

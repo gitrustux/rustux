@@ -264,6 +264,7 @@ m1 = re.search(r'sandtest: %s passed (\d+) of (\d+)' % re.escape(P), out)
 m2 = re.search(r'sandtest: %s passed (\d+) of (\d+)' % re.escape(F), out)
 check(m1 is not None and m1.group(1) == m1.group(2), 'Aardvark (no permissions): every check passes (%s)' % (m1.group(0) if m1 else 'no result'))
 check(m2 is not None and m2.group(1) == m2.group(2), 'Abacus (network, files:documents, lab): every check passes (%s)' % (m2.group(0) if m2 else 'no result'))
+check(out.count('sandtest: window-limit ok') == 2, 'the compositor: 8 windows at most for an app in its sandbox (each opened 9 more: 7 came)')
 check(len(reached) == 1, 'only Abacus reached 10.0.2.2 (%d connections)' % len(reached))
 out = console('logs | grep -c "an app in its sandbox cannot be the desktop or the panel"; logs | grep -c "screenshot: refused to an app in its sandbox"; clip; echo COMP-DONE', 6, r'COMP-DONE\r?\n')
 check(re.search(r'\n2\r?\n2\r?\nsandclip\r?\nCOMP-DONE', out) is not None,

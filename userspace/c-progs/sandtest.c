@@ -14,7 +14,8 @@
 // clipboard holds TEXT; without a focused window of its own it must get
 // neither the clipboard nor a screenshot, nor set the clipboard, and with
 // its window focused it gets TEXT (its window then asks to be the panel,
-// which must be refused: the test sees it stay where it is). Each check prints "sandtest: NAME ok"
+// which must be refused: the test sees it stay where it is), and of 9
+// more windows 7 open (8 at most). Each check prints "sandtest: NAME ok"
 // or "... FAIL (why)"; the summary ("sandtest: APP_ID passed N of M")
 // goes to the standard output and to $XDG_DATA_HOME/result. Then it shows
 // a window of `color` for `hold` seconds.
@@ -212,6 +213,16 @@ int main(int argc, char **argv) {
             n = rx_window_clipboard_get(&win, cb, sizeof cb);
             check("clipboard-focused", n == (int)strlen(clip) && !strcmp(cb, clip), n >= 0 ? cb : "no answer");
             rx_window_set_role(&win, RX_WINDOW_ROLE_PANEL);
+            // 8 windows at most in the sandbox: 7 more, then refused
+            static rx_window_t extra[9];
+            int made = 0, refused = 0;
+            for (int i = 0; i < 9; i++) {
+                int r2 = rx_window_create(&extra[made], wx + 4 + 2 * i, wy + 4, 16, 16, id);
+                if (r2 == 0) made++;
+                else refused++;
+            }
+            check("window-limit", made == 7 && refused == 2, "not 8 windows in all");
+            while (made > 0) rx_window_destroy(&extra[--made]);
         }
     }
 

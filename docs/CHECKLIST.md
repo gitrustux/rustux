@@ -145,7 +145,9 @@ Blockers before 0.3.0:
       without the fix; fixed (under the lock), 0 with it.
     - Two threads starting one thread at once: the loser's id stayed in
       the process's list, so the process never ended. Fixed by reading
-      (`forget_thread`), not tested.
+      (`forget_thread`). `threadtest` checks it (300 rounds in a child
+      that must then end): the child never ended without the fix (not
+      even killed), it passes with it.
     - Sockets, channel writes (handles taken under the table's lock),
       waits (registered before looking; a wake-up is kept until the
       block), interrupts (the table's slot cleared under its lock before
@@ -170,7 +172,7 @@ Blockers before 0.3.0:
     compositor refuses `SET_ROLE` from one, gives it the clipboard and
     screenshots only while one of its windows has the focus or in the
     10 s after Print Screen, and 8 windows at most. `run-sandbox-test.sh`
-    checks it. Left: a sandboxed app can still go full screen (and draw
+    checks it (the window limit too: each app opens 9 more, 7 come). Left: a sandboxed app can still go full screen (and draw
     what it likes there) and lock the screen.
     Changed for the user: `appctl run org.rustica.screenshot --now`
     typed in a terminal is refused (no window, no Print Screen); Print
