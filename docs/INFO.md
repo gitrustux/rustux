@@ -90,6 +90,10 @@ old main tagged `pre-ff-main`).
   version order the only one the scripts use (`run-version-order-test.sh`).
 - The lab builder accepts only `0.N.N` (or a development build's `0.N`)
   versions and refuses others with a clear error.
+- `release.sh` takes each split kernel's system image from the build's
+  own output, so a second run at one commit (after a stop) finds it; the
+  lab builder's self-test reads only SDK folders, not the tarballs
+  beside them.
 - `release.sh` refuses, in its first checks (`--dry-run` too), a server
   package already published with other contents; jstest 153.8.0-5 (its
   program rebuilt against the new C library).

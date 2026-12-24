@@ -22,18 +22,29 @@ U=labbuild
 H=/var/lib/labbuild
 say() { printf '\033[1m== %s\033[0m\n' "$*"; }
 bad() { printf '\033[1;31m!! %s\033[0m\n' "$*"; }
-[ "$(id -u)" = 0 ] || { bad "setup.sh runs as root"; exit 1; }
 
+# The newest SDK in DIR: its folders rustica-sdk-V/ (as labbuildd reads
+# them; the rustica-sdk-V.tar.gz beside each is the download, not an SDK),
+# V 0.N.N or a development build's 0.N alone (2026-12-23: another form is
+# refused, never sorted by a guess; 0.2.62's first self-test took the
+# tarballs' names for versions). `setup.sh --newest-sdk DIR` prints it
+# (run-version-order-test.sh)
+newest_sdk() {
+    local vs badv v
+    vs=$(ls -d "$1"/rustica-sdk-*/ 2>/dev/null | sed -n 's|.*/rustica-sdk-\(.*\)/$|\1|p')
+    badv=$(printf '%s\n' $vs | grep -vxE '0\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?' || true)
+    [ -z "$badv" ] || { bad "SDK versions not of the form 0.N.N (as 0.2.62) or 0.N in $1: $(echo $badv): refused (nothing sorted)"; return 1; }
+    v=$(printf '%s\n' $vs | grep -v '^$' | sed 's/^0\.[0-9]*$/&.-1/' | sort -t. -k2,2n -k3,3n | sed 's/\.-1$//' | tail -1)
+    [ -n "$v" ] || { bad "no SDK in $1 (release.sh makes one)"; return 1; }
+    echo "$v"
+}
+if [ "${1:-}" = --newest-sdk ]; then newest_sdk "${2:?--newest-sdk DIR}"; exit; fi
+[ "$(id -u)" = 0 ] || { bad "setup.sh runs as root"; exit 1; }
 if [ "${1:-}" = --self-test ]; then
     R=${2:-$PWD}
     say "The builder's self-test"
     systemctl is-active --quiet labbuildd || { bad "labbuildd is not running (systemctl status labbuildd)"; exit 1; }
-    # (0.N.N, or 0.N for a development build, alone, 2026-12-23: another form is refused, never sorted by a guess)
-    VS=$(ls "$H/sdk" 2>/dev/null | sed -n 's/^rustica-sdk-//p')
-    BADV=$(printf '%s\n' $VS | grep -vxE '0\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?' || true)
-    [ -z "$BADV" ] || { bad "SDK versions not of the form 0.N.N (as 0.2.62) or 0.N in $H/sdk: $(echo $BADV): refused (nothing sorted)"; exit 1; }
-    V=$(printf '%s\n' $VS | sed 's/^0\.[0-9]*$/&.-1/' | sort -t. -k2,2n -k3,3n | sed 's/\.-1$//' | tail -1)
-    [ -n "$V" ] || { bad "no SDK in $H/sdk (release.sh makes one)"; exit 1; }
+    V=$(newest_sdk "$H/sdk") || exit 1
     T=$(mktemp -d)
     TOK=$(sudo -u $U python3 "$H/bin/labbuildd.py" token new self-test | tail -1)
     # a Rust driver for QEMU's edu device (edu-rs on rustica-driver), and the

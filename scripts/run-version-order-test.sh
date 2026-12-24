@@ -168,6 +168,17 @@ post() { curl -s -H "X-Lab-Token: $TOK" -H "X-Lab-Target: $1" --data-binary @"$W
 check 'post 0.2.9 | grep -q "\"sdk\": \"0.2.9\""' "labbuildd: a 0.2.9 system gets the 0.2.9 SDK, not 0.2.10"
 check 'post 0.2.62 | grep -q "\"sdk\": \"0.2.10\""' "labbuildd: a 0.2.62 system gets the 0.2.10 SDK (the newest not newer)"
 check 'post 0.1 | grep -q "\"sdk\": \"0.1\""' "labbuildd: a development system (0.1) gets the 0.1 SDK"
+# setup.sh's self-test: the newest SDK folder; the download tarballs beside
+# them (rustica-sdk-V.tar.gz) are not SDKs (2026-12-23: 0.2.62's first
+# self-test refused them as versions)
+SD=$W/setup-sdk; mkdir -p "$SD/a" "$SD/b" "$SD/c"
+for v in 0.2.42 0.2.57 0.2.58 0.2.61 0.2.62; do : > "$SD/a/rustica-sdk-$v.tar.gz"; done
+for v in 0.2.58 0.2.61 0.2.62; do mkdir "$SD/a/rustica-sdk-$v"; done
+for v in 0.1 0.2.9 0.2.10; do mkdir "$SD/b/rustica-sdk-$v"; : > "$SD/b/rustica-sdk-$v.tar.gz"; done
+mkdir "$SD/c/rustica-sdk-0.2.9" "$SD/c/rustica-sdk-0.2.62-1"
+check '[ "$(bash scripts/lab-builder/setup.sh --newest-sdk "$SD/a")" = 0.2.62 ]' "setup.sh: the newest SDK folder (0.2.62), the tarballs beside them left out"
+check '[ "$(bash scripts/lab-builder/setup.sh --newest-sdk "$SD/b")" = 0.2.10 ]' "setup.sh: 0.2.10 after 0.2.9 and 0.1"
+check '! bash scripts/lab-builder/setup.sh --newest-sdk "$SD/c" > "$W/out" 2>&1 && grep -q "0.2.62-1: refused" "$W/out"' "setup.sh: an SDK folder of another form refused, nothing sorted"
 check 'post 0.2.62-1 | grep -q "of the form 0.N.N"' "labbuildd: a system version 0.2.62-1 refused, saying why"
 kill "$LPID" 2>/dev/null; wait "$LPID" 2>/dev/null
 { cat userspace/bin/rpg; printf 'RUSTICA-SDK-STAMP 0.2.62-1\0'; } > "$W/stamped"   # (a real ELF)

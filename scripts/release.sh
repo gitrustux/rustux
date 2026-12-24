@@ -501,14 +501,38 @@ boot_drivers() {   # ARCH: sets BOOT_DRIVERS
     BOOT_DRIVERS=$PWD/target/boot-drivers/$1
     scripts/boot-drivers.sh "${PUB_ARGS[@]}" --arch "$1" "$DRIVERS_DIR" "$BOOT_DRIVERS" || die "the boot drivers for $1 (above): nothing was built"
 }
+# split_build IMAGE CARGO-ARGS...: cargo build of the split kernel, its
+# system image copied to IMAGE from the build script's OUT_DIR
+# (bootfs.img: the bytes build.rs writes beside the kernel as system.img).
+# cargo names that OUT_DIR even when the kernel is up to date, while the
+# system.img beside it comes only when build.rs runs (2026-12-23: the
+# second release.sh run at one commit, after the first stopped at
+# publishing, found the split kernel fresh and no system.img)
+split_build() {
+    local img=$1 od
+    shift
+    od=$(cargo build "$@" --message-format=json-render-diagnostics | python3 -I -c '
+import json, sys
+out = ""
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("reason") == "build-script-executed" and "#rustux@" in m.get("package_id", ""):
+        out = m["out_dir"]
+print(out)') || return 1
+    [ -n "$od" ] && [ -s "$od/bootfs.img" ] || { echo "release: no system image in the kernel build's output (${od:-cargo named none})"; return 1; }
+    cp "$od/bootfs.img" "$img"
+}
 kernels() {   # TRIPLE
     local t=$1 k=target/release-kernels/$1 BOOT_DRIVERS
     rm -rf "$k"; mkdir -p "$k"
     boot_drivers "${t%%-*}"
     export RUSTUX_BOOT_DRIVERS=$BOOT_DRIVERS
     # RUSTICA_VERSION: the build's number in /etc/os-release (build.rs)
-    RUSTICA_VERSION="$V" cargo build --release --bin rustux --features "uefi_kernel split_image" --target "$t" || die "the $t kernel (split_image) did not build"
-    cp target/"$t"/release/rustux.efi target/"$t"/release/system.img "$k/" || die "no $t split kernel and system.img"
+    RUSTICA_VERSION="$V" split_build "$k/system.img" --release --bin rustux --features "uefi_kernel split_image" --target "$t" || die "the $t kernel (split_image) did not build"
+    cp target/"$t"/release/rustux.efi "$k/" || die "no $t split kernel"
     [ "$(stat -c %s "$k/rustux.efi")" -lt $((32 * 1024 * 1024)) ] || die "the $t split kernel still carries its image"
     RUSTICA_VERSION="$V" cargo build --release --bin rustux --features uefi_kernel --target "$t" || die "the $t kernel did not build"
     # (the full build leaves the split build's system.img: not beside a full kernel)
@@ -525,9 +549,8 @@ kernels_riscv64() {
     rm -rf "$k"; mkdir -p "$k"
     boot_drivers riscv64
     export RUSTUX_BOOT_DRIVERS=$BOOT_DRIVERS
-    RUSTICA_VERSION="$V" RUSTC_BOOTSTRAP=1 cargo build "${RV_BUILD[@]}" --bin rustux --features "uefi_kernel split_image" || die "the riscv64 kernel (split_image) did not build"
+    RUSTICA_VERSION="$V" RUSTC_BOOTSTRAP=1 split_build "$k/system.img" "${RV_BUILD[@]}" --bin rustux --features "uefi_kernel split_image" || die "the riscv64 kernel (split_image) did not build"
     python3 scripts/elf2efi.py "$r/rustux" "$k/rustux.efi" >/dev/null || die "elf2efi: the riscv64 split kernel"
-    cp "$r/system.img" "$k/" || die "no riscv64 system.img"
     [ "$(stat -c %s "$k/rustux.efi")" -lt $((32 * 1024 * 1024)) ] || die "the riscv64 split kernel still carries its image"
     RUSTICA_VERSION="$V" RUSTC_BOOTSTRAP=1 cargo build "${RV_BUILD[@]}" --bin rustux --features uefi_kernel || die "the riscv64 kernel did not build"
     rm -f "$r/system.img"
