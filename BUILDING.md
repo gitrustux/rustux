@@ -141,7 +141,10 @@ in `userspace/build/src/`); then `userspace/build.sh`,
 kernels (`RUSTICA_VERSION=V`), `scripts/build-apps.sh` and
 `scripts/make-server-packages.sh`.
 
-What the published files lack today, each found by the build stopping:
+What the published files lacked then, each found by the build stopping
+(the first three are in the third-party archive since 2026-12-24,
+`rustux-thirdparty-7b6eaf3dce36f942`; `scripts/build-from-sources.sh`
+puts them in place and runs the whole build):
 
 - the crates from crates.io under a permissive licence (1,675 crates
   with the toolchain's own and the SpiderMonkey glue crates' lock files;

@@ -76,6 +76,18 @@ Items under a hold are marked **(hold: ...)**.
     the archive's contents, PHP's parser, rebuilding the server
     programs at the release commit, `libgnutls28-dev` and `re2c` on the
     build machine (the owner's choices).
+  - The owner's answers (2026-12-24, third round): the third-party
+    archive now carries every crates.io crate (`vendor/`, 1,675, made
+    with a CARGO_HOME of its own: cargo's registry here unchanged), the
+    original mozjs_sys and Servo `.crate` files (`downloads/`) and
+    Helix's grammars (`helix-grammars/`): 585 MB,
+    `rustux-thirdparty-7b6eaf3dce36f942`. A server package built at an
+    older commit gets that commit's tree beside the build's
+    (`make-sources.sh`; MariaDB, not rebuilt: 2fa52056's). nginx,
+    SQLite and TinyCC rebuilt with the current C library (nginx
+    1.30.8-8, sqlite3 3.54.1-5, tcc 0.9.28~rc-3; run-server-test and
+    run-tcc-test pass). Open: PHP (its parser needs re2c, which this
+    machine still lacks), path-independent builds (after 0.3.0).
   - The third-party archive moved from the scratchpad to
     `~/handoff/src/` (and its three parts to `~/handoff/src/parts/`),
     SHA-256 checked.

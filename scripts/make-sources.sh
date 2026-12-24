@@ -17,7 +17,14 @@
 #    server/bin), README.txt (what is where, the third-party archive named
 #    with its SHA-256), PACKAGES.txt (the server packages built from it,
 #    NAME VERSION: publish-repo.sh --sources keeps those versions in the
-#    pool) and SHA256SUMS. --commit C (0.3.0: the builds published before
+#    pool) and SHA256SUMS. A server package's programs are committed
+#    (userspace/server/bin) and were built at the commit that last changed
+#    them; when the C library, a library port, its own port or its Rust
+#    package (userspace/rust/NAME) changed after it, that commit's
+#    tree goes beside the build's (rustux-COMMIT12-src.tar.gz, the same
+#    git archive), and README.txt names it for the package (2026-12-24,
+#    the owner: MariaDB, not rebuilt, published with the sources it was
+#    built from). --commit C (0.3.0: the builds published before
 #    sources were, from BUILDS.txt's commit, release.sh --sources V): that
 #    commit instead of HEAD. A commit from before the third-party list
 #    (userspace/ports/thirdparty-sources) either fetched nothing (no
@@ -44,9 +51,19 @@
 #    and the crates from crates.io under a copyleft licence (GPL, LGPL,
 #    MPL, EPL, CDDL, with no permissive choice beside it) that a build used
 #    (from each Rust package's Cargo.lock, the crates cargo's registry has
-#    unpacked). FP: 16 hex digits of a SHA-256 over every file in it, so
-#    the same sources give the same name. Its line (name, bytes, SHA-256)
-#    is written into userspace/ports/thirdparty-sources: commit it.
+#    unpacked). Since 2026-12-24 (the owner: a build from the published
+#    files alone, with no network) also: vendor/, every crates.io crate
+#    the Cargo.lock files name (rboot's, userspace/rust's, the
+#    toolchain's own standard library's for -Zbuild-std, and those of the
+#    crates whose build scripts run cbindgen on their own Cargo.lock:
+#    SpiderMonkey's glue crates), as cargo vendor writes them, made with
+#    a CARGO_HOME of its own (cargo's registry here unchanged: what
+#    make-licenses.sh reads); downloads/, the crates.io files the mozjs
+#    and servo recipes start from; helix-grammars/, the grammar tarballs
+#    of userspace/rust/helix/grammars.list. FP: 16 hex digits of a SHA-256
+#    over every file in it, so the same sources give the same name. Its
+#    line (name, bytes, SHA-256) is written into
+#    userspace/ports/thirdparty-sources: commit it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { echo "make-sources: $*" >&2; exit 1; }
@@ -174,6 +191,45 @@ if [ "${1:-}" = --thirdparty ]; then
     cp -a $B/servo-crates "$TP/servo-crates"
     tar -C $B --exclude=target -cf - mozjs_sys | tar -C "$TP" -xf -
     cp "$MARIADB" "$FMT" "$TP/archives/"
+    # (2026-12-24) the recipes' crates.io files, as they check them
+    mkdir -p "$TP/downloads"
+    MV=$(sed -n 's/^V=//p' userspace/ports/mozjs/recipe.sh | head -1)
+    for c in "mozjs_sys-$MV" $(sed -n '/^CRATES="/,/^"/{/^[a-z]/{s/ /-/;p}}' userspace/ports/servo/recipe.sh); do
+        [ -f "$B/downloads/$c.crate" ] || die "no $B/downloads/$c.crate (the mozjs and servo recipes fetch it)"
+        cp "$B/downloads/$c.crate" "$TP/downloads/"
+    done
+    # Helix's grammars, as fetch-grammars.sh checks them
+    mkdir -p "$TP/helix-grammars"
+    while read -r _ repo rev _ _; do
+        g=$B/helix-grammars/${repo//\//_}-$rev.tar.gz
+        [ -f "$g" ] || die "no $g (userspace/rust/helix/fetch-grammars.sh fetches it)"
+        [ -f "$TP/helix-grammars/${g##*/}" ] || cp "$g" "$TP/helix-grammars/"
+    done < <(grep -v '^\s*\(#\|$\)' userspace/rust/helix/grammars.list)
+    # Every crate: cargo vendor with a CARGO_HOME of its own (the registry
+    # here copied in, the rest fetched), twice: the second time with the
+    # crates whose build scripts run cbindgen on their own Cargo.lock
+    command -v cargo >/dev/null || die "cargo is needed"
+    CH=$T/cargo-home
+    mkdir -p "$CH/registry"
+    for r in index cache; do
+        [ -d "${CARGO_HOME:-$HOME/.cargo}/registry/$r" ] && cp -a "${CARGO_HOME:-$HOME/.cargo}/registry/$r" "$CH/registry/"
+    done
+    LIBSRC=$(rustc --print sysroot)/lib/rustlib/src/rust/library
+    [ -f "$LIBSRC/Cargo.lock" ] || die "no $LIBSRC/Cargo.lock (rustup component add rust-src)"
+    VARGS=(-s "$PWD/rboot/Cargo.toml" -s "$LIBSRC/Cargo.toml")
+    for l in userspace/rust/*/Cargo.lock userspace/test/Cargo.lock; do
+        [ -f "$l" ] && VARGS+=(-s "$PWD/$(dirname "$l")/Cargo.toml")
+    done
+    vend() { CARGO_HOME=$CH cargo vendor --locked --versioned-dirs --manifest-path "$PWD/Cargo.toml" "${VARGS[@]}" "$1" > /dev/null 2> "$T/vendor.err" || { tail -n 20 "$T/vendor.err"; die "cargo vendor failed (above)"; }; }
+    vend "$T/vendor1"
+    mkdir -p "$T/glue"
+    for b in "$T"/vendor1/*/build.rs; do
+        d=$(dirname "$b")
+        [ -f "$d/Cargo.lock" ] && grep -q 'cbindgen::' "$b" || continue
+        cp -a "$d" "$T/glue/" && VARGS+=(-s "$T/glue/$(basename "$d")/Cargo.toml")
+    done
+    vend "$TP/vendor"
+    rm -rf "$T/vendor1" "$T/glue" "$CH"
     FP=$(cd "$TP" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
     TPN=rustux-thirdparty-$FP
     cat > "$TP/README.txt" <<EOF
@@ -187,8 +243,17 @@ builds whose README.txt names $TPN.tar.gz):
                  downloaded (userspace/ports/mariadb/recipe.sh)
   crates/        the crates from crates.io under a copyleft licence that
                  the Rust programs were built with ($N), unchanged
-In the source tree: servo-crates and mozjs_sys go in userspace/build/,
-the archives in userspace/build/src/; BUILDING.md says how to build.
+  vendor/        every crate from crates.io the build's Cargo.lock files
+                 name, the standard library's too, as cargo vendor
+                 writes them ($(ls "$TP/vendor" | wc -l), under their own licences)
+  downloads/     the crates.io files the mozjs and servo recipes start
+                 from (SHA-256 checked there)
+  helix-grammars/ the tree-sitter grammars Helix links (GitHub's tarballs)
+In the source tree: servo-crates, mozjs_sys, vendor, downloads and
+helix-grammars go in userspace/build/, the archives in
+userspace/build/src/; cargo is pointed at vendor (a source replacement
+for crates.io). scripts/build-from-sources.sh does all of it and the
+build; BUILDING.md says more.
 EOF
     mv "$TP" "$T/$TPN"
     tar -C "$T" -cf - "$TPN" | gzip -n -6 > "$T/$TPN.tar.gz"
@@ -258,6 +323,43 @@ for c in $(git ls-tree --name-only "$COMMIT" -- userspace/server/); do
     git cat-file -e "$COMMIT:$c/RPG/control" 2>/dev/null || continue
     git show "$COMMIT:$c/RPG/control" | awk '/^Package: /{p=$2} /^Version: /{v=$2} END{if (p && v) print p, v}'
 done | LC_ALL=C sort > "$T/PACKAGES.txt"
+# The commits the server packages' programs were built at, when not
+# this one's sources (make-server-packages.sh's "make NAME PROGRAM..." lines)
+BUILT=""
+EXTRA=()
+git show "$COMMIT:scripts/make-server-packages.sh" | sed -n 's/^make \([a-z0-9-]*\)\(.*\)$/\1 \2/p' > "$T/server-progs"
+# (each package's own port, userspace/ports/NAME or NAME without its
+# digits: sqlite3's is sqlite; a change to another package's own port is
+# not a change to this one's sources, a change to a library port is)
+own_port() { local d; for d in "userspace/ports/$1" "userspace/ports/${1%%[0-9]*}"; do git cat-file -e "$COMMIT:$d" 2>/dev/null && { echo "$d"; return; }; done; }
+while read -r name progs; do
+    paths=()
+    for pr in $progs; do
+        git cat-file -e "$COMMIT:userspace/server/bin/$pr" 2>/dev/null && paths+=("userspace/server/bin/$pr")
+    done
+    [ ${#paths[@]} -gt 0 ] || continue
+    b=$(git log -1 --format=%H "$COMMIT" -- "${paths[@]}")
+    [ -n "$b" ] && [ "$b" != "$COMMIT" ] || continue
+    excl=()
+    while read -r other _; do
+        [ "$other" = "$name" ] && continue
+        op=$(own_port "$other")
+        [ -n "$op" ] && [ "$op" != "$(own_port "$name")" ] && excl+=(":(exclude)$op")
+    done < "$T/server-progs"
+    git diff --quiet "$b" "$COMMIT" -- userspace/libc userspace/ports "userspace/rust/$name" ${excl[@]+"${excl[@]}"} && continue
+    a=rustux-${b:0:12}-src.tar.gz
+    if [ ! -f "$T/$a" ]; then
+        git archive --format=tar --prefix="rustux-${b:0:12}/" "$b" -- . ':(exclude)userspace/bin' ':(exclude)userspace/apps/bin' ':(exclude)userspace/server/bin' \
+            | gzip -n -9 > "$T/$a"
+        EXTRA+=("$a")
+    fi
+    v=$(awk -v n="$name" '$1 == n { print $2 }' "$T/PACKAGES.txt")
+    BUILT="$BUILT
+  $a
+      $name ${v:-?}: its programs (${progs# }) were built at commit $b,
+      before this commit's changes to the C library or the ports: that
+      commit's tree is theirs"
+done < "$T/server-progs"
 REL=$(python3 -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$TPDIR" "$DIR" 2>/dev/null || echo "$TPDIR")
 if [ -n "$TPN" ]; then
     TPTEXT="  $REL/$TPN
@@ -276,14 +378,14 @@ The sources of Rustica $V (rustux commit $COMMIT):
       userspace/ports/README.md)
 $TPTEXT
   PACKAGES.txt
-      the server packages built from these sources (name, version)
+      the server packages built from these sources (name, version)$BUILT
 Each package's licence is its control file's License: line (rpg show
 NAME on an installed system).
 EOF
-(cd "$T" && sha256sum "$P-src.tar.gz" README.txt PACKAGES.txt > SHA256SUMS)
+(cd "$T" && sha256sum "$P-src.tar.gz" ${EXTRA[@]+"${EXTRA[@]}"} README.txt PACKAGES.txt > SHA256SUMS)
 mkdir -p "$DIR"
-for f in "$P-src.tar.gz" README.txt PACKAGES.txt SHA256SUMS; do
+for f in "$P-src.tar.gz" ${EXTRA[@]+"${EXTRA[@]}"} README.txt PACKAGES.txt SHA256SUMS; do
     cp "$T/$f" "$DIR/$f.part" && mv -f "$DIR/$f.part" "$DIR/$f"
     chmod 644 "$DIR/$f"
 done
-echo "make-sources: $DIR/$P-src.tar.gz ($(du -h "$DIR/$P-src.tar.gz" | cut -f1)); ${TPN:-no third-party archive}"
+echo "make-sources: $DIR/$P-src.tar.gz ($(du -h "$DIR/$P-src.tar.gz" | cut -f1)); ${TPN:-no third-party archive}${EXTRA[@]+; the trees some server programs were built from: ${EXTRA[*]}}"

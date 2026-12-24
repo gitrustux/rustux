@@ -400,12 +400,19 @@ before anything of the build is published):
                                                  and its SHA-256
     html/rustica/source/V/PACKAGES.txt           the server packages built
                                                  from it (name, version)
+    html/rustica/source/V/rustux-COMMIT12-src.tar.gz
+        for a server package whose programs were built at an older commit
+        (the C library or a port it uses changed since; MariaDB 11.8.5,
+        not rebuilt): that commit's tree, named in README.txt
     html/rustica/source/thirdparty/rustux-thirdparty-FP.tar.gz
         what the build fetches and git does not keep: Servo's crates with
         our changes, SpiderMonkey (rustux.patch applied), MariaDB's and
-        fmt's release archives, and the crates.io crates under a copyleft
-        licence a build used (about 270 MB; shared by the builds whose
-        README.txt names it)
+        fmt's release archives, the crates.io crates under a copyleft
+        licence a build used, and (2026-12-24, so that the build needs no
+        network) every crates.io crate (vendor/, cargo vendor), the
+        original mozjs_sys and Servo .crate files (downloads/) and
+        Helix's grammars (helix-grammars/): about 585 MB, shared by the
+        builds whose README.txt names it
 
 About 65 MB a build, and the third-party archive once until it changes.
 A build's folder stays while one of its images does (testing, stable or
