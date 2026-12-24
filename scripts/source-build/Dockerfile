@@ -8,14 +8,14 @@
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 # (no re2c: PHP's parser should be in the sources, and its absence shows;
-# libgnutls28-dev: MariaDB's host step)
+# no GnuTLS: MariaDB needs none since 2026-12-24)
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build bison flex gperf pkg-config patch file \
         python3 xz-utils zstd unzip zip curl ca-certificates git \
         mtools dosfstools nasm \
         clang lld llvm clang-19 lld-19 llvm-19 libclang-19-dev \
         libgcc-13-dev-arm64-cross libgcc-13-dev-riscv64-cross \
-        libgnutls28-dev libssl-dev zlib1g-dev libncurses-dev \
+        libssl-dev zlib1g-dev libncurses-dev \
     && rm -rf /var/lib/apt/lists/*
 ENV RUSTUP_HOME=/opt/rustup PATH=/opt/cargo/bin:$PATH LIBCLANG_PATH=/usr/lib/llvm-19/lib
 ARG RUST_CHANNEL

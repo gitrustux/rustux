@@ -54,14 +54,31 @@ fi
 FMT=$OBJ/fmt/fmt-12.2.0/include
 NO="-DPLUGIN_AUDIT_NULL=NO -DPLUGIN_AUTH_GSSAPI=NO -DPLUGIN_AUTH_GSSAPI_CLIENT=NO -DPLUGIN_AUTH_PAM=NO -DPLUGIN_AUTH_TEST_PLUGIN=NO -DPLUGIN_AWS_KEY_MANAGEMENT=NO -DPLUGIN_COLUMNSTORE=NO -DPLUGIN_CONNECT=NO -DPLUGIN_CRACKLIB_PASSWORD_CHECK=NO -DPLUGIN_DAEMON_EXAMPLE=NO -DPLUGIN_DEBUG_KEY_MANAGEMENT=NO -DPLUGIN_DIALOG_EXAMPLES=NO -DPLUGIN_DUCKDB=NO -DPLUGIN_EXAMPLE=NO -DPLUGIN_EXAMPLE_KEY_MANAGEMENT=NO -DPLUGIN_FEDERATED=NO -DPLUGIN_FEDERATEDX=NO -DPLUGIN_FEEDBACK=NO -DPLUGIN_FILE_KEY_MANAGEMENT=NO -DPLUGIN_FTEXAMPLE=NO -DPLUGIN_FUNC_TEST=NO -DPLUGIN_HANDLERSOCKET=NO -DPLUGIN_HASHICORP_KEY_MANAGEMENT=NO -DPLUGIN_LOCALES=NO -DPLUGIN_METADATA_LOCK_INFO=NO -DPLUGIN_MROONGA=NO -DPLUGIN_OQGRAPH=NO -DPLUGIN_PASSWORD_REUSE_CHECK=NO -DPLUGIN_PERFSCHEMA=NO -DPLUGIN_PLUGIN_NAME_ASCII=NO -DPLUGIN_PLUGIN_NAME_NON_ASCII=NO -DPLUGIN_PROVIDER_LZMA=NO -DPLUGIN_PROVIDER_LZO=NO -DPLUGIN_PROVIDER_SNAPPY=NO -DPLUGIN_QA_AUTH_CLIENT=NO -DPLUGIN_QA_AUTH_INTERFACE=NO -DPLUGIN_QA_AUTH_SERVER=NO -DPLUGIN_QUERY_CACHE_INFO=NO -DPLUGIN_QUERY_RESPONSE_TIME=NO -DPLUGIN_ROCKSDB=NO -DPLUGIN_SERVER_AUDIT=NO -DPLUGIN_SIMPLE_PASSWORD_CHECK=NO -DPLUGIN_SPHINX=NO -DPLUGIN_SPIDER=NO -DPLUGIN_SQL_ERRLOG=NO -DPLUGIN_TEST_SQL_DISCOVERY=NO -DPLUGIN_TEST_SQL_SERVICE=NO -DPLUGIN_TEST_VERSIONING=NO -DPLUGIN_TYPE_MYSQL_JSON=NO -DPLUGIN_TYPE_MYSQL_TIMESTAMP=NO -DPLUGIN_TYPE_TEST=NO -DPLUGIN_VIDEX=NO "
 COMMON="-DCMAKE_BUILD_TYPE=Release -DWITH_UNIT_TESTS=OFF -DWITH_WSREP=OFF -DWITH_EMBEDDED_SERVER=OFF \
-    -DWITH_LIBFMT=system -DHAVE_SYSTEM_LIBFMT=1 -DLIBFMT_INCLUDE_DIR=$FMT -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON $NO"
+    -DWITH_LIBFMT=system -DHAVE_SYSTEM_LIBFMT=1 -DLIBFMT_INCLUDE_DIR=$FMT -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON \
+    -DCONC_WITH_SSL=OPENSSL -DCMAKE_DISABLE_FIND_PACKAGE_GnuTLS=ON $NO"
+# (CONC_WITH_SSL: the client library's TLS. With the bundled wolfSSL,
+# MariaDB picks GnuTLS for it, found on the build machine: the Rustux build
+# then compiled against the build machine's /usr/include, which fails
+# (2026-12-24, the build from the published sources in Docker), and the
+# build machine needed libgnutls28-dev. OPENSSL is wolfSSL's OpenSSL
+# layer, which client-without-tls.patch expects.)
 
 # 1. The build machine's tools
 H=$U/build/mariadb-host
 mkdir -p "$H"
 (cd "$H" && cmake "$S" $COMMON > cmake.log 2>&1 && make -s -j"$JOBS" import_executables > make.log 2>&1) || { for l in "$H/cmake.log" "$H/make.log"; do [ -f "$l" ] && tail -n 20 "$l"; done; exit 1; }
 
-# 2. mariadbd for Rustux
+# 2. mariadbd for Rustux. MYSQL_UNIX_ADDR: the socket the clients use
+# when no settings name one, as my.cnf's; the published 12.3.4-4 has it,
+# from a CMake cache: the recipe did not say so until 2026-12-24, and
+# without it the client looked for /tmp/mysql.sock. Headers and libraries
+# are looked for in the sysroot alone (CMAKE_FIND_ROOT_PATH): before
+# 2026-12-24 PCRE2's header, zstd, bzip2 and lzma were found in the build
+# machine's /usr/include, and that path, ahead of the C library's, broke
+# the build in a clean Ubuntu. (Built so on 2026-12-24 with the C library
+# of that day, mariadbd stopped after InnoDB's start on its first start in
+# run-server-test, and came up when restarted: not yet understood; the
+# published 12.3.4-4, built on 2026-12-09, passes.)
 B=$OBJ/rx
 mkdir -p "$B"
 TOOLS=$(cd "$U/ports/tools" && pwd)
@@ -69,9 +86,12 @@ TOOLS=$(cd "$U/ports/tools" && pwd)
     cd "$B"
     PKG_CONFIG_LIBDIR="$SYSROOT/lib/pkgconfig" PKG_CONFIG_PATH= cmake "$S" $COMMON \
         -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER="$TOOLS/rx-clang" -DCMAKE_CXX_COMPILER="$TOOLS/rx-c++" \
+        -DCMAKE_FIND_ROOT_PATH="$SYSROOT" -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
+        -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
         -DIMPORT_EXECUTABLES="$H/import_executables.cmake" -DSTACK_DIRECTION=-1 -DDISABLE_SHARED=ON \
         -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
         -DCMAKE_INSTALL_PREFIX=/opt/mariadb -DINSTALL_LAYOUT=STANDALONE -DMYSQL_DATADIR=/var/lib/mysql \
+        -DMYSQL_UNIX_ADDR=/run/mysqld/mysqld.sock \
         -DWITH_SSL=bundled -Dhave_C__maes=0 -DWITH_INNODB_PMEM=OFF -DHAVE_LINK_H=0 \
         -DWITH_PCRE=system -DWITH_ZLIB=system -DZLIB_INCLUDE_DIR="$SYSROOT/include" -DZLIB_LIBRARY="$SYSROOT/lib/libz.a" \
         -DWITH_READLINE=ON -DCURSES_LIBRARY="$SYSROOT/lib/libtermcap.a" -DCURSES_INCLUDE_PATH="$SYSROOT/include" \

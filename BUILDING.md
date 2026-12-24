@@ -161,7 +161,13 @@ the archive `rustux-thirdparty-7b6eaf3dce36f942`: all three
 architectures, about 75 minutes. Everything built but PHP (its parser:
 re2c, below) and MariaDB (`libgnutls28-dev` is not on this machine; the
 image has it), and so their two server packages; no download was tried.
-The run's own `run.sh` in Docker has not been tried.
+Then the owner ran `run.sh` in Docker (0.2.63's sources made here): all
+built but PHP and MariaDB. MariaDB's Rustux build had found the build
+machine's GnuTLS, PCRE2 and zstd and compiled with `/usr/include`, which
+fails; its recipe now looks in the sysroot alone and needs no GnuTLS
+(also on the build machine). Its result, with today's C library, does not
+yet pass run-server-test (below in `userspace/ports/mariadb/recipe.sh`);
+the published MariaDB is not rebuilt.
 
 The first try, by hand:
 

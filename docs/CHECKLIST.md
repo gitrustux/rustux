@@ -93,7 +93,14 @@ Items under a hold are marked **(hold: ...)**.
     Tried here without Docker (all three architectures, from
     make-sources' files and the new archive): all built but PHP's port
     (no parser) and MariaDB's (no GnuTLS here) and their packages; no
-    download tried. run.sh itself untested (no Docker for this account).
+    download tried. The owner's run of run.sh in Docker (0.2.63's
+    sources): the same, MariaDB failing on the build machine's
+    `/usr/include` (GnuTLS, PCRE2, zstd found there): its recipe now
+    looks in the sysroot alone (`CMAKE_FIND_ROOT_PATH`, `CONC_WITH_SSL`),
+    needs no GnuTLS, and names the socket the published one has built in
+    (`/run/mysqld/mysqld.sock`, from a CMake cache before). Open: built
+    so with today's C library, mariadbd stops after InnoDB on its first
+    start in run-server-test and comes up on a restart.
     The old archive (a4cdb83e) moved from `~/handoff/src` to the
     scratchpad, the new one and its six 100 MB parts in its place.
   - The third-party archive moved from the scratchpad to
