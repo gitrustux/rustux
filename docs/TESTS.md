@@ -1615,6 +1615,11 @@ package version no build's `PACKAGES.txt` lists leaves the index and the
 pool, and the apps' sources (`source/ID/VERSION`, the tree they were built
 from) come with them, go with their version, and a version without them
 is left out (`RX_SOURCES_TEST=1`: no third-party archive in the tests).
+Since 2026-12-24 an outside app (the Calculator under another ID, its
+sources beside it): published with `--add`, kept by a run without it;
+without its sources it stops the run, the index unchanged; `--drop
+ID=VERSION` and `--drop ID` take it out with its sources; a `--drop` of
+nothing published or of the project's own app is refused.
 The package counts the checks expect come from
 the tree (the server packages listed in `make-server-packages.sh`, the
 apps), so a new package does not break them.

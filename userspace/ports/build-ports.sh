@@ -26,9 +26,12 @@ mkdir -p "$SYSROOT/include" "$SYSROOT/lib"
 BASE_CFLAGS="-O2 -g0 -ffreestanding -fbuiltin -fno-stack-protector -fno-pie -fno-pic -fno-asynchronous-unwind-tables"
 BASE_CFLAGS+=" -nostdinc -isystem $GCCINC -isystem $U/libc/include -isystem $SYSROOT/include -D__rustux__ -w"
 
+# (netsurf after libcxx, mozjs and servo, 2026-12-24: its recipe builds
+# the browser, which needs all three; found building from the published
+# sources alone, where none was there from an earlier build)
 PORTS=(zlib nghttp2 brotli zstd mbedtls curl libpng libjpeg-turbo freetype
-       libwapcaplet libparserutils libhubbub libcss libdom libnsutils libnsbmp libnsgif libnspsl libutf8proc libnsfb netsurf
-       sqlite pcre2 nginx php termcap libcxx mozjs servo mariadb tcc)
+       libwapcaplet libparserutils libhubbub libcss libdom libnsutils libnsbmp libnsgif libnspsl libutf8proc libnsfb
+       sqlite pcre2 nginx php termcap libcxx mozjs servo netsurf mariadb tcc)
 
 # compile OUTDIR FLAGS SOURCES...: one object per source (the source's path
 # with / as _), JOBS at a time; only sources newer than their object

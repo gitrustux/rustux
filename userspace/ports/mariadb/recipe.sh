@@ -59,7 +59,7 @@ COMMON="-DCMAKE_BUILD_TYPE=Release -DWITH_UNIT_TESTS=OFF -DWITH_WSREP=OFF -DWITH
 # 1. The build machine's tools
 H=$U/build/mariadb-host
 mkdir -p "$H"
-(cd "$H" && cmake "$S" $COMMON > cmake.log 2>&1 && make -s -j"$JOBS" import_executables > make.log 2>&1) || { tail -20 "$H/cmake.log" "$H/make.log"; exit 1; }
+(cd "$H" && cmake "$S" $COMMON > cmake.log 2>&1 && make -s -j"$JOBS" import_executables > make.log 2>&1) || { tail -n 20 "$H/cmake.log" "$H/make.log"; exit 1; }
 
 # 2. mariadbd for Rustux
 B=$OBJ/rx

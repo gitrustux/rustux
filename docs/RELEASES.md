@@ -342,8 +342,13 @@ app's is its folder as its developer signed it
 (`fetch-outside-apps.sh` makes `ID_VERSION-src.tar.gz` beside the
 package; `--add` refuses a package without one). An app version
 published already without sources (every one before 0.3.0) gets them if
-this commit builds it again (the same file); one it does not is left out
-of the index, said so. Sources leave with their version, and an archive
+this commit builds it again (the same file); one of the project's own
+that it does not is left out of the index, said so. An outside app's
+version without sources stops the run instead (nothing published): its
+sources come with `--outside` (each app's current version only), and
+`--drop ID=VERSION` takes out one that cannot have them. Outside apps
+are kept by default (2026-12-24): `--drop ID` or `--drop ID=VERSION` is
+the only way one leaves. Sources leave with their version, and an archive
 when no README names it. Uncommitted changes are refused (the sources are
 HEAD).
 
@@ -438,11 +443,12 @@ port, no copyleft crate in its Cargo.lock files; its ports' sources are
 in git, and its README says it names no archive) or must have HEAD's
 third-party inputs (0.2.62: the same ports and Cargo.lock files), and then
 shares HEAD's archive; anything else is refused. The testing images
-before 0.3.0 are withdrawn after 0.3.0 is built (the stable and archive
-copies stay, and BUILDS.txt keeps their lines):
+before the first build with sources (0.2.63, the candidate for 0.3.0)
+are withdrawn once it is built (the stable and archive copies stay, and
+BUILDS.txt keeps their lines):
 
 ```
-scripts/release.sh --withdraw-testing 0.3.0 [--dry-run]
+scripts/release.sh --withdraw-testing 0.2.63 [--dry-run]
 ```
 
 **The server packages** keep their own versions (`make-server-packages.sh`),

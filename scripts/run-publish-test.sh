@@ -24,7 +24,12 @@
 #     own key (the archive key refused), a client installs and upgrades an
 #     app from it, two versions of each app kept, a published version
 #     never changes; each app's sources published beside it (0.3.0), gone
-#     with its version, and a version without them left out.
+#     with its version, and a version without them left out;
+#   - an outside developer's app (2026-12-24): published with --add and
+#     its sources, kept by later runs without --add; published without
+#     its sources it stops the run (nothing changed); --drop ID=VERSION
+#     and --drop ID take it out with its sources; a --drop naming nothing
+#     published, or one of the project's own apps, is refused.
 # Needs openssl, cargo, the kernel and rboot built.
 set -u
 cd "$(dirname "$0")/.."
@@ -122,7 +127,7 @@ A=$W/www/html/download/apps
 cp -r userspace/apps "$W/apps-src"
 export APPS_SRC=$W/apps-src
 # (RX_SOURCES_TEST: no third-party archive here; the tree as it is)
-apub() { RX_SOURCES_TEST=1 RX_SOURCES_DIRTY=1 scripts/publish-apps.sh --key "$1" --pub "$W/apps-key" "$A" > "$W/out" 2>&1; }
+apub() { RX_SOURCES_TEST=1 RX_SOURCES_DIRTY=1 scripts/publish-apps.sh --key "$1" "${@:2}" --pub "$W/apps-key" "$A" > "$W/out" 2>&1; }
 cp "$W/apps.key" "$W/www/html/keys/apps.key"
 apub "$W/www/html/keys/apps.key"; check 'grep -q "inside the web root" "$W/out" && [ ! -d "$A/platform" ]' "apps: a key inside the web root is refused"
 apub "$W/test.key"; check 'grep -q "is not the apps key" "$W/out" && [ ! -d "$A/platform" ]' "apps: the archive key is refused for apps"
@@ -141,7 +146,7 @@ V0=$(sed -n 's/^Version: *//p' userspace/apps/org.rustica.calculator/RPG/control
 sed -i 's/^Version: .*/Version: 9.0.1/' "$W/apps-src/org.rustica.calculator/RPG/control"
 apub "$W/apps.key"; check 'grep -q "$((NA + 1)) packages (1 new)" "$W/out"' "apps: a new version of one app is added"
 sed -i 's/^Version: .*/Version: 9.0.2/' "$W/apps-src/org.rustica.calculator/RPG/control"
-apub "$W/apps.key"; check 'grep -q "$((NA + 1)) packages (1 new).*1 files of older versions removed" "$W/out" && [ -z "$(find "$A/pool" -name "*calculator_${V0}_*")" ]' "apps: two versions of each app kept, the oldest gone"; tail -1 "$W/out"
+apub "$W/apps.key"; check 'grep -q "$((NA + 1)) packages (1 new).*1 files of older or dropped versions removed" "$W/out" && [ -z "$(find "$A/pool" -name "*calculator_${V0}_*")" ]' "apps: two versions of each app kept, the oldest gone"; tail -1 "$W/out"
 check '[ ! -e "$CS" ] && [ -d "$A/source/org.rustica.calculator/9.0.2" ]' "apps: the oldest version's sources gone with it"
 rpg --root "$CA" update > /dev/null 2>&1; rpg --root "$CA" upgrade -y > "$W/out" 2>&1; check 'grep -q "org.rustica.calculator $V0 -> 9.0.2" "$W/out"' "apps: the client's rpg upgrade brings the new version"
 # A version published without sources (before 0.3.0) is left out: 9.0.2's
@@ -149,6 +154,42 @@ rpg --root "$CA" update > /dev/null 2>&1; rpg --root "$CA" upgrade -y > "$W/out"
 rm -rf "$A/source/org.rustica.calculator/9.0.2"
 sed -i 's/^Version: .*/Version: 9.0.3/' "$W/apps-src/org.rustica.calculator/RPG/control"
 apub "$W/apps.key"; check 'grep -q "org.rustica.calculator 9.0.2 has no sources: left out" "$W/out" && [ -z "$(find "$A/pool" -name "*calculator_9.0.2_*")" ] && [ -n "$(find "$A/pool" -name "*calculator_9.0.1_*")" ] && [ -n "$(find "$A/pool" -name "*calculator_9.0.3_*")" ]' "apps: a version without its sources is left out (9.0.3 and 9.0.1 kept)"; tail -1 "$W/out"
+# An outside developer's app: the Calculator under another ID, its
+# sources beside it as fetch-outside-apps.sh leaves them
+OS=$W/outside-src OX=io.example.calc
+mkdir -p "$OS"
+cp -r userspace/apps/org.rustica.calculator "$OS/$OX"
+ln -s "$PWD/userspace/apps/bin" "$OS/bin"
+sed -i "s/^Id: .*/Id: $OX/" "$OS/$OX/manifest"
+outside() { # VERSION: the package and its sources into $W/add-VERSION
+    sed -i "s/^Package: .*/Package: $OX/; s/^Version: .*/Version: $1/" "$OS/$OX/RPG/control"
+    mkdir -p "$W/add-$1"
+    APPS_SRC=$OS scripts/build-apps.sh "$W/add-$1" "$OX" > /dev/null
+    tar -czf "$W/add-$1/${OX}_$1-src.tar.gz" -C "$OS" "$OX"
+}
+ox_pool() { find "$A/pool" -name "${OX}_$1_*" | grep -q .; }
+outside 1.0.0
+apub "$W/apps.key" --add "$W/add-1.0.0"; check 'grep -q "$OX 1.0.0" "$W/out" && ox_pool 1.0.0 && [ -f "$A/source/$OX/1.0.0/$OX-1.0.0-src.tar.gz" ]' "apps: an outside app published with --add, its sources beside it"; tail -1 "$W/out"
+sed -i 's/^Version: .*/Version: 9.0.4/' "$W/apps-src/org.rustica.calculator/RPG/control"
+apub "$W/apps.key"; check 'grep -q "1 new" "$W/out" && ox_pool 1.0.0 && find "$A/platform/1" -name Apps.gz -exec zcat {} + | grep -q "^Filename: .*/${OX}_"' "apps: the outside app kept by a run without --add or --outside"
+mv "$A/source/$OX" "$W/ox-source"
+sed -i 's/^Version: .*/Version: 9.0.5/' "$W/apps-src/org.rustica.calculator/RPG/control"
+cp "$A/platform/1/Release" "$W/release-before"
+apub "$W/apps.key"; check 'grep -q "outside apps published without their sources: $OX 1.0.0" "$W/out" && ox_pool 1.0.0 && cmp -s "$A/platform/1/Release" "$W/release-before" && [ -z "$(find "$A/pool" -name "*calculator_9.0.5_*")" ]' "apps: an outside app without its sources stops the run, nothing changed"
+mv "$W/ox-source" "$A/source/$OX"
+apub "$W/apps.key" --drop io.example.nothing; check 'grep -q "drop io.example.nothing: no such app" "$W/out" && cmp -s "$A/platform/1/Release" "$W/release-before"' "apps: a --drop naming nothing published is refused"
+apub "$W/apps.key" --drop org.rustica.calculator; check 'grep -q "the project.s own app" "$W/out" && cmp -s "$A/platform/1/Release" "$W/release-before"' "apps: --drop of the project's own app is refused"
+outside 1.0.1
+apub "$W/apps.key" --add "$W/add-1.0.1"; check 'ox_pool 1.0.0 && ox_pool 1.0.1' "apps: the outside app's next version added"
+apub "$W/apps.key" --drop "$OX=1.0.0"; check 'grep -q "$OX 1.0.0 dropped" "$W/out" && ! ox_pool 1.0.0 && ox_pool 1.0.1 && [ ! -e "$A/source/$OX/1.0.0" ] && [ -d "$A/source/$OX/1.0.1" ]' "apps: --drop ID=VERSION takes that version out, its sources too"; tail -1 "$W/out"
+apub "$W/apps.key" --drop "$OX"; check '! ox_pool 1.0.1 && [ ! -e "$A/source/$OX" ] && ! find "$A/platform/1" -name Apps.gz -exec zcat {} + | grep -q "^Filename: .*/${OX}_"' "apps: --drop ID takes the app out of the index, the pool and the sources"
+# An app this tree builds outside the project's namespaces (Guacable): an
+# older version without sources is the project's, left out, not a stop
+GV=$(sed -n 's/^Version: *//p' "$W/apps-src/com.guacable.app/RPG/control")
+sed -i 's/^Version: .*/Version: 9.9.9-1/' "$W/apps-src/com.guacable.app/RPG/control"
+apub "$W/apps.key"; rm -rf "$A/source/com.guacable.app/$GV"
+sed -i 's/^Version: .*/Version: 9.9.9-2/' "$W/apps-src/com.guacable.app/RPG/control"
+apub "$W/apps.key"; check 'grep -q "com.guacable.app $GV has no sources: left out" "$W/out" && ! grep -q "outside apps published without" "$W/out" && [ -z "$(find "$A/pool" -name "com.guacable.app_${GV}_*")" ]' "apps: an app this tree builds (another namespace) without sources is left out, not a stop"; tail -1 "$W/out"
 sed -i 's/^Summary: .*/Summary: changed after publishing/' "$W/apps-src/org.rustica.calculator/manifest"
 apub "$W/apps.key"; check 'grep -q "never published twice" "$W/out"' "apps: a published version with other contents is refused"
 check '[ ! -e "$A/.staging" ] && [ ! -e "$A/platform.old" ]' "apps: nothing left behind"

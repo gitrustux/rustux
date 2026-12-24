@@ -38,9 +38,33 @@ Items under a hold are marked **(hold: ...)**.
   refused, as it should ("rpg is changing the system"). The four
   migrations in the install and migrate tests now wait for rpg's lock to
   go; F, G and H pass with it against the same image, and the migrate
-  test from 0.2.62 again. (The test number was 0.3.0; the plan above
-  says 0.3.0-rc1 first: the owner's choice.) Not run: ap2 (no ffmpeg on
-  this machine).
+  test from 0.2.62 again. (The test number was 0.3.0; the owner chose
+  0.2.63 first, the plan above.) ap2 too once ffmpeg was installed
+  (2026-12-24): all checks passed.
+- [x] The owner's decisions of 2026-12-24 (second round):
+  - No "-rc1": the candidate is 0.2.63 (testing), then 0.3.0 from the
+    same commit (section 1b). `release.sh` took its series from a fixed
+    0.2, so the build after 0.3.0 would have been 0.2.64, refused as not
+    higher; the series is now the newest published build's (0.3.1 next).
+  - Outside apps are kept by default: `publish-apps.sh --drop ID` or
+    `--drop ID=VERSION` is the only way one leaves (with its sources);
+    an outside version without sources stops the run instead of being
+    left out. "Outside" is an app this tree does not build: Guacable
+    (com.guacable.app, in `userspace/apps`) is the project's, whatever
+    its namespace, so its 1.0.0-1 (no sources) is left out as before.
+    `run-publish-test.sh`: all checks passed. For the first publish
+    with sources: the one outside app published, the dice 1.0.0, has
+    none yet, so that run needs `--outside` (its current version's
+    sources) or `--drop io.github.gitrustux.dice`, or it stops.
+  - Found building from the published sources alone (the owner's item
+    4 of 2026-12-24): `build-ports.sh` built `netsurf`, whose recipe builds
+    the browser, before `libcxx`, `mozjs` and `servo`, which it needs; a
+    tree with an earlier build hid it. Now after them. MariaDB's recipe
+    printed "tail: option used in invalid context" instead of its logs
+    when its host step failed (`tail -20` with two files): `tail -n 20`.
+  - The third-party archive moved from the scratchpad to
+    `~/handoff/src/` (and its three parts to `~/handoff/src/parts/`),
+    SHA-256 checked.
 - [x] The handoff: `_step62` and `_step62b` applied (2026-12-23); 0.2.62
   published on testing for all three architectures (2026-12-24T01:19Z,
   rustux 9a3f16ce), the apps (Web Browser 4.1.0-19 and eleven others),
@@ -69,8 +93,13 @@ The path, in order:
    MariaDB and a few big sites.
 3. A pre-release review on the final code, in a fresh session: security,
    licences, secrets in git history; what is critical fixed.
-4. 0.3.0-rc1 to testing, used a few days, promoted to stable, the source
-   published.
+4. The candidate as 0.2.63 to testing (the owner, 2026-12-24: no
+   "-rc1"; `release.sh --arm64 --riscv64`, the number its own), then
+   `--withdraw-testing 0.2.63` (the testing images before it, which have
+   no sources); used a few days. If it holds, 0.3.0 built from the same
+   commit (`release.sh --version 0.3.0 --arm64 --riscv64`), promoted to
+   stable, the source published. (The number after 0.3.0 is 0.3.1:
+   `release.sh` takes the series from the newest published build.)
 5. 0.3.0 announced, with the known issues and arm64 and riscv64 marked
    previews.
 
@@ -111,8 +140,9 @@ Blockers before 0.3.0:
     crate; its ports in git): its README names no archive. 0.2.62 has
     HEAD's third-party inputs (the same ports and Cargo.lock files): HEAD's
     archive. Made into the scratchpad: 38 MB and 65 MB.
-  - the testing images before 0.3.0 withdrawn: `release.sh
-    --withdraw-testing 0.3.0`, for the handoff after the 0.3.0 build.
+  - the testing images before the first build with sources withdrawn:
+    `release.sh --withdraw-testing 0.2.63`, after the 0.2.63 build (the
+    owner's plan of 2026-12-24; 0.3.0 before it).
   - server-package versions without sources out of the pool:
     `publish-repo.sh --sources` (release.sh passes it), each build's
     `PACKAGES.txt`; at 0.3.0 the versions older than 0.2.62's go (0.2.11's

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build a release of Rustica (2026-12-03, docs/BUILDING.md): every build
+# Build a release of Rustica (2026-12-03, BUILDING.md): every build
 # gets the next number, its system packages are published under it, and
 # the live image is named by it, so an installed Rustica's update check
 # finds each build and the image says which one it is.
@@ -35,9 +35,13 @@
 # Installed systems get stable builds only, unless Settings > Updates >
 # "Get test builds" (updates set channel testing) is on.
 #
-# The number: 0.2.N, N one more than the newest 0.2.x system published in
-# the repository (0.2.1 the first); 0.2 until the first public release
-# (0.3.0). --version V forces one (it must be higher than the newest).
+# The number: X.Y.N, N one more than the newest X.Y.x system published in
+# the repository, X.Y the newest published build's (0.2 before any: 0.2.1
+# the first). --version V forces one (it must be higher than the newest):
+# --version 0.3.0 starts 0.3, and the build after it is 0.3.1 (2026-12-24:
+# the series was fixed at 0.2, which would have numbered it 0.2.64 and
+# refused it). The plan (the owner, 2026-12-24): the candidate as 0.2.63
+# to testing; if it holds, 0.3.0 built from the same commit.
 #
 # A build:
 # 1. checks: on main, no uncommitted changes, the archive key readable
@@ -139,7 +143,7 @@ PROD=$PWD
 # the scripts it runs too)
 . scripts/rpg-host.sh
 export RPG
-SERIES=0.2
+SERIES=0.2  # (before any build is published; then the newest's)
 REPO_DIR="${RX_REPO:-/var/www/rustux.com/html/download/rustica}"
 # The driver packages' repository (FoxLabs AI9: publish-drivers.sh), beside it
 DRIVERS_DIR="${RX_DRIVERS_REPO:-$(dirname "$REPO_DIR")/drivers}"
@@ -543,8 +547,12 @@ fi
 # (a test: the published repository's numbers and the test's own)
 # (a folder that is not there yet, the test's own: nothing from it)
 nums() { { find "$PUBLISHED_REPO/pool" "$REPO_DIR/pool" -name "$1" -printf '%f\n' 2>/dev/null || true; } | cut -d_ -f2 | rpg_newest; }
-newest=$(nums "rustica-system-${SERIES}.*_*_*.rpg")
 any=$(nums 'rustica-system-*_*_*.rpg')
+if [ -n "$any" ]; then
+    SERIES=$(sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\)\..*/\1/p' <<< "$any")
+    [ -n "$SERIES" ] || die "the newest published system version ($any) is not X.Y.N"
+fi
+newest=$(nums "rustica-system-${SERIES}.*_*_*.rpg")
 if [ -z "$V" ]; then
     if [ -n "$newest" ]; then V="${SERIES}.$(( ${newest##*.} + 1 ))"; else V="${SERIES}.1"; fi
 fi

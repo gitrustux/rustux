@@ -188,7 +188,7 @@ builds whose README.txt names $TPN.tar.gz):
   crates/        the crates from crates.io under a copyleft licence that
                  the Rust programs were built with ($N), unchanged
 In the source tree: servo-crates and mozjs_sys go in userspace/build/,
-the archives in userspace/build/src/; docs/BUILDING.md says how to build.
+the archives in userspace/build/src/; BUILDING.md says how to build.
 EOF
     mv "$TP" "$T/$TPN"
     tar -C "$T" -cf - "$TPN" | gzip -n -6 > "$T/$TPN.tar.gz"

@@ -507,7 +507,11 @@ none; `RX_SKIP_PROVENANCE=1` skips the check on purpose, and each app's
 line says so; gh's own words are shown when a check fails). An app
 without a release yet is skipped. `scripts/publish-apps.sh --add DIR` then publishes them with the
 project's apps (never one in the project's namespaces). The handoff does
-both.
+both. An outside app published once stays in later runs without `--add`
+or `--outside` (the owner, 2026-12-24); only `publish-apps.sh --drop ID`
+(every version) or `--drop ID=VERSION` takes one out, with its sources.
+A `--drop` that names nothing published, or one of the project's own
+apps, stops the run.
 
 What the server trusts: the build of reviewed source on GitHub's runners
 (the attestation says which workflow and commit). A wrong binary would

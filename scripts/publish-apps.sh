@@ -3,7 +3,7 @@
 # docs/FOXDEN.md): what https://rustux.com/download/apps serves.
 #
 #   scripts/publish-apps.sh --key KEYFILE [--pub PUBFILE] [--keep N] [--add DIR]
-#                           [--outside FOXDEN_APPS] APPSDIR
+#                           [--outside FOXDEN_APPS] [--drop ID[=VERSION]]... APPSDIR
 #
 # 1. The key: an Ed25519 private key (OpenSSL's PEM) whose public half
 #    must be the apps key the image trusts (files/etc/rpg/keys/apps/
@@ -20,6 +20,10 @@
 #    FOXDEN_APPS: a checkout of the foxden-apps repository's main, its
 #    apps' releases fetched and checked (scripts/fetch-outside-apps.sh)
 #    and added so; run it again after its publish workflow released more.
+#    An outside app published before stays without either (2026-12-24, the
+#    owner): only --drop ID (every version) or --drop ID=VERSION takes one
+#    out, its sources with it; a --drop that names nothing published stops
+#    the run, and so does one of the project's own apps.
 # 2b. Each app's sources (0.3.0, the owner: published, and required), in
 #    APPSDIR/source/ID/VERSION/ (README.txt, SHA256SUMS): the project's
 #    apps name the tree they were built from (source/rustux-COMMIT-src.tar.gz,
@@ -29,8 +33,11 @@
 #    an outside app (--outside, --add) carries the ID_VERSION-src.tar.gz
 #    beside it (fetch-outside-apps.sh makes it: its folder as its
 #    developer signed it), else it is refused. A version
-#    published before (with its sources: kept; without: left out of the
-#    index, said so). Sources leave with their versions, and an archive
+#    published before: with its sources, kept; without, one of the
+#    project's own (its namespace, or an app this tree builds) is left out
+#    of the index (said so), and an outside one
+#    stops the run (nothing published) until --outside brings its sources
+#    or --drop names it. Sources leave with their versions, and an archive
 #    when no README names it. Uncommitted changes are refused unless
 #    RX_SOURCES_DIRTY=1; RX_SOURCES_TEST=1 (the tests, never under
 #    /var/www) goes without the third-party archive.
@@ -46,7 +53,8 @@
 # programs in userspace/apps/bin (userspace/build-rust.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-KEY="" PUB=files/etc/rpg/keys/apps/rustux-apps-2026.pub KEEP=2 REPO="" LEVEL=1 ADD="" OUTSIDE="" 
+KEY="" PUB=files/etc/rpg/keys/apps/rustux-apps-2026.pub KEEP=2 REPO="" LEVEL=1 ADD="" OUTSIDE=""
+DROP=()
 while [ $# -gt 0 ]; do
     case $1 in
         --key) KEY=$2; shift 2 ;;
@@ -54,11 +62,17 @@ while [ $# -gt 0 ]; do
         --keep) KEEP=$2; shift 2 ;;
         --add) ADD=$2; shift 2 ;;
         --outside) OUTSIDE=$2; shift 2 ;;
+        --drop) DROP+=("$2"); shift 2 ;;
         -*) echo "publish-apps: $1?"; exit 2 ;;
         *) REPO=$1; shift ;;
     esac
 done
-[ -n "$KEY" ] && [ -n "$REPO" ] || { echo "usage: scripts/publish-apps.sh --key KEYFILE [--pub PUBFILE] [--keep N] [--add DIR] [--outside FOXDEN_APPS] APPSDIR"; exit 2; }
+[ -n "$KEY" ] && [ -n "$REPO" ] || { echo "usage: scripts/publish-apps.sh --key KEYFILE [--pub PUBFILE] [--keep N] [--add DIR] [--outside FOXDEN_APPS] [--drop ID[=VERSION]]... APPSDIR"; exit 2; }
+own_ns() { case $1 in org.rustica.*|org.rustux.*|com.rustux.*) return 0 ;; esac; return 1; }
+for d in ${DROP[@]+"${DROP[@]}"}; do
+    [ -n "${d%%=*}" ] && [ "$d" != "${d%%=*}=" ] || { echo "publish-apps: --drop $d? (ID or ID=VERSION)"; exit 2; }
+    own_ns "${d%%=*}" && { echo "publish-apps: --drop $d: the project's own app (--drop is for the outside developers' apps)"; exit 2; }
+done
 [ "$KEEP" -ge 1 ] 2>/dev/null || { echo "publish-apps: --keep needs 1 or more"; exit 2; }
 die() { echo "publish-apps: $*"; exit 1; }
 command -v openssl >/dev/null || die "openssl is needed"
@@ -93,6 +107,8 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/pool"
 scripts/build-apps.sh "$T/new" > /dev/null
 OWN=$(cd "$T/new" && ls *.rpg)
+# (the apps this tree builds, whatever their namespace: com.guacable.app)
+OWN_IDS=$(for f in $OWN; do echo "${f%%_*}"; done)
 if [ -n "$OUTSIDE" ]; then
     [ -z "$ADD" ] || die "--add or --outside, not both"
     ADD=$T/outside
@@ -101,7 +117,7 @@ fi
 if [ -n "$ADD" ]; then
     for f in "$ADD"/*.rpg; do
         [ -f "$f" ] || continue
-        case $(basename "$f") in org.rustica.*|org.rustux.*|com.rustux.*) die "$f: the project's own namespace, from --add" ;; esac
+        own_ns "$(basename "$f")" && die "$f: the project's own namespace, from --add"
         [ -e "$T/new/$(basename "$f")" ] && die "$f: an app of the project's own has that name"
         cp "$f" "$T/new/"
     done
@@ -164,7 +180,7 @@ for f in "$T"/new/*.rpg; do
             echo "  ../../$TREE"
             echo "      SHA-256 $tsum"
             echo "      the tree it was built from: its package userspace/apps/$id, its"
-            echo "      program from userspace/rust (MIT; docs/BUILDING.md says how)"
+            echo "      program from userspace/rust (MIT; BUILDING.md says how)"
             if [ "$TPLINE" = - ]; then
                 echo "  (a test: no third-party archive)"
             else
@@ -185,7 +201,7 @@ for f in "$T"/new/*.rpg; do
     (cd "$d" && sha256sum -- * > "$T/sums" && mv -f "$T/sums" SHA256SUMS)
     SRCMADE=$((SRCMADE + 1))
 done
-if [ ${#NEW[@]} -eq 0 ] && [ "$SRCMADE" -eq 0 ] && [ -f "$REPO/platform/$LEVEL/Release.sig" ]; then
+if [ ${#NEW[@]} -eq 0 ] && [ "$SRCMADE" -eq 0 ] && [ ${#DROP[@]} -eq 0 ] && [ -f "$REPO/platform/$LEVEL/Release.sig" ]; then
     echo "publish-apps: every app is published already, with its sources (published packages never change): nothing to do"
     exit 0
 fi
@@ -194,20 +210,44 @@ fi
 # staging folder (ID_VERSION_ARCH.rpg: IDs have no "_"), by rpg's order of
 # the versions in their control files (2026-12-23: sort -V of the file
 # names' before, which leave the epoch out)
+dropped() { # ID V: named by a --drop
+    local d
+    for d in ${DROP[@]+"${DROP[@]}"}; do
+        [ "$d" = "$1" ] || [ "$d" = "$1=$2" ] && return 0
+    done
+    return 1
+}
 keep() { # the pool files to keep, relative to the pool (L/ID/FILE)
     find "$REPO/pool" "$STAGE/pool" -name '*.rpg' -printf '%P\n' 2>/dev/null | sort -u > "$T/all"
-    local id rel f v
+    local id rel f v d nosrc="" hit=""
     while IFS= read -r rel; do
         f=$STAGE/pool/$rel; [ -f "$f" ] || f=$REPO/pool/$rel
+        id=$(basename "$(dirname "$rel")")
         v=$(tar -xzOf "$f" control | sed -n 's/^Version: *//p' | head -n 1)
         [ -n "$v" ] || die "$rel: no Version in its control file" >&2
-        # (0.3.0: a version without its sources is not kept)
-        if ! has_source "$STAGE/source" "$(basename "$(dirname "$rel")")" "$v" && ! has_source "$REPO/source" "$(basename "$(dirname "$rel")")" "$v"; then
-            echo "publish-apps: $(basename "$(dirname "$rel")") $v has no sources: left out" >&2
+        if dropped "$id" "$v"; then
+            [ -e "$STAGE/pool/$rel" ] && die "--drop: $id $v is given in this run too (--add, --outside)" >&2
+            echo "publish-apps: $id $v dropped, as --drop asked" >&2
+            hit="$hit $id $id=$v"
             continue
         fi
-        printf '%s\t%s\t%s\n' "$(basename "$(dirname "$rel")")" "$v" "$rel"
+        # (0.3.0: a version without its sources is not kept; an outside
+        # one, 2026-12-24, is not left out without a word: it stops the run)
+        if ! has_source "$STAGE/source" "$id" "$v" && ! has_source "$REPO/source" "$id" "$v"; then
+            if own_ns "$id" || grep -qxF "$id" <<< "$OWN_IDS"; then
+                echo "publish-apps: $id $v has no sources: left out" >&2
+            else
+                nosrc="$nosrc, $id $v"
+            fi
+            continue
+        fi
+        printf '%s\t%s\t%s\n' "$id" "$v" "$rel"
     done < "$T/all" > "$T/vers"
+    for d in ${DROP[@]+"${DROP[@]}"}; do
+        tr " " "
+" <<< "$hit" | grep -qxF -- "$d" || die "--drop $d: no such app or version in the repository (nothing published)" >&2
+    done
+    [ -z "$nosrc" ] || die "outside apps published without their sources: ${nosrc#, }. --outside FOXDEN_APPS brings the current versions' sources; --drop ID=VERSION takes one out. Nothing published" >&2
     local newest
     for id in $(cut -f1 "$T/vers" | sort -u); do
         # (a version rpg refuses stops it: never "keep nothing")
@@ -288,5 +328,5 @@ for f in "$REPO"/source/*.tar.gz "$REPO"/source/thirdparty/*.tar.gz; do
     grep -qsF "/${f##*/}" "$REPO"/source/*/*/README.txt || rm -f "$f"
 done
 msg="publish-apps: published in $REPO: $n packages (${#NEW[@]} new): $(find "$REPO/pool" -name '*.rpg' -printf '%f\n' | sed 's/_\(x86_64\|aarch64\|riscv64\|all\)\.rpg$//; s/_/ /' | sort | paste -sd, - | sed 's/,/, /g')"
-[ "$gone" -gt 0 ] && msg="$msg; $gone files of older versions removed"
+[ "$gone" -gt 0 ] && msg="$msg; $gone files of older or dropped versions removed"
 echo "$msg"

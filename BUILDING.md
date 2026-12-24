@@ -28,6 +28,19 @@ scripts/release.sh --promote --dry-run   # which build (the newest testing one)
 scripts/release.sh --promote             # the same build to stable: nothing rebuilt
 ```
 
+The way to 0.3.0 (the owner, 2026-12-24): the candidate goes to testing
+as an ordinary build, 0.2.63 (`scripts/release.sh --arm64 --riscv64`),
+and the testing images before it, which have no sources, go
+(`scripts/release.sh --withdraw-testing 0.2.63`). If it holds, 0.3.0 is
+built from the same commit and promoted:
+
+```sh
+scripts/release.sh --version 0.3.0 --arm64 --riscv64
+scripts/release.sh --promote 0.3.0
+```
+
+The build after it is 0.3.1 (the series is the newest published build's).
+
 That is all. Do not run `build-live-image.sh` by itself for a release, and
 do not set `RUSTUX_VERSION` or `PKG_VERSION` by hand: `release.sh` does
 both, with the same number.
