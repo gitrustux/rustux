@@ -47,6 +47,12 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   `scripts/make-sources.sh` from `release.sh` (`RELEASES.md` "Sources").
 - The installer's disk list fits its frame (the owner's laptop: the NVMe
   line and the partitions' types were cut off).
+- **The pre-release review** (`~/incoming/REVIEW-0.3.0.md`, 2026-12-24):
+  its low item L1 was worse than it said. `channel_read` checked a
+  message's size, then took the next message, so two threads reading one
+  channel could be given a larger message past their buffers (in their
+  own memory: the kernel's was safe). Now one lock (`take_fitting`);
+  `threadtest`'s new check failed 3 of 3 without the fix, passes with it.
 - **Drivers' messages stay off the screen** (the owner's laptop install,
   2026-12-24: igc's "no link yet" written over the installer's questions,
   every few seconds with no cable). They are in `dmesg`, `logs -k`,

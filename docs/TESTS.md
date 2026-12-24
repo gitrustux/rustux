@@ -1373,7 +1373,8 @@ four CPUs; needs `qemu-system-aarch64`, clang, lld, the aarch64 libgcc,
 userspace/build.sh` first, then checks the boot (firmware, memory, the
 interrupt controller, the timer, the CPUs), six copies of the EL0 test
 program, `/bin/init` up to the shell with a USB keyboard on QEMU's xHCI
-(PCI through ECAM), and `libctest`, `objtest`, `ipctest`, `threadtest`,
+(PCI through ECAM), and `libctest`, `objtest`, `ipctest`, `threadtest` (since
+0.3.0 also two threads reading one channel, with small and large buffers),
 `systest` and `smptest` typed at the shell, `sshd` refusing to run
 (2026-12-23: `svc status sshd` "it refused to run", its "not started"
 line in `logs -u sshd`, no restart); in the GICv3 boot also the

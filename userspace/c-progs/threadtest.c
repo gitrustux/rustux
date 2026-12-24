@@ -15,6 +15,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <rustux/syscalls.h>
 
 static int passed, failed;
 
@@ -127,6 +128,58 @@ static void *detached_worker(void *arg) {
     (void)arg;
     detached_ran = 1;
     return 0;
+}
+
+// Two threads reading one channel (the 0.3.0 review): one with a 16-byte
+// buffer, one with a large one, while a third writes 8- and 2000-byte
+// messages. The kernel checked a message's size, then took the next one,
+// so the small reader could be given a large message past its buffer.
+#define RACE_MSGS 20000
+static rx_handle_t race_rd;
+static volatile int race_got, race_bad;
+static void *race_writer(void *a) {
+    rx_handle_t w = (rx_handle_t)(uintptr_t)a;
+    static char big[2000];
+    memset(big, 'B', sizeof big);
+    for (int i = 0; i < RACE_MSGS;) {
+        rx_status_t r = rx_channel_write(w, 0, big, (i & 1) ? 2000 : 8, 0, 0);
+        if (r == RX_OK) i++;
+        else sched_yield();
+    }
+    return 0;
+}
+static void *race_reader(void *a) {
+    int smallbuf = a != 0;
+    struct { char buf[16]; char guard[4096]; } *s = malloc(sizeof *s);
+    char *large = malloc(4096);
+    memset(s->guard, 0x5A, sizeof s->guard);
+    while (__atomic_load_n(&race_got, __ATOMIC_SEQ_CST) < RACE_MSGS) {
+        uint32_t nb = 0, nh = 0;
+        rx_status_t r = smallbuf ? rx_channel_read(race_rd, 0, s->buf, 0, 16, 0, &nb, &nh)
+                                 : rx_channel_read(race_rd, 0, large, 0, 4096, 0, &nb, &nh);
+        if (r == RX_OK) {
+            if (smallbuf && nb > 16) __atomic_add_fetch(&race_bad, 1, __ATOMIC_SEQ_CST);
+            __atomic_add_fetch(&race_got, 1, __ATOMIC_SEQ_CST);
+        } else sched_yield();
+    }
+    for (size_t i = 0; i < sizeof s->guard; i++)
+        if (s->guard[i] != 0x5A) { __atomic_add_fetch(&race_bad, 1, __ATOMIC_SEQ_CST); break; }
+    free(s);
+    free(large);
+    return 0;
+}
+static void channel_race(void) {
+    rx_handle_t w;
+    if (rx_channel_create(0, &w, &race_rd) != RX_OK) { check("channel_create for the race", 0); return; }
+    pthread_t t[3];
+    pthread_create(&t[0], 0, race_writer, (void *)(uintptr_t)w);
+    pthread_create(&t[1], 0, race_reader, (void *)1);
+    pthread_create(&t[2], 0, race_reader, 0);
+    for (int i = 0; i < 3; i++) pthread_join(t[i], 0);
+    rx_handle_close(w);
+    rx_handle_close(race_rd);
+    if (race_bad || race_got != RACE_MSGS) printf("  (%d messages read by two threads, %d past the small buffer)\n", race_got, race_bad);
+    check("two threads reading one channel: none given a message past its buffer", race_bad == 0 && race_got == RACE_MSGS);
 }
 
 int main(void) {
@@ -269,6 +322,8 @@ int main(void) {
     for (int i = 0; i < made; i++) joined += pthread_join(many[i], 0) == 0;
     printf("  (%d threads made, %d alive at once, %d joined)\n", made, alive, joined);
     check("600 threads alive at once, then joined", made == MANY && alive == MANY && joined == MANY);
+
+    channel_race();
 
     printf("threadtest: %d passed, %d failed\n", passed, failed);
     return failed;

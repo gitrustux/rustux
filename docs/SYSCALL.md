@@ -828,6 +828,11 @@ messages already queued), `ERR_BAD_HANDLE` (a listed handle is invalid).
 
 Needs `READ`. `capacity` packs the buffer sizes: `num_bytes | (num_handles << 32)`.
 `actual` (may be NULL) receives the message's byte and handle counts.
+A message larger than the buffers stays queued (`ERR_BUFFER_TOO_SMALL`,
+its counts in `actual`). The size is checked and the message taken under
+the channel's one lock (0.3.0): two threads reading the same channel each
+get a whole message that fits their own buffers (before, one could be
+given a larger message than the one it was told of, past its buffer).
 The C wrapper `rx_channel_read()` in `rx.h` has the Zircon signature
 (`num_bytes, num_handles, *actual_bytes, *actual_handles`) and does the
 packing.

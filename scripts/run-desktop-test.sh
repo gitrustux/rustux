@@ -470,7 +470,7 @@ if SOAK > 0:
             break
         out = log()[n:]
         rounds += 1
-        if not ('vmtest: 16 passed, 0 failed' in out and 'threadtest: 18 passed, 0 failed' in out):
+        if not ('vmtest: 16 passed, 0 failed' in out and 'threadtest: 19 passed, 0 failed' in out):
             bad += 1
             print('  (round %d: %s)' % (rounds, ' | '.join(l.strip() for l in out.splitlines() if 'passed' in l or 'FAIL' in l or '(' in l)))
         if rounds % 5 == 0:

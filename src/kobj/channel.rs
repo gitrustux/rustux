@@ -122,6 +122,30 @@ impl Channel {
         self.queue.lock().front().map(|m| (m.data.len(), m.handles.len()))
     }
 
+    /// Take the next message if it fits `max_bytes` and `max_handles`, its
+    /// size checked and the message taken under one lock: `Ok(None)` when
+    /// the queue is empty, `Err((bytes, handles))` when it does not fit
+    /// (it stays queued). channel_read's peek, then take, let another
+    /// thread reading the same channel take the peeked message in between,
+    /// and a larger one was then copied past the caller's buffers (the
+    /// 0.3.0 review)
+    pub fn take_fitting(&self, max_bytes: usize, max_handles: usize) -> Result<Option<Message>, (usize, usize)> {
+        let (msg, empty) = {
+            let mut q = self.queue.lock();
+            match q.front() {
+                None => return Ok(None),
+                Some(m) if m.data.len() > max_bytes || m.handles.len() > max_handles => return Err((m.data.len(), m.handles.len())),
+                Some(_) => {}
+            }
+            let m = q.pop_front();
+            (m, q.is_empty())
+        };
+        if empty {
+            self.signals.update(signals::READABLE, 0);
+        }
+        Ok(msg)
+    }
+
     /// Take the next message
     pub fn take(&self) -> Option<Message> {
         let (msg, empty) = {

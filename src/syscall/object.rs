@@ -512,19 +512,34 @@ pub fn sys_channel_read(args: SyscallArgs) -> SyscallRet {
         if actual != 0 {
             user::check(actual, 8 + if creds { sender_size } else { 0 }, true)?;
         }
-        let Some((nb, nh)) = chan.peek_size() else {
-            return Err(if chan.peer().is_some() { RxStatus::ERR_SHOULD_WAIT } else { RxStatus::ERR_PEER_CLOSED });
+        // The size checked and the message taken at once (take_fitting):
+        // another thread reading this channel cannot swap it for a larger
+        // one in between
+        let msg = match chan.take_fitting(cap_bytes, cap_handles) {
+            Ok(Some(m)) => m,
+            Ok(None) => return Err(if chan.peer().is_some() { RxStatus::ERR_SHOULD_WAIT } else { RxStatus::ERR_PEER_CLOSED }),
+            Err((nb, nh)) => {
+                if actual != 0 {
+                    user::write_u32(actual, nb as u32)?;
+                    user::write_u32(actual + 4, nh as u32)?;
+                }
+                return Err(RxStatus::ERR_BUFFER_TOO_SMALL);
+            }
         };
-        if actual != 0 {
-            user::write_u32(actual, nb as u32)?;
-            user::write_u32(actual + 4, nh as u32)?;
+        let (nb, nh) = (msg.data.len(), msg.handles.len());
+        // (a bad pointer: the message back in front, as before it was read)
+        let fits = (|| {
+            if actual != 0 {
+                user::write_u32(actual, nb as u32)?;
+                user::write_u32(actual + 4, nh as u32)?;
+            }
+            user::check(bytes, nb, true)?;
+            user::check(hptr, nh * 4, true)
+        })();
+        if let Err(e) = fits {
+            chan.untake(msg);
+            return Err(e);
         }
-        if nb > cap_bytes || nh > cap_handles {
-            return Err(RxStatus::ERR_BUFFER_TOO_SMALL);
-        }
-        user::check(bytes, nb, true)?;
-        user::check(hptr, nh * 4, true)?;
-        let msg = chan.take().ok_or(RxStatus::ERR_SHOULD_WAIT)?;
 
         // Move the handles into this process
         let values = {

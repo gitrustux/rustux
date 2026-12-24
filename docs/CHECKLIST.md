@@ -90,7 +90,32 @@ Blockers before 0.3.0:
   and 0.2.62 pass. To do: the next handoff carries the third-party
   archive (270 MB, in parts) into `step/src`. Not tested: a build from the
   tarballs alone.
-- [ ] The pre-release review (step 3 above).
+- [ ] The pre-release review (step 3 above). Done 2026-12-24 in a fresh
+  session: `~/incoming/REVIEW-0.3.0.md`, "ship after fixes". Each finding
+  checked against the code here:
+  - L1 (channel_read's peek, then take): a real bug, worse than "low":
+    two threads reading one channel could be given a message past their
+    buffers. Fixed (one lock), `threadtest` checks it.
+  - H1 (drivers' DMA not confined): true, by design: the IOMMU is on only
+    in the Lab or with `iommu=on`, so passing `RX_BTI_CONFINED` to every
+    driver (the review's fix) would only be refused. Confining every
+    driver means the IOMMU on for every machine: not for 0.3.0 (the
+    owner to decide); the notes say so.
+  - M1 (no licence texts or source pointer in the image): true; the
+    owner to decide the form.
+  - M2 (no Valid-Until): true; an old index is already refused, so what
+    is left is holding a machine at its current version; turning it on
+    means signing the repositories again on a schedule. The owner to
+    decide.
+  - M3 (http:// sources accepted): true, the defaults are all https.
+  - M4 (labd sends the key to an http:// api= root set): true, the tests
+    use http://10.0.2.2; a warning line at most.
+  - M5 (apps repo: 19151 files of an old target/ tracked): true, only
+    /root/.cargo paths in them, nothing secret.
+  - M6 (`--yes`): already safe: without `--disk` the installer stops, and
+    INSTALL.md says what `--yes` skips.
+  - The review's notes items 2 and 5 are wrong: passwords saved before
+    still fill in; labd's key is kept in a 0600 file, not encrypted.
 - [x] Selecting several items, as other desktops do (the owner, on the PC,
   2026-12-24). Done 2026-12-24: the desktop and Files, `scripts/run-select-test.sh`
   (19 checks); the shell-ui, desktop, ui and window tests pass with it:
