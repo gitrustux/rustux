@@ -1,0 +1,20 @@
+The components in /apps/org.rustica.imageviewer/licenses (the app org.rustica.imageviewer)
+========================================
+
+NAME  (LICENCE): its licence files are in the folder NAME beside this file.
+
+rustux  (MIT)
+    the kernel, rboot, the C library, the programs, the desktop and the apps: The Rustux Authors
+    files: LICENSE
+
+musl  (MIT)
+    parts of the C library (the maths functions, iconv, wide characters) from musl
+    files: libm-COPYRIGHT, iconv-COPYRIGHT, wide-COPYRIGHT
+
+rust-std  (MIT OR Apache-2.0)
+    the Rust standard library, in every Rust program
+    files: COPYRIGHT-library.html, licenses-Apache-2.0.txt, licenses-BSD-2-Clause.txt, licenses-CC-BY-SA-4.0.txt, licenses-GCC-exception-3.1.txt, licenses-GPL-2.0-only.txt, licenses-GPL-3.0-or-later.txt, licenses-ISC.txt, licenses-LLVM-exception.txt, licenses-MIT.txt, licenses-NCSA.txt, licenses-OFL-1.1.txt, licenses-Unicode-3.0.txt
+
+app-crates  (each crate's own: CRATES.txt)
+    the crates the apps are built with (hayro for Document Viewer: MIT OR Apache-2.0)
+    files: CRATES.txt (114 crates)

@@ -1,0 +1,17 @@
+The sources of Rustica
+======================
+
+Rustica is free software. Its own code is under the MIT licence; it
+carries programs and libraries under other licences: COMPONENTS.txt
+lists each one, with its licence files in the folder of its name.
+
+The complete source of each Rustica version, Rustux and every port with
+its patches and build scripts, and the third-party sources it is built
+from (Servo, SpiderMonkey, MariaDB and the copyleft crates), is published
+beside its images, for as long as they are published:
+
+    https://rustux.com/rustica/source/VERSION/
+
+VERSION is this system's: VERSION_ID in /etc/os-release, also in
+Settings > About. An app or a server package is built from the Rustica
+version that published it; https://rustux.com/rustica/source/ lists them all.

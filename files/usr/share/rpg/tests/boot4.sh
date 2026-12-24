@@ -30,6 +30,10 @@ rpg key add /tmp/p/test.pub.pem rpg-test
 sw repo1
 rpg source add https://10.0.2.2:8443/live redfox main
 rpg update
+echo "== a plain http:// source warned of (0.3.0)"
+rpg source add http://10.0.2.2:9/none redfox main
+rpg update
+rpg source remove 2
 rpg search greet
 rpg show hello
 rpg install -y hello

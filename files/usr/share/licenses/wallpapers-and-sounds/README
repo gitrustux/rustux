@@ -1,0 +1,27 @@
+Rustica's wallpapers, in QOI (qoiformat.org), the format the compositor
+reads. Any of them goes with any theme (Settings > Appearance).
+
+  blackfox.qoi               the fox in the stars, the default (2026-12-21),
+                             landscape screens (1672x941)
+  blackfox-portrait.qoi      the same, portrait screens and the mobile
+                             edition (529x941, around the fox's head)
+  cosmic.qoi                 violet clouds and stars (1672x941; 2026-12-21)
+  cosmic-portrait.qoi        the same, portrait (529x941, the middle)
+  foxlines.qoi               the black fox in lines, the default from
+                             2026-12-02 to 2026-12-21 (1672x941)
+  foxlines-portrait.qoi      the same, portrait (941x1672)
+  rustica-fox.qoi            Rustica fox (the default until 2026-12-02), landscape screens
+                             (1672x941)
+  rustica-fox-portrait.qoi   the same, portrait screens and the mobile
+                             edition (529x941)
+  dracula.qoi                liquid violet (1290x860)
+  forest.qoi                 a forest at night (1024x1024)
+  arctic.qoi                 aurora over ice (1044x860)
+  sakura.qoi                 cherry blossom under the moon (1000x667)
+
+The pictures were given to the project by its owner (the fox 2026-11-24,
+replaced and joined by the others 2026-11-25, the black fox 2026-12-02,
+the fox in the stars and cosmic 2026-12-21) and turned into QOI with
+scripts/make-wallpaper.py (the last two from the owner's PNGs with the
+same encoder, the portraits cut 9:16 out of them). Settings > Appearance turns another picture
+(PNG, JPEG or QOI) into ~/.config/rustica/wallpaper.qoi.

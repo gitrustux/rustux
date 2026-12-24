@@ -1,0 +1,7 @@
+The components in /opt/share/licenses/fonts-cjk (the package fonts-cjk)
+========================================
+
+NAME  (LICENCE): its licence files are in the folder NAME beside this file.
+
+font-noto-cjk  (OFL-1.1)
+    files: NotoSansCJK-Regular.ttc.licence.txt

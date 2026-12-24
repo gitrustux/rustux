@@ -53,6 +53,17 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   channel could be given a larger message past their buffers (in their
   own memory: the kernel's was safe). Now one lock (`take_fitting`);
   `threadtest`'s new check failed 3 of 3 without the fix, passes with it.
+- **Licences in the system** (the review's M1, the owner's form): every
+  component's own licence files in `/usr/share/licenses/NAME`, each app's
+  in `/apps/ID/licenses`, each server package's in
+  `/opt/share/licenses/PKG`, with COMPONENTS.txt and SOURCES.txt
+  (`scripts/licenses.toml`, `make-licenses.sh`; `RELEASES.md`
+  "Licences"). The apps (but the browser's 4.1.0-20, not published yet)
+  and the server packages have new versions for it. release.sh refuses to
+  build with stale licence files and to publish or promote a build
+  without its sources.
+- `rpg update` warns about a plain `http://` source (M3); labd's log says
+  once a run when `api=` is plain `http://` (M4).
 - **Drivers' messages stay off the screen** (the owner's laptop install,
   2026-12-24: igc's "no link yet" written over the installer's questions,
   every few seconds with no cable). They are in `dmesg`, `logs -k`,
@@ -61,6 +72,18 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   `debuglog_write` option `RX_LOG_WRITE_NO_SCREEN`).
 
 What the 0.3.0 notes must say (besides the above):
+- Updates: the repositories' signed indexes carry no expiry date
+  (Valid-Until). rpg refuses an index older than the one it has, so an
+  update is never rolled back; but someone who can stand between a
+  computer and rustux.com (and get past HTTPS) could keep it from seeing
+  new ones. Left so on purpose: an expiry date means signing the
+  repositories again on a schedule, or every computer's updates stop.
+- Drivers' memory access (DMA) is not confined by the IOMMU: a driver
+  runs in its own process, but its device can read and write all of
+  memory, as drivers inside Linux's kernel can. `iommu=on` on the kernel
+  command line (AMD-Vi, Intel VT-d) turns the IOMMU on, but today it
+  confines only a driver bound by hand (FoxLabs' candidates); confining
+  every driver is planned.
 - On some computers Windows still starts first after installing
   alongside it (the owner's PC and laptop): F12 (the firmware's boot
   menu) picks Rustica, whose menu also starts Windows.

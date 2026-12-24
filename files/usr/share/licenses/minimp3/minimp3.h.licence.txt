@@ -1,0 +1,10 @@
+From userspace/c-progs/minimp3.h, lines 1-8:
+
+/* Vendored from https://github.com/lieff/minimp3 (commit 48e3a08), CC0 1.0
+ * (public domain dedication: LICENSE there); unchanged. Used by soundctl
+ * to play MP3 files (2026-12-03, system sounds). */
+#ifndef MINIMP3_H
+#define MINIMP3_H
+/*
+    https://github.com/lieff/minimp3
+    To the extent possible under law, the author(s) have dedicated all copyright and related and neighboring rights to this software to the public domain worldwide.

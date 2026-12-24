@@ -1,0 +1,73 @@
+The components in /usr/share/licenses
+========================================
+
+NAME  (LICENCE): its licence files are in the folder NAME beside this file.
+
+rustux  (MIT)
+    the kernel, rboot, the C library, the programs, the desktop and the apps: The Rustux Authors
+    files: LICENSE
+
+musl  (MIT)
+    parts of the C library (the maths functions, iconv, wide characters) from musl
+    files: libm-COPYRIGHT, iconv-COPYRIGHT, wide-COPYRIGHT
+
+minimp3  (CC0-1.0)
+    the MP3 decoder in soundctl
+    files: minimp3.h.licence.txt
+
+rust-std  (MIT OR Apache-2.0)
+    the Rust standard library, in every Rust program
+    files: COPYRIGHT-library.html, licenses-Apache-2.0.txt, licenses-BSD-2-Clause.txt, licenses-CC-BY-SA-4.0.txt, licenses-GCC-exception-3.1.txt, licenses-GPL-2.0-only.txt, licenses-GPL-3.0-or-later.txt, licenses-ISC.txt, licenses-LLVM-exception.txt, licenses-MIT.txt, licenses-NCSA.txt, licenses-OFL-1.1.txt, licenses-Unicode-3.0.txt
+
+rust-crates  (each crate's own: CRATES.txt)
+    the crates the system's Rust programs are built with
+    files: CRATES.txt (955 crates)
+
+rust-crates-vendored  (each crate's own)
+    crates kept in this checkout (userspace/rust/vendor), changed for Rustux
+    files: diffutils-LICENSE-APACHE, diffutils-LICENSE-MIT, findutils-LICENSE, kibi-COPYRIGHT, kibi-LICENSE-APACHE, kibi-LICENSE-MIT, platform-info-LICENSE, uu_tail-LICENSE, sunset-LICENSE, tree-house-bindings-LICENSE, tree-house-bindings-vendor-LICENSE, tree-house-bindings-vendor-src-unicode-LICENSE
+
+uutils-coreutils  (MIT)
+    coreutils
+    files: LICENSE
+
+helix  (MPL-2.0)
+    the hx editor, its grammars and themes
+    files: userspace-rust-helix-LICENSE, userspace-rust-helix-helix-lsp-types-LICENSE, files-usr-share-helix-LICENSE, files-usr-share-helix-grammars-LICENSES.txt, files-usr-share-helix-runtime-themes-licenses-ashen.license, files-usr-share-helix-runtime-themes-licenses-carbonfox.license, files-usr-share-helix-runtime-themes-licenses-cyan_light.LICENSE, files-usr-share-helix-runtime-themes-licenses-dark-synthwave.license, files-usr-share-helix-runtime-themes-licenses-doom-one.LICENSE, files-usr-share-helix-runtime-themes-licenses-everforest.LICENSE, files-usr-share-helix-runtime-themes-licenses-kinda_nvim.LICENSE, files-usr-share-helix-runtime-themes-licenses-lapis_aquamarine.LICENSE, files-usr-share-helix-runtime-themes-licenses-modus_vivendi.LICENSE, files-usr-share-helix-runtime-themes-licenses-modus_vivendi_deuteranopia.LICENSE, files-usr-share-helix-runtime-themes-licenses-modus_vivendi_tinted.LICENSE, files-usr-share-helix-runtime-themes-licenses-modus_vivendi_tritanopia.LICENSE, files-usr-share-helix-runtime-themes-licenses-poimandres.LICENSE, files-usr-share-helix-runtime-themes-licenses-serika-syntax.LICENSE, files-usr-share-helix-runtime-themes-licenses-sonokai.LICENSE, files-usr-share-helix-runtime-themes-licenses-starlight.LICENSE, files-usr-share-helix-runtime-themes-licenses-vesper.LICENSE
+
+termscp  (MIT)
+    files: LICENSE
+
+font-inter  (OFL-1.1)
+    files: OFL.txt
+
+font-jetbrains-mono  (OFL-1.1)
+    files: OFL.txt
+
+font-noto  (OFL-1.1)
+    files: OFL.txt
+
+wallpapers-and-sounds  (given to the project by its owner)
+    the wallpapers (README) and the startup sound; the icons and the other sounds are drawn by scripts/make-system-icons.py and make-system-sounds.py (Rustux's)
+    files: README
+
+Shipped with the apps and the server packages (their own licences folders):
+
+/apps/org.rustica.browser/licenses (the app org.rustica.browser): rustux (MIT), musl (MIT), rust-std (MIT OR Apache-2.0), netsurf (GPL-2.0-only), netsurf-libraries (MIT), utf8proc (MIT AND Unicode-DFS-2016), curl (curl), mbedtls (Apache-2.0 OR GPL-2.0-or-later), nghttp2 (MIT), brotli (MIT), zstd (BSD-3-Clause), zlib (Zlib), libpng (libpng-2.0), libjpeg-turbo (IJG AND BSD-3-Clause AND Zlib), freetype (FTL OR GPL-2.0-or-later), libcxx (Apache-2.0 WITH LLVM-exception), spidermonkey (MPL-2.0 (and the code it carries: its files)), icu (Unicode-3.0), browser-crates (each crate's own: CRATES.txt; Servo's MPL-2.0)
+/apps/org.rustica.calculator/licenses (the app org.rustica.calculator): rustux (MIT), musl (MIT), rust-std (MIT OR Apache-2.0), app-crates (each crate's own: CRATES.txt)
+/apps/org.rustica.clock/licenses (the app org.rustica.clock): rustux (MIT), musl (MIT), rust-std (MIT OR Apache-2.0), app-crates (each crate's own: CRATES.txt)
+/apps/org.rustica.documents/licenses (the app org.rustica.documents): rustux (MIT), musl (MIT), rust-std (MIT OR Apache-2.0), app-crates (each crate's own: CRATES.txt)
+/apps/org.rustica.imageviewer/licenses (the app org.rustica.imageviewer): rustux (MIT), musl (MIT), rust-std (MIT OR Apache-2.0), app-crates (each crate's own: CRATES.txt)
+/apps/org.rustica.music/licenses (the app org.rustica.music): rustux (MIT), musl (MIT), rust-std (MIT OR Apache-2.0), app-crates (each crate's own: CRATES.txt)
+/apps/org.rustica.notes/licenses (the app org.rustica.notes): rustux (MIT), musl (MIT), rust-std (MIT OR Apache-2.0), app-crates (each crate's own: CRATES.txt)
+/apps/org.rustica.screenshot/licenses (the app org.rustica.screenshot): rustux (MIT), musl (MIT), rust-std (MIT OR Apache-2.0), app-crates (each crate's own: CRATES.txt)
+/apps/org.rustica.sysmon/licenses (the app org.rustica.sysmon): rustux (MIT), musl (MIT), rust-std (MIT OR Apache-2.0), app-crates (each crate's own: CRATES.txt)
+/apps/org.rustica.texteditor/licenses (the app org.rustica.texteditor): rustux (MIT), musl (MIT), rust-std (MIT OR Apache-2.0), app-crates (each crate's own: CRATES.txt)
+/apps/org.rustica.welcome/licenses (the app org.rustica.welcome): rustux (MIT), musl (MIT), rust-std (MIT OR Apache-2.0), app-crates (each crate's own: CRATES.txt)
+/opt/share/licenses/fonts-cjk (the package fonts-cjk): font-noto-cjk (OFL-1.1)
+/opt/share/licenses/jstest (the package jstest): rustux (MIT), musl (MIT), rust-std (MIT OR Apache-2.0), libcxx (Apache-2.0 WITH LLVM-exception), spidermonkey (MPL-2.0 (and the code it carries: its files)), icu (Unicode-3.0), jstest-crates (each crate's own: CRATES.txt)
+/opt/share/licenses/mariadb (the package mariadb): rustux (MIT), musl (MIT), zlib (Zlib), mariadb (GPL-2.0-only (the client library: LGPL-2.1-or-later)), fmt (MIT)
+/opt/share/licenses/nginx (the package nginx): rustux (MIT), musl (MIT), zlib (Zlib), nginx (BSD-2-Clause), pcre2 (BSD-3-Clause WITH PCRE2-exception)
+/opt/share/licenses/php (the package php): rustux (MIT), musl (MIT), curl (curl), mbedtls (Apache-2.0 OR GPL-2.0-or-later), nghttp2 (MIT), brotli (MIT), zstd (BSD-3-Clause), zlib (Zlib), pcre2 (BSD-3-Clause WITH PCRE2-exception), php (PHP-3.01 (and the libraries it carries: their files)), sqlite (blessing (public domain))
+/opt/share/licenses/sqlite3 (the package sqlite3): rustux (MIT), musl (MIT), sqlite (blessing (public domain))
+/opt/share/licenses/tcc (the package tcc): rustux (MIT), musl (MIT), tinycc (LGPL-2.1-or-later)

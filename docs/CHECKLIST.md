@@ -116,6 +116,13 @@ Blockers before 0.3.0:
     INSTALL.md says what `--yes` skips.
   - The review's notes items 2 and 5 are wrong: passwords saved before
     still fill in; labd's key is kept in a 0600 file, not encrypted.
+  - The owner's decisions (2026-12-24): M1 done as licence folders from
+    each component's own files (`make-licenses.sh`, RELEASES.md
+    "Licences"; MuPDF is not shipped: Document Viewer is hayro), sources
+    required for publishing and promoting; M2 off and H1 as it is, both
+    in the notes (INFO.md); M3 and M4 warnings done. Still to do before
+    0.3.0: the kernel searched for other check-then-take races, and the
+    compositor's handling of client messages reviewed.
 - [x] Selecting several items, as other desktops do (the owner, on the PC,
   2026-12-24). Done 2026-12-24: the desktop and Files, `scripts/run-select-test.sh`
   (19 checks); the shell-ui, desktop, ui and window tests pass with it:

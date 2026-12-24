@@ -414,7 +414,9 @@ user's key for their AI provider and alone talks to it; FoxLabs and the
   request. Thinking blocks go back to the provider exactly as they came.
   Up to ten rounds of tools per question. Only root can point labd
   elsewhere (`/etc/lab.conf`, `api=URL`: the tests' stand-in), so no app
-  can send the key to another address.
+  can send the key to another address. A plain `http://` address is
+  warned of in labd's log, once a run (0.3.0: the key would go
+  unencrypted).
 - **Costs**: each request's usage as the provider reports it (input,
   output, cache writes and reads, searches), priced by the settings' table
   (USD per million tokens: Sonnet 5.5 $2/$10, Opus 5.5 $4/$20, Haiku 5.5

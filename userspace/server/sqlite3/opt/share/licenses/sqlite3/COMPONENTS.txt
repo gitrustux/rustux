@@ -1,0 +1,15 @@
+The components in /opt/share/licenses/sqlite3 (the package sqlite3)
+========================================
+
+NAME  (LICENCE): its licence files are in the folder NAME beside this file.
+
+rustux  (MIT)
+    the kernel, rboot, the C library, the programs, the desktop and the apps: The Rustux Authors
+    files: LICENSE
+
+musl  (MIT)
+    parts of the C library (the maths functions, iconv, wide characters) from musl
+    files: libm-COPYRIGHT, iconv-COPYRIGHT, wide-COPYRIGHT
+
+sqlite  (blessing (public domain))
+    files: LICENSE.md

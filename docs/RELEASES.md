@@ -398,6 +398,46 @@ anything is built (`--dry-run` says so too).
 The apps (FoxDen) are published from the same commit as the release of
 their handoff, so a build's sources are the browser's too.
 
+Nothing is published without them (0.3.0): `release.sh` checks
+`source/V` after making it (the tarball as its SHA256SUMS says, the
+third-party archive its README names) before publishing the packages,
+again after the index, and `--promote V` refuses a V whose sources are not
+there (every build before 0.3.0 has none).
+
+## Licences (0.3.0)
+
+Every component's own licence files go where it is installed, with a
+list of them (`COMPONENTS.txt`) and where the sources are (`SOURCES.txt`):
+
+    /usr/share/licenses/NAME/           the system image (files/usr/share/licenses)
+    /apps/ID/licenses/NAME/             each app (userspace/apps/ID/licenses),
+                                        in its package and the image's copy
+    /opt/share/licenses/PKG/NAME/       each server package
+                                        (userspace/server/PKG/opt/share/licenses/PKG:
+                                        a folder per package, as rpg lets no two
+                                        packages own one file)
+
+`scripts/licenses.toml` lists the components: the licence, where it
+ships, its files (a port's COPYING, a folder's licence files, lines of a
+header, a member of a third-party archive, a font's own notice, the Rust
+standard library's, or every crate a set of Cargo.lock files names that
+was built here). `scripts/make-licenses.sh` writes them all from it (on
+the development machine: cargo's registry, the ports' build folders, the
+third-party archive) and `scripts/licenses.sha256`, the hashes of its
+inputs and of what it wrote; the output is committed. Crates: each
+distinct licence text once (`rust-crates/texts/`), `CRATES.txt` naming
+each crate's (and, for the 21 crates without licence files, the texts of
+their licence from another crate or the toolchain). About 13 MB in all,
+12.8 MB of it in the system image (most of it the apps' crates).
+
+`release.sh` runs `make-licenses.sh --check` before anything is built
+(`--dry-run` too): an input changed since (a Cargo.lock, a port's licence
+file, a recipe's version, the toolchain) or an output changed or missing
+stops it, to be written again on the development machine and committed.
+An app or server package whose licence files change needs a new version
+(release.sh and publish-apps.sh refuse a published version with other
+contents).
+
 ## Retiring a release: archive.rustux.com
 
 When a release is followed by the next (redfox, then another codename),

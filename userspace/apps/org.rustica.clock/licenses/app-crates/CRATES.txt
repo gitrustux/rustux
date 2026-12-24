@@ -1,0 +1,118 @@
+The crates these programs are built with: NAME VERSION  LICENCE (Cargo.toml's)  its licence files (texts/:
+each distinct text once). A crate without licence files: the text of its licence from another crate,
+with that crate's copyright line; the crate's own authors are named.
+
+adler2 2.0.1  0BSD OR MIT OR Apache-2.0  texts/861399f8c21c-LICENSE-0BSD texts/8ada45cd9f84-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+alloc-no-stdlib 2.0.4  BSD-3-Clause  texts/c0c56f26d9c0-LICENSE
+alloc-stdlib 0.2.4  BSD-3-Clause  (no licence file in the crate; its authors: Daniel Reiter Horn <danielrh@dropbox.com>; the texts: BSD-3-Clause texts/c0c56f26d9c0-LICENSE)
+allocator-api2 0.2.21  MIT OR Apache-2.0  texts/20fe7b00e904-LICENSE-APACHE texts/36516aefdc84-LICENSE-MIT
+arrayref 0.3.9  BSD-2-Clause  texts/1bc7e6f475b3-LICENSE
+arrayvec 0.7.8  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/4da95ec4ecb6-LICENSE-MIT
+autocfg 1.5.1  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/27995d58ad5c-LICENSE-MIT
+bitflags 1.3.2  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+bitflags 2.13.2  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+brotli 8.0.4  BSD-3-Clause AND MIT  texts/c0c56f26d9c0-LICENSE.BSD-3-Clause texts/3d180008e369-LICENSE.MIT
+brotli-decompressor 5.0.3  BSD-3-Clause/MIT  texts/c0c56f26d9c0-LICENSE
+bytemuck 1.25.2  Zlib OR Apache-2.0 OR MIT  texts/e3ba223bb142-LICENSE-APACHE texts/9df9ba60a11a-LICENSE-MIT texts/84b34dd7608f-LICENSE-ZLIB
+bytemuck_derive 1.12.1  Zlib OR Apache-2.0 OR MIT  texts/e3ba223bb142-LICENSE-APACHE texts/9df9ba60a11a-LICENSE-MIT texts/84b34dd7608f-LICENSE-ZLIB
+byteorder-lite 0.1.0  Unlicense OR MIT  texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+cfg-if 1.0.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+color 0.3.3  Apache-2.0 OR MIT  texts/a6cba85bc92e-LICENSE-APACHE texts/508a77d2e7b5-LICENSE-MIT
+core_detect 1.0.0  MIT/Apache-2.0  texts/769f80b5bcb4-LICENSE-APACHE texts/8569ebf6bf52-LICENSE-MIT
+core_maths 0.1.1  MIT  texts/9ebf8c4cc0b7-LICENSE
+crc32fast 1.5.5  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/61d383b05b87-LICENSE-MIT
+encoding_rs 0.8.44  (Apache-2.0 OR MIT) AND BSD-3-Clause  texts/11789f45bb18-COPYRIGHT texts/cfc7749b96f6-LICENSE-APACHE texts/3fa4ca83dcc9-LICENSE-MIT texts/838118388fe5-LICENSE-WHATWG
+equivalent 1.0.3  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/7365cc8878a1-LICENSE-MIT
+euclid 0.22.14  MIT OR Apache-2.0  texts/ec82b96487e9-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/62065228e42c-LICENSE-MIT
+extended 0.1.0  MIT  texts/25a0874d15e7-LICENSE.txt
+fastrand 2.5.0  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+fdeflate 0.3.7  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/c77a4cf9da72-LICENSE-MIT
+fearless_simd 0.4.1  Apache-2.0 OR MIT  texts/a6cba85bc92e-LICENSE-APACHE texts/23c23145f6ea-LICENSE-MIT
+fearless_simd 1.3.0  Apache-2.0 OR MIT  texts/a6cba85bc92e-LICENSE-APACHE texts/23c23145f6ea-LICENSE-MIT
+flate2 1.1.11  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/025436edff4c-LICENSE-MIT
+foldhash 0.1.5  Zlib  texts/b1181a40b2a7-LICENSE
+foldhash 0.2.0  Zlib  texts/b1181a40b2a7-LICENSE
+font-types 0.11.3  MIT OR Apache-2.0  texts/a14f7d685a79-LICENSE-APACHE texts/8a62fa27ffdc-LICENSE-MIT
+fontdue 0.9.5  MIT OR Apache-2.0 OR Zlib  texts/a6cba85bc92e-LICENSE-APACHE texts/a72354dd6206-LICENSE-MIT texts/d829cfa632d2-LICENSE-ZLIB
+glifo 0.1.1  Apache-2.0 OR MIT  texts/62c7a1e35f56-LICENSE-APACHE texts/3252fc481fda-LICENSE-MIT
+guillotiere 0.7.0  MIT/Apache-2.0  texts/644d05561bc2-LICENSE-APACHE texts/cab31b979edf-LICENSE-MIT
+hashbrown 0.15.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/ff8f68cb076c-LICENSE-MIT
+hashbrown 0.17.2  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/ff8f68cb076c-LICENSE-MIT
+hayro 0.7.1  Apache-2.0 OR MIT  texts/0cec06e0e55f-LICENSE-APACHE texts/51b50e6120c3-LICENSE-MIT
+hayro-ccitt 0.3.0  Apache-2.0 OR MIT  texts/0cec06e0e55f-LICENSE-APACHE texts/51b50e6120c3-LICENSE-MIT
+hayro-ccitt 0.4.0  Apache-2.0 OR MIT  texts/0cec06e0e55f-LICENSE-APACHE texts/51b50e6120c3-LICENSE-MIT
+hayro-cmap 0.1.2  Apache-2.0 OR MIT  texts/0cec06e0e55f-LICENSE-APACHE texts/51b50e6120c3-LICENSE-MIT
+hayro-interpret 0.7.0  Apache-2.0 OR MIT  texts/0cec06e0e55f-LICENSE-APACHE texts/51b50e6120c3-LICENSE-MIT
+hayro-jbig2 0.3.1  Apache-2.0 OR MIT  texts/0cec06e0e55f-LICENSE-APACHE texts/51b50e6120c3-LICENSE-MIT
+hayro-jpeg2000 0.3.5  Apache-2.0 OR MIT  texts/0cec06e0e55f-LICENSE-APACHE texts/51b50e6120c3-LICENSE-MIT
+hayro-postscript 0.2.0  Apache-2.0 OR MIT  texts/0cec06e0e55f-LICENSE-APACHE texts/51b50e6120c3-LICENSE-MIT
+hayro-syntax 0.7.2  Apache-2.0 OR MIT  texts/0cec06e0e55f-LICENSE-APACHE texts/51b50e6120c3-LICENSE-MIT
+image 0.25.10  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/c77a4cf9da72-LICENSE-MIT
+kurbo 0.13.1  Apache-2.0 OR MIT  texts/cfc7749b96f6-LICENSE-APACHE texts/23c23145f6ea-LICENSE-MIT
+lazy_static 1.5.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+libm 0.2.16  MIT  texts/3823dda7cf04-LICENSE.txt
+linebender_resource_handle 0.1.1  Apache-2.0 OR MIT  texts/a6cba85bc92e-LICENSE-APACHE texts/508a77d2e7b5-LICENSE-MIT
+log 0.4.35  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+memchr 2.8.4  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+miniz_oxide 0.8.9  MIT OR Zlib OR Apache-2.0  texts/4108245a1f2d-LICENSE texts/0d542e0c8804-LICENSE-APACHE.md texts/799e9ca9d179-LICENSE-MIT.md texts/0a54e647fe54-LICENSE-ZLIB.md
+miniz_oxide 0.9.1  MIT OR Zlib OR Apache-2.0  texts/4108245a1f2d-LICENSE texts/0d542e0c8804-LICENSE-APACHE.md texts/799e9ca9d179-LICENSE-MIT.md texts/0a54e647fe54-LICENSE-ZLIB.md
+moxcms 0.8.1  BSD-3-Clause OR Apache-2.0  texts/90bf2d659c43-LICENSE-APACHE.md texts/2aa92cada643-LICENSE.md
+multiversion_no_op 1.0.0  Apache-2.0 OR MIT  texts/d2a809eafabb-COPYRIGHT texts/cfc7749b96f6-LICENSE-APACHE texts/3fa4ca83dcc9-LICENSE-MIT
+num-traits 0.2.19  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+peniko 0.6.1  Apache-2.0 OR MIT  texts/f9946796a8a5-LICENSE-APACHE texts/23c23145f6ea-LICENSE-MIT
+phf 0.13.1  MIT  texts/0ab4d106b6fa-LICENSE
+phf_generator 0.13.1  MIT  texts/0ab4d106b6fa-LICENSE
+phf_macros 0.13.1  MIT  texts/0ab4d106b6fa-LICENSE
+phf_shared 0.13.1  MIT  texts/0ab4d106b6fa-LICENSE
+pic-scale 0.7.16  BSD-3-Clause OR Apache-2.0  texts/90bf2d659c43-LICENSE-APACHE.md texts/2aa92cada643-LICENSE.md
+png 0.17.16  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/eaf40297c75d-LICENSE-MIT
+png 0.18.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/eaf40297c75d-LICENSE-MIT
+polycool 0.4.0  MIT OR Apache-2.0  texts/cfc7749b96f6-LICENSE-APACHE texts/23c23145f6ea-LICENSE-MIT
+proc-macro2 1.0.107  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+pxfm 0.1.30  BSD-3-Clause OR Apache-2.0  texts/90bf2d659c43-LICENSE-APACHE.md texts/2aa92cada643-LICENSE.md
+pxfm 0.2.0  BSD-3-Clause OR Apache-2.0  texts/90bf2d659c43-LICENSE-APACHE.md texts/2aa92cada643-LICENSE.md
+quote 1.0.47  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+read-fonts 0.39.2  MIT OR Apache-2.0  texts/a14f7d685a79-LICENSE-APACHE texts/8a62fa27ffdc-LICENSE-MIT
+rustc-hash 2.1.4  Apache-2.0 OR MIT  texts/95bd3988beee-LICENSE-APACHE texts/30fefc3a7d6a-LICENSE-MIT
+rustversion 1.0.23  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+scopeguard 1.2.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/fb77f0a9c53e-LICENSE-MIT
+simd-adler32 0.3.10  MIT  texts/42a35170233e-LICENSE.md
+simdutf8 0.1.5  MIT OR Apache-2.0  texts/0cec06e0e55f-LICENSE-Apache texts/1847e0e06981-LICENSE-MIT
+siphasher 1.0.5  MIT OR Apache-2.0  texts/c962ee4d1d05-COPYING texts/cfc7749b96f6-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+skrifa 0.42.1  MIT OR Apache-2.0  texts/a14f7d685a79-LICENSE-APACHE texts/8a62fa27ffdc-LICENSE-MIT
+smallvec 1.16.6  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0b28172679e0-LICENSE-MIT
+stable_deref_trait 1.2.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/5e05b024f653-LICENSE-MIT
+strict-num 0.1.1  MIT  texts/3085885678bb-LICENSE
+symphonia 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+symphonia-bundle-flac 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+symphonia-bundle-mp3 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+symphonia-codec-aac 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>, Kostya Shishkov <kostya.shiskov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+symphonia-codec-pcm 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+symphonia-codec-vorbis 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+symphonia-core 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+symphonia-format-isomp4 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+symphonia-format-ogg 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+symphonia-format-riff 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>, dedobbin <dedobbindedobbin@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+symphonia-metadata 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+symphonia-utils-xiph 0.5.5  MPL-2.0  (no licence file in the crate; its authors: Philip Deljanov <philip.deljanov@gmail.com>; the texts: MPL-2.0 (no copy here: spdx.org/licenses/MPL-2.0))
+syn 2.0.119  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+syn 3.0.10  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+synstructure 0.14.0  MIT  texts/219920e865ee-LICENSE
+thiserror 2.0.21  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+thiserror-impl 2.0.21  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+tiny-skia 0.11.4  BSD-3-Clause  texts/6d41e05f1d54-LICENSE
+tiny-skia-path 0.11.4  BSD-3-Clause  texts/6d41e05f1d54-LICENSE
+ttf-parser 0.25.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/f3c9fe731c70-LICENSE-MIT
+unicode-ident 1.0.27  (MIT OR Apache-2.0) AND Unicode-3.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT texts/f7db81051789-LICENSE-UNICODE
+vello_common 0.0.8  Apache-2.0 OR MIT  texts/a6cba85bc92e-LICENSE-APACHE texts/adf157330f72-LICENSE-MIT
+vello_common 0.0.9  Apache-2.0 OR MIT  texts/a6cba85bc92e-LICENSE-APACHE texts/adf157330f72-LICENSE-MIT
+vello_cpu 0.0.8  Apache-2.0 OR MIT  texts/a6cba85bc92e-LICENSE-APACHE texts/adf157330f72-LICENSE-MIT
+yoke 0.8.4  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+yoke-derive 0.8.4  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerofrom 0.1.8  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerofrom-derive 0.1.8  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zlib-rs 0.6.8  Zlib  texts/e72111c52b7d-LICENSE
+zune-core 0.4.12  MIT OR Apache-2.0 OR Zlib  (no licence file in the crate; its authors: not given; the texts: MIT texts/9ebf8c4cc0b7-LICENSE; Apache-2.0 texts/074e6e32c86a-Apache-2.0.txt; Zlib texts/b1181a40b2a7-LICENSE)
+zune-core 0.5.4  MIT OR Apache-2.0 OR Zlib  texts/c71d239df917-LICENSE-APACHE texts/d30047bca3b5-LICENSE-MIT texts/d201d14804d3-LICENSE-ZLIB
+zune-jpeg 0.4.21  MIT OR Apache-2.0 OR Zlib  (no licence file in the crate; its authors: caleb <etemesicaleb@gmail.com>; the texts: MIT texts/9ebf8c4cc0b7-LICENSE; Apache-2.0 texts/074e6e32c86a-Apache-2.0.txt; Zlib texts/b1181a40b2a7-LICENSE)
+zune-jpeg 0.5.15  MIT OR Apache-2.0 OR Zlib  texts/c71d239df917-LICENSE-APACHE texts/d30047bca3b5-LICENSE-MIT texts/d201d14804d3-LICENSE-ZLIB

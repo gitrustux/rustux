@@ -49,8 +49,12 @@
 #    (userspace/ports/thirdparty-sources: Servo, SpiderMonkey, MariaDB,
 #    the copyleft crates) in source/thirdparty/, taken from there or from
 #    /var/www/rustux.com/step/src where a handoff put it; checked before
-#    anything is built (--dry-run too). A build's sources are kept while
-#    one of its images is (testing, stable, archive)
+#    anything is built (--dry-run too), with the licence files the image,
+#    the apps and the server packages carry (make-licenses.sh --check).
+#    Nothing is published, and no image promoted, unless source/V is
+#    complete (its tarball as SHA256SUMS says, the third-party archive its
+#    README names). A build's sources are kept while one of its images is
+#    (testing, stable, archive)
 # 3. publishes the system packages as version V into `testing`
 #    (scripts/publish-repo.sh: the signed repository, newest five kept)
 # 4. builds the live image testing/amd64/rustica-live-amd64-V.img
@@ -217,7 +221,7 @@ moved() {
 layout() {
     local f d a
     for d in "$TESTING" "$STABLE"; do
-        for a in amd64 arm64; do mkdir -p "$d/$a"; chmod 755 "$d/$a"; done
+        for a in amd64 arm64 riscv64; do mkdir -p "$d/$a"; chmod 755 "$d/$a"; done
     done
     for f in "$OUTPUT_DIR"/rustica-live-amd64-[0-9]*.img "$OUTPUT_DIR"/rustica-live-amd64-[0-9]*.img.sha256; do
         [ -f "$f" ] && [ ! -L "$f" ] || continue
@@ -288,6 +292,17 @@ prune() {   # DIR KEEP TO [ARCH: amd64]
 # --- the sources kept (0.3.0): a build's while one of its images is
 # published (testing, stable or the archive); a third-party archive while
 # a build's README.txt names it
+# sources_complete V: V's sources as published: source/V's tarball as its
+# SHA256SUMS says, and the third-party archive its README names (0.3.0: no
+# image is published or promoted without them)
+sources_complete() {
+    local d="$SOURCES/$1" t
+    [ -f "$d/rustux-$1-src.tar.gz" ] && [ -f "$d/README.txt" ] || { echo "release: no $d/rustux-$1-src.tar.gz or README.txt" >&2; return 1; }
+    (cd "$d" && sha256sum --quiet -c SHA256SUMS) || { echo "release: $d: the checksums do not match" >&2; return 1; }
+    t=$(grep -o 'rustux-thirdparty-[0-9a-f]*\.tar\.gz' "$d/README.txt" | head -n 1)
+    [ -n "$t" ] && [ -f "$SOURCES/thirdparty/$t" ] || { echo "release: the third-party archive ${t:-?} $d/README.txt names is not in $SOURCES/thirdparty" >&2; return 1; }
+}
+
 sources_prune() {
     local d v f i keep
     [ -d "$SOURCES" ] || return 0
@@ -434,6 +449,7 @@ if [ "$MODE" = promote ]; then
     [ -n "$line" ] || die "$V is not a testing build (testing/BUILDS.txt)"
     IMG="rustica-live-amd64-$V.img"
     [ -f "$TESTING/amd64/$IMG" ] || die "$TESTING/amd64/$IMG is gone (only the newest $KEEP_TESTING testing images are kept)"
+    sources_complete "$V" || die "the sources of $V are not published (above): not promoted (a build before 0.3.0 has none)"
     newest=$(awk '{ print $1 }' "$STABLE/BUILDS.txt" | rpg_newest)
     if [ -n "$newest" ] && ! rpg_newer "$V" "$newest"; then
         die "$V is not newer than the stable $newest"
@@ -506,6 +522,9 @@ echo "  the server packages: each new, or the published file itself"
 # names must be at hand (published already, or brought by the handoff
 # into /var/www/rustux.com/step/src), checked before anything is built
 scripts/make-sources.sh --check "$SOURCES/thirdparty" || die "the build's third-party sources are missing (above); nothing built"
+# The licence files the image, the apps and the server packages carry
+# (make-licenses.sh, 0.3.0): as written for these inputs
+scripts/make-licenses.sh --check || die "the licence files are out of date (above); nothing built"
 [ $DRY -eq 1 ] && { echo "(--dry-run: nothing built or published)"; exit 0; }
 
 # --- 1. checks
@@ -639,6 +658,7 @@ KR=target/release-kernels/$RV_T
 # since is not in the archive, HEAD is)
 say "The sources $V"
 RX_SOURCES_DIRTY=1 scripts/make-sources.sh "$SOURCES/$V" "$V" "$SOURCES/thirdparty" || die "the sources were not made (above); nothing published"
+sources_complete "$V" || die "the sources of $V are not complete (above); nothing published"
 
 # --- 3. the system packages, published as V in the testing channel
 say "Publishing the system as $V (testing)"
@@ -728,7 +748,7 @@ printf '%s  %s  rustux %s  rustica %s  %s  sha256 %s  boot-drivers %s\n' "$V" "$
 prune "$TESTING/amd64" "$KEEP_TESTING" -
 index
 # (the index keeps this build's sources: 0.2.63's test run found them pruned)
-[ -f "$SOURCES/$V/README.txt" ] || die "the sources of $V are gone after the index (sources_prune)"
+sources_complete "$V" || die "the sources of $V are gone after the index (sources_prune)"
 
 say "Build $V done (testing)"
 if [ -n "$TEST" ]; then

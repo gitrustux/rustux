@@ -152,7 +152,7 @@ o = boot('', [], [
     'P=$(diagreport usb --pack 2>/dev/null | tail -1); N=$(basename $P .tar.gz); echo N=$N; lab ask -r $P "CALL read_report report=$N"',
     'lab allow reports; lab ask -r $P "CALL read_report report=$N CALL read_report report=rustica-diag-other"',
     'useradd -m alicet; sudo -u alicet cat /var/lib/lab/key; sudo -u alicet lab ask hello; sudo -u alicet lab status; sudo -u alicet lab forget',
-    'echo LOGKEY=$(logs | grep -c test-good-key); echo FILEKEY=$(grep -rl test-good-key /root /tmp /home 2>/dev/null | grep -v shell_history | wc -l); ls /tmp/sent; lab usage',
+    'echo HTTPWARN=$(logs | grep -c "is plain http://"); echo LOGKEY=$(logs | grep -c test-good-key); echo FILEKEY=$(grep -rl test-good-key /root /tmp /home 2>/dev/null | grep -v shell_history | wc -l); ls /tmp/sent; lab usage',
     mark('d'),
     'lab budget month 0.01; lab ask "hello again"',
     mark('e'),
@@ -202,6 +202,7 @@ check('Permission denied' in o[8] and 'only they can ask it' in o[8] and 'only t
       'another user can neither read the key nor use or forget the assistant', o[8])
 check('LOGKEY=0' in o[9] and 'FILEKEY=0' in o[9] and '01-request.json' in o[9] and re.search(r'\$0\.0[1-9]\d* of \$5\.00', o[9]) is not None,
       'the key is in no log or file; what was sent kept; the costs counted', o[9])
+check('HTTPWARN=1' in o[9], "labd's log warns once that api= is plain http:// (0.3.0)", o[9])
 check('[budget] the month budget is reached' in o[10] and 'stop: budget' in o[10] and marks['e'] == marks['d'], 'the budget stops a request before it is sent', o[10])
 check('the assistant is turned off' in o[11] and 'ECHO: one more' in o[11], 'off means off; on again works', o[11])
 check('The key is forgotten' in o[12] and 'not set up' in o[12] and 'key:       none' in o[12],

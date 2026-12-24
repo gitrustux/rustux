@@ -1,0 +1,959 @@
+The crates these programs are built with: NAME VERSION  LICENCE (Cargo.toml's)  its licence files (texts/:
+each distinct text once). A crate without licence files: the text of its licence from another crate,
+with that crate's copyright line; the crate's own authors are named.
+
+addr2line 0.22.0  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/e99d88d232bf-LICENSE-MIT
+adler 1.0.2  0BSD OR MIT OR Apache-2.0  texts/861399f8c21c-LICENSE-0BSD texts/8ada45cd9f84-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+adler2 2.0.0  0BSD OR MIT OR Apache-2.0  texts/861399f8c21c-LICENSE-0BSD texts/8ada45cd9f84-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+adler2 2.0.1  0BSD OR MIT OR Apache-2.0  texts/861399f8c21c-LICENSE-0BSD texts/8ada45cd9f84-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+aes 0.8.4  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/f7e8ab639afe-LICENSE-MIT
+aes 0.9.4  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/25f77efa3938-LICENSE-MIT
+ahash 0.8.12  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0444c6991eea-LICENSE-MIT
+aho-corasick 1.1.3  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+aho-corasick 1.1.4  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+aho-corasick 1.1.5  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+allocator-api2 0.2.18  MIT OR Apache-2.0  texts/20fe7b00e904-LICENSE-APACHE texts/36516aefdc84-LICENSE-MIT
+allocator-api2 0.2.21  MIT OR Apache-2.0  texts/20fe7b00e904-LICENSE-APACHE texts/36516aefdc84-LICENSE-MIT
+android-tzdata 0.1.1  MIT OR Apache-2.0  texts/4458503dd48e-LICENSE-APACHE texts/002c2696d92b-LICENSE-MIT
+android_system_properties 0.1.5  MIT/Apache-2.0  texts/216486f29671-LICENSE-APACHE texts/80f275e90d79-LICENSE-MIT
+ansi-width 0.1.1  MIT  texts/269394fd16a2-LICENSE
+anstream 1.0.0  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+anstyle 1.0.14  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+anstyle-parse 1.0.0  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+anstyle-query 1.1.5  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+anstyle-wincon 3.0.11  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+anyhow 1.0.100  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+anyhow 1.0.98  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+arc-swap 1.7.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/ff3f1cd12af8-LICENSE-MIT
+argh 0.1.13  BSD-3-Clause  texts/03b114f53e65-LICENSE
+argh_derive 0.1.13  BSD-3-Clause  texts/03b114f53e65-LICENSE
+argh_shared 0.1.13  BSD-3-Clause  texts/03b114f53e65-LICENSE
+argmax 0.4.0  MIT/Apache-2.0  texts/c71d239df917-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+ariadne 0.6.0  MIT  texts/b42a87d9e836-LICENSE
+arrayref 0.3.9  BSD-2-Clause  texts/1bc7e6f475b3-LICENSE
+arrayvec 0.7.6  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/4da95ec4ecb6-LICENSE-MIT
+arrayvec 0.7.8  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/4da95ec4ecb6-LICENSE-MIT
+ascii 1.1.0  Apache-2.0 OR MIT  texts/fabba0cb7d00-LICENSE-APACHE texts/7e4b8a17b118-LICENSE-MIT
+autocfg 1.3.0  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/27995d58ad5c-LICENSE-MIT
+autocfg 1.5.0  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/27995d58ad5c-LICENSE-MIT
+autocfg 1.5.1  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/27995d58ad5c-LICENSE-MIT
+backtrace 0.3.73  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+base64 0.22.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0dd882e53de1-LICENSE-MIT
+base64-simd 0.8.0  MIT  (no licence file in the crate; its authors: not given; the texts: MIT texts/269394fd16a2-LICENSE)
+bigdecimal 0.4.11  MIT/Apache-2.0  texts/74df43338fc1-LICENSE-APACHE texts/6067b257a0e8-LICENSE-MIT
+bindgen 0.72.1  BSD-3-Clause  texts/c23953d9deb0-LICENSE
+bit-set 0.8.0  Apache-2.0 OR MIT  texts/8173d5c29b4f-LICENSE-APACHE texts/f51ac2c59a22-LICENSE-MIT
+bit-vec 0.8.0  Apache-2.0 OR MIT  texts/8173d5c29b4f-LICENSE-APACHE texts/f51ac2c59a22-LICENSE-MIT
+bit_field 0.10.3  Apache-2.0/MIT  texts/b40930bbcf80-LICENSE-APACHE texts/2346961b4509-LICENSE-MIT
+bitflags 1.3.2  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+bitflags 2.10.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+bitflags 2.13.2  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+bitflags 2.9.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+blake2b_simd 1.0.5  MIT  (no licence file in the crate; its authors: Jack O'Connor; the texts: MIT texts/269394fd16a2-LICENSE)
+blake3 1.8.7  CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception  texts/00fcc7a934dd-LICENSE_A2 texts/a5695f57ea0c-LICENSE_A2LLVM texts/a2010f343487-LICENSE_CC0
+block-buffer 0.10.4  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/d5c22aa3118d-LICENSE-MIT
+block-buffer 0.12.1  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/98181e7249d0-LICENSE-MIT
+block-padding 0.3.3  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/d5c22aa3118d-LICENSE-MIT
+bstr 1.12.0  MIT OR Apache-2.0  texts/68653aaa727a-COPYING texts/a60eea817514-LICENSE-APACHE texts/6b7374c39a57-LICENSE-MIT
+bstr 1.13.1  MIT OR Apache-2.0  texts/68653aaa727a-COPYING texts/a60eea817514-LICENSE-APACHE texts/6b7374c39a57-LICENSE-MIT
+bumpalo 3.16.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/65f94e99ddaf-LICENSE-MIT
+bumpalo 3.20.4  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/65f94e99ddaf-LICENSE-MIT
+bytecount 0.6.9  Apache-2.0/MIT  texts/b40930bbcf80-LICENSE.Apache2 texts/a5dea80c1f38-LICENSE.MIT
+bytemuck 1.25.2  Zlib OR Apache-2.0 OR MIT  texts/e3ba223bb142-LICENSE-APACHE texts/9df9ba60a11a-LICENSE-MIT texts/84b34dd7608f-LICENSE-ZLIB
+byteorder 1.5.0  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+byteorder 1.5.1  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+bytes 1.12.2  MIT  texts/45f522cacecb-LICENSE
+bytes 1.7.1  MIT  texts/45f522cacecb-LICENSE
+bytesize 2.3.1  Apache-2.0  texts/c6596eb7be85-LICENSE
+calendrical_calculations 0.2.4  Apache-2.0  texts/192ea857d1bf-LICENSE
+cassowary 0.3.0  MIT / Apache-2.0  texts/38b4da6afcf8-LICENSE-APACHE texts/190ca8d01e23-LICENSE-MIT
+castaway 0.2.4  MIT  texts/f98e09091d5a-LICENSE
+cbc 0.1.2  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/63af4bea227c-LICENSE-MIT
+cc 1.11.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+cc 1.11.2  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+cc 1.14.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+cc 1.2.29  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+cc 1.2.50  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+cexpr 0.6.0  Apache-2.0/MIT  texts/a60eea817514-LICENSE-APACHE texts/d9771b8c6cf4-LICENSE-MIT
+cfg-if 1.0.0  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+cfg-if 1.0.4  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+cfg-if 1.0.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+cfg_aliases 0.2.1  MIT  texts/31b94860253d-LICENSE texts/1e2b7ade3fb2-NOTICES.md
+cfg_aliases 0.2.2  MIT  texts/31b94860253d-LICENSE texts/1e2b7ade3fb2-NOTICES.md
+chacha20 0.10.2  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/b8c6939380a4-LICENSE-MIT
+chacha20 0.9.1  Apache-2.0 OR MIT  texts/a9040321c371-LICENSE-APACHE texts/b6f6f01b03ee-LICENSE-MIT
+chardetng 0.1.17  Apache-2.0 OR MIT  texts/01a5b47e1a8a-COPYRIGHT texts/cfc7749b96f6-LICENSE-APACHE texts/3fa4ca83dcc9-LICENSE-MIT
+chrono 0.4.41  MIT OR Apache-2.0  texts/a3d4e565d73d-LICENSE.txt
+chrono 0.4.42  MIT OR Apache-2.0  texts/a3d4e565d73d-LICENSE.txt
+chrono 0.4.45  MIT OR Apache-2.0  texts/946c9835d803-LICENSE.txt
+chrono 0.4.46  MIT OR Apache-2.0  texts/946c9835d803-LICENSE.txt
+cipher 0.4.4  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/5c7bd92d1f09-LICENSE-MIT
+cipher 0.5.2  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/950d712c518a-LICENSE-MIT
+clang-sys 1.9.1  Apache-2.0  texts/cfc7749b96f6-LICENSE.txt
+clap 4.6.7  MIT OR Apache-2.0  texts/249fdb669446-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+clap_builder 4.6.7  MIT OR Apache-2.0  texts/249fdb669446-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+clap_lex 1.1.1  MIT OR Apache-2.0  texts/249fdb669446-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+clipboard-win 5.4.0  BSL-1.0  (no licence file in the crate; its authors: Douman <douman@gmx.se>; the texts: BSL-1.0 (no copy here: spdx.org/licenses/BSL-1.0))
+clru 0.6.2  MIT  texts/7109978a83ec-LICENSE
+cmake 0.1.58  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+cmov 0.5.4  Apache-2.0 OR MIT  texts/cfc7749b96f6-LICENSE-APACHE texts/70c9d40f1f95-LICENSE-MIT
+colorchoice 1.0.5  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+compact_str 0.8.1  MIT  texts/0d52feec7958-LICENSE
+console 0.16.6  MIT  texts/2022c11b24fc-LICENSE
+const-random 0.1.18  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/ff8f68cb076c-LICENSE-MIT
+const-random-macro 0.1.16  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/ff8f68cb076c-LICENSE-MIT
+constant_time_eq 0.4.2  CC0-1.0 OR MIT-0 OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/a2010f343487-LICENSE-CC0 texts/9a3aeb3f6365-LICENSE-MIT0
+content_inspector 0.2.4  MIT/Apache-2.0  texts/c71d239df917-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+convert_case 0.10.0  MIT  texts/aed7b1758e35-LICENSE
+core-foundation-sys 0.8.7  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/62065228e42c-LICENSE-MIT
+core_maths 0.1.1  MIT  texts/9ebf8c4cc0b7-LICENSE
+cpubits 0.1.1  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/003736bc9840-LICENSE-MIT
+cpufeatures 0.2.17  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/ae9baa7beea9-LICENSE-MIT
+cpufeatures 0.3.1  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/73b9dc2e79c7-LICENSE-MIT
+crc 3.3.0  MIT OR Apache-2.0  texts/470355a7eed9-LICENSE-APACHE texts/3488679340a4-LICENSE-MIT
+crc 3.4.0  MIT OR Apache-2.0  texts/470355a7eed9-LICENSE-APACHE texts/3488679340a4-LICENSE-MIT
+crc-any 2.5.0  MIT  texts/6182f32e16dd-LICENSE
+crc-catalog 2.5.0  MIT OR Apache-2.0  (no licence file in the crate; its authors: Akhil Velagapudi <akhilvelagapudi@gmail.com>; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE)
+crc-fast 1.9.0  MIT OR Apache-2.0  texts/c71d239df917-LICENSE-Apache texts/60cbee3cadaf-LICENSE-MIT
+crc32fast 1.4.2  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/61d383b05b87-LICENSE-MIT
+crc32fast 1.5.4  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/61d383b05b87-LICENSE-MIT
+crc32fast 1.5.5  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/61d383b05b87-LICENSE-MIT
+crossbeam-deque 0.8.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/5734ed989dfc-LICENSE-MIT
+crossbeam-deque 0.8.6  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/5734ed989dfc-LICENSE-MIT
+crossbeam-deque 0.8.8  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/5734ed989dfc-LICENSE-MIT
+crossbeam-epoch 0.9.18  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/5734ed989dfc-LICENSE-MIT
+crossbeam-epoch 0.9.21  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/5734ed989dfc-LICENSE-MIT
+crossbeam-utils 0.8.20  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/5734ed989dfc-LICENSE-MIT
+crossbeam-utils 0.8.21  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/5734ed989dfc-LICENSE-MIT
+crossbeam-utils 0.8.23  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/5734ed989dfc-LICENSE-MIT
+crossterm 0.28.1  MIT  texts/aca4760f2a5e-LICENSE
+crossterm 0.29.0  MIT  texts/aca4760f2a5e-LICENSE
+crossterm_winapi 0.9.1  MIT  texts/aca4760f2a5e-LICENSE
+crunchy 0.2.4  MIT  texts/3eab77734a18-LICENSE
+crypto-common 0.1.6  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/3521672491a3-LICENSE-MIT
+crypto-common 0.1.7  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/3521672491a3-LICENSE-MIT
+crypto-common 0.2.2  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/d2e7ec5355c9-LICENSE-MIT
+ctr 0.10.1  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/63af4bea227c-LICENSE-MIT
+ctrlc 3.5.2  MIT/Apache-2.0  texts/3481c338b8e2-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+ctutils 0.4.8  Apache-2.0 OR MIT  texts/cfc7749b96f6-LICENSE-APACHE texts/91585c36e4fb-LICENSE-MIT
+curve25519-dalek 5.0.0  BSD-3-Clause  texts/403c53069750-LICENSE
+curve25519-dalek-derive 0.1.1  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+darling 0.20.11  MIT  texts/8ea93490d74a-LICENSE
+darling_core 0.20.11  MIT  texts/8ea93490d74a-LICENSE
+darling_macro 0.20.11  MIT  texts/8ea93490d74a-LICENSE
+dashmap 6.1.0  MIT  texts/16692e8cee4a-LICENSE
+data-encoding 2.11.1  MIT  texts/b68ad1a3367b-LICENSE
+data-encoding-macro 0.1.21  MIT  texts/b68ad1a3367b-LICENSE
+data-encoding-macro-internal 0.1.19  MIT  texts/b68ad1a3367b-LICENSE
+debug-helper 0.3.13  MIT  texts/6182f32e16dd-LICENSE
+defmt 1.2.0  MIT OR Apache-2.0  texts/8173d5c29b4f-LICENSE-APACHE texts/2710a622a896-LICENSE-MIT
+defmt-macros 1.2.0  MIT OR Apache-2.0  texts/8173d5c29b4f-LICENSE-APACHE texts/2710a622a896-LICENSE-MIT
+defmt-parser 1.1.0  MIT OR Apache-2.0  texts/8173d5c29b4f-LICENSE-APACHE texts/2710a622a896-LICENSE-MIT
+deranged 0.5.5  MIT OR Apache-2.0  texts/edd65bdd8895-LICENSE-Apache texts/231c837c45eb-LICENSE-MIT
+deranged 0.5.9  MIT OR Apache-2.0  texts/edd65bdd8895-LICENSE-Apache texts/231c837c45eb-LICENSE-MIT
+derive_more 2.1.0  MIT  texts/8a35369f3ca2-LICENSE
+derive_more-impl 2.1.0  MIT  texts/8a35369f3ca2-LICENSE
+des 0.8.1  MIT OR Apache-2.0  texts/15b3f2c71c37-LICENSE-APACHE texts/f0b2a49442d6-LICENSE-MIT
+diff 0.1.13  MIT OR Apache-2.0  texts/b40930bbcf80-LICENSE-APACHE texts/c5de694d2f7a-LICENSE-MIT
+digest 0.10.7  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/9e0dfd2dd417-LICENSE-MIT
+digest 0.11.3  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/af59cea35d7f-LICENSE-MIT
+dirs 6.0.0  MIT OR Apache-2.0  texts/d3174ad63e72-LICENSE-APACHE texts/6a2e0ade09a7-LICENSE-MIT
+dirs-sys 0.5.0  MIT OR Apache-2.0  texts/d3174ad63e72-LICENSE-APACHE texts/6a2e0ade09a7-LICENSE-MIT
+displaydoc 0.2.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+displaydoc 0.2.7  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+dlv-list 0.5.2  MIT OR Apache-2.0  texts/95bd3988beee-LICENSE-APACHE texts/77adcddfe9e5-LICENSE-MIT
+document-features 0.2.12  MIT OR Apache-2.0  texts/074e6e32c86a-LICENSE-APACHE texts/aa893340d14b-LICENSE-MIT
+dunce 1.0.5  CC0-1.0 OR MIT-0 OR Apache-2.0  texts/a2010f343487-LICENSE
+dyn-clone 1.0.20  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+ed25519 3.0.0  Apache-2.0 OR MIT  texts/78779d420019-LICENSE-APACHE texts/9aa4f92bfcde-LICENSE-MIT
+ed25519-dalek 3.0.0  BSD-3-Clause  texts/7a313964a6e0-LICENSE
+edit 0.1.5  CC0-1.0  texts/36ffd9dc085d-LICENSE
+either 1.13.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/7576269ea71f-LICENSE-MIT
+either 1.15.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/7576269ea71f-LICENSE-MIT
+either 1.19.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/7576269ea71f-LICENSE-MIT
+encoding_rs 0.8.35  (Apache-2.0 OR MIT) AND BSD-3-Clause  texts/11789f45bb18-COPYRIGHT texts/cfc7749b96f6-LICENSE-APACHE texts/3fa4ca83dcc9-LICENSE-MIT texts/838118388fe5-LICENSE-WHATWG
+encoding_rs_io 0.1.7  MIT OR Apache-2.0  texts/13361f93b3db-COPYING texts/a60eea817514-LICENSE-APACHE texts/0f96a83840e1-LICENSE-MIT
+env_home 0.1.0  MIT OR Apache-2.0  texts/cfc7749b96f6-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+equivalent 1.0.1  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/7365cc8878a1-LICENSE-MIT
+equivalent 1.0.2  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/7365cc8878a1-LICENSE-MIT
+equivalent 1.0.3  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/7365cc8878a1-LICENSE-MIT
+errno 0.3.10  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/8764a5976757-LICENSE-MIT
+errno 0.3.14  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/8764a5976757-LICENSE-MIT
+error-code 3.2.0  BSL-1.0  (no licence file in the crate; its authors: Douman <douman@gmx.se>; the texts: BSL-1.0 (no copy here: spdx.org/licenses/BSL-1.0))
+etcetera 0.10.0  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+faccess 0.2.4  MIT  texts/5d2a49de34ab-LICENSE.txt
+fancy-regex 0.19.2  MIT  texts/3bc70e239e91-LICENSE
+faster-hex 0.10.0  MIT  texts/7e4baa202160-LICENSE
+fastrand 2.1.1  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+fastrand 2.3.0  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+fastrand 2.5.0  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+fdeflate 0.3.7  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/c77a4cf9da72-LICENSE-MIT
+fern 0.7.1  MIT  texts/618bcda011fe-LICENSE
+filedescriptor 0.8.2  MIT  (no licence file in the crate; its authors: Wez Furlong; the texts: MIT texts/269394fd16a2-LICENSE)
+filetime 0.2.25  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+filetime 0.2.26  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+filetime 0.2.29  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+filetime 0.2.30  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+find-msvc-tools 0.1.15  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+find-msvc-tools 0.1.18  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+find-msvc-tools 0.1.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+fixed_decimal 0.7.3  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+flate2 1.1.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/75d3bf11a47f-LICENSE-MIT
+flate2 1.1.10  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/025436edff4c-LICENSE-MIT
+flate2 1.1.11  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/025436edff4c-LICENSE-MIT
+fluent 0.17.0  Apache-2.0 OR MIT  texts/5db2b182453f-LICENSE-APACHE texts/49c0b000c037-LICENSE-MIT
+fluent-bundle 0.16.0  Apache-2.0 OR MIT  texts/5db2b182453f-LICENSE-APACHE texts/49c0b000c037-LICENSE-MIT
+fluent-langneg 0.13.1  Apache-2.0 OR MIT  (no licence file in the crate; its authors: Zibi Braniecki <gandalf@mozilla.com>; the texts: Apache-2.0 texts/c6596eb7be85-LICENSE; MIT texts/269394fd16a2-LICENSE)
+fluent-syntax 0.12.0  Apache-2.0 OR MIT  texts/5db2b182453f-LICENSE-APACHE texts/49c0b000c037-LICENSE-MIT
+fnv 1.0.7  Apache-2.0 / MIT  texts/a60eea817514-LICENSE-APACHE texts/65fdb6c76cd6-LICENSE-MIT
+foldhash 0.1.5  Zlib  texts/b1181a40b2a7-LICENSE
+foldhash 0.2.0  Zlib  texts/b1181a40b2a7-LICENSE
+fontdue 0.9.5  MIT OR Apache-2.0 OR Zlib  texts/a6cba85bc92e-LICENSE-APACHE texts/a72354dd6206-LICENSE-MIT texts/d829cfa632d2-LICENSE-ZLIB
+form_urlencoded 1.2.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/20c7855c364d-LICENSE-MIT
+form_urlencoded 1.2.2  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/20c7855c364d-LICENSE-MIT
+form_urlencoded 1.2.3  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/20c7855c364d-LICENSE-MIT
+fs_extra 1.3.0  MIT  texts/251ea8ccb120-LICENSE
+futures-core 0.3.31  MIT OR Apache-2.0  texts/275c491d6d11-LICENSE-APACHE texts/6652c868f35d-LICENSE-MIT
+futures-core 0.3.34  MIT OR Apache-2.0  texts/275c491d6d11-LICENSE-APACHE texts/6652c868f35d-LICENSE-MIT
+futures-executor 0.3.31  MIT OR Apache-2.0  texts/275c491d6d11-LICENSE-APACHE texts/6652c868f35d-LICENSE-MIT
+futures-io 0.3.31  MIT OR Apache-2.0  texts/275c491d6d11-LICENSE-APACHE texts/6652c868f35d-LICENSE-MIT
+futures-io 0.3.34  MIT OR Apache-2.0  texts/275c491d6d11-LICENSE-APACHE texts/6652c868f35d-LICENSE-MIT
+futures-lite 2.6.1  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT texts/6226d0632e2e-LICENSE-THIRD-PARTY
+futures-lite 2.7.0  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT texts/6226d0632e2e-LICENSE-THIRD-PARTY
+futures-task 0.3.31  MIT OR Apache-2.0  texts/275c491d6d11-LICENSE-APACHE texts/6652c868f35d-LICENSE-MIT
+futures-task 0.3.34  MIT OR Apache-2.0  texts/275c491d6d11-LICENSE-APACHE texts/6652c868f35d-LICENSE-MIT
+futures-util 0.3.31  MIT OR Apache-2.0  texts/275c491d6d11-LICENSE-APACHE texts/6652c868f35d-LICENSE-MIT
+futures-util 0.3.34  MIT OR Apache-2.0  texts/275c491d6d11-LICENSE-APACHE texts/6652c868f35d-LICENSE-MIT
+gcd 2.3.0  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/4c9222d8d8ec-LICENSE-MIT
+generic-array 0.14.7  MIT  texts/c09aae9d3c77-LICENSE
+getrandom 0.2.15  MIT OR Apache-2.0  texts/aaff376532ea-LICENSE-APACHE texts/42fa16951ce7-LICENSE-MIT
+getrandom 0.2.16  MIT OR Apache-2.0  texts/aaff376532ea-LICENSE-APACHE texts/42fa16951ce7-LICENSE-MIT
+getrandom 0.2.17  MIT OR Apache-2.0  texts/aaff376532ea-LICENSE-APACHE texts/42fa16951ce7-LICENSE-MIT
+getrandom 0.3.1  MIT OR Apache-2.0  texts/aaff376532ea-LICENSE-APACHE texts/42fa16951ce7-LICENSE-MIT
+getrandom 0.3.4  MIT OR Apache-2.0  texts/aaff376532ea-LICENSE-APACHE texts/29e9fe5074bd-LICENSE-MIT
+getrandom 0.4.3  MIT OR Apache-2.0  texts/aaff376532ea-LICENSE-APACHE texts/523a42c25d24-LICENSE-MIT
+gimli 0.29.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/7b63ecd5f190-LICENSE-MIT
+git2 0.20.3  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+gix 0.72.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-actor 0.35.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-attributes 0.26.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-bitmap 0.2.14  MIT OR Apache-2.0  texts/ee54e469a797-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-chunk 0.4.11  MIT OR Apache-2.0  texts/ee54e469a797-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-command 0.6.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-commitgraph 0.28.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-config 0.45.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-config-value 0.15.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-date 0.10.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-diff 0.52.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-dir 0.14.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-discover 0.40.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-features 0.42.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-filter 0.19.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-fs 0.15.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-glob 0.20.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-hash 0.18.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-hashtable 0.8.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-ignore 0.15.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-index 0.40.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-lock 17.1.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-object 0.49.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-odb 0.69.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-pack 0.59.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-packetline 0.19.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-packetline-blocking 0.19.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-path 0.10.17  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-pathspec 0.11.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-protocol 0.50.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-quote 0.6.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-ref 0.52.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-refspec 0.30.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-revision 0.34.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-revwalk 0.20.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-sec 0.11.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-shallow 0.4.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-status 0.19.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-submodule 0.19.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-tempfile 17.1.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-trace 0.1.12  MIT OR Apache-2.0  texts/ee54e469a797-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-transport 0.47.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-traverse 0.46.1  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-url 0.31.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-utils 0.3.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-validate 0.10.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+gix-worktree 0.41.0  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+glob 0.3.3  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+glob 0.3.4  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+globset 0.4.16  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+grep-matcher 0.1.7  Unlicense OR MIT  texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+grep-regex 0.1.13  Unlicense OR MIT  texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+grep-searcher 0.1.14  Unlicense OR MIT  texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+half 2.7.1  MIT OR Apache-2.0  texts/a6cba85bc92e-LICENSE-APACHE texts/508a77d2e7b5-LICENSE-MIT
+hash32 0.3.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/c986bcdb8310-LICENSE-MIT
+hashbrown 0.14.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/ff8f68cb076c-LICENSE-MIT
+hashbrown 0.15.4  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/ff8f68cb076c-LICENSE-MIT
+hashbrown 0.15.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/ff8f68cb076c-LICENSE-MIT
+hashbrown 0.16.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/ff8f68cb076c-LICENSE-MIT
+hashbrown 0.17.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/ff8f68cb076c-LICENSE-MIT
+hashbrown 0.17.2  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/ff8f68cb076c-LICENSE-MIT
+heapless 0.8.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/035e70219855-LICENSE-MIT
+heapless 0.9.3  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/035e70219855-LICENSE-MIT
+heck 0.5.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/7b63ecd5f190-LICENSE-MIT
+hermit-abi 0.3.9  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+hex 0.4.3  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/f7bdb3426d04-LICENSE-MIT
+hmac 0.13.0  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/9e0dfd2dd417-LICENSE-MIT
+home 0.5.12  MIT OR Apache-2.0  texts/8ada45cd9f84-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+home 0.5.9  MIT OR Apache-2.0  texts/8ada45cd9f84-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+hostname 0.4.2  MIT  texts/2e4213e57331-LICENSE
+hybrid-array 0.4.15  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/70c9d40f1f95-LICENSE-MIT
+iana-time-zone 0.1.60  MIT OR Apache-2.0  texts/696759d65dfe-LICENSE-APACHE texts/da28ccc6b158-LICENSE-MIT
+iana-time-zone 0.1.64  MIT OR Apache-2.0  texts/696759d65dfe-LICENSE-APACHE texts/da28ccc6b158-LICENSE-MIT
+iana-time-zone 0.1.65  MIT OR Apache-2.0  texts/696759d65dfe-LICENSE-APACHE texts/da28ccc6b158-LICENSE-MIT
+iana-time-zone-haiku 0.1.2  MIT OR Apache-2.0  texts/696759d65dfe-LICENSE-APACHE texts/da28ccc6b158-LICENSE-MIT
+icu_calendar 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_calendar_data 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_collator 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_collator_data 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_collections 1.5.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_collections 2.1.1  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_collections 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_datetime 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_datetime_data 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_decimal 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_decimal_data 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_locale 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_locale_core 2.1.1  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_locale_core 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_locale_data 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_locale_fallback 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_locale_fallback_data 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_locid 1.5.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_locid_transform 1.5.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_locid_transform_data 1.5.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_normalizer 1.5.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_normalizer 2.1.1  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_normalizer 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_normalizer_data 1.5.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_normalizer_data 2.1.1  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_normalizer_data 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_pattern 0.5.1  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_plurals 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_plurals_data 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_properties 1.5.1  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_properties 2.1.2  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_properties 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_properties_data 1.5.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_properties_data 2.1.2  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_properties_data 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_provider 1.5.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_provider 2.1.1  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_provider 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_provider_macros 1.5.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_segmenter 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_segmenter_data 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_time 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+icu_time_data 2.4.0  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+ident_case 1.0.1  MIT/Apache-2.0  texts/508a77d2e7b5-LICENSE
+idna 1.0.3  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/76e972ac0f4d-LICENSE-MIT
+idna 1.1.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/b38f11f60967-LICENSE-MIT
+idna_adapter 1.2.0  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/8b43ce8accd6-LICENSE-MIT
+idna_adapter 1.2.1  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/8b43ce8accd6-LICENSE-MIT
+idna_adapter 1.2.2  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/8b43ce8accd6-LICENSE-MIT
+ignore 0.4.23  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+imara-diff 0.1.8  Apache-2.0  texts/a60eea817514-LICENSE
+imara-diff 0.2.0  Apache-2.0  texts/a60eea817514-LICENSE
+indexmap 2.10.0  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/ecc269ef87fd-LICENSE-MIT
+indexmap 2.12.1  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/ecc269ef87fd-LICENSE-MIT
+indexmap 2.14.2  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/ecc269ef87fd-LICENSE-MIT
+indicatif 0.18.6  MIT  texts/2022c11b24fc-LICENSE
+indoc 2.0.6  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+indoc 2.0.7  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+inotify 0.11.0  ISC  texts/7f78b31de4e7-LICENSE
+inotify 0.11.5  ISC  texts/7f78b31de4e7-LICENSE
+inotify-sys 0.1.5  ISC  texts/f68878c9ca61-LICENSE
+inotify-sys 0.1.8  ISC  texts/f68878c9ca61-LICENSE
+inout 0.1.4  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/304b898acad7-LICENSE-MIT
+inout 0.2.6  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/a07fcacc3c60-LICENSE-MIT
+instability 0.3.10  MIT  texts/0352320d9929-LICENSE.md
+intl-memoizer 0.5.3  Apache-2.0 OR MIT  texts/5db2b182453f-LICENSE-APACHE texts/49c0b000c037-LICENSE-MIT
+intl_pluralrules 7.0.2  Apache-2.0/MIT  (no licence file in the crate; its authors: Kekoa Riggin <kekoariggin@gmail.com>, Zibi Braniecki <zbraniecki@mozilla.com>; the texts: Apache-2.0 texts/c6596eb7be85-LICENSE; MIT texts/269394fd16a2-LICENSE)
+io-uring 0.7.8  MIT OR Apache-2.0  texts/e10a580a2e20-LICENSE-APACHE texts/e948351ead74-LICENSE-MIT
+is-docker 0.2.0  MIT  texts/7377e48a6737-LICENSE
+is-wsl 0.4.0  MIT  texts/7377e48a6737-LICENSE
+is_terminal_polyfill 1.70.2  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+itertools 0.13.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/7576269ea71f-LICENSE-MIT
+itertools 0.15.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/7576269ea71f-LICENSE-MIT
+itoa 1.0.11  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+itoa 1.0.15  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+itoa 1.0.18  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+itoa 1.0.19  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+jiff 0.2.10  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+jiff 0.2.39  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+jiff-core 0.1.2  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+jiff-icu 0.2.3  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+jiff-static 0.2.10  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+jiff-static 0.2.39  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+jiff-tzdb 0.1.4  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+jiff-tzdb-platform 0.1.3  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+jobserver 0.1.34  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+jobserver 0.1.35  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+js-sys 0.3.70  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+keccak 0.2.2  Apache-2.0 OR MIT  texts/a9040321c371-LICENSE-APACHE texts/8c7516d4b27b-LICENSE-MIT
+kem 0.3.0  Apache-2.0 OR MIT  texts/f25e815326bb-LICENSE-APACHE texts/d2e7ec5355c9-LICENSE-MIT
+kstring 2.0.2  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+lazy-regex 3.4.2  MIT  texts/89461664ce2a-LICENSE
+lazy-regex 3.6.2  MIT  texts/89461664ce2a-LICENSE
+lazy-regex-proc_macros 3.4.2  MIT  (no licence file in the crate; its authors: Canop <cano.petrole@gmail.com>; the texts: MIT texts/269394fd16a2-LICENSE)
+lazy-regex-proc_macros 3.6.2  MIT  (no licence file in the crate; its authors: Canop <cano.petrole@gmail.com>; the texts: MIT texts/269394fd16a2-LICENSE)
+lazy_static 1.5.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0621878e61f0-LICENSE-MIT
+libc 0.2.174  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/a8d47ff51ca2-LICENSE-MIT
+libc 0.2.178  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/a8d47ff51ca2-LICENSE-MIT
+libc 0.2.191  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/123a331b5dbf-LICENSE-MIT
+libgit2-sys 0.18.3+1.9.2  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+libloading 0.8.9  ISC  texts/b29f8b014523-LICENSE
+libm 0.2.16  MIT  texts/3823dda7cf04-LICENSE.txt
+libredox 0.1.3  MIT  texts/8d073a6a80d1-LICENSE
+libssh2-sys 0.3.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+libz-rs-sys 0.5.0  Zlib  texts/e72111c52b7d-LICENSE
+libz-sys 1.1.23  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/34c467b6945a-LICENSE-MIT
+linux-raw-sys 0.11.0  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  texts/3290ae0fbc9d-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/268872b9816f-LICENSE-Apache-2.0_WITH_LLVM-exception texts/23f18e03dc49-LICENSE-MIT
+linux-raw-sys 0.12.1  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  texts/3290ae0fbc9d-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/268872b9816f-LICENSE-Apache-2.0_WITH_LLVM-exception texts/23f18e03dc49-LICENSE-MIT
+linux-raw-sys 0.4.14  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  texts/3290ae0fbc9d-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/268872b9816f-LICENSE-Apache-2.0_WITH_LLVM-exception texts/23f18e03dc49-LICENSE-MIT
+linux-raw-sys 0.4.15  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  texts/3290ae0fbc9d-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/268872b9816f-LICENSE-Apache-2.0_WITH_LLVM-exception texts/23f18e03dc49-LICENSE-MIT
+linux-raw-sys 0.9.2  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  texts/3290ae0fbc9d-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/268872b9816f-LICENSE-Apache-2.0_WITH_LLVM-exception texts/23f18e03dc49-LICENSE-MIT
+litemap 0.7.3  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+litemap 0.8.1  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+litemap 0.8.3  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+litrs 1.0.0  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/7dc1552e88f4-LICENSE-MIT
+lock_api 0.4.13  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/c9a75f18b9ab-LICENSE-MIT
+lock_api 0.4.14  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/c9a75f18b9ab-LICENSE-MIT
+log 0.4.27  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+log 0.4.29  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+log 0.4.35  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+lru 0.12.5  MIT  texts/061dc50af2cd-LICENSE
+lscolors 0.21.0  MIT/Apache-2.0  texts/c71d239df917-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+lzma-rs 0.3.0  MIT  texts/ad9f07faa5f6-LICENSE
+magic-crypt 4.0.1  Apache-2.0  texts/64951b87f670-LICENSE
+managed 0.8.0  0BSD  texts/cd29cb316eb7-LICENSE-0BSD.txt
+maybe-async 0.2.10  MIT  texts/233be68ab89e-LICENSE
+md-5 0.10.6  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/b4eb00df6e2a-LICENSE-MIT
+md-5 0.11.0  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/831e0f43ad0b-LICENSE-MIT
+memchr 2.7.4  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+memchr 2.7.6  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+memchr 2.8.3  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+memchr 2.8.4  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+memmap2 0.9.12  MIT OR Apache-2.0  texts/04ea4849dba9-LICENSE-APACHE texts/0d25d03b5ab4-LICENSE-MIT
+memmap2 0.9.4  MIT OR Apache-2.0  texts/04ea4849dba9-LICENSE-APACHE texts/0d25d03b5ab4-LICENSE-MIT
+minimal-lexical 0.2.1  MIT/Apache-2.0  texts/8173d5c29b4f-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT texts/dbe1fff0fb13-LICENSE.md
+miniz_oxide 0.7.4  MIT OR Zlib OR Apache-2.0  texts/e190940e8ad3-LICENSE texts/0d542e0c8804-LICENSE-APACHE.md texts/e190940e8ad3-LICENSE-MIT.md texts/c89bcc058da1-LICENSE-ZLIB.md
+miniz_oxide 0.8.7  MIT OR Zlib OR Apache-2.0  texts/4108245a1f2d-LICENSE texts/0d542e0c8804-LICENSE-APACHE.md texts/799e9ca9d179-LICENSE-MIT.md texts/0a54e647fe54-LICENSE-ZLIB.md
+miniz_oxide 0.8.9  MIT OR Zlib OR Apache-2.0  texts/4108245a1f2d-LICENSE texts/0d542e0c8804-LICENSE-APACHE.md texts/799e9ca9d179-LICENSE-MIT.md texts/0a54e647fe54-LICENSE-ZLIB.md
+miniz_oxide 0.9.1  MIT OR Zlib OR Apache-2.0  texts/4108245a1f2d-LICENSE texts/0d542e0c8804-LICENSE-APACHE.md texts/799e9ca9d179-LICENSE-MIT.md texts/0a54e647fe54-LICENSE-ZLIB.md
+mio 1.0.2  MIT  texts/07919255c7e0-LICENSE
+mio 1.1.1  MIT  texts/07919255c7e0-LICENSE
+mio 1.2.4  MIT  texts/07919255c7e0-LICENSE
+mio 1.2.5  MIT  texts/07919255c7e0-LICENSE
+ml-kem 0.3.4  Apache-2.0 OR MIT  texts/a9040321c371-LICENSE-APACHE texts/d0fb27c23e80-LICENSE-MIT
+module-lattice 0.2.4  Apache-2.0 OR MIT  texts/a9040321c371-LICENSE-APACHE texts/d0fb27c23e80-LICENSE-MIT
+nix 0.30.1  MIT  texts/66e3ee1fa7f9-LICENSE
+nix 0.31.3  MIT  texts/66e3ee1fa7f9-LICENSE
+nom 7.1.3  MIT  texts/4dbda0434445-LICENSE
+nom 8.0.0  MIT  texts/4dbda0434445-LICENSE
+notify 8.2.0  CC0-1.0  texts/e0456cbab4f7-LICENSE-CC0
+notify 8.2.1  CC0-1.0  texts/e0456cbab4f7-LICENSE-CC0
+notify-types 2.0.0  MIT OR Apache-2.0  texts/b5b413d7421d-LICENSE-APACHE texts/b63e167d61ce-LICENSE-MIT
+notify-types 2.2.0  MIT OR Apache-2.0  texts/b5b413d7421d-LICENSE-APACHE texts/b63e167d61ce-LICENSE-MIT
+nu-ansi-term 0.50.3  MIT  texts/284465860407-LICENSE
+nucleo 0.5.0  MPL-2.0  texts/1f256ecad192-LICENSE
+nucleo-matcher 0.3.1  MPL-2.0  texts/1f256ecad192-LICENSE
+num-bigint 0.4.8  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+num-conv 0.1.0  MIT OR Apache-2.0  texts/c0fd5f9df8d1-LICENSE-Apache texts/af85fff507d8-LICENSE-MIT
+num-conv 0.2.2  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-Apache texts/e2e245f2b566-LICENSE-MIT
+num-integer 0.1.47  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+num-traits 0.2.19  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+num_cpus 1.16.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0593d22d122d-LICENSE-MIT
+num_threads 0.1.7  MIT OR Apache-2.0  texts/c69b72788ec2-LICENSE-Apache texts/b4bf94a9fceb-LICENSE-MIT
+num_threads 0.1.8  MIT OR Apache-2.0  texts/c69b72788ec2-LICENSE-Apache texts/b4bf94a9fceb-LICENSE-MIT
+object 0.36.4  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/0b74dfa0bcee-LICENSE-MIT
+once_cell 1.21.3  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+once_cell 1.21.4  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+once_cell_polyfill 1.70.2  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+onig 6.5.3  MIT  texts/e9c1238c5beb-LICENSE.md
+onig_sys 69.9.3  MIT  texts/71f321038b08-LICENSE.md
+open 5.3.2  MIT  texts/e63690624d60-LICENSE.md
+open 5.3.3  MIT  texts/e63690624d60-LICENSE.md
+openssl-probe 0.1.6  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+openssl-sys 0.9.111  MIT  texts/378f5840b258-LICENSE-MIT
+option-ext 0.2.0  MPL-2.0  texts/66a3107d5ad6-LICENSE.txt
+ordered-multimap 0.7.3  MIT  texts/047c1d2f1c28-LICENSE
+os_display 0.1.4  MIT  texts/8d43b7fa3b2f-LICENSE
+outref 0.5.2  MIT  texts/a00511478c83-LICENSE
+parking 2.2.1  Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT texts/9a6d7a3c1b8e-LICENSE-THIRD-PARTY
+parking_lot 0.12.4  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/c9a75f18b9ab-LICENSE-MIT
+parking_lot 0.12.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/c9a75f18b9ab-LICENSE-MIT
+parking_lot_core 0.9.11  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/c9a75f18b9ab-LICENSE-MIT
+parking_lot_core 0.9.12  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/c9a75f18b9ab-LICENSE-MIT
+parse_datetime 0.16.0  MIT  texts/1bf9f78342c6-LICENSE
+parse_datetime 0.17.0  MIT  texts/1bf9f78342c6-LICENSE
+paste 1.0.15  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+pathdiff 0.2.1  MIT/Apache-2.0  texts/dd7818e57581-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+pathdiff 0.2.3  MIT/Apache-2.0  texts/dd7818e57581-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+percent-encoding 2.3.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/76e972ac0f4d-LICENSE-MIT
+percent-encoding 2.3.2  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/b38f11f60967-LICENSE-MIT
+phf 0.14.0  MIT  texts/0ab4d106b6fa-LICENSE
+phf_codegen 0.14.0  MIT  texts/0ab4d106b6fa-LICENSE
+phf_generator 0.14.0  MIT  texts/0ab4d106b6fa-LICENSE
+phf_shared 0.14.0  MIT  texts/0ab4d106b6fa-LICENSE
+pin-project-lite 0.2.14  Apache-2.0 OR MIT  texts/0d542e0c8804-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+pin-project-lite 0.2.16  Apache-2.0 OR MIT  texts/0d542e0c8804-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+pin-project-lite 0.2.19  Apache-2.0 OR MIT  texts/0d542e0c8804-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+pin-utils 0.1.0  MIT OR Apache-2.0  texts/a4db788775cb-LICENSE-APACHE texts/28802412d2bf-LICENSE-MIT
+pkg-config 0.3.32  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+pkg-config 0.3.34  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+png 0.17.16  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/eaf40297c75d-LICENSE-MIT
+poly1305 0.9.1  Apache-2.0 OR MIT  texts/a9040321c371-LICENSE-APACHE texts/b67acfaaf787-LICENSE-MIT
+portable-atomic 1.11.0  Apache-2.0 OR MIT  texts/0d542e0c8804-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+portable-atomic 1.15.0  Apache-2.0 OR MIT  texts/0d542e0c8804-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+portable-atomic-util 0.2.4  Apache-2.0 OR MIT  texts/0d542e0c8804-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+potential_utf 0.1.4  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+potential_utf 0.1.6  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+powerfmt 0.2.0  MIT OR Apache-2.0  texts/155420c6403d-LICENSE-Apache texts/070dbc7dda03-LICENSE-MIT
+powerfmt 0.2.1  MIT OR Apache-2.0  texts/155420c6403d-LICENSE-Apache texts/070dbc7dda03-LICENSE-MIT
+ppv-lite86 0.2.21  MIT OR Apache-2.0  texts/0218327e7a48-LICENSE-APACHE texts/4cada0bd02ea-LICENSE-MIT
+prettyplease 0.2.37  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+proc-macro2 1.0.103  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+proc-macro2 1.0.105  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+proc-macro2 1.0.107  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+proc-macro2 1.0.95  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+procfs 0.18.0  MIT OR Apache-2.0  texts/9f595add2d75-COPYRIGHT.txt texts/c6596eb7be85-LICENSE-APACHE texts/c5bbf39118b0-LICENSE-MIT
+procfs-core 0.18.0  MIT OR Apache-2.0  texts/9f595add2d75-COPYRIGHT.txt texts/c6596eb7be85-LICENSE-APACHE texts/c5bbf39118b0-LICENSE-MIT
+prodash 29.0.2  MIT  texts/fd6e8d4faaa8-LICENSE.md
+ptr_meta 0.3.1  MIT  texts/635111a95549-LICENSE
+ptr_meta_derive 0.3.1  MIT  texts/635111a95549-LICENSE
+pulldown-cmark 0.13.0  MIT  texts/c4f10f55904b-LICENSE
+quickcheck 1.0.3  Unlicense/MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+quote 1.0.40  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+quote 1.0.42  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+quote 1.0.43  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+quote 1.0.47  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+r-efi 5.3.0  MIT OR Apache-2.0 OR LGPL-2.1-or-later  (no licence file in the crate; its authors: not given; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE; LGPL-2.1-or-later (no copy here: spdx.org/licenses/LGPL-2.1-or-later))
+r-efi 6.0.0  MIT OR Apache-2.0 OR LGPL-2.1-or-later  (no licence file in the crate; its authors: not given; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE; LGPL-2.1-or-later (no copy here: spdx.org/licenses/LGPL-2.1-or-later))
+rand 0.10.3  MIT OR Apache-2.0  texts/90eb64f0279b-COPYRIGHT texts/35242e7a83f6-LICENSE-APACHE texts/209fbbe0ad52-LICENSE-MIT
+rand 0.8.5  MIT OR Apache-2.0  texts/90eb64f0279b-COPYRIGHT texts/35242e7a83f6-LICENSE-APACHE texts/209fbbe0ad52-LICENSE-MIT
+rand 0.8.8  MIT OR Apache-2.0  texts/90eb64f0279b-COPYRIGHT texts/35242e7a83f6-LICENSE-APACHE texts/209fbbe0ad52-LICENSE-MIT
+rand 0.9.2  MIT OR Apache-2.0  texts/90eb64f0279b-COPYRIGHT texts/35242e7a83f6-LICENSE-APACHE texts/209fbbe0ad52-LICENSE-MIT
+rand_chacha 0.10.0  MIT OR Apache-2.0  texts/90eb64f0279b-COPYRIGHT texts/35242e7a83f6-LICENSE-APACHE texts/209fbbe0ad52-LICENSE-MIT
+rand_chacha 0.9.0  MIT OR Apache-2.0  texts/90eb64f0279b-COPYRIGHT texts/35242e7a83f6-LICENSE-APACHE texts/209fbbe0ad52-LICENSE-MIT
+rand_core 0.10.1  MIT OR Apache-2.0  texts/92b81db30f7a-COPYRIGHT texts/6df43f6f4b5d-LICENSE-APACHE texts/8b6e9feec03e-LICENSE-MIT
+rand_core 0.6.4  MIT OR Apache-2.0  texts/90eb64f0279b-COPYRIGHT texts/6df43f6f4b5d-LICENSE-APACHE texts/209fbbe0ad52-LICENSE-MIT
+rand_core 0.9.3  MIT OR Apache-2.0  texts/90eb64f0279b-COPYRIGHT texts/6df43f6f4b5d-LICENSE-APACHE texts/209fbbe0ad52-LICENSE-MIT
+ratatui 0.29.0  MIT  texts/6cfda12c40ae-LICENSE
+rayon 1.10.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0621878e61f0-LICENSE-MIT
+rayon 1.11.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0621878e61f0-LICENSE-MIT
+rayon 1.12.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0621878e61f0-LICENSE-MIT
+rayon-core 1.12.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0621878e61f0-LICENSE-MIT
+rayon-core 1.13.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0621878e61f0-LICENSE-MIT
+redox_syscall 0.5.3  MIT  texts/efcfee7981ff-LICENSE
+regex 1.11.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+regex 1.12.2  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+regex 1.13.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+regex 1.13.2  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+regex-automata 0.4.13  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+regex-automata 0.4.18  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+regex-automata 0.4.19  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+regex-automata 0.4.9  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+regex-cursor 0.1.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/b4131c63d71e-LICENSE-MIT
+regex-lite 0.1.9  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+regex-syntax 0.8.11  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+regex-syntax 0.8.12  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+regex-syntax 0.8.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+regex-syntax 0.8.8  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+remotefs 0.3.1  MIT  texts/265fb3ccecc6-LICENSE
+remotefs-ftp 0.3.0  MIT  texts/265fb3ccecc6-LICENSE
+ring 0.17.14  Apache-2.0 AND ISC  texts/b3d734001a94-LICENSE texts/005fc765ddc5-LICENSE-BoringSSL texts/f025ccfb7dfb-LICENSE-other-bits
+ropey 1.6.1  MIT  texts/36e1d4fc5ead-LICENSE.md
+rpassword 7.4.0  Apache-2.0  texts/a6cba85bc92e-LICENSE-APACHE
+rtoolbox 0.0.3  Apache-2.0  texts/a6cba85bc92e-LICENSE-APACHE
+rust-fuzzy-search 0.1.1  MIT OR Apache-2.0  texts/b2fe7285b57e-LICENSE-APACHE texts/4888d7ea5b0f-LICENSE-MIT
+rust-ini 0.21.3  MIT  texts/ccf624496438-LICENSE
+rustc-demangle 0.1.24  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+rustc-hash 2.1.3  Apache-2.0 OR MIT  texts/95bd3988beee-LICENSE-APACHE texts/30fefc3a7d6a-LICENSE-MIT
+rustc_version 0.4.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/c9a75f18b9ab-LICENSE-MIT
+rustix 0.38.44  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  texts/377c2e7c5325-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/268872b9816f-LICENSE-Apache-2.0_WITH_LLVM-exception texts/23f18e03dc49-LICENSE-MIT
+rustix 1.0.7  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  texts/377c2e7c5325-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/268872b9816f-LICENSE-Apache-2.0_WITH_LLVM-exception texts/23f18e03dc49-LICENSE-MIT
+rustix 1.1.2  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  texts/377c2e7c5325-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/268872b9816f-LICENSE-Apache-2.0_WITH_LLVM-exception texts/23f18e03dc49-LICENSE-MIT
+rustix 1.1.6  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  texts/377c2e7c5325-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/268872b9816f-LICENSE-Apache-2.0_WITH_LLVM-exception texts/23f18e03dc49-LICENSE-MIT
+rustls 0.23.35  Apache-2.0 OR ISC OR MIT  texts/a60eea817514-LICENSE-APACHE texts/7cfafc877ecc-LICENSE-ISC texts/709e3175b421-LICENSE-MIT
+rustls 0.23.46  Apache-2.0 OR ISC OR MIT  texts/a60eea817514-LICENSE-APACHE texts/7cfafc877ecc-LICENSE-ISC texts/709e3175b421-LICENSE-MIT
+rustls 0.23.49  Apache-2.0 OR ISC OR MIT  texts/a60eea817514-LICENSE-APACHE texts/7cfafc877ecc-LICENSE-ISC texts/709e3175b421-LICENSE-MIT
+rustls-pemfile 2.2.0  Apache-2.0 OR ISC OR MIT  texts/c5dae4585d85-LICENSE texts/a60eea817514-LICENSE-APACHE texts/7cfafc877ecc-LICENSE-ISC texts/709e3175b421-LICENSE-MIT
+rustls-pki-types 1.13.2  MIT OR Apache-2.0  texts/45fd05c4865e-LICENSE-APACHE texts/9117d922e667-LICENSE-MIT
+rustls-pki-types 1.16.0  MIT OR Apache-2.0  texts/45fd05c4865e-LICENSE-APACHE texts/9117d922e667-LICENSE-MIT
+rustls-webpki 0.103.17  ISC  texts/5b698ca13897-LICENSE
+rustls-webpki 0.103.8  ISC  texts/5b698ca13897-LICENSE
+rustversion 1.0.22  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+rustversion 1.0.23  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+ruzstd 0.8.3  MIT  texts/d715eb0d9cfe-LICENSE
+ryu 1.0.18  Apache-2.0 OR BSL-1.0  texts/62c7a1e35f56-LICENSE-APACHE texts/c9bff7573892-LICENSE-BOOST
+ryu 1.0.20  Apache-2.0 OR BSL-1.0  texts/62c7a1e35f56-LICENSE-APACHE texts/c9bff7573892-LICENSE-BOOST
+same-file 1.0.6  Unlicense/MIT  texts/01c266bced4a-COPYING texts/cb3c929a05e6-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+scopeguard 1.2.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/fb77f0a9c53e-LICENSE-MIT
+self_cell 1.3.0  Apache-2.0 OR GPL-2.0-only  texts/c71d239df917-LICENSE-APACHE texts/f9c375a1be4a-LICENSE-GPLv2
+semver 1.0.27  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+semver 1.0.28  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde 1.0.219  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde 1.0.228  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde 1.0.229  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde 1.0.230  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde_core 1.0.228  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde_core 1.0.229  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde_core 1.0.230  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde_derive 1.0.219  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde_derive 1.0.228  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde_derive 1.0.229  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde_json 1.0.140  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde_json 1.0.157  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+serde_spanned 0.6.9  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+serde_spanned 1.0.4  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+serde_spanned 1.1.3  MIT OR Apache-2.0  texts/249fdb669446-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+sha1 0.10.6  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/b4eb00df6e2a-LICENSE-MIT
+sha1 0.11.0  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/831e0f43ad0b-LICENSE-MIT
+sha1-checked 0.10.0  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/6d6da4c40195-LICENSE-MIT
+sha2 0.10.9  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/b4eb00df6e2a-LICENSE-MIT
+sha2 0.11.1  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/831e0f43ad0b-LICENSE-MIT
+sha3 0.12.0  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/6462612d92b8-LICENSE-MIT
+shake 0.1.0  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/083cb05a34eb-LICENSE-MIT
+shell-words 1.1.0  MIT/Apache-2.0  texts/848d7bf14c61-LICENSE-APACHE texts/f76b7831ee8f-LICENSE-MIT
+shellexpand 3.1.1  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/c3fbe6b3ba4f-LICENSE-MIT
+shlex 1.3.0  MIT OR Apache-2.0  texts/553fffcd9b1c-LICENSE-APACHE texts/4455bf75a911-LICENSE-MIT
+shlex 2.0.1  MIT OR Apache-2.0  texts/553fffcd9b1c-LICENSE-APACHE texts/4455bf75a911-LICENSE-MIT
+signal-hook 0.3.18  Apache-2.0/MIT  texts/a60eea817514-LICENSE-APACHE texts/503558bfefe6-LICENSE-MIT
+signal-hook-mio 0.2.4  Apache-2.0/MIT  texts/a60eea817514-LICENSE-APACHE texts/503558bfefe6-LICENSE-MIT
+signal-hook-mio 0.2.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/503558bfefe6-LICENSE-MIT
+signal-hook-registry 1.4.2  Apache-2.0/MIT  texts/a60eea817514-LICENSE-APACHE texts/503558bfefe6-LICENSE-MIT
+signal-hook-registry 1.4.7  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/503558bfefe6-LICENSE-MIT
+signal-hook-tokio 0.3.1  Apache-2.0/MIT  texts/a60eea817514-LICENSE-APACHE texts/503558bfefe6-LICENSE-MIT
+signature 3.0.0  Apache-2.0 OR MIT  texts/a9040321c371-LICENSE-APACHE texts/9aa4f92bfcde-LICENSE-MIT
+simd-adler32 0.3.10  MIT  texts/42a35170233e-LICENSE.md
+simplelog 0.12.2  MIT OR Apache-2.0  texts/9cf5de169b59-LICENSE.APACHE2 texts/1e147868153d-LICENSE.MIT
+siphasher 1.0.4  MIT OR Apache-2.0  texts/c962ee4d1d05-COPYING texts/cfc7749b96f6-LICENSE-APACHE texts/f9c4c77baa38-LICENSE-MIT
+slab 0.4.12  MIT  texts/8ce0830173fd-LICENSE
+slab 0.4.9  MIT  texts/8ce0830173fd-LICENSE
+slotmap 1.0.7  Zlib  texts/940d3c733995-LICENSE
+sm3 0.5.0  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/57a4d75c1d09-LICENSE-MIT
+smallvec 1.15.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0b28172679e0-LICENSE-MIT
+smallvec 1.16.4  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0b28172679e0-LICENSE-MIT
+smallvec 1.16.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0b28172679e0-LICENSE-MIT
+smallvec 1.16.6  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/0b28172679e0-LICENSE-MIT
+smartstring 1.0.1  MPL-2.0+  texts/e6b6566f085d-LICENCE.md
+smawk 0.3.2  MIT  texts/0173035e025d-LICENSE
+smawk 0.3.3  MIT  texts/0173035e025d-LICENSE
+smoltcp 0.14.0  0BSD  texts/beb2cad88fab-LICENSE-0BSD.txt
+snafu 0.9.2  MIT OR Apache-2.0  texts/53231f493e35-LICENSE-APACHE texts/7003375a1162-LICENSE-MIT
+snafu-derive 0.9.2  MIT OR Apache-2.0  texts/53231f493e35-LICENSE-APACHE texts/7003375a1162-LICENSE-MIT
+socket2 0.5.7  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+socket2 0.6.5  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+spin 0.10.1  MIT  texts/6ac8711fb340-LICENSE
+spin 0.9.8  MIT  texts/6ac8711fb340-LICENSE
+sponge-cursor 0.1.0  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/083cb05a34eb-LICENSE-MIT
+ssh2-config 0.6.2  MIT  texts/dc887f362cd8-LICENSE
+stable_deref_trait 1.2.0  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/5e05b024f653-LICENSE-MIT
+stable_deref_trait 1.2.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/5e05b024f653-LICENSE-MIT
+static_assertions 1.1.0  MIT OR Apache-2.0  texts/cfc7749b96f6-LICENSE-APACHE texts/ea084a2373eb-LICENSE-MIT
+str_indices 0.4.3  MIT OR Apache-2.0  texts/0a7701ecfa4e-LICENSE-APACHE texts/508a77d2e7b5-LICENSE-MIT
+strict-num 0.1.1  MIT  texts/3085885678bb-LICENSE
+strsim 0.11.1  MIT  texts/1e697ce8d214-LICENSE
+strum 0.26.3  MIT  texts/8bce3b45e49e-LICENSE
+strum_macros 0.26.4  MIT  texts/8bce3b45e49e-LICENSE
+subtle 2.6.1  BSD-3-Clause  texts/d1fc1bc0d155-LICENSE
+sunset-sshwire-derive 0.3.0  0BSD  (no licence file in the crate; its authors: not given; the texts: 0BSD texts/cd29cb316eb7-LICENSE-0BSD.txt)
+suppaftp 7.0.7  MIT OR Apache-2.0  (no licence file in the crate; its authors: Christian Visintin <christian.visintin@veeso.dev>; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE)
+suppaftp 8.0.5  MIT OR Apache-2.0  (no licence file in the crate; its authors: Christian Visintin <christian.visintin@veeso.dev>; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE)
+syn 2.0.101  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+syn 2.0.111  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+syn 2.0.114  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+syn 2.0.119  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+syn 3.0.10  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+syn 3.0.9  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+synstructure 0.13.1  MIT  texts/219920e865ee-LICENSE
+synstructure 0.13.2  MIT  texts/219920e865ee-LICENSE
+synstructure 0.14.0  MIT  texts/219920e865ee-LICENSE
+tar 0.4.46  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/8ca6b96cea9e-LICENSE-MIT
+tempfile 3.20.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/8b427f5bc501-LICENSE-MIT
+tempfile 3.23.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/8b427f5bc501-LICENSE-MIT
+tempfile 3.27.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/8b427f5bc501-LICENSE-MIT
+termcolor 1.4.1  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+terminal_size 0.4.4  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/bc8dcbbd559a-LICENSE-MIT
+termini 1.0.0  MIT  texts/2071a570e2e4-LICENSE
+textwrap 0.16.2  MIT  texts/ce93600c49fb-LICENSE
+textwrap 0.16.4  MIT  texts/ce93600c49fb-LICENSE
+thiserror 1.0.69  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+thiserror 2.0.12  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+thiserror 2.0.17  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+thiserror 2.0.21  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+thiserror-impl 1.0.69  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+thiserror-impl 2.0.12  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+thiserror-impl 2.0.17  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+thiserror-impl 2.0.21  MIT OR Apache-2.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+threadpool 1.8.1  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/6485b8ed310d-LICENSE-MIT
+tiger 0.2.1  MIT OR Apache-2.0  texts/0bd976465772-LICENSE-APACHE texts/929325ed888d-LICENSE-MIT
+time 0.3.44  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-Apache texts/2537228d9a1b-LICENSE-MIT
+time 0.3.55  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-Apache texts/2537228d9a1b-LICENSE-MIT
+time-core 0.1.6  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-Apache texts/2537228d9a1b-LICENSE-MIT
+time-core 0.1.9  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-Apache texts/2537228d9a1b-LICENSE-MIT
+time-macros 0.2.24  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-Apache texts/2537228d9a1b-LICENSE-MIT
+time-macros 0.2.32  MIT OR Apache-2.0  texts/0d542e0c8804-LICENSE-Apache texts/2537228d9a1b-LICENSE-MIT
+tiny-keccak 2.0.2  CC0-1.0  texts/a2010f343487-LICENSE
+tiny-skia 0.11.4  BSD-3-Clause  texts/6d41e05f1d54-LICENSE
+tiny-skia-path 0.11.4  BSD-3-Clause  texts/6d41e05f1d54-LICENSE
+tinystr 0.7.6  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+tinystr 0.8.2  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+tinystr 0.8.5  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+tinyvec 1.8.0  Zlib OR Apache-2.0 OR MIT  texts/cfc7749b96f6-LICENSE-APACHE.md texts/fd80a26fbb3f-LICENSE-MIT.md texts/84b34dd7608f-LICENSE-ZLIB.md
+tinyvec_macros 0.1.1  MIT OR Apache-2.0 OR Zlib  texts/4f44572785f3-LICENSE-APACHE.md texts/1dd8eca0f836-LICENSE-MIT.md texts/41ace205715d-LICENSE-ZLIB.md
+tokio 1.46.1  MIT  texts/253cd04c6714-LICENSE
+tokio 1.48.0  MIT  texts/253cd04c6714-LICENSE
+tokio 1.54.1  MIT  texts/253cd04c6714-LICENSE
+tokio-macros 2.5.0  MIT  texts/0b83dc40cba8-LICENSE
+tokio-macros 2.7.2  MIT  texts/0b83dc40cba8-LICENSE
+tokio-stream 0.1.17  MIT  texts/253cd04c6714-LICENSE
+toml 0.8.23  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+toml 0.9.10+spec-1.1.0  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+toml 0.9.12+spec-1.1.0  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+toml_datetime 0.6.11  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+toml_datetime 0.7.5+spec-1.1.0  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+toml_edit 0.22.27  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+toml_parser 1.0.6+spec-1.1.0  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+toml_parser 1.1.7+spec-1.1.0  MIT OR Apache-2.0  texts/249fdb669446-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+toml_write 0.1.2  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+toml_writer 1.0.6+spec-1.1.0  MIT OR Apache-2.0  texts/c6596eb7be85-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+toml_writer 1.2.0+spec-1.1.0  MIT OR Apache-2.0  texts/249fdb669446-LICENSE-APACHE texts/6efb0476a1cc-LICENSE-MIT
+tree-house 0.3.0  MPL-2.0  texts/1f256ecad192-LICENSE
+ttf-parser 0.25.1  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/f3c9fe731c70-LICENSE-MIT
+tui-realm-stdlib 3.1.0  MIT  texts/596f13b8d1d7-LICENSE
+tui-term 0.2.0  MIT  texts/e40eec05dd9a-LICENSE
+tuirealm 3.3.0  MIT  texts/265fb3ccecc6-LICENSE
+tuirealm_derive 2.0.1  MIT  texts/265fb3ccecc6-LICENSE
+twox-hash 2.1.5  MIT  texts/f59bcb1c0265-LICENSE.txt
+type-map 0.5.1  MIT/Apache-2.0  texts/f70ebc7cddd5-LICENSE-APACHE texts/b47fb719a40d-LICENSE-MIT
+typenum 1.18.0  MIT OR Apache-2.0  texts/db11fec99467-LICENSE texts/516b24e051bf-LICENSE-APACHE texts/a825bd853ab7-LICENSE-MIT
+typenum 1.19.0  MIT OR Apache-2.0  texts/db11fec99467-LICENSE texts/516b24e051bf-LICENSE-APACHE texts/a825bd853ab7-LICENSE-MIT
+typenum 1.20.1  MIT OR Apache-2.0  texts/db11fec99467-LICENSE texts/516b24e051bf-LICENSE-APACHE texts/a825bd853ab7-LICENSE-MIT
+ucs2 0.3.3  MPL-2.0  texts/1f256ecad192-LICENSE
+uefi 0.36.1  MIT OR Apache-2.0  texts/cfc7749b96f6-LICENSE-APACHE texts/b4bffc4405a1-LICENSE-MIT
+uefi-macros 0.19.0  MIT OR Apache-2.0  texts/cfc7749b96f6-LICENSE-APACHE texts/b4bffc4405a1-LICENSE-MIT
+uefi-raw 0.13.0  MIT OR Apache-2.0  texts/cfc7749b96f6-LICENSE-APACHE texts/b4bffc4405a1-LICENSE-MIT
+uguid 2.2.1  MIT OR Apache-2.0  texts/cfc7749b96f6-LICENSE-APACHE texts/fe6a6f46ad26-LICENSE-MIT
+unic-langid 0.9.6  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+unic-langid-impl 0.9.6  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT
+unicase 2.7.0  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/b6f96c1e11a9-LICENSE-MIT
+unicode-bom 2.0.3  Apache-2.0  texts/34cb75d73943-LICENSE
+unicode-general-category 1.0.0  Apache-2.0  texts/b40930bbcf80-LICENSE
+unicode-ident 1.0.12  (MIT OR Apache-2.0) AND Unicode-DFS-2016  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT texts/68f5b9f5ea36-LICENSE-UNICODE
+unicode-ident 1.0.22  (MIT OR Apache-2.0) AND Unicode-3.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT texts/f7db81051789-LICENSE-UNICODE
+unicode-ident 1.0.27  (MIT OR Apache-2.0) AND Unicode-3.0  texts/62c7a1e35f56-LICENSE-APACHE texts/23f18e03dc49-LICENSE-MIT texts/f7db81051789-LICENSE-UNICODE
+unicode-linebreak 0.1.5  Apache-2.0  texts/c71d239df917-LICENSE
+unicode-normalization 0.1.23  MIT/Apache-2.0  texts/23860c2a7b5d-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/7b63ecd5f190-LICENSE-MIT
+unicode-segmentation 1.12.0  MIT OR Apache-2.0  texts/23860c2a7b5d-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/7b63ecd5f190-LICENSE-MIT
+unicode-truncate 1.1.0  MIT OR Apache-2.0  texts/23860c2a7b5d-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/fa226a5c235d-LICENSE-MIT
+unicode-width 0.1.12  MIT OR Apache-2.0  texts/23860c2a7b5d-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/7b63ecd5f190-LICENSE-MIT
+unicode-width 0.1.14  MIT OR Apache-2.0  texts/23860c2a7b5d-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/7b63ecd5f190-LICENSE-MIT
+unicode-width 0.2.0  MIT OR Apache-2.0  texts/23860c2a7b5d-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/7b63ecd5f190-LICENSE-MIT
+unicode-width 0.2.3  MIT OR Apache-2.0  texts/23860c2a7b5d-COPYRIGHT texts/a60eea817514-LICENSE-APACHE texts/7b63ecd5f190-LICENSE-MIT
+unit-prefix 0.5.2  MIT  texts/b39b75569269-LICENSE
+universal-hash 0.6.1  MIT OR Apache-2.0  texts/a9040321c371-LICENSE-APACHE texts/efa52eb70a77-LICENSE-MIT
+untrusted 0.9.0  ISC  texts/7abd9b6960dc-LICENSE.txt
+ureq 2.12.1  MIT OR Apache-2.0  texts/c71d239df917-LICENSE-APACHE texts/7e5886959f67-LICENSE-MIT
+url 2.5.4  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/76e972ac0f4d-LICENSE-MIT
+url 2.5.7  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/b38f11f60967-LICENSE-MIT
+url 2.5.8  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/b38f11f60967-LICENSE-MIT
+url 2.5.9  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/b38f11f60967-LICENSE-MIT
+utf16_iter 1.0.5  Apache-2.0 OR MIT  texts/b84efe109a42-COPYRIGHT texts/cfc7749b96f6-LICENSE-APACHE texts/3fa4ca83dcc9-LICENSE-MIT
+utf16_iter 1.1.0  Apache-2.0 OR MIT  texts/b84efe109a42-COPYRIGHT texts/cfc7749b96f6-LICENSE-APACHE texts/3fa4ca83dcc9-LICENSE-MIT
+utf8_iter 1.0.4  Apache-2.0 OR MIT  texts/c30152c94a6d-COPYRIGHT texts/cfc7749b96f6-LICENSE-APACHE texts/3fa4ca83dcc9-LICENSE-MIT
+utf8_iter 1.1.0  Apache-2.0 OR MIT  texts/c30152c94a6d-COPYRIGHT texts/cfc7749b96f6-LICENSE-APACHE texts/3fa4ca83dcc9-LICENSE-MIT
+utf8parse 0.2.2  Apache-2.0 OR MIT  texts/62c7a1e35f56-LICENSE-APACHE texts/e4c9b06fa850-LICENSE-MIT
+utf_types 1.0.0  Apache-2.0 OR MIT  texts/3210be7332b5-COPYRIGHT texts/cfc7749b96f6-LICENSE-APACHE texts/3fa4ca83dcc9-LICENSE-MIT
+uu_base32 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_base64 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_basename 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_cat 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_checksum_common 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_chgrp 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_chmod 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_chown 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_cksum 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_comm 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_cp 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_cut 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_date 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_dd 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_df 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_dirname 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_du 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_echo 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_env 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_expand 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_expr 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_false 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_fmt 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_fold 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_groups 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_head 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_id 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_join 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_link 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_ln 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_ls 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_md5sum 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_mkdir 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_mktemp 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_mv 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_nl 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_nproc 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_numfmt 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_od 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_paste 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_printenv 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_printf 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_pwd 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_readlink 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_realpath 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_rm 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_rmdir 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_seq 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_sha256sum 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_shuf 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_sleep 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_sort 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_split 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_stat 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_sync 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_tac 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_tee 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_test 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_touch 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_tr 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_true 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_truncate 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_tsort 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_uname 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_unexpand 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_uniq 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_unlink 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_wc 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_whoami 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uu_yes 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uucore 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uucore_procs 0.12.0  MIT  texts/29953405eaa3-LICENSE
+uutils_term_grid 0.8.1  MIT  texts/df8d11b64ecc-LICENSE
+uzers 0.12.2  MIT  texts/0505466d887a-LICENCE
+vcpkg 0.2.15  MIT/Apache-2.0  texts/60c93a31f490-LICENSE-APACHE texts/016d20f33506-LICENSE-MIT
+version-compare 0.2.1  MIT  texts/cedfcc7ace16-LICENSE
+version_check 0.9.5  MIT/Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/b7e650f3fce5-LICENSE-MIT
+virtue 0.0.17  MIT  texts/ddcbb6914b62-LICENSE.md
+volatile 0.4.6  MIT OR Apache-2.0  texts/c71d239df917-LICENSE-APACHE texts/984f3c74e72d-LICENSE-MIT
+vsimd 0.8.0  MIT  (no licence file in the crate; its authors: not given; the texts: MIT texts/269394fd16a2-LICENSE)
+vt100 0.15.2  MIT  texts/53a04b0a1107-LICENSE
+vte 0.11.1  Apache-2.0 OR MIT  texts/62c7a1e35f56-LICENSE-APACHE texts/e4c9b06fa850-LICENSE-MIT
+vte_generate_state_changes 0.1.2  Apache-2.0 OR MIT  texts/62c7a1e35f56-LICENSE-APACHE texts/e4c9b06fa850-LICENSE-MIT
+walkdir 2.5.0  Unlicense/MIT  texts/01c266bced4a-COPYING texts/0f96a83840e1-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+wasi 0.11.0+wasi-snapshot-preview1  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/268872b9816f-LICENSE-Apache-2.0_WITH_LLVM-exception texts/23f18e03dc49-LICENSE-MIT
+wasi 0.13.3+wasi-0.2.2  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  texts/a60eea817514-LICENSE-APACHE texts/268872b9816f-LICENSE-Apache-2.0_WITH_LLVM-exception texts/23f18e03dc49-LICENSE-MIT
+wasm-bindgen 0.2.130  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+wasm-bindgen 0.2.93  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+wasm-bindgen-backend 0.2.93  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+wasm-bindgen-macro 0.2.130  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+wasm-bindgen-macro 0.2.93  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+wasm-bindgen-macro-support 0.2.130  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+wasm-bindgen-macro-support 0.2.93  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+wasm-bindgen-shared 0.2.130  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+wasm-bindgen-shared 0.2.93  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/378f5840b258-LICENSE-MIT
+webpki-roots 0.26.11  CDLA-Permissive-2.0  texts/e271993808fe-LICENSE
+webpki-roots 1.0.12  CDLA-Permissive-2.0  texts/e271993808fe-LICENSE
+webpki-roots 1.0.4  CDLA-Permissive-2.0  texts/e271993808fe-LICENSE
+which 4.4.2  MIT  texts/0041560f5d41-LICENSE.txt
+which 8.0.0  MIT  texts/0041560f5d41-LICENSE.txt
+whoami 1.6.1  Apache-2.0 OR BSL-1.0 OR MIT  texts/62c7a1e35f56-LICENSE_APACHE texts/c9bff7573892-LICENSE_BOOST texts/508a77d2e7b5-LICENSE_MIT
+wildmatch 2.6.1  MIT  texts/965116a3d1e4-LICENSE
+winapi 0.3.9  MIT/Apache-2.0  texts/b40930bbcf80-LICENSE-APACHE texts/ce7bc3499fee-LICENSE-MIT
+winapi-i686-pc-windows-gnu 0.4.0  MIT/Apache-2.0  (no licence file in the crate; its authors: Peter Atashian <retep998@gmail.com>; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE)
+winapi-util 0.1.9  Unlicense OR MIT  texts/01c266bced4a-COPYING texts/cb3c929a05e6-LICENSE-MIT texts/7e12e5df4bae-UNLICENSE
+winapi-x86_64-pc-windows-gnu 0.4.0  MIT/Apache-2.0  (no licence file in the crate; its authors: Peter Atashian <retep998@gmail.com>; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE)
+windows-core 0.52.0  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows-link 0.1.0  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows-link 0.2.1  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows-sys 0.52.0  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows-sys 0.59.0  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows-sys 0.60.2  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows-sys 0.61.2  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows-targets 0.52.6  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows-targets 0.53.2  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_aarch64_gnullvm 0.52.6  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_aarch64_gnullvm 0.53.0  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_aarch64_msvc 0.52.6  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_aarch64_msvc 0.53.0  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_i686_gnu 0.52.6  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_i686_gnu 0.53.0  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_i686_gnullvm 0.52.6  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_i686_gnullvm 0.53.0  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_i686_msvc 0.52.6  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_i686_msvc 0.53.0  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_x86_64_gnu 0.52.6  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_x86_64_gnu 0.53.0  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_x86_64_gnullvm 0.52.6  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_x86_64_gnullvm 0.53.0  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_x86_64_msvc 0.52.6  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+windows_x86_64_msvc 0.53.0  MIT OR Apache-2.0  texts/c16f8dcf1a36-license-apache-2.0 texts/c2cfccb812fe-license-mit
+winnow 0.7.10  MIT  texts/cb5aedb296c5-LICENSE-MIT
+winnow 0.7.14  MIT  texts/cb5aedb296c5-LICENSE-MIT
+winnow 0.7.15  MIT  texts/cb5aedb296c5-LICENSE-MIT
+winnow 1.0.5  MIT  texts/cb5aedb296c5-LICENSE-MIT
+winsafe 0.0.19  MIT  texts/3ee62f0338e8-LICENSE.md
+wit-bindgen-rt 0.33.0  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  (no licence file in the crate; its authors: not given; the texts: Apache-2.0 texts/c6596eb7be85-LICENSE; LLVM-exception texts/e34c58338bd8-LLVM-exception.txt; Apache-2.0 texts/c6596eb7be85-LICENSE; MIT texts/269394fd16a2-LICENSE)
+write16 1.0.0  Apache-2.0 OR MIT  texts/3210be7332b5-COPYRIGHT texts/cfc7749b96f6-LICENSE-APACHE texts/3fa4ca83dcc9-LICENSE-MIT
+writeable 0.5.5  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+writeable 0.6.2  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+writeable 0.6.4  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+x25519-dalek 3.0.0  BSD-3-Clause  texts/bebc725b8cb1-LICENSE
+x86_64 0.14.13  MIT/Apache-2.0  texts/b40930bbcf80-LICENSE-APACHE texts/fc51e923890d-LICENSE-MIT
+xattr 1.7.0  MIT OR Apache-2.0  texts/a60eea817514-LICENSE-APACHE texts/8b427f5bc501-LICENSE-MIT
+yansi 1.0.1  MIT OR Apache-2.0  texts/a8410ec53129-LICENSE-APACHE texts/ce1f970284c4-LICENSE-MIT
+yoke 0.7.4  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+yoke 0.8.1  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+yoke 0.8.4  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+yoke-derive 0.7.4  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+yoke-derive 0.8.1  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+yoke-derive 0.8.4  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+z85 3.0.7  MIT/Apache-2.0  texts/c71d239df917-LICENSE-Apache texts/88a0a2e76209-LICENSE-MIT
+zerocopy 0.7.35  BSD-2-Clause OR Apache-2.0 OR MIT  texts/9d185ac6703c-LICENSE-APACHE texts/83c1763356e8-LICENSE-BSD texts/1a2f5c12ddc9-LICENSE-MIT
+zerocopy 0.8.25  BSD-2-Clause OR Apache-2.0 OR MIT  texts/9d185ac6703c-LICENSE-APACHE texts/83c1763356e8-LICENSE-BSD texts/1a2f5c12ddc9-LICENSE-MIT
+zerocopy 0.8.31  BSD-2-Clause OR Apache-2.0 OR MIT  texts/9d185ac6703c-LICENSE-APACHE texts/83c1763356e8-LICENSE-BSD texts/1a2f5c12ddc9-LICENSE-MIT
+zerocopy 0.8.63  BSD-2-Clause OR Apache-2.0 OR MIT  texts/9d185ac6703c-LICENSE-APACHE texts/83c1763356e8-LICENSE-BSD texts/1a2f5c12ddc9-LICENSE-MIT
+zerocopy-derive 0.7.35  BSD-2-Clause OR Apache-2.0 OR MIT  texts/9d185ac6703c-LICENSE-APACHE texts/83c1763356e8-LICENSE-BSD texts/1a2f5c12ddc9-LICENSE-MIT
+zerocopy-derive 0.8.25  BSD-2-Clause OR Apache-2.0 OR MIT  texts/9d185ac6703c-LICENSE-APACHE texts/83c1763356e8-LICENSE-BSD texts/1a2f5c12ddc9-LICENSE-MIT
+zerocopy-derive 0.8.63  BSD-2-Clause OR Apache-2.0 OR MIT  texts/9d185ac6703c-LICENSE-APACHE texts/83c1763356e8-LICENSE-BSD texts/1a2f5c12ddc9-LICENSE-MIT
+zerofrom 0.1.4  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerofrom 0.1.6  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerofrom 0.1.8  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerofrom-derive 0.1.4  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerofrom-derive 0.1.6  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerofrom-derive 0.1.8  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zeroize 1.8.2  Apache-2.0 OR MIT  texts/cfc7749b96f6-LICENSE-APACHE texts/0b04ee3ce002-LICENSE-MIT
+zeroize 1.9.1  Apache-2.0 OR MIT  texts/cfc7749b96f6-LICENSE-APACHE texts/8c7516d4b27b-LICENSE-MIT
+zeroize 1.9.2  Apache-2.0 OR MIT  texts/cfc7749b96f6-LICENSE-APACHE texts/8c7516d4b27b-LICENSE-MIT
+zeroize_derive 1.5.0  Apache-2.0 OR MIT  texts/cfc7749b96f6-LICENSE-APACHE texts/b8c6939380a4-LICENSE-MIT
+zerotrie 0.2.3  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerotrie 0.2.5  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerovec 0.10.4  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerovec 0.11.5  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerovec 0.11.9  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerovec-derive 0.10.3  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerovec-derive 0.11.2  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zerovec-derive 0.11.7  Unicode-3.0  texts/f367c1b8e1aa-LICENSE
+zip 2.6.1  MIT  texts/04dc52136d82-LICENSE
+zlib-rs 0.5.0  Zlib  texts/e72111c52b7d-LICENSE
+zlib-rs 0.6.8  Zlib  texts/e72111c52b7d-LICENSE
+zmij 1.0.23  MIT  texts/23f18e03dc49-LICENSE-MIT
+zopfli 0.8.4  Apache-2.0  texts/018b1cb87efd-COPYING
+zune-core 0.4.12  MIT OR Apache-2.0 OR Zlib  (no licence file in the crate; its authors: not given; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE; Zlib texts/b1181a40b2a7-LICENSE)
+zune-jpeg 0.4.21  MIT OR Apache-2.0 OR Zlib  (no licence file in the crate; its authors: caleb <etemesicaleb@gmail.com>; the texts: MIT texts/269394fd16a2-LICENSE; Apache-2.0 texts/c6596eb7be85-LICENSE; Zlib texts/b1181a40b2a7-LICENSE)

@@ -172,11 +172,19 @@ fn save_key(k: &str) -> Result<(), String> {
 }
 
 fn api() -> String {
-    std::fs::read_to_string("/etc/lab.conf")
+    let u = std::fs::read_to_string("/etc/lab.conf")
         .ok()
         .and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("api=").map(|v| v.trim().trim_end_matches('/').to_string())))
         .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
-        .unwrap_or_else(|| DEFAULT_API.to_string())
+        .unwrap_or_else(|| DEFAULT_API.to_string());
+    // (the 0.3.0 review, M4) api= over plain HTTP is for tests' stand-ins:
+    // the key goes with every request, so the log says so, once a run
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if u.starts_with("http://") && !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        println!("labd: WARNING: api={u} is plain http://: the API key and every question are sent unencrypted (for a test's stand-in only)");
+        let _ = std::io::stdout().flush();
+    }
+    u
 }
 
 fn month_of(t: i64) -> String {
@@ -1319,6 +1327,7 @@ fn main() {
         eprintln!("labd: {STATE} is missing (init makes it: state_dir=lab)");
     }
     let s = settings();
+    api(); // (says so now if it is plain http://)
     let _ = std::io::stdout().flush();
     println!(
         "labd: ready as {}; {}",

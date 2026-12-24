@@ -1,5 +1,5 @@
 Package: nginx
-Version: 1.30.8-6
+Version: 1.30.8-7
 Architecture: x86_64
 Section: server
 Service-Name: nginx web server

@@ -280,6 +280,12 @@ pub fn update(db: &Db, f: &mut Fetcher) -> Result<usize, String> {
             println!("{label}: REFUSED: this system has platform {} (a newer Rustica reads it)", crate::app::PLATFORM);
             continue;
         }
+        // Plain HTTP (the 0.3.0 review, M3): the signature still covers every
+        // package, but the way there sees what is fetched and can hold
+        // updates back, unnoticed
+        if s.url.starts_with("http://") {
+            println!("{label}: warning: plain http://. The packages are still checked against the signature, but anyone on the way sees what this computer fetches and can hold its updates back; use https:// if the server has it");
+        }
         match update_one(db, f, s) {
             Ok(n) if s.kind == Kind::App => println!("{label}: {n} apps"),
             Ok(n) => println!("{label}: {n} packages"),

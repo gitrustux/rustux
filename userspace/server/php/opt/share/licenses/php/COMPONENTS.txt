@@ -1,0 +1,39 @@
+The components in /opt/share/licenses/php (the package php)
+========================================
+
+NAME  (LICENCE): its licence files are in the folder NAME beside this file.
+
+rustux  (MIT)
+    the kernel, rboot, the C library, the programs, the desktop and the apps: The Rustux Authors
+    files: LICENSE
+
+musl  (MIT)
+    parts of the C library (the maths functions, iconv, wide characters) from musl
+    files: libm-COPYRIGHT, iconv-COPYRIGHT, wide-COPYRIGHT
+
+curl  (curl)
+    files: COPYING
+
+mbedtls  (Apache-2.0 OR GPL-2.0-or-later)
+    files: LICENSE
+
+nghttp2  (MIT)
+    files: COPYING
+
+brotli  (MIT)
+    files: LICENSE
+
+zstd  (BSD-3-Clause)
+    files: LICENSE
+
+zlib  (Zlib)
+    files: LICENSE
+
+pcre2  (BSD-3-Clause WITH PCRE2-exception)
+    files: LICENCE.md
+
+php  (PHP-3.01 (and the libraries it carries: their files))
+    files: LICENSE, Zend-LICENSE, TSRM-LICENSE, Zend-asm-LICENSE, ext-mbstring-libmbfl-LICENSE, ext-uri-uriparser-COPYING.BSD-3-Clause, ext-lexbor-LICENSE, ext-date-lib-LICENSE.rst, ext-bcmath-libbcmath-LICENSE
+
+sqlite  (blessing (public domain))
+    files: LICENSE.md

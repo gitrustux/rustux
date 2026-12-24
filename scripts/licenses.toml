@@ -1,0 +1,290 @@
+# What Rustica ships and under which licences (0.3.0, docs/RELEASES.md
+# "Licences"): scripts/make-licenses.sh reads this and writes each
+# component's own licence files where it is installed:
+#
+#   dest "image"       files/usr/share/licenses/NAME/   (the system image)
+#   dest "app:ID"      userspace/apps/ID/licenses/NAME/ (the app's package,
+#                      and the image's copy of it: /apps/ID/licenses/)
+#   ("app:*": every app of userspace/apps with a program, not the web apps)
+#   dest "server:PKG"  userspace/server/PKG/opt/share/licenses/PKG/NAME/
+#                      (the server package: /opt/share/licenses/PKG/NAME/;
+#                      a folder per package, as no two own the same file)
+#
+# and in each of those folders COMPONENTS.txt (what is there, under which
+# licence, from where) and SOURCES.txt (where the sources are). The
+# image's COMPONENTS.txt lists every component, apps' and server
+# packages' too.
+#
+# files: paths in this checkout (a folder: its licence files, by name:
+# LICENSE*, LICENCE*, COPYING*, NOTICE*, COPYRIGHT*, README.ijg, FTL.TXT,
+# test folders left out), and:
+#   "lines:PATH:A-B"      lines A to B of PATH (a licence in a header)
+#   "build:PATH"          under userspace/build (made by a port's recipe)
+#   "tar:ARCHIVE:MEMBER"  MEMBER (a glob) of ARCHIVE, from the third-party
+#                         sources (make-sources.sh's search)
+#   "font:PATH"           the font's own copyright and licence lines (its
+#                         name table) and the OFL 1.1 text
+#   "rust-std"            the Rust standard library's notices (the toolchain)
+#   "crates:LOCK,..."     every crate those Cargo.lock files name that this
+#                         machine's cargo has (the ones built), each with its
+#                         own licence files; userspace/build/servo-crates too
+#
+# A new port, crate set or asset: add it here, run make-licenses.sh, commit
+# what it wrote. release.sh refuses to build when the inputs changed since
+# (make-licenses.sh --check).
+
+[[component]]
+name = "rustux"
+licence = "MIT"
+dest = ["image", "app:*", "server:mariadb", "server:nginx", "server:php", "server:sqlite3", "server:tcc", "server:jstest"]
+files = ["LICENSE"]
+note = "the kernel, rboot, the C library, the programs, the desktop and the apps: The Rustux Authors"
+
+[[component]]
+name = "musl"
+licence = "MIT"
+dest = ["image", "app:*", "server:mariadb", "server:nginx", "server:php", "server:sqlite3", "server:tcc", "server:jstest"]
+files = ["userspace/libc/src/libm/COPYRIGHT", "userspace/libc/src/iconv/COPYRIGHT", "userspace/libc/src/wide/COPYRIGHT"]
+note = "parts of the C library (the maths functions, iconv, wide characters) from musl"
+
+[[component]]
+name = "minimp3"
+licence = "CC0-1.0"
+dest = ["image"]
+files = ["lines:userspace/c-progs/minimp3.h:1-8"]
+note = "the MP3 decoder in soundctl"
+
+[[component]]
+name = "rust-std"
+licence = "MIT OR Apache-2.0"
+dest = ["image", "app:*", "server:jstest"]
+files = ["rust-std"]
+note = "the Rust standard library, in every Rust program"
+
+[[component]]
+name = "rust-crates"
+licence = "each crate's own: CRATES.txt"
+dest = ["image"]
+files = ["crates:Cargo.lock,rboot/Cargo.lock,userspace/rust/coreutils/Cargo.lock,userspace/rust/curl/Cargo.lock,userspace/rust/netd/Cargo.lock,userspace/rust/rpg/Cargo.lock,userspace/rust/rustica-desktop/Cargo.lock,userspace/rust/rustica-window/Cargo.lock,userspace/rust/rustica-ui/Cargo.lock,userspace/rust/rustica-driver/Cargo.lock,userspace/rust/sshd/Cargo.lock,userspace/rust/termscp/Cargo.lock,userspace/rust/tools/Cargo.lock,userspace/rust/helix/Cargo.lock,userspace/rust/iotest/Cargo.lock,userspace/rust/hello-std/Cargo.lock,userspace/rust/nettest/Cargo.lock,userspace/rust/rustica-apps/Cargo.lock"]
+note = "the crates the system's Rust programs are built with"
+
+[[component]]
+name = "rust-crates-vendored"
+licence = "each crate's own"
+dest = ["image"]
+files = ["userspace/rust/vendor/diffutils", "userspace/rust/vendor/findutils", "userspace/rust/vendor/kibi", "userspace/rust/vendor/platform-info", "userspace/rust/vendor/uu_tail", "userspace/rust/vendor/sunset", "userspace/rust/vendor/tree-house-bindings"]
+note = "crates kept in this checkout (userspace/rust/vendor), changed for Rustux"
+
+[[component]]
+name = "uutils-coreutils"
+licence = "MIT"
+dest = ["image"]
+files = ["userspace/rust/coreutils/LICENSE"]
+note = "coreutils"
+
+[[component]]
+name = "helix"
+licence = "MPL-2.0"
+dest = ["image"]
+files = ["userspace/rust/helix/LICENSE", "userspace/rust/helix/helix-lsp-types/LICENSE", "files/usr/share/helix/LICENSE", "files/usr/share/helix/grammars-LICENSES.txt", "files/usr/share/helix/runtime/themes/licenses"]
+note = "the hx editor, its grammars and themes"
+
+[[component]]
+name = "termscp"
+licence = "MIT"
+dest = ["image"]
+files = ["userspace/rust/termscp/LICENSE"]
+
+[[component]]
+name = "font-inter"
+licence = "OFL-1.1"
+dest = ["image"]
+files = ["files/usr/share/fonts/inter/OFL.txt"]
+
+[[component]]
+name = "font-jetbrains-mono"
+licence = "OFL-1.1"
+dest = ["image"]
+files = ["files/usr/share/fonts/jetbrains-mono/OFL.txt"]
+
+[[component]]
+name = "font-noto"
+licence = "OFL-1.1"
+dest = ["image"]
+files = ["files/usr/share/fonts/noto/OFL.txt"]
+
+[[component]]
+name = "font-noto-cjk"
+licence = "OFL-1.1"
+dest = ["server:fonts-cjk"]
+files = ["font:userspace/server/fonts-cjk/opt/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"]
+
+[[component]]
+name = "wallpapers-and-sounds"
+licence = "given to the project by its owner"
+dest = ["image"]
+files = ["files/usr/share/backgrounds/README"]
+note = "the wallpapers (README) and the startup sound; the icons and the other sounds are drawn by scripts/make-system-icons.py and make-system-sounds.py (Rustux's)"
+
+# --- the Web Browser (org.rustica.browser): NetSurf, Servo, SpiderMonkey
+
+[[component]]
+name = "netsurf"
+licence = "GPL-2.0-only"
+dest = ["app:org.rustica.browser"]
+files = ["userspace/ports/netsurf/src/COPYING"]
+
+[[component]]
+name = "netsurf-libraries"
+licence = "MIT"
+dest = ["app:org.rustica.browser"]
+files = ["userspace/ports/libcss/src/COPYING", "userspace/ports/libdom/src/COPYING", "userspace/ports/libhubbub/src/COPYING", "userspace/ports/libnsbmp/src/COPYING", "userspace/ports/libnsfb/src/COPYING", "userspace/ports/libnsgif/src/COPYING", "userspace/ports/libnspsl/src/COPYING", "userspace/ports/libnsutils/src/COPYING", "userspace/ports/libparserutils/src/COPYING", "userspace/ports/libwapcaplet/src/COPYING"]
+note = "libcss, libdom, libhubbub, libnsbmp, libnsfb, libnsgif, libnspsl, libnsutils, libparserutils, libwapcaplet"
+
+[[component]]
+name = "utf8proc"
+licence = "MIT AND Unicode-DFS-2016"
+dest = ["app:org.rustica.browser"]
+files = ["userspace/ports/libutf8proc/src/README", "userspace/ports/libutf8proc/src/README.md"]
+note = "its licence as its READMEs state it (the copy has no licence file)"
+
+[[component]]
+name = "curl"
+licence = "curl"
+dest = ["app:org.rustica.browser", "server:php"]
+files = ["userspace/ports/curl/src/COPYING"]
+
+[[component]]
+name = "mbedtls"
+licence = "Apache-2.0 OR GPL-2.0-or-later"
+dest = ["app:org.rustica.browser", "server:php"]
+files = ["userspace/ports/mbedtls/src/LICENSE"]
+
+[[component]]
+name = "nghttp2"
+licence = "MIT"
+dest = ["app:org.rustica.browser", "server:php"]
+files = ["userspace/ports/nghttp2/src/COPYING"]
+
+[[component]]
+name = "brotli"
+licence = "MIT"
+dest = ["app:org.rustica.browser", "server:php"]
+files = ["userspace/ports/brotli/src/LICENSE"]
+
+[[component]]
+name = "zstd"
+licence = "BSD-3-Clause"
+dest = ["app:org.rustica.browser", "server:php"]
+files = ["userspace/ports/zstd/src/LICENSE"]
+
+[[component]]
+name = "zlib"
+licence = "Zlib"
+dest = ["app:org.rustica.browser", "server:php", "server:nginx", "server:mariadb"]
+files = ["userspace/ports/zlib/src/LICENSE"]
+
+[[component]]
+name = "libpng"
+licence = "libpng-2.0"
+dest = ["app:org.rustica.browser"]
+files = ["userspace/ports/libpng/src/LICENSE"]
+
+[[component]]
+name = "libjpeg-turbo"
+licence = "IJG AND BSD-3-Clause AND Zlib"
+dest = ["app:org.rustica.browser"]
+files = ["userspace/ports/libjpeg-turbo/src/LICENSE.md", "userspace/ports/libjpeg-turbo/src/README.ijg"]
+
+[[component]]
+name = "freetype"
+licence = "FTL OR GPL-2.0-or-later"
+dest = ["app:org.rustica.browser"]
+files = ["userspace/ports/freetype/src/LICENSE.TXT", "userspace/ports/freetype/src/FTL.TXT"]
+
+[[component]]
+name = "libcxx"
+licence = "Apache-2.0 WITH LLVM-exception"
+dest = ["app:org.rustica.browser", "server:jstest"]
+files = ["userspace/ports/libcxx/LICENSE.TXT", "userspace/ports/libcxx/src/libcxx/LICENSE.TXT", "userspace/ports/libcxx/src/libcxxabi/LICENSE.TXT", "userspace/ports/libcxx/src/libunwind/LICENSE.TXT"]
+note = "libc++, libc++abi and libunwind (LLVM), for SpiderMonkey"
+
+[[component]]
+name = "spidermonkey"
+licence = "MPL-2.0 (and the code it carries: its files)"
+dest = ["app:org.rustica.browser", "server:jstest"]
+files = ["build:mozjs_sys/mozjs", "lines:userspace/build/mozjs_sys/mozjs/modules/zlib/src/zlib.h:1-23"]
+note = "Servo's JavaScript engine (mozjs_sys), with zlib (zlib.h's notice); Mozilla's licence summary is about:license (toolkit/content/license.html), not in the crate"
+
+[[component]]
+name = "icu"
+licence = "Unicode-3.0"
+dest = ["app:org.rustica.browser", "server:jstest"]
+files = ["cargo:icu_locale-2.1.1/LICENSE"]
+note = "ICU 78 in SpiderMonkey (intl/icu). The crate carries ICU's sources without its LICENSE file; this is the same Unicode License v3 text, from ICU4X's icu_locale crate. ICU's own LICENSE (github.com/unicode-org/icu) also lists the notices of the data it includes"
+
+[[component]]
+name = "browser-crates"
+licence = "each crate's own: CRATES.txt; Servo's MPL-2.0"
+dest = ["app:org.rustica.browser"]
+files = ["crates:userspace/rust/browser/Cargo.lock"]
+note = "Servo and the crates the browser is built with"
+
+# --- the other apps (userspace/rust/foxden-apps)
+
+[[component]]
+name = "app-crates"
+licence = "each crate's own: CRATES.txt"
+dest = ["app:org.rustica.calculator", "app:org.rustica.clock", "app:org.rustica.documents", "app:org.rustica.imageviewer", "app:org.rustica.music", "app:org.rustica.notes", "app:org.rustica.screenshot", "app:org.rustica.sysmon", "app:org.rustica.texteditor", "app:org.rustica.welcome"]
+files = ["crates:userspace/rust/foxden-apps/Cargo.lock"]
+note = "the crates the apps are built with (hayro for Document Viewer: MIT OR Apache-2.0)"
+
+# --- server packages
+
+[[component]]
+name = "mariadb"
+licence = "GPL-2.0-only (the client library: LGPL-2.1-or-later)"
+dest = ["server:mariadb"]
+files = ["tar:mariadb-*.tar.gz:*/COPYING", "tar:mariadb-*.tar.gz:*/THIRDPARTY", "tar:mariadb-*.tar.gz:*/libmariadb/COPYING.LIB"]
+
+[[component]]
+name = "fmt"
+licence = "MIT"
+dest = ["server:mariadb"]
+files = ["tar:fmt-*.zip:*/LICENSE"]
+
+[[component]]
+name = "nginx"
+licence = "BSD-2-Clause"
+dest = ["server:nginx"]
+files = ["userspace/ports/nginx/LICENSE"]
+
+[[component]]
+name = "pcre2"
+licence = "BSD-3-Clause WITH PCRE2-exception"
+dest = ["server:nginx", "server:php"]
+files = ["userspace/ports/pcre2/LICENCE.md"]
+
+[[component]]
+name = "php"
+licence = "PHP-3.01 (and the libraries it carries: their files)"
+dest = ["server:php"]
+files = ["userspace/ports/php/src/LICENSE", "userspace/ports/php/src/Zend/LICENSE", "userspace/ports/php/src/TSRM/LICENSE", "userspace/ports/php/src/Zend/asm/LICENSE", "userspace/ports/php/src/ext/mbstring/libmbfl/LICENSE", "userspace/ports/php/src/ext/uri/uriparser/COPYING.BSD-3-Clause", "userspace/ports/php/src/ext/lexbor/LICENSE", "userspace/ports/php/src/ext/date/lib/LICENSE.rst", "userspace/ports/php/src/ext/bcmath/libbcmath/LICENSE"]
+
+[[component]]
+name = "sqlite"
+licence = "blessing (public domain)"
+dest = ["server:sqlite3", "server:php"]
+files = ["userspace/ports/sqlite/src/LICENSE.md"]
+
+[[component]]
+name = "tinycc"
+licence = "LGPL-2.1-or-later"
+dest = ["server:tcc"]
+files = ["userspace/ports/tcc/src/COPYING"]
+
+[[component]]
+name = "jstest-crates"
+licence = "each crate's own: CRATES.txt"
+dest = ["server:jstest"]
+files = ["crates:userspace/rust/jstest/Cargo.lock"]

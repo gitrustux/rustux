@@ -108,7 +108,9 @@ REPOSITORIES
     indexes, whose SHA-256s Release gives. A Release past its Valid-Until,
     or with an older Date than the one rpg had from that source (an old
     index served again), is refused too. A source that fails keeps the
-    lists it had. A downloaded package must have the SHA-256 the index
+    lists it had. A source on plain http:// is warned of: the signature
+    still covers its packages, but the way there sees what is fetched and
+    can hold updates back. A downloaded package must have the SHA-256 the index
     gives. A private repository's CA certificate goes in
     /etc/rpg/ca-certificates.pem.
 

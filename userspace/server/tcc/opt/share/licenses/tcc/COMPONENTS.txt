@@ -1,0 +1,15 @@
+The components in /opt/share/licenses/tcc (the package tcc)
+========================================
+
+NAME  (LICENCE): its licence files are in the folder NAME beside this file.
+
+rustux  (MIT)
+    the kernel, rboot, the C library, the programs, the desktop and the apps: The Rustux Authors
+    files: LICENSE
+
+musl  (MIT)
+    parts of the C library (the maths functions, iconv, wide characters) from musl
+    files: libm-COPYRIGHT, iconv-COPYRIGHT, wide-COPYRIGHT
+
+tinycc  (LGPL-2.1-or-later)
+    files: COPYING

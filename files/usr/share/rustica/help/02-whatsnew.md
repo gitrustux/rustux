@@ -4,6 +4,8 @@
 
 - Choose several icons on the desktop as on other desktops: a rectangle dragged on the empty desktop, Ctrl or Shift and a click, Ctrl+A; open, cut, copy, trash or drag them together. In Files, a rectangle from beside the names; Files and the desktop share copy and paste.
 - Web Browser: it no longer offers to save passwords unless you turn that on (Settings > Privacy), as saved passwords are not encrypted. Those saved before are still filled in.
+- Every component's licence is in `/usr/share/licenses` (and each app's and server package's own folder), and the complete source of each version is published beside its images.
+- `rpg update` warns about a source on plain `http://`.
 - Drivers' messages no longer appear on the screen over the installer or the text console (`dmesg` and `logs` still have them).
 
 ## 0.2.62

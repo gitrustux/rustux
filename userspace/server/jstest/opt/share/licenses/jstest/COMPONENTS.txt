@@ -1,0 +1,31 @@
+The components in /opt/share/licenses/jstest (the package jstest)
+========================================
+
+NAME  (LICENCE): its licence files are in the folder NAME beside this file.
+
+rustux  (MIT)
+    the kernel, rboot, the C library, the programs, the desktop and the apps: The Rustux Authors
+    files: LICENSE
+
+musl  (MIT)
+    parts of the C library (the maths functions, iconv, wide characters) from musl
+    files: libm-COPYRIGHT, iconv-COPYRIGHT, wide-COPYRIGHT
+
+rust-std  (MIT OR Apache-2.0)
+    the Rust standard library, in every Rust program
+    files: COPYRIGHT-library.html, licenses-Apache-2.0.txt, licenses-BSD-2-Clause.txt, licenses-CC-BY-SA-4.0.txt, licenses-GCC-exception-3.1.txt, licenses-GPL-2.0-only.txt, licenses-GPL-3.0-or-later.txt, licenses-ISC.txt, licenses-LLVM-exception.txt, licenses-MIT.txt, licenses-NCSA.txt, licenses-OFL-1.1.txt, licenses-Unicode-3.0.txt
+
+libcxx  (Apache-2.0 WITH LLVM-exception)
+    libc++, libc++abi and libunwind (LLVM), for SpiderMonkey
+    files: LICENSE.TXT, src-libcxx-LICENSE.TXT, src-libcxxabi-LICENSE.TXT, src-libunwind-LICENSE.TXT
+
+spidermonkey  (MPL-2.0 (and the code it carries: its files))
+    Servo's JavaScript engine (mozjs_sys), with zlib (zlib.h's notice); Mozilla's licence summary is about:license (toolkit/content/license.html), not in the crate
+    files: zlib.h.licence.txt, LICENSE, js-src-devtools-iongraph-LICENSE, js-src-irregexp-LICENSE.v8, js-src-xsum-LICENSE, js-src-zydis-Zycore-LICENSE, js-src-zydis-Zydis-LICENSE, mfbt-double-conversion-LICENSE, modules-fdlibm-src-LICENSE, mozglue-static-lz4-LICENSE, nsprpub-LICENSE, nsprpub-pkg-solaris-common_files-copyright, third_party-fmt-LICENSE, third_party-function2-LICENSE.txt, third_party-gemmology-LICENSE, third_party-xsimd-LICENSE
+
+icu  (Unicode-3.0)
+    ICU 78 in SpiderMonkey (intl/icu). The crate carries ICU's sources without its LICENSE file; this is the same Unicode License v3 text, from ICU4X's icu_locale crate. ICU's own LICENSE (github.com/unicode-org/icu) also lists the notices of the data it includes
+    files: icu_locale-2.1.1-LICENSE
+
+jstest-crates  (each crate's own: CRATES.txt)
+    files: CRATES.txt (120 crates)
