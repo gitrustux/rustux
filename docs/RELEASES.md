@@ -402,7 +402,7 @@ before anything of the build is published):
                                                  from it (name, version)
     html/rustica/source/V/rustux-COMMIT12-src.tar.gz
         for a server package whose programs were built at an older commit
-        (the C library or a port it uses changed since; MariaDB 11.8.5,
+        (the C library or a port it uses changed since; MariaDB,
         not rebuilt): that commit's tree, named in README.txt
     html/rustica/source/thirdparty/rustux-thirdparty-FP.tar.gz
         what the build fetches and git does not keep: Servo's crates with

@@ -331,7 +331,7 @@ git show "$COMMIT:scripts/make-server-packages.sh" | sed -n 's/^make \([a-z0-9-]
 # (each package's own port, userspace/ports/NAME or NAME without its
 # digits: sqlite3's is sqlite; a change to another package's own port is
 # not a change to this one's sources, a change to a library port is)
-own_port() { local d; for d in "userspace/ports/$1" "userspace/ports/${1%%[0-9]*}"; do git cat-file -e "$COMMIT:$d" 2>/dev/null && { echo "$d"; return; }; done; }
+own_port() { local d; for d in "userspace/ports/$1" "userspace/ports/${1%%[0-9]*}"; do git cat-file -e "$COMMIT:$d" 2>/dev/null && { echo "$d"; return; }; done; return 0; }
 while read -r name progs; do
     paths=()
     for pr in $progs; do
