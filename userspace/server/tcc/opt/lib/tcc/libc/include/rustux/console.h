@@ -21,7 +21,9 @@
 //
 // Ctrl+C clears the typed line and raises RX_CONSOLE_SIGNAL_INTERRUPT on
 // the program side of the channel; the shell watches for it, ends the
-// program in the foreground and clears the signal.
+// program in the foreground and clears the signal. Ctrl+Z raises
+// RX_CONSOLE_SIGNAL_SUSPEND the same way: the shell stops the program in
+// the foreground (job control: fg, bg, jobs).
 
 #ifndef RUSTUX_CONSOLE_H
 #define RUSTUX_CONSOLE_H
@@ -43,6 +45,7 @@ extern "C" {
 #define RX_CONSOLE_MAX_DATA 4096u
 
 #define RX_CONSOLE_SIGNAL_INTERRUPT RX_USER_SIGNAL_0
+#define RX_CONSOLE_SIGNAL_SUSPEND (RX_USER_SIGNAL_0 << 1)
 
 #ifdef __cplusplus
 }

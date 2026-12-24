@@ -143,6 +143,7 @@ typedef int64_t rx_status_t;
 #define RX_INFO_SOCKET          22   // { u32 options, pad; u64 rx_buf_max, rx_buf_size, rx_buf_available, tx_buf_max, tx_buf_size }
 #define RX_INFO_INTERRUPT_MSI   0x1000 // rx_info_msi_t
 #define RX_INFO_BTI             0x1001 // rx_info_bti_t
+#define RX_INFO_PROCESS_DEVICE  0x1004 // rx_info_process_device_t: a process's device counts
 
 typedef struct {
     uint64_t koid;          // 0 for objects other than jobs, processes, threads
@@ -241,9 +242,11 @@ static inline rx_status_t rx_process_set_creds_of(rx_handle_t proc, const rx_cre
 typedef struct {
     uint64_t pid;
     uint32_t uid, gid, euid, egid;
-    uint32_t ngroups, _pad;
+    uint32_t ngroups, flags;   // flags: RX_SENDER_SANDBOXED (0.3.0; padding before)
     uint32_t groups[RX_MAX_GROUPS];
 } rx_sender_t;
+// The writer is an app in its sandbox (its job has RX_JOB_SANDBOX)
+#define RX_SENDER_SANDBOXED 1u
 #define RX_CHANNEL_READ_CREDS 1u
 static inline rx_status_t rx_channel_read_creds(rx_handle_t h, void *bytes, rx_handle_t *handles,
                                                 uint32_t num_bytes, uint32_t num_handles,
@@ -374,9 +377,15 @@ static inline rx_status_t rx_debuglog_write(rx_handle_t h, uint32_t options, con
 // handle reads the kernel log: debuglog_read returns the byte count, or
 // RX_ERR_SHOULD_WAIT when everything has been read
 #define RX_LOG_FLAG_READABLE 0x40000000u
+// rx_debuglog_read's option: the previous boot's log, kept by the crash log
+// (FoxLabs AI2b R3), from its start; RX_ERR_NOT_FOUND if there is none
+#define RX_LOG_READ_PREVIOUS 0x1u
 // With RX_LOG_FLAG_RING (root resource) what is written also goes into the
 // kernel log (dmesg, logs -k): devmgr's handles for its drivers' output
 #define RX_LOG_FLAG_RING 0x1u
+// debuglog_write's option: into the log and the debug port, not on the
+// screen (devmgr writes drivers' output so: 0.3.0)
+#define RX_LOG_WRITE_NO_SCREEN 0x1u
 static inline rx_status_t rx_debuglog_read(rx_handle_t h, uint32_t options, void *buf, uint64_t len) {
     return RX_SYS(0x55, h, options, buf, len);
 }
@@ -429,6 +438,17 @@ typedef struct {
     uint64_t pmo_count;          // pinned ranges not unpinned yet
     uint64_t quarantine_count;
 } rx_info_bti_t;
+
+// A driver's device counts (FoxLabs AI7, 2026-12-23: the Lab watchdog),
+// over the objects its handles name: RX_INFO_PROCESS_DEVICE of a process
+// handle with INSPECT
+typedef struct {
+    uint64_t interrupts;    // interrupt objects
+    uint64_t fired;         // times they fired since they were bound
+    uint64_t btis;
+    uint64_t pmts;          // pinned ranges not unpinned yet
+    uint64_t pinned_bytes;
+} rx_info_process_device_t;
 
 // MSI: rx_interrupt_create(resource, rid, RX_INTERRUPT_MSI, &h) takes a free
 // slot for the PCI device rid (bus << 8 | device << 3 | function: aarch64's
@@ -528,9 +548,14 @@ typedef struct {
     uint64_t kernel_heap_used;
 } rx_system_stats_t;
 static inline rx_status_t rx_system_get_version(char *buf, uint64_t len) { return RX_SYS(0x90, buf, len, 0, 0); }
+/* The firmware's names, "key=value" lines (firmware.vendor, bios.version,
+ * system.manufacturer, system.product, board.product...; no serial
+ * numbers): the bytes written (no NUL), the whole length in *actual */
+static inline rx_status_t rx_system_get_firmware(char *buf, uint64_t len, uint64_t *actual) { return RX_SYS(0x9E, buf, len, actual, 0); }
 static inline rx_status_t rx_system_get_stats(rx_system_stats_t *s) { return RX_SYS(0x91, s, sizeof *s, 0, 0); }
 #define RX_SYSTEM_POWERCTL_REBOOT   1u
 #define RX_SYSTEM_POWERCTL_POWEROFF 2u
+#define RX_SYSTEM_POWERCTL_TEST_PANIC 3u   // a deliberate kernel panic (the crash log's test)
 // Needs the root or the power resource; returns only on failure
 static inline rx_status_t rx_system_powerctl(rx_handle_t resource, uint32_t cmd) { return RX_SYS(0x92, resource, cmd, 0, 0); }
 
@@ -541,6 +566,11 @@ static inline uint64_t rx_clock_get_monotonic(void) { return (uint64_t)RX_SYS(0x
 static inline int64_t rx_clock_get_utc(void) { return RX_SYS(0x40, RX_CLOCK_UTC, 0, 0, 0); }
 // Needs the root resource
 static inline rx_status_t rx_clock_set_utc(rx_handle_t resource, int64_t utc_ns) { return RX_SYS(0x44, resource, utc_ns, 0, 0); }
+// The wall clock and the hardware clock: rtc_secs in the clock's own zone
+// (UTC, or local time); RX_ERR_NOT_SUPPORTED (the wall clock set) where the
+// hardware clock cannot be written, RX_ERR_OUT_OF_RANGE past 2399
+#define RX_CLOCK_SET_RTC 1u
+static inline rx_status_t rx_clock_set_utc_rtc(rx_handle_t resource, int64_t utc_ns, int64_t rtc_secs) { return RX_SYS(0x44, resource, utc_ns, RX_CLOCK_SET_RTC, rtc_secs); }
 static inline rx_status_t rx_timer_create(uint32_t options, uint32_t clock_id, rx_handle_t *out) { return RX_SYS(0x41, options, clock_id, out, 0); }
 static inline rx_status_t rx_timer_set(rx_handle_t h, uint64_t deadline, uint64_t slack) { return RX_SYS(0x42, h, deadline, slack, 0); }
 static inline rx_status_t rx_timer_cancel(rx_handle_t h) { return RX_SYS(0x43, h, 0, 0, 0); }

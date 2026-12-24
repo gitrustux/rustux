@@ -1,5 +1,5 @@
 Package: tcc
-Version: 0.9.28~rc-2
+Version: 0.9.28~rc-3
 Architecture: x86_64
 Section: devel
 Maintainer: The Rustux Authors

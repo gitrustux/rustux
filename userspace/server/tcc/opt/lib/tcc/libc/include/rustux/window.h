@@ -106,6 +106,9 @@ typedef struct {
 // 1), closed (0) or toggled (2)
 #define RX_WINDOW_WORKSPACE      20u
 #define RX_WINDOW_OVERVIEW       21u
+// (2026-12-22) w, h: the content's smallest size; resizing, tiling and
+// maximising never go below it (0, 0: none; at most the work area's size)
+#define RX_WINDOW_SET_MIN_SIZE   22u
 #define RX_WINDOW_AT_END         (-2) // CREATE's x or y: against the work area's right or bottom edge
 #define RX_WINDOW_ROLE_PANEL     1u
 #define RX_WINDOW_ROLE_DESKTOP   2u  // the desktop's icons: the work area, below every window; the buffer's top byte is premultiplied alpha
@@ -175,6 +178,7 @@ typedef struct {
 #define RX_WINDOW_PTR_BUTTON  0x02u  // a button went down or up (see buttons)
 #define RX_WINDOW_PTR_WHEEL   0x04u
 #define RX_WINDOW_PTR_LEAVE   0x08u  // the pointer left the content
+#define RX_WINDOW_PTR_MODS    0x10u  // mods holds the modifiers held now (0.3.0: Ctrl+click and Shift+click in a window without the keyboard)
 
 // Window states
 #define RX_WINDOW_STATE_MAXIMIZED  0x01u
@@ -221,6 +225,8 @@ int rx_window_set_title(rx_window_t *win, const char *title);
 int rx_window_set_fullscreen(rx_window_t *win, int on);
 // The pointer's shape over the window (RX_WINDOW_CURSOR_*)
 int rx_window_set_cursor(rx_window_t *win, uint32_t shape);
+// The content's smallest size (RX_WINDOW_SET_MIN_SIZE); 0, 0 for none
+int rx_window_set_min_size(rx_window_t *win, uint32_t w, uint32_t h);
 // The app the window belongs to (its icon on the panel)
 int rx_window_set_app(rx_window_t *win, const char *app);
 int rx_window_clipboard_set(rx_window_t *win, const char *text);
@@ -248,7 +254,8 @@ int rx_window_lock(rx_window_t *win);
 // A notification, with or without a window (win 0: a connection of its own)
 int rx_window_notify(rx_window_t *win, const char *text);
 // A screenshot (RX_WINDOW_SCREENSHOT): 0 with *pixels (malloc'd: free it),
-// *w, *h; 1 cancelled; a negative errno
+// *w, *h; 1 cancelled; a negative errno (-EPERM: an app in its sandbox
+// without the focus, 0.3.0, WINDOWS.md; -EBUSY: another one is being taken)
 int rx_window_screenshot(uint32_t mode, uint32_t delay_ms, const char *hide_app, uint32_t **pixels, uint32_t *w, uint32_t *h);
 // A pop-up surface (RX_WINDOW_POPUP_SHOW): its own buffer
 typedef struct {

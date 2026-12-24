@@ -154,12 +154,14 @@ typedef struct {
 #define RX_DRV_FLAG_DISPLAY   4u   // serves the screen
 #define RX_DRV_FLAG_KERNEL    8u   // the kernel's own device (left alone)
 #define RX_DRV_FLAG_PACKAGE  16u   // from /drivers/ID (a driver package)
+#define RX_DRV_FLAG_FALLBACK 32u   // a driver package's driver kept failing: the next one instead (FoxLabs AI9)
 
 typedef struct {
     char where[24];
     char driver[32];        // its name ("" if none)
-    char program[96];       // the program's path
-    char source[48];        // the file that named it ("/etc/drivers", "/etc/drivers.d/x.conf", "/drivers/x/drivers.conf", "bound by hand")
+    char program[160];      // the program's path, whole (devmgr refuses a longer one)
+    char source[160];       // the file that named it, whole ("/etc/drivers", "/etc/drivers.d/x.conf",
+                            // "/drivers/x/drivers.conf", "/boot/drivers/x/drivers.conf", "bound by hand")
     uint64_t koid;          // its process (0 if not running)
     int64_t started;        // UTC ns of its last start (0 if never)
     int64_t last_code;      // how it last ended
@@ -175,6 +177,7 @@ typedef struct {
 // Reply: u32 count, then count rx_drv_state_t (every PCI device, every
 // USB device with a driver, the display)
 #define RX_DM_OP_DRIVER_STATE  5
+#define RX_DRV_PATH_MAX       160   // program and source, with their NUL (2026-12-23: 96 and 48 before)
 
 typedef struct {
     uint64_t seq;           // from 1, never reused while devmgr runs
@@ -208,6 +211,33 @@ typedef struct {
 // Reply: u32 count, then count rx_usb_dev_t (<rustux/syscalls.h>):
 // every USB device the kernel enumerated
 #define RX_DM_OP_LIST_USB     12
+
+// Request: rx_dm_dump_req_t, then n rx_dm_reg_t (at most 256). Reply: u32
+// cfg_len, u32 n, n rx_dm_regval_t, then cfg_len bytes of the device's
+// configuration space (4096 with ECAM, else 256). The registers are read
+// from the device's memory BARs while its driver runs (devctl dump,
+// diagreport --registers: FoxLabs AI2b, R1), so a caller asks only for
+// registers whose reading changes nothing (/usr/share/hwdb/regs). Root's.
+#define RX_DM_OP_DUMP         13
+
+typedef struct {
+    char where[24];
+    uint32_t n;
+} rx_dm_dump_req_t;
+
+typedef struct {
+    uint8_t bar;            // 0-5, a memory BAR
+    uint8_t width;          // 8, 16 or 32
+    uint16_t reserved;
+    uint32_t offset;
+} rx_dm_reg_t;
+
+typedef struct {
+    int32_t status;         // 0, or -ENOENT (no such BAR), -ERANGE (past its end),
+                            // -ENODEV (memory decoding off), -ENOTSUP (an I/O BAR)
+    uint32_t reserved;
+    uint64_t value;
+} rx_dm_regval_t;
 
 #include <rustux/syscalls.h>
 #include <stddef.h>
