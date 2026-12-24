@@ -67,6 +67,21 @@ Blockers before 0.3.0:
   (hold: GitHub, to lift for the release) or as source tarballs beside
   the images.
 - [ ] The pre-release review (step 3 above).
+- [ ] Selecting several items, as other desktops do (the owner, on the PC,
+  2026-12-24):
+  - The desktop's icons: only one selected at a time today (`desk.rs`:
+    `sel: Option<usize>`). Wanted: a selection rectangle (marquee) by
+    dragging on empty desktop; Ctrl+click adds or removes one, Shift+click
+    takes the range from the last one clicked; Shift+arrows extend from
+    the keyboard, Ctrl+A selects all. Then the actions on all of them:
+    Open, Copy, Cut, move to the trash, dragging them together.
+  - Files: Ctrl+click, Shift+click, Shift+arrows and Ctrl+A work in its
+    list (rustica-ui's table, since 2026-12-09); the marquee from empty
+    space below or beside the rows is missing.
+  - Which button draws the marquee: the left button, as GNOME, KDE, macOS
+    and Windows all do; the right button opens the menu. Windows also
+    takes a right-button drag on the desktop (a rectangle, then the menu
+    for what it caught): to decide with the owner.
 
 In the release notes, or fixed first:
 - [ ] Saved browser passwords are plain text: saving off by default until
