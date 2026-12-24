@@ -437,6 +437,27 @@ echo "  rustux  $(git -C "$PROD" log --oneline -1)"
 echo "  rustica $(git -C "$PROD/rustica" log --oneline -1 2>/dev/null || echo '(none)')"
 echo "  image   $TESTING/amd64/rustica-live-amd64-$V.img"
 echo "  (once tried: scripts/release.sh --promote $V makes it the stable build)"
+# The server packages keep their own versions (make-server-packages.sh):
+# one already published must be that same file, or publish-repo.sh
+# refuses it at the very end. Checked here, before anything is built
+# (--dry-run too), against the published repository even in a test
+# (2026-12-23: jstest 153.8.0-4 rebuilt, its version not raised, found
+# only after the kernels and images of 0.2.62's first run)
+SRV=$(mktemp -d)
+scripts/make-server-packages.sh "$SRV" > /dev/null || { rm -rf "$SRV"; die "the server packages were not made"; }
+twice=""
+for r in "$PUBLISHED_REPO" "$REPO_DIR"; do
+    listed=$(find "$r/dists" -name Packages.gz -exec zcat {} + 2>/dev/null | sed -n 's/^Filename: //p' || true)
+    for f in "$SRV"/*.rpg; do
+        rel=$("$RPG" pool-path "$f")
+        if printf '%s\n' "$listed" | grep -qxF "$rel" && ! cmp -s "$f" "$r/$rel"; then
+            case " $twice " in *" $rel "*) ;; *) twice="$twice $rel" ;; esac
+        fi
+    done
+done
+rm -rf "$SRV"
+[ -z "$twice" ] || die "published already with other contents:$twice (a version is never published twice): raise its version in userspace/server/NAME/RPG/control (the -N); nothing built"
+echo "  the server packages: each new, or the published file itself"
 [ $DRY -eq 1 ] && { echo "(--dry-run: nothing built or published)"; exit 0; }
 
 # --- 1. checks
