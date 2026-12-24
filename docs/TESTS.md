@@ -673,9 +673,11 @@ tab at the video's time).
 
 `scripts/run-lb13-test.sh` (2026-12-16, LB13, `docs/LAB.md` "AI7b"): the
 IOMMU. QEMU's amd-iommu and edu (whose self-test ends with a stray DMA to a
-page it no longer pins). With `iommu=on` every device works untranslated
-(the network's address), edu bound by hand is confined: its checks pass,
-the stray write is blocked; restored, it reaches memory again. Without the
+page it no longer pins). With `iommu=on` every driver is confined (0.3.0):
+the network still gets its address, and edu, from the start, bound by
+hand and restored, passes its checks with the stray write blocked each
+time (the Lab session, where only the candidate is confined, is LB12's
+test). Without the
 option the IOMMU is found, not turned on, and edu bound by hand is told
 "not confined". About a minute. `scripts/run-lb13-vtd-test.sh`
 (2026-12-23, `IOMMU=intel`): the same with QEMU's intel-iommu (VT-d,

@@ -781,7 +781,11 @@ The candidate's DMA confined: it reaches only the memory its driver pins.
   confined driver goes, the device is blocked until a driver gets an
   ordinary BTI for it, which makes it untranslated again.
 - **devmgr**: a driver bound by hand (`devctl bind`: a FoxLabs
-  candidate) gets a confined BTI when the IOMMU is on; its lines say
+  candidate) gets a confined BTI when the IOMMU is on, and with
+  `iommu=on` (0.3.0, the owner) every driver does: the system's drivers
+  too, from the start and after each restart (the Lab session still
+  confines only the candidate; devices the kernel drives itself stay
+  untranslated); its lines say
   "devmgr: DMA confined by the IOMMU" or "DMA not confined (no IOMMU in
   use)".
 - **Refused DMA**: real IOMMUs log a page fault; the kernel reads the

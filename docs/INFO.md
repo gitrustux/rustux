@@ -99,9 +99,11 @@ What the 0.3.0 notes must say (besides the above):
 - Drivers' memory access (DMA) is not confined by the IOMMU: a driver
   runs in its own process, but its device can read and write all of
   memory, as drivers inside Linux's kernel can. `iommu=on` on the kernel
-  command line (AMD-Vi, Intel VT-d) turns the IOMMU on, but today it
-  confines only a driver bound by hand (FoxLabs' candidates); confining
-  every driver is planned.
+  command line (AMD-Vi, Intel VT-d) turns the IOMMU on and confines
+  every driver's device to the memory its driver pins (off by default;
+  the devices the kernel drives itself, such as USB's xHCI, stay
+  untranslated). Tested in QEMU (amd-iommu, intel-iommu), not on real
+  hardware.
 - On some computers Windows still starts first after installing
   alongside it (the owner's PC and laptop): F12 (the firmware's boot
   menu) picks Rustica, whose menu also starts Windows.

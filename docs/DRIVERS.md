@@ -302,10 +302,14 @@ memory. With it a driver allocates contiguous buffers
 use it and keeps the pages in place until `pmt_unpin` (or until the PMT
 handle is closed, for example when the driver dies). These are the
 physical addresses. When the device is confined by the IOMMU (AI7b, a
-driver bound by hand while the IOMMU is on: `LAB.md`), pinning also maps
+driver bound by hand while the IOMMU is on, or every driver with
+`iommu=on`: `LAB.md`), pinning also maps
 the pages in the device's own translation tables, at the same addresses,
 and unpinning takes them out: DMA anywhere else is refused. A driver that
 DMAs only to what it pinned, and only while pinned, needs no change.
+(`iommu=on`, 0.3.0: devmgr asks every driver's BTI confined; off by
+default. The devices the kernel drives itself, such as xHCI, stay
+untranslated.)
 
 ## /svc/devmgr
 

@@ -76,14 +76,24 @@ static rx_handle_t ring_log;    // into the kernel log, as drivers' own handles 
 // and the debug port have them. drivers=screen on the kernel command line
 // puts them on the screen too, as before
 static uint32_t ring_opts = RX_LOG_WRITE_NO_SCREEN;
+// iommu=on (the owner, 0.3.0): every driver's device confined by the
+// IOMMU, not only those bound by hand; iommu=off wins, as in the kernel.
+// Off by default (the Lab session turns the IOMMU on, but confines only
+// the drivers bound by hand)
+static int confine_all;
 
 static void ring_opts_read(void) {
     FILE *f = fopen("/run/cmdline", "r");
     if (!f) return;
     char line[1024];
+    int on = 0, off = 0;
     if (fgets(line, sizeof line, f))
-        for (char *save = 0, *w = strtok_r(line, " \n", &save); w; w = strtok_r(0, " \n", &save))
+        for (char *save = 0, *w = strtok_r(line, " \n", &save); w; w = strtok_r(0, " \n", &save)) {
             if (!strcmp(w, "drivers=screen")) ring_opts = 0;
+            on |= !strcmp(w, "iommu=on");
+            off |= !strcmp(w, "iommu=off");
+        }
+    confine_all = on && !off;
     fclose(f);
 }
 
@@ -1298,10 +1308,11 @@ static void device_request(struct pci *p) {
         rx_handle_t bti;
         uint64_t id = (uint64_t)i->bus << 8 | (uint64_t)i->dev << 3 | i->func;
         rx_status_t st = RX_ERR_NOT_SUPPORTED;
-        // A driver bound by hand (a FoxLabs candidate, devctl bind) gets its
-        // device confined by the IOMMU when one is on (AI7b): its DMA
-        // reaches only the pages it pins; told in its lines either way
-        if (p->by_hand) {
+        // A driver bound by hand (a FoxLabs candidate, devctl bind), or any
+        // with iommu=on, gets its device confined by the IOMMU when one is
+        // on (AI7b): its DMA reaches only the pages it pins; told in its
+        // lines either way
+        if (p->by_hand || confine_all) {
             char w[16], line[160];
             bdf_name(i, w, sizeof w);
             st = rx_bti_create(resource, RX_BTI_CONFINED, id, &bti);

@@ -4,15 +4,16 @@
 # edu device (a DMA engine). edu's self-test ends with a stray DMA: a page
 # pinned, unpinned, then written by the device; it says whether the write
 # reached memory.
-#   boot 1, iommu=on: the IOMMU on, every device working untranslated
-#     (the network gets its address through it); edu bound by hand
-#     (devctl bind: confined): its checks pass through pinned pages, the
-#     stray write is blocked; restored (an ordinary BTI): untranslated
-#     again, the stray write reaches memory
+#   boot 1, iommu=on (0.3.0, the owner: every driver confined): the
+#     IOMMU on, the network confined and still getting its address; edu
+#     confined from the start, bound by hand and restored: its checks pass
+#     through pinned pages and the stray write is blocked each time (3)
 #   boot 2, no option: the IOMMU found, not turned on; edu bound by hand:
 #     "DMA not confined (no IOMMU in use)", the stray write reaches memory
 # (QEMU's amd-iommu refuses DMA without logging a page fault, so the
 # kernel log's "blocked a DMA write" is for real hardware only.)
+# The Lab session (`lab`: the IOMMU on, only the candidate confined, the
+# others untranslated; restored, untranslated again) is run-lb12-test.sh's.
 # IOMMU=intel (run-lb13-vtd-test.sh, 2026-12-23): the same with QEMU's
 # intel-iommu (VT-d, interrupt remapping off): every device passed
 # through, and the blocked write is in the kernel log (QEMU records
@@ -79,7 +80,7 @@ count() {  # TEXT N: exactly N lines
 }
 PROMPT="rustux:/root > "
 
-echo "== boot 1: iommu=on"
+echo "== boot 1: iommu=on: every driver confined"
 boot "iommu=on"
 if wait_for "$PROMPT" 1 180 && wait_for "edu 00:06.0: status: ready" 1 60; then
     sleep 4
@@ -97,11 +98,17 @@ else
     count "iommu: VT-d did not complete" 0
 fi
 expect "inet 10.0.2.15/24"
+# (the network's address: 00:03.0 with amd-iommu, 00:02.0 with intel-iommu)
+NET=$(log | grep -aoE "^virtio-net [0-9a-f:.]+: status: ready" | head -1 | cut -d' ' -f2)
+NET=${NET%:}
+expect "iommu: $NET: confined (its DMA reaches only what its driver pins)"
 expect "iommu: 00:06.0: confined (its DMA reaches only what its driver pins)"
-expect "devmgr: DMA confined by the IOMMU: only the memory the driver pins"
-count "edu: a DMA write to a page no longer pinned: blocked (the IOMMU confines this device)" 1
-count "edu: a DMA write to a page no longer pinned: reached memory (not confined)" 2
-expect "iommu: 00:06.0: no longer confined"
+n=$(log | grep -ac "devmgr: DMA confined by the IOMMU: only the memory the driver pins")
+[ "$n" -ge 4 ] || { echo "FAIL: \"DMA confined\" $n times, expected the network and edu three times (4 or more)"; fail=1; }
+count "edu: a DMA write to a page no longer pinned: blocked (the IOMMU confines this device)" 3
+count "edu: a DMA write to a page no longer pinned: reached memory (not confined)" 0
+count "DMA not confined" 0
+count "no longer confined" 0
 log | grep -aq "  FAIL " && { echo "FAIL: an edu check failed"; log | grep -a "  FAIL "; fail=1; }
 
 echo "== boot 2: no option: found, not turned on"

@@ -100,7 +100,14 @@ Blockers before 0.3.0:
     in the Lab or with `iommu=on`, so passing `RX_BTI_CONFINED` to every
     driver (the review's fix) would only be refused. Confining every
     driver means the IOMMU on for every machine: not for 0.3.0 (the
-    owner to decide); the notes say so.
+    owner to decide); the notes say so. The owner (2026-12-24): yes,
+    with `iommu=on`, off by default. Done: devmgr asks a confined BTI
+    for every driver when the command line has `iommu=on` (not for
+    `lab`, which still confines only the candidate); `run-lb13-test.sh`
+    and `run-lb13-vtd-test.sh` check the network and edu confined (edu
+    from the start, bound by hand and restored: its stray write blocked
+    3 times), both pass, and `run-lb12-test.sh` still passes. Not tested
+    on real hardware.
   - M1 (no licence texts or source pointer in the image): true; the
     owner to decide the form.
   - M2 (no Valid-Until): true; an old index is already refused, so what
