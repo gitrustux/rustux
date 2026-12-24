@@ -27,6 +27,20 @@ Items under a hold are marked **(hold: ...)**.
   on all three images; `run-release-migrate-test.sh` from the published
   0.2.11 (old layout, migrated) and 0.2.61 (boot partition). Run again
   if code changes before the handoff.
+- [x] Release checks for 0.3.0 (2026-12-24, at 96c210f6): `release.sh
+  --test --version 0.3.0 --arm64 --riscv64` rc 0 (`source/0.3.0/` with
+  PACKAGES.txt, the third-party archive kept, releases.json `source` for
+  all three images); the install test on amd64 (all parts), arm64 and
+  riscv64 (A1-A4); `run-release-migrate-test.sh` from the published
+  0.2.11 and 0.2.62; `run-arm64-test.sh` and `run-riscv64-test.sh` at the
+  same commit. One failure, the test's: amd64's F1 typed
+  `rustica-migrate-boot --yes` while the start's rpg still ran, and it
+  refused, as it should ("rpg is changing the system"). The four
+  migrations in the install and migrate tests now wait for rpg's lock to
+  go; F, G and H pass with it against the same image, and the migrate
+  test from 0.2.62 again. (The test number was 0.3.0; the plan above
+  says 0.3.0-rc1 first: the owner's choice.) Not run: ap2 (no ffmpeg on
+  this machine).
 - [x] The handoff: `_step62` and `_step62b` applied (2026-12-23); 0.2.62
   published on testing for all three architectures (2026-12-24T01:19Z,
   rustux 9a3f16ce), the apps (Web Browser 4.1.0-19 and eleven others),

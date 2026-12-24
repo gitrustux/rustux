@@ -327,7 +327,7 @@ start_qemu $DISK
 if answer "oldbox $LOGIN" $'dave\n' 240; then
     answer "Password: " $'pw4\n'
     answer "dave@" $'cat /etc/os-release | grep VERSION_ID; rpg boot status; rustica-migrate-boot status\n'
-    wait_for "dave@" 2 60 && type_text $'echo pw4 | sudo -S sh -c "rustica-migrate-boot status; rustica-migrate-boot --yes"; echo MIGRATED-$((40+2)); sudo poweroff\n'
+    wait_for "dave@" 2 60 && type_text $'echo pw4 | sudo -S sh -c "rustica-migrate-boot status; while [ -e /var/lib/rpg/lock ]; do sleep 1; done; rustica-migrate-boot --yes"; echo MIGRATED-$((40+2)); sudo poweroff\n'
     wait_for "MIGRATED-42" 1 900 && answer "assword" $'pw4\n'
 fi
 wait_end 120

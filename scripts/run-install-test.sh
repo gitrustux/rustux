@@ -641,7 +641,10 @@ start_qemu "$W/vars-f.fd" $OLD $REPO
 if answer "oldbox $LOGIN" $'dave\n' 120; then
     answer "Password: " $'pw4\n'
     answer "dave@" $'mount | grep nvme0n1; rpg boot status; rustica-migrate-boot status\n'
-    wait_for "dave@" 2 60 && type_text $'echo pw4 | sudo -S env MIGRATE_TEST_PAUSE=copy:1 rustica-migrate-boot --yes\n'
+    # (rustica-migrate-boot refuses while an rpg runs, as the start's update
+    # check may: "rpg is changing the system", 0.3.0's test run; so it waits
+    # for rpg's lock to go first)
+    wait_for "dave@" 2 60 && type_text $'echo pw4 | sudo -S sh -c "while [ -e /var/lib/rpg/lock ]; do sleep 1; done; env MIGRATE_TEST_PAUSE=copy:1 rustica-migrate-boot --yes"\n'
     wait_for "test pause (copy 1)" 1 300
 fi
 stop_qemu
@@ -659,7 +662,7 @@ start_qemu "$W/vars-f.fd" $OLD $REPO
 if answer "oldbox $LOGIN" $'dave\n' 120; then
     answer "Password: " $'pw4\n'
     answer "dave@" $'cat /var/log/migrate-boot.log; echo PARTS-$(lsblk | grep -c "nvme0n1p[0-9]")\n'
-    wait_for "dave@" 2 60 && type_text $'echo pw4 | sudo -S sh -c "rustica-migrate-boot --yes; rpg remove nosuch; rustica-migrate-boot status"; echo MIGRATED-$((40+2)); sudo poweroff\n'
+    wait_for "dave@" 2 60 && type_text $'echo pw4 | sudo -S sh -c "while [ -e /var/lib/rpg/lock ]; do sleep 1; done; rustica-migrate-boot --yes; rpg remove nosuch; rustica-migrate-boot status"; echo MIGRATED-$((40+2)); sudo poweroff\n'
     wait_for "MIGRATED-42" 1 600 && answer "assword" $'pw4\n'
 fi
 wait_end 120
@@ -728,7 +731,7 @@ TABLE0=$( { head -c $((34 * 512)) "$W/full.img"; tail -c $((33 * 512)) "$W/full.
 start_qemu "$W/vars-h.fd" $FULL
 if answer "fullbox $LOGIN" $'dave\n' 120; then
     answer "Password: " $'pw4\n'
-    answer "dave@" $'echo pw4 | sudo -S rustica-migrate-boot --yes; echo PARTS-$(lsblk | grep -c "nvme0n1p[0-9]"); sudo -S poweroff\n'
+    answer "dave@" $'echo pw4 | sudo -S sh -c "while [ -e /var/lib/rpg/lock ]; do sleep 1; done; rustica-migrate-boot --yes"; echo PARTS-$(lsblk | grep -c "nvme0n1p[0-9]"); sudo -S poweroff\n'
     sleep 1; type_text $'pw4\n'
 fi
 wait_end 120
