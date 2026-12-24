@@ -90,6 +90,9 @@ old main tagged `pre-ff-main`).
   version order the only one the scripts use (`run-version-order-test.sh`).
 - The lab builder accepts only `0.N.N` (or a development build's `0.N`)
   versions and refuses others with a clear error.
+- `release.sh` refuses, in its first checks (`--dry-run` too), a server
+  package already published with other contents; jstest 153.8.0-5 (its
+  program rebuilt against the new C library).
 
 **FoxLabs**
 - AI0: a function reset (FLR, else D3hot) between drivers; USB devices

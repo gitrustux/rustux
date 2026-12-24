@@ -198,7 +198,12 @@ those programs. `scripts/publish-repo.sh` (so `scripts/release.sh`)
 publishes them with each system: each keeps its own version (the
 program's, then `-N` for ours), so an unchanged package is the same file
 and is left as it is, and a changed one must have a new `-N` (publishing a
-version twice with other contents is refused). The system's packages are
+version twice with other contents is refused). A program rebuilt (a new C
+library is enough) is a changed package: raise its `-N` in the same
+commit. `release.sh` checks this first, `--dry-run` and `--test` too,
+against the published repository, before it builds anything (2026-12-23:
+jstest 153.8.0-4, rebuilt for 0.2.62 under its old version, stopped the
+real build only at publishing). The system's packages are
 pruned to the newest three versions; these are kept.
 
 The C library gained for them: wide characters and multibyte text
