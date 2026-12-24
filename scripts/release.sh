@@ -289,12 +289,19 @@ prune() {   # DIR KEEP TO [ARCH: amd64]
 # published (testing, stable or the archive); a third-party archive while
 # a build's README.txt names it
 sources_prune() {
-    local d v f
+    local d v f i keep
     [ -d "$SOURCES" ] || return 0
     for d in "$SOURCES"/*/; do
         v=$(basename "$d")
         [ "$v" = thirdparty ] && continue
-        ls "$TESTING"/*/rustica-live-*-"$v".img "$STABLE"/*/rustica-live-*-"$v".img "$ARCHIVE"/*/rustica-live-*-"$v".img >/dev/null 2>&1 && continue
+        # (one image of v anywhere keeps them: not one ls of the three
+        # patterns, which fails when any of them matches nothing, as stable
+        # and archive do for a new build)
+        keep=0
+        for i in "$TESTING"/*/rustica-live-*-"$v".img "$STABLE"/*/rustica-live-*-"$v".img "$ARCHIVE"/*/rustica-live-*-"$v".img; do
+            [ -f "$i" ] && keep=1 && break
+        done
+        [ $keep -eq 1 ] && continue
         echo "  the sources of $v: no image of it left, removed"
         rm -rf "${SOURCES:?}/${v:?}"
     done
@@ -720,6 +727,8 @@ printf '%s  %s  rustux %s  rustica %s  %s  sha256 %s  boot-drivers %s\n' "$V" "$
 # --- 6. the old images, then releases.json
 prune "$TESTING/amd64" "$KEEP_TESTING" -
 index
+# (the index keeps this build's sources: 0.2.63's test run found them pruned)
+[ -f "$SOURCES/$V/README.txt" ] || die "the sources of $V are gone after the index (sources_prune)"
 
 say "Build $V done (testing)"
 if [ -n "$TEST" ]; then

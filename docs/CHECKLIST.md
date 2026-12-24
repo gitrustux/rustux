@@ -72,9 +72,15 @@ Blockers before 0.3.0:
   and every other port whose licence asks for it, either through GitHub
   (hold: GitHub, to lift for the release) or as source tarballs beside
   the images. Made 2026-12-24 (b78680bb): `scripts/make-sources.sh`,
-  `release.sh` step 2b, `RELEASES.md` "Sources"; to do: a
-  `release.sh --test` run with it, and the next handoff carries the
-  third-party archive (270 MB, in parts) into `step/src`.
+  `release.sh` step 2b, `RELEASES.md` "Sources". The first
+  `release.sh --test` run (0.2.63, 2026-12-24) made them, then the index
+  removed them (`sources_prune`: one `ls` of three patterns, failing as
+  stable and archive had no 0.2.63); fixed, checked with `--index` on that
+  tree (0.2.63 kept, a version without images removed, releases.json
+  `source/0.2.63/`), and release.sh now stops if the build's sources are
+  gone after the index. To do: a whole `release.sh --test` run again, and
+  the next handoff carries the third-party archive (270 MB, in parts) into
+  `step/src`.
 - [ ] The pre-release review (step 3 above).
 - [x] Selecting several items, as other desktops do (the owner, on the PC,
   2026-12-24). Done 2026-12-24: the desktop and Files, `scripts/run-select-test.sh`
