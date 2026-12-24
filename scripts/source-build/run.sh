@@ -7,7 +7,10 @@
 #       [--arch x86_64,aarch64,riscv64] [--compare DIR] [--work DIR]
 #
 # --sources: the published sources' folder, holding V/ and thirdparty/
-#   (default /var/www/rustux.com/html/rustica/source); read only.
+#   (default /var/www/rustux.com/html/rustica/source); read only. Before
+#   a release has published any (the first is 0.2.63), a folder made
+#   with make-sources.sh in the same layout:
+#     scripts/make-sources.sh DIR/V V DIR/thirdparty
 # --version: which build (default the newest V/ there).
 # --arch: passed to build-from-sources.sh (default all three).
 # --compare: what was published, to compare the build with (default
@@ -46,7 +49,7 @@ while [ $# -gt 0 ]; do
 done
 [ "$(id -u)" -eq 0 ] || die "run it as root (docker)"
 command -v docker >/dev/null || die "no docker"
-[ -d "$SRC" ] || die "no $SRC (--sources DIR)"
+[ -d "$SRC" ] || die "no $SRC: nothing published with sources yet (release.sh does it from 0.2.63). To try a build first: scripts/make-sources.sh DIR/V V DIR/thirdparty, then --sources DIR --version V"
 SRC=$(cd "$SRC" && pwd)
 if [ -z "$V" ]; then
     V=$(cd "$SRC" && ls -d [0-9]*/ 2>/dev/null | tr -d / | sort -V | tail -1)
