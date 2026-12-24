@@ -37,11 +37,12 @@ Items under a hold are marked **(hold: ...)**.
   second run at one commit had none: the owner cleared cargo's
   fingerprint by hand), and the builder's self-test reads only SDK
   folders (it took the tarballs for versions and failed after 0.2.62).
-- [ ] On the PC: the 7 checks of `_step62`'s apply.sh, then
-  `release.sh --promote 0.2.62` once tried.
-- [ ] Publishing (the owner's): the stable channel into `dists/blackfox`,
-  empty on the server (installed systems left on stable cannot update
-  until then; `release.sh --promote`).
+- [x] On the PC: the 7 checks of `_step62`'s apply.sh passed, and
+  FoxDen's drivers section found (2026-12-24).
+- [x] Publishing (the owner's): 0.2.62 promoted to stable (2026-12-24):
+  `dists/blackfox` signed (Release, Release.sig), rustica-system 0.2.10,
+  0.2.11 and 0.2.62 in its index, the stable images and BUILDS.txt at
+  0.2.62; a fresh client on blackfox finds 0.2.62.
 
 ## 1b. Towards 0.3.0, the first public stable release (agreed 2026-12-23)
 
@@ -60,7 +61,7 @@ The path, in order:
    previews.
 
 Blockers before 0.3.0:
-- [ ] The stable channel published (`dists/blackfox`; section 1).
+- [x] The stable channel published (`dists/blackfox`, 0.2.62, 2026-12-24).
 - [ ] A real install alongside Windows (step 2 above).
 - [ ] Source beside the binaries: NetSurf (GPL-2) and Servo (MPL-2.0),
   and every other port whose licence asks for it, either through GitHub
@@ -79,9 +80,8 @@ Blockers before 0.3.0:
     list (rustica-ui's table, since 2026-12-09); the marquee from empty
     space below or beside the rows is missing.
   - Which button draws the marquee: the left button, as GNOME, KDE, macOS
-    and Windows all do; the right button opens the menu. Windows also
-    takes a right-button drag on the desktop (a rectangle, then the menu
-    for what it caught): to decide with the owner.
+    and Windows all do; the right button keeps opening the menu (the
+    owner's decision, 2026-12-24).
 
 In the release notes, or fixed first:
 - [ ] Saved browser passwords are plain text: saving off by default until
