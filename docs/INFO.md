@@ -55,6 +55,9 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   `debuglog_write` option `RX_LOG_WRITE_NO_SCREEN`).
 
 What the 0.3.0 notes must say (besides the above):
+- On some computers Windows still starts first after installing
+  alongside it (the owner's PC and laptop): F12 (the firmware's boot
+  menu) picks Rustica, whose menu also starts Windows.
 - arm64 and riscv64 are previews: their random numbers are not strong
   enough for keys yet (no `RNDR`/`Zkr`), so `sshd` refuses to run there
   (exit 78, not restarted, no host key made).

@@ -62,12 +62,16 @@ The path, in order:
 
 Blockers before 0.3.0:
 - [x] The stable channel published (`dists/blackfox`, 0.2.62, 2026-12-24).
-- [ ] A real install alongside Windows (step 2 above). The owner,
+- [x] A real install alongside Windows (step 2 above). The owner,
   2026-12-24: installed alongside Windows 11 on the laptop (C: shrunk,
-  "alongside"), and it boots. Found: igc's "no link yet" lines over the
-  installer's questions; fixed (drivers' output off the screen, INFO.md
-  0.3.0). Still to report: Windows from rboot's menu, Windows still
-  starting by itself, the clock in both.
+  "alongside"), and it boots; rboot's menu starts Windows; the clock is
+  right in both. Found: igc's "no link yet" lines over the installer's
+  questions; fixed (drivers' output off the screen, INFO.md 0.3.0). Left
+  as it is (the owner, for now): the PC and the laptop start Windows
+  unless F12 picks Rustica, though the installer put Rustica first in
+  BootOrder (Windows or the firmware puts Windows back; not looked into).
+  Upgraded desktops keep their saved panel list without the workspaces
+  (the owner: fine as it is).
 - [ ] Source beside the binaries: NetSurf (GPL-2) and Servo (MPL-2.0),
   and every other port whose licence asks for it, either through GitHub
   (hold: GitHub, to lift for the release) or as source tarballs beside
