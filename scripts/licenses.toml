@@ -124,14 +124,7 @@ name = "wallpapers"
 licence = "made for the project with Claude (Anthropic's AI), given to it by its owner"
 dest = ["image"]
 files = ["files/usr/share/backgrounds/README"]
-note = "every wallpaper in /usr/share/backgrounds (README); the icons and the sounds but the startup sound are drawn by scripts/make-system-icons.py and make-system-sounds.py (Rustux's)"
-
-[[component]]
-name = "startup-sound"
-licence = "Pixabay Content License"
-dest = ["image"]
-files = ["scripts/licence-texts/startup-sound.txt"]
-note = "startup.mp3: Startup sound variation (6), by the Pixabay contributor 47313572 (the owner's choice, 2026-12-24)"
+note = "every wallpaper in /usr/share/backgrounds (README); the icons and all the sounds, the startup sound too (2026-12-24, in place of Pixabay's), are drawn by scripts/make-system-icons.py and make-system-sounds.py (Rustux's)"
 
 # --- the Web Browser (org.rustica.browser): NetSurf, Servo, SpiderMonkey
 

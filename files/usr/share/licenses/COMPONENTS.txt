@@ -48,12 +48,8 @@ font-noto  (OFL-1.1)
     files: OFL.txt
 
 wallpapers  (made for the project with Claude (Anthropic's AI), given to it by its owner)
-    every wallpaper in /usr/share/backgrounds (README); the icons and the sounds but the startup sound are drawn by scripts/make-system-icons.py and make-system-sounds.py (Rustux's)
+    every wallpaper in /usr/share/backgrounds (README); the icons and all the sounds, the startup sound too (2026-12-24, in place of Pixabay's), are drawn by scripts/make-system-icons.py and make-system-sounds.py (Rustux's)
     files: README
-
-startup-sound  (Pixabay Content License)
-    startup.mp3: Startup sound variation (6), by the Pixabay contributor 47313572 (the owner's choice, 2026-12-24)
-    files: startup-sound.txt
 
 Shipped with the apps and the server packages (their own licences folders):
 

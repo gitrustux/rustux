@@ -203,7 +203,13 @@ Blockers before 0.3.0:
     jstest) is ICU 78's own `LICENSE` with its data notices, not the
     Rust crate's. The wallpapers are credited as made with Claude for the
     project; the startup sound as Pixabay's "Startup sound variation (6)"
-    under the Pixabay Content License (`/usr/share/licenses/startup-sound`).
+    under the Pixabay Content License, then (the owner, 2026-12-24)
+    replaced by one `make-system-sounds.py` makes, as that licence forbids
+    passing the sound on by itself: all the sounds are the project's now
+    (a rising chime over a soft chord, 3.2 s, kept as MP3 through ffmpeg;
+    `run-sound-test.sh` all checks passed with it, 2026-12-24). The
+    builds published before carry Pixabay's (0.2.3 to 0.2.62), and so
+    will their sources (`release.sh --sources 0.2.11`, `0.2.62`).
   - The race search the owner asked for (2026-12-24; there are no ports,
     FIFOs or futexes in this kernel):
     - Every copy to or from user memory (52 checks, then a copy): another

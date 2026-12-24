@@ -70,9 +70,9 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   The licence texts are complete (MPL-2.0, LGPL-2.1 and BSL-1.0 copied
   for the 125 entries that had none; ICU's own LICENSE in the browser).
   The wallpapers and the sounds were made for the project with Claude
-  (Anthropic's AI), all but the startup sound: "Startup sound
-  variation (6)" from Pixabay, under the Pixabay Content License
-  (`/usr/share/licenses/startup-sound`).
+  (Anthropic's AI). The startup sound is too: `make-system-sounds.py`
+  makes it in place of Pixabay's, whose licence forbids passing it on
+  by itself.
 - **The race search and the compositor review** (the owner's step
   before 0.3.0; `CHECKLIST.md` has each finding). Fixed: a program could
   stop the whole machine by unmapping or protecting a buffer from one
