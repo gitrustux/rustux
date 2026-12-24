@@ -816,7 +816,10 @@ graphical test's case.
 
 ## Network test (step D1)
 
-`scripts/run-network-test.sh` (`NETWORK.md`): one QEMU boot with two
+`scripts/run-network-test.sh` (`NETWORK.md`; it types each line, waits
+for its echo, and types it again after Ctrl+U if QEMU's sendkey lost a
+key: lines over 140 characters, which the shell's editor redraws, are
+not checked): one QEMU boot with two
 virtio-net cards, the first transitional (`1af4:1000`) on QEMU's
 user-mode network, the second modern-only (`1af4:1041`) on a
 `-netdev dgram` wire to the script, where a peer at 10.0.3.1 written in

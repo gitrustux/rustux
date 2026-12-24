@@ -189,7 +189,11 @@ Blockers before 0.3.0:
     2 GB recommended (`INSTALL.md`). Its connection to the guest's Rust server is
     tried again while it resets (a 3 s race, seen with the old kernel
     too); its other failures in four runs were keys lost by QEMU's
-    sendkey (`fe;:2`, `ht://`), the last run all 66 checks.
+    sendkey (`fe;:2`, `ht://`), the last run all 66 checks. Since (item
+    9): each line is typed, its echo awaited, and erased with Ctrl+U and
+    typed again if a key is missing (up to 3 times); lines too long for
+    the screen (2, over 140 characters: the editor redraws them) are not
+    checked. Three runs passed; one line was typed again in one of them.
     `run-riscv64-test.sh` rebuilds the C programs first, as the aarch64
     test does (it used stale ones).
 - [x] Selecting several items, as other desktops do (the owner, on the PC,

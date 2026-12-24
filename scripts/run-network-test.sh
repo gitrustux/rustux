@@ -126,17 +126,45 @@ SHIFT = {'|': 'backslash', '>': 'dot', '<': 'comma', '"': 'apostrophe', '_': 'mi
 def keys(text):
     c = socket.socket(socket.AF_UNIX); c.connect(MON)
     for ch in text:
-        k = ('shift-' + ch.lower()) if ch.isupper() else ch if ch.isalnum() else KEYS.get(ch) or ('shift-' + SHIFT[ch])
+        k = 'ctrl-u' if ch == '\x15' else ('shift-' + ch.lower()) if ch.isupper() else ch if ch.isalnum() else KEYS.get(ch) or ('shift-' + SHIFT[ch])
         c.sendall(f'sendkey {k}\n'.encode()); time.sleep(0.02)
     time.sleep(0.2); c.close()
 DONE = 0
+RETYPED = 0
+UNCHECKED = 0
+def typed(line):
+    """Type a line at the shell and press Enter once its echo is whole: QEMU's
+    sendkey drops a key now and then (2026-12-24: "fe;:2", "ht://"), so a
+    line that does not come back as typed is erased (Ctrl+U) and typed
+    again, up to 3 times. Only lines that fit the screen are checked: the
+    shell's editor redraws a longer one (past about 160 columns), so its
+    whole echo never comes"""
+    global RETYPED, UNCHECKED
+    if len(line) > 140:
+        UNCHECKED += 1
+        keys(line + '\n')
+        return
+    for attempt in range(4):
+        st = len(log())
+        keys(line)
+        for _ in range(30):
+            if line in log()[st:]: break
+            time.sleep(0.1)
+        else:
+            if attempt < 3:
+                RETYPED += 1
+                keys('\x15')
+                continue
+            print('       (a line not echoed as typed, sent anyway: %r)' % line)
+        break
+    keys('\n')
 def run(cmd, t=15):
     """A command at the shell; its output (up to the marker it echoes)"""
     global DONE
     DONE += 1
     st = len(log())
     sep = ' ' if cmd.rstrip().endswith('&') else '; '
-    keys(f'{cmd}{sep}echo "=DONE{DONE}= $?"\n')
+    typed(f'{cmd}{sep}echo "=DONE{DONE}= $?"')
     wait(rf'=DONE{DONE}= \d+', t, st)
     out = log()[st:]
     return out
@@ -624,6 +652,7 @@ try:
         check('accepted password for tester' in out and 'root logged in from' in out, 'sshd logs the logins', out)
 finally:
     qemu.kill(); qemu.wait()
+print(f'       ({RETYPED} lines typed again: a key was lost on the way; {UNCHECKED} too long to check)')
 print('network test:', 'all passed' if fails == 0 else f'{fails} failed')
 sys.exit(1 if fails else 0)
 PY
