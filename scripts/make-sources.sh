@@ -356,7 +356,8 @@ while read -r name progs; do
     v=$(awk -v n="$name" '$1 == n { print $2 }' "$T/PACKAGES.txt")
     BUILT="$BUILT
   $a
-      $name ${v:-?}: its programs (${progs# }) were built at commit $b,
+      $name ${v:-?}: its programs (${progs# }) were built at commit
+      $b,
       before this commit's changes to the C library or the ports: that
       commit's tree is theirs"
 done < "$T/server-progs"
@@ -364,8 +365,11 @@ REL=$(python3 -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]
 if [ -n "$TPN" ]; then
     TPTEXT="  $REL/$TPN
       SHA-256 $TPSUM
-      the sources the build fetches (Servo, SpiderMonkey, MariaDB, fmt,
-      the copyleft crates), shared by the builds that have the same"
+      what the build would fetch: Servo, SpiderMonkey, MariaDB, fmt,
+      every crate from crates.io (vendor/), Helix's grammars; shared by
+      the builds whose README.txt names it. To build from these files
+      alone, with no network: scripts/build-from-sources.sh in the
+      tree (BUILDING.md, \"Building from the published sources\")"
 else
     TPTEXT="  (no third-party archive: this build fetched no sources; everything
   it was built from is in the archive above, the ports' in userspace/ports)"

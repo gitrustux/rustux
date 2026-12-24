@@ -7,7 +7,9 @@
 # README says otherwise) and NAME/recipe.sh, sourced here: it calls
 # compile (sources to objects with the port's flags), archive and headers.
 # Ports are built in the order of PORTS; one name as the argument builds
-# that one alone (its dependencies must be built already).
+# that one alone (its dependencies must be built already); --programs
+# links the ports' programs alone (scripts/build-from-sources.sh, after
+# building each port by name, so that one that fails stops nothing else).
 #
 # Needs what userspace/build.sh needs (gcc for x86-64, ar), and the C
 # library built by it (build/libc.a).
@@ -97,7 +99,9 @@ build_port() {
     )
 }
 
-if [ $# -gt 0 ]; then
+if [ "${1:-}" = --programs ]; then
+    :
+elif [ $# -gt 0 ]; then
     for p in "$@"; do build_port "$p"; done
 else
     for p in "${PORTS[@]}"; do [ -d "$p" ] && build_port "$p"; done
@@ -107,7 +111,7 @@ echo "ports: $(ls "$SYSROOT/lib" | tr '\n' ' ')"
 # The programs that use them: progs/NAME.c, its libraries named on a
 # "// link: A B ..." line (-lA -lB ...), linked as userspace/build.sh links
 # the C programs, into userspace/bin/
-[ $# -gt 0 ] && exit 0
+[ $# -gt 0 ] && [ "$1" != --programs ] && exit 0
 mkdir -p "$U/build/ports/progs"
 LIBGCC=$($CC -print-libgcc-file-name)
 for src in progs/*.c; do

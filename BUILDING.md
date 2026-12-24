@@ -129,6 +129,32 @@ memory and only its apps update):
 
 ## Building from the published sources (tried 2026-12-24)
 
+As root, on a machine with Docker (the server):
+
+```
+scripts/source-build/run.sh                     # the newest build in html/rustica/source
+scripts/source-build/run.sh --version 0.3.0 --arch x86_64
+```
+
+It checks the build's files (SHA256SUMS, and the third-party archive
+against the SHA-256 its README gives), builds the image
+`rustica-source-build` (`scripts/source-build/Dockerfile`: Ubuntu 24.04's
+tools and the Rust that the tarball's `rust-toolchain.toml` names; the only
+step that uses the network), and runs, with `--network none`, the
+tarball's own `scripts/build-from-sources.sh`: the third-party archive put
+in place (`vendor/` as cargo's crates.io, offline), then each part on its
+own (the C library and programs with their tests, each port, each Rust
+package, rboot, the kernels and system image of each architecture, each
+app, each server package), going on past a part that fails. Its
+`REPORT.txt` (in `/var/tmp/rustica-source-build/V/report/`, with a log
+for each part) says what built and what did not, any download tried, and,
+against `html/download`, which packages, kernels and system images are
+the same as the published ones. The work folder takes about 60 GB.
+Builds from before 2026-12-24 have no `build-from-sources.sh` and an
+archive without `vendor/`.
+
+The first try, by hand:
+
 `html/rustica/source/V/rustux-V-src.tar.gz` and the third-party archive
 its README names are meant to be enough to build the release again. Tried
 with 0.3.0's test release (commit 96c210f6), on this machine with cargo
