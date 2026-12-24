@@ -127,6 +127,52 @@ memory and only its apps update):
    itself (boot counting).
 4. Report what you see, with `rpg boot status` and `logs -t packagesd`.
 
+## Building from the published sources (tried 2026-12-24)
+
+`html/rustica/source/V/rustux-V-src.tar.gz` and the third-party archive
+its README names are meant to be enough to build the release again. Tried
+with 0.3.0's test release (commit 96c210f6), on this machine with cargo
+offline (a fresh `CARGO_HOME`) and a dead proxy for everything else: a
+container without network was not possible here (no user namespaces, no
+docker for this account). The third-party archive goes in as its README
+says (`servo-crates` and `mozjs_sys` in `userspace/build/`, the archives
+in `userspace/build/src/`); then `userspace/build.sh`,
+`userspace/ports/build-ports.sh`, `userspace/build-rust.sh`, rboot, the
+kernels (`RUSTICA_VERSION=V`), `scripts/build-apps.sh` and
+`scripts/make-server-packages.sh`.
+
+What the published files lack today, each found by the build stopping:
+
+- the crates from crates.io under a permissive licence (1,675 crates
+  with the toolchain's own and the SpiderMonkey glue crates' lock files;
+  about 270 MB as `.crate` files): only the copyleft ones are in the
+  archive. Supplied here with `cargo vendor` and a source replacement.
+- the original `.crate` files of mozjs_sys and Servo's seven crates
+  (43 MB): their recipes fetch them again (servo always, mozjs because
+  the tarball's `rustux.patch` is newer than the archive's stamp).
+- Helix's tree-sitter grammars (`fetch-grammars.sh`, 5.5 MB from GitHub).
+- PHP's `ext/pdo_mysql/mysql_sql_parser.c`: made by re2c and never
+  committed, unlike the port's other generated files; this machine's own
+  PHP build tree lacks it too. Taken from PHP 8.5.13's release tarball
+  (SHA-256 as php.net gives it; re2c 4.1's, the tree's others are 3.1's).
+
+What the build machine needs and this one has no longer: `libgnutls28-dev`
+(MariaDB's host step; its own build tree here fails the same way) and
+`re2c` (above). Fixed in the tree: `build-ports.sh` built the browser
+before the C++ library and SpiderMonkey it needs, and `build-rust.sh`'s
+GitHub size check failed outside a git checkout.
+
+With those supplied, everything but MariaDB built offline (the browser
+with Servo and SpiderMonkey included). Against what git and the release
+hold: the C programs of `userspace/bin` are byte for byte the same (116
+of them); the Rust programs and apps are not (they carry their build
+paths: the vendor folder's and the tree's); the server programs are not
+either, as git's were built before the C library last changed (nginx on
+2026-12-08, SQLite 12-03, PHP 12-09, TinyCC 12-22; the C library 12-24),
+so the release's sources are not exactly theirs; the kernel carries its
+git hash and build date. Not built: MariaDB, and the tests
+(`SKIP_TESTS=1`).
+
 ## Apps
 
 Apps keep their own version numbers (in each app's `RPG/control`) and are

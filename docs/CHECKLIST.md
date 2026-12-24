@@ -62,6 +62,20 @@ Items under a hold are marked **(hold: ...)**.
     tree with an earlier build hid it. Now after them. MariaDB's recipe
     printed "tail: option used in invalid context" instead of its logs
     when its host step failed (`tail -20` with two files): `tail -n 20`.
+  - Rustica built from the published sources alone (0.3.0's test release,
+    96c210f6; `BUILDING.md` "Building from the published sources"): it
+    does not build as published. Missing: the permissive crates.io crates
+    (1,675 with the toolchain's), the original mozjs_sys and Servo
+    `.crate` files, Helix's grammars, PHP's re2c-made
+    `mysql_sql_parser.c`. With those supplied (scratchpad only), all but
+    MariaDB built offline; the C programs match git's byte for byte, the
+    Rust programs (build paths), the server programs (built before the
+    C library changed) and the kernel (git hash, date) do not. No
+    container without network here (no user namespaces, no docker).
+    Fixed in the tree: `build-rust.sh`'s size check outside git. Open:
+    the archive's contents, PHP's parser, rebuilding the server
+    programs at the release commit, `libgnutls28-dev` and `re2c` on the
+    build machine (the owner's choices).
   - The third-party archive moved from the scratchpad to
     `~/handoff/src/` (and its three parts to `~/handoff/src/parts/`),
     SHA-256 checked.

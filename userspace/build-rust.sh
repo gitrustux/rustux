@@ -119,8 +119,10 @@ for dir in "${dirs[@]}"; do
             echo "build-rust: $out/$b: userspace/apps/prebuilt updated (commit it; raise the app's Version)"
         fi
         # (the programs are committed: GitHub takes no file over 100 MiB)
-        # (one not kept, .gitignore's, may be larger: servotest, the browser)
-        if [ -f "$out/$b" ] && [ "$(stat -c %s "$out/$b")" -gt 104857600 ] && ! git check-ignore -q "$out/$b" 2>/dev/null; then
+        # (one not kept, .gitignore's, may be larger: servotest, the browser;
+        # outside a git checkout, as from a source tarball, nothing is
+        # committed: no check, 2026-12-24)
+        if [ -f "$out/$b" ] && [ "$(stat -c %s "$out/$b")" -gt 104857600 ] && git rev-parse --is-inside-work-tree >/dev/null 2>&1 && ! git check-ignore -q "$out/$b" 2>/dev/null; then
             echo "build-rust: $out/$b is over 100 MiB, which GitHub refuses" >&2
             exit 1
         fi
