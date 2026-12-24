@@ -102,8 +102,10 @@ rel=$("$RPG" pool-path "$W/evilbuilt/io.github.alice.dice_1.0.1_x86_64.rpg"); mk
 hcheck $? "it is in a test apps repository (signed with the apps key)"
 [ $hfail = 0 ] || { echo "run-outside-test: $hfail host checks failed"; cat "$W/build.out" "$W/fetch.out" "$W/publish.out"; exit 1; }
 
-truncate -s 48M "$W/repo.fat"; mkfs.fat -n APPSREPO "$W/repo.fat" >/dev/null
-mcopy -s -i "$W/repo.fat" "$D"/* ::
+# (sized by what goes on it, 2026-12-23: the project's apps outgrew a
+# fixed 48 MB with Web Browser 4.1.0-19, and the copy stopped half done)
+truncate -s $(( $(du -sm "$D" | cut -f1) * 5 / 4 + 32 ))M "$W/repo.fat"; mkfs.fat -n APPSREPO "$W/repo.fat" >/dev/null
+mcopy -s -i "$W/repo.fat" "$D"/* :: || { echo "run-outside-test: the repositories did not fit on their disk"; exit 1; }
 
 dd if=/dev/zero of="$W/boot.img" bs=1M count=256 status=none
 mformat -i "$W/boot.img" -F ::

@@ -498,8 +498,11 @@ server, from a checkout of foxden-apps' `main`: for each app its current
 version's release, checked: the developer registered and the ID under
 theirs and not the project's (`org.rustica`, ...), the folder signed by
 their key, the package the folder built, and, when `gh` is signed in, the
-provenance (`gh attestation verify`). An app without a release yet is
-skipped. `scripts/publish-apps.sh --add DIR` then publishes them with the
+provenance (`gh attestation verify`, gh 2.49 or later: a signed-in gh
+without the command stops it, said so, since Ubuntu 24.04's gh 2.45 has
+none; `RX_SKIP_PROVENANCE=1` skips the check on purpose, and each app's
+line says so; gh's own words are shown when a check fails). An app
+without a release yet is skipped. `scripts/publish-apps.sh --add DIR` then publishes them with the
 project's apps (never one in the project's namespaces). The handoff does
 both.
 

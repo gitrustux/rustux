@@ -15,7 +15,11 @@
 #   - the package is the folder built: the same control fields and files,
 #     and only the program added (rpg dev check-package);
 #   - when gh is signed in: the package's build provenance (gh attestation
-#     verify: built by the repository's workflow).
+#     verify: built by the repository's workflow). That needs gh 2.49 or
+#     later: a signed-in gh without the command stops here, said so
+#     (2026-12-23: Ubuntu's gh 2.45 answered "unknown command", which read
+#     as a failed check). RX_SKIP_PROVENANCE=1 skips it on purpose, said
+#     on each app's line; gh's own words are shown when a check fails.
 # An app whose release is not there yet (the workflow still running) is
 # skipped with a word; any other problem stops it (exit 1), nothing in
 # OUTDIR. Prints a line per app.
@@ -33,7 +37,14 @@ if [ -z "${RPG:-}" ]; then
     RPG=$PWD/userspace/build/rpg-host/$HOSTT/release/rpg
 fi
 attest=no
-if command -v gh > /dev/null && gh auth status > /dev/null 2>&1; then attest=yes; fi
+nocheck="provenance not checked (gh is not signed in)"
+if [ "${RX_SKIP_PROVENANCE:-}" = 1 ]; then
+    nocheck="provenance NOT checked (RX_SKIP_PROVENANCE=1)"
+elif command -v gh > /dev/null && gh auth status > /dev/null 2>&1; then
+    gh attestation verify --help > /dev/null 2>&1 ||
+        die "gh is signed in, but $(gh --version | head -1) has no 'attestation' command (gh 2.49 or later: https://github.com/cli/cli/blob/trunk/docs/install_linux.md); install it, or RX_SKIP_PROVENANCE=1 to publish without the provenance check"
+    attest=yes
+fi
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$OUT"
@@ -57,10 +68,12 @@ for c in "$SRC"/apps/*/RPG/control; do
         continue
     fi
     "$RPG" dev check-package "$T/$f" "$d" > /dev/null || die "$id $v: the released package is not its folder built"
-    how="provenance not checked (gh is not signed in)"
+    how=$nocheck
     if [ $attest = yes ]; then
-        gh attestation verify "$T/$f" --repo "${REPO_URL#https://github.com/}" > /dev/null 2>&1 ||
-            die "$id $v: its build provenance does not check (gh attestation verify)"
+        if ! gh attestation verify "$T/$f" --repo "${REPO_URL#https://github.com/}" > "$T/attest.out" 2>&1; then
+            sed 's/^/    gh: /' "$T/attest.out" | tail -15
+            die "$id $v: its build provenance does not check (gh attestation verify, above)"
+        fi
         how="provenance checked"
     fi
     mv "$T/$f" "$OUT/$f"
