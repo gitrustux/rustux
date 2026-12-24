@@ -27,7 +27,18 @@ Items under a hold are marked **(hold: ...)**.
   on all three images; `run-release-migrate-test.sh` from the published
   0.2.11 (old layout, migrated) and 0.2.61 (boot partition). Run again
   if code changes before the handoff.
-- [ ] The handoff itself (the owner says when).
+- [x] The handoff: `_step62` and `_step62b` applied (2026-12-23); 0.2.62
+  published on testing for all three architectures (2026-12-24T01:19Z,
+  rustux 9a3f16ce), the apps (Web Browser 4.1.0-19 and eleven others),
+  jstest 153.8.0-5, the drivers repository's empty indexes. The published
+  amd64 image passes the install test (A1-A4).
+- [ ] For the next handoff (fixed, committed at 4366a914): release.sh
+  takes the split kernels' system image from the build's output (the
+  second run at one commit had none: the owner cleared cargo's
+  fingerprint by hand), and the builder's self-test reads only SDK
+  folders (it took the tarballs for versions and failed after 0.2.62).
+- [ ] On the PC: the 7 checks of `_step62`'s apply.sh, then
+  `release.sh --promote 0.2.62` once tried.
 - [ ] Publishing (the owner's): the stable channel into `dists/blackfox`,
   empty on the server (installed systems left on stable cannot update
   until then; `release.sh --promote`).
