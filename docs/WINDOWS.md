@@ -39,7 +39,7 @@ animation to what the screen takes.
 |---|---|
 | `CONFIGURE w h` | the size the window should be (resize, maximise, full screen): the client sends `BUFFER` with a new VMO of that size, draws, commits; the window keeps its old content until then |
 | `KEY` | HID usage, modifiers, pressed/released/repeat, the layout's text: focused window only |
-| `POINTER` | x, y in the content, buttons, wheel; motion, button or wheel; `LEAVE` when the pointer leaves the content |
+| `POINTER` | x, y in the content, buttons, wheel; motion, button or wheel; `LEAVE` when the pointer leaves the content; `MODS` (0.3.0): `mods` holds the modifiers held now, as a key event's (Ctrl+click in a window without the keyboard; rustica-window puts them in flags' bits 16-23) |
 | `FOCUS` | in or out |
 | `STATE` | maximised, full screen, minimised |
 | `CLOSE_REQUEST` | the close button or Alt+F4 |

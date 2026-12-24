@@ -104,6 +104,9 @@ pub const PTR_MOTION: u32 = 0x01;
 pub const PTR_BUTTON: u32 = 0x02;
 pub const PTR_WHEEL: u32 = 0x04;
 pub const PTR_LEAVE: u32 = 0x08;
+/// The modifiers held now come with the event, in flags' bits 16-23 (the
+/// Key event's mods; 0.3.0)
+pub const PTR_MODS: u32 = 0x10;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -365,7 +368,10 @@ impl Window {
                     text: String::from_utf8_lossy(&ev.text[..len]).into_owned(),
                 }
             }
-            POINTER => Event::Pointer { x: ev.x, y: ev.y, buttons: ev.buttons, wheel: ev.wheel, flags: ev.flags },
+            POINTER => {
+                let flags = if ev.flags & PTR_MODS != 0 { (ev.flags & 0xFFFF) | (ev.mods & 0xFF) << 16 } else { ev.flags & !PTR_MODS };
+                Event::Pointer { x: ev.x, y: ev.y, buttons: ev.buttons, wheel: ev.wheel, flags }
+            }
             FOCUS => Event::Focus(ev.flags != 0),
             CLOSE => Event::CloseRequest,
             STATE => Event::State {

@@ -978,6 +978,20 @@ the wheel scrolls Settings > Panel; `panel.conf` puts the panel on the
 left, then at the top with auto-hide, hidden until the pointer reaches
 the top edge.
 
+## Selection test (0.3.0)
+
+`scripts/run-select-test.sh` (SESSION.md "desk", APPS.md "Several
+rows"): the desktop in QEMU with a USB tablet and four files in
+`~/Desktop`. A rectangle drawn on the empty desktop chooses three icons;
+Ctrl+click adds the fourth (Ctrl held through QMP); a drag of one moves
+all four to the fourth column, each in its row; Shift+click takes Home
+to b.txt down the columns; Ctrl+A all six; a rectangle over the four and
+Ctrl+C, then Ctrl+V in a Files window pastes them there (the shared
+clipboard); in Files a rectangle from below the rows chooses rows and
+Ctrl+C copies them all; Delete with two chosen puts both in the trash.
+The desktop's lines are read from `logs` at the end (it writes to the
+system log); `SHOTS=DIR` keeps the screen pictures.
+
 ## Shell pipeline test (2026-12-22)
 
 `scripts/run-jobs-test.sh` (2026-12-23, `docs/USERSPACE.md` "The shell"

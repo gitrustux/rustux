@@ -195,7 +195,11 @@ struct Files {
     rows: Vec<Row>,
     selected: Option<usize>,
     hidden: bool,
-    clip: Option<(Vec<PathBuf>, bool)>, // paths, cut
+    /// The files on the clipboard (paths, cut): shared with the desktop
+    /// (sys::file_clip_get, read again at each click or key), and the
+    /// paths' text for the clipboard once copied
+    clip: Option<(Vec<PathBuf>, bool)>,
+    clip_out: Option<String>,
     status: String,
     prompt: Option<(Prompt, String)>,
     dialog: Option<Dialog>,
@@ -379,6 +383,7 @@ impl Files {
             selected: None,
             hidden: false,
             clip: None,
+            clip_out: None,
             status: String::new(),
             prompt: None,
             dialog: None,
@@ -556,7 +561,9 @@ impl Files {
         for e in &es {
             say(&format!("{} {}", if cut { "cut" } else { "copy" }, e.path.display()));
         }
-        self.clip = Some((es.into_iter().map(|e| e.path).collect(), cut));
+        let paths: Vec<PathBuf> = es.into_iter().map(|e| e.path).collect();
+        self.clip_out = Some(sys::file_clip_set(&paths, cut));
+        self.clip = Some((paths, cut));
     }
 
     /// Paths dropped on this window: moved into `target` (the trash: put
@@ -637,6 +644,7 @@ impl Files {
         }
         if cut {
             self.clip = None;
+            sys::file_clip_clear();
         }
         self.load();
         if let Some(n) = last {
@@ -913,6 +921,15 @@ impl Files {
     // ---- the window ----
 
     fn frame(&mut self, ui: &mut Ui, ctl: &mut Control) {
+        // The clipboard: what this window copied goes on it; what is on it
+        // (copied here, on the desktop or in another Files) read at each
+        // click or key, before they act on it
+        if let Some(t) = self.clip_out.take() {
+            ui.clipboard_set(&t);
+        }
+        if ui.input.pressed || ui.input.right_pressed || !ui.input.keys.is_empty() {
+            self.clip = sys::file_clip_get(&ui.clipboard_get());
+        }
         // The disks, from the thread that runs lsblk (it reads the disks:
         // slow on USB, so not in the window's thread)
         let fresh = self.scanner.lock().unwrap().take();
@@ -1063,6 +1080,7 @@ impl Files {
         let mut table_keys = Vec::new();
         let mut activated = None;
         let mut context = None;
+        let mut table_marquee = false;
         let mut place_ctx = None;
         let sel_before = self.selected;
         ui.row(|ui| {
@@ -1108,6 +1126,7 @@ impl Files {
                 table_hover = r.hover;
                 table_over = r.over;
                 context = r.context;
+                table_marquee = r.marquee;
             });
         });
         ui.focus_if_none("table");
@@ -1134,7 +1153,7 @@ impl Files {
         // second click (opening it) follows soon
         if ui.input.pressed && table_over && activated.is_none() && self.prompt.is_none() {
             match table_hover {
-                Some(i) if sel_before == Some(i) && !in_trash => self.rename_click = Some((i, Instant::now())),
+                Some(i) if sel_before == Some(i) && !in_trash && !table_marquee && self.chosen.len() <= 1 => self.rename_click = Some((i, Instant::now())),
                 _ => self.rename_click = None,
             }
         }
@@ -1151,7 +1170,8 @@ impl Files {
         // Dragging files out (step F12): to another folder's window, the
         // desktop, the trash
         if ui.input.pressed {
-            self.press = if table_over { table_hover.map(|i| (i, ui.input.mouse)) } else { None };
+            // (beside the names or below the rows: a selection rectangle)
+            self.press = if table_over && !table_marquee { table_hover.map(|i| (i, ui.input.mouse)) } else { None };
             self.dragging = false;
         }
         if ui.input.down && !self.dragging {

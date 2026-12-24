@@ -259,6 +259,10 @@ pub fn run(title: &str, w: u32, h: u32, at: Option<(i32, i32)>, mut frame: impl 
                     if flags & rustica_window::PTR_LEAVE != 0 {
                         inp.mouse = (-1.0, -1.0);
                     }
+                    // Ctrl or Shift held while another window has the keyboard
+                    if flags & rustica_window::PTR_MODS != 0 {
+                        inp.mods = (flags >> 16) & 0xFF;
+                    }
                     if buttons & 2 != 0 && !inp.right_held {
                         inp.right_pressed = true;
                         now = true;

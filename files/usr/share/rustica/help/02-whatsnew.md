@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.0
+
+- Choose several icons on the desktop as on other desktops: a rectangle dragged on the empty desktop, Ctrl or Shift and a click, Ctrl+A; open, cut, copy, trash or drag them together. In Files, a rectangle from beside the names; Files and the desktop share copy and paste.
+
 ## 0.2.62
 
 - Web Browser: a tab's right-click menu (New tab, Close, Mute, Reload, Bookmark); a second browser window is no longer reported as a crash; downloads can be paused and resumed.

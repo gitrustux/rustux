@@ -169,6 +169,44 @@ pub fn home() -> PathBuf {
     std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("/root"))
 }
 
+/// Files copied or cut, shared by Files and the desktop (0.3.0):
+/// ~/.cache/rustica/files-clipboard holds "copy" or "cut", then a path a
+/// line. The text clipboard gets the same paths (pasted into a text, they
+/// are the paths); once it holds something else, copied since, the files
+/// are no longer on the clipboard. Returns the text for the clipboard.
+pub fn file_clip_set(paths: &[PathBuf], cut: bool) -> String {
+    let text: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+    let text = text.join("\n");
+    let f = file_clip_path();
+    let _ = std::fs::create_dir_all(f.parent().unwrap());
+    let _ = std::fs::write(&f, format!("{}\n{text}\n", if cut { "cut" } else { "copy" }));
+    text
+}
+
+/// The files on the clipboard and whether they were cut, if the text
+/// clipboard (`clipboard`) still holds their paths
+pub fn file_clip_get(clipboard: &str) -> Option<(Vec<PathBuf>, bool)> {
+    let s = std::fs::read_to_string(file_clip_path()).ok()?;
+    let mut lines = s.lines();
+    let cut = match lines.next()? {
+        "cut" => true,
+        "copy" => false,
+        _ => return None,
+    };
+    let paths: Vec<PathBuf> = lines.filter(|l| !l.is_empty()).map(PathBuf::from).collect();
+    let text: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+    (!paths.is_empty() && clipboard.trim_end_matches('\n') == text.join("\n")).then_some((paths, cut))
+}
+
+/// Cut files pasted: they are not on the clipboard any more
+pub fn file_clip_clear() {
+    let _ = std::fs::remove_file(file_clip_path());
+}
+
+fn file_clip_path() -> PathBuf {
+    home().join(".cache/rustica/files-clipboard")
+}
+
 /// 1536 -> "1.5 KB"
 pub fn human_size(n: u64) -> String {
     const U: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];

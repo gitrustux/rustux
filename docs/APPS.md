@@ -174,7 +174,12 @@ Several rows (2026-12-09): Ctrl+click and Shift+click choose several;
 their right-click menu ("N items chosen") cuts, copies, copies their
 paths, compresses them into `Archive.tar.gz`, sends links to the
 desktop, moves them to the trash or deletes them, and Delete, Ctrl+C,
-Ctrl+X and dragging take them all. A folder's menu and the empty part's
+Ctrl+X and dragging take them all. 0.3.0: a drag that starts beside the
+names or below the rows draws a rectangle that chooses the rows it
+crosses (Shift adds them, Ctrl flips them); a press on one of several
+chosen rows keeps them all for a drag (that row alone once it is let go
+without moving). Cut and Copy share the clipboard with the desktop and
+other Files windows (`sys::file_clip_set`, SESSION.md "desk"). A folder's menu and the empty part's
 offer **Add to Places** (`~/.config/rustica/places`, a path a line,
 listed after Trash). A right click on a place opens its menu: Open, Open
 in Terminal, Remove from Places (the user's own), Properties; a drive's:

@@ -310,6 +310,17 @@ impl Canvas {
         }
     }
 
+    /// A rectangle drawn see-through, alpha 0-255 (the selection
+    /// marquee, 0.3.0)
+    pub fn fill_rect_alpha(&mut self, r: Rect, c: Color, alpha: u8) {
+        if let Some(rect) = SkRect::from_xywh(r.x, r.y, r.w, r.h) {
+            let mut p = paint(c);
+            p.set_color_rgba8((c >> 16) as u8, (c >> 8) as u8, c as u8, alpha);
+            p.anti_alias = false;
+            self.pixmap.fill_rect(rect, &p, Transform::identity(), self.clip.as_ref().map(|(_, m)| m));
+        }
+    }
+
     pub fn fill_rounded(&mut self, r: Rect, radius: f32, c: Color) {
         if let Some(path) = rounded_path(r, radius) {
             let p = paint(c);

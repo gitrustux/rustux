@@ -68,8 +68,9 @@ Blockers before 0.3.0:
   (hold: GitHub, to lift for the release) or as source tarballs beside
   the images.
 - [ ] The pre-release review (step 3 above).
-- [ ] Selecting several items, as other desktops do (the owner, on the PC,
-  2026-12-24):
+- [x] Selecting several items, as other desktops do (the owner, on the PC,
+  2026-12-24). Done 2026-12-24: the desktop and Files, `scripts/run-select-test.sh`
+  (19 checks); the shell-ui, desktop, ui and window tests pass with it:
   - The desktop's icons: only one selected at a time today (`desk.rs`:
     `sel: Option<usize>`). Wanted: a selection rectangle (marquee) by
     dragging on empty desktop; Ctrl+click adds or removes one, Shift+click

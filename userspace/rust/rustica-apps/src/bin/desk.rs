@@ -16,6 +16,15 @@
 //! - A click chooses one, a double click (or Enter) opens it: a folder in
 //!   Files, a file with its application, an app by its command. Dropped on
 //!   the trash, or with Delete, a file goes to the trash.
+//! - Several chosen (0.3.0): a drag on the empty desktop draws a rectangle
+//!   that chooses what it touches (with Shift added to the icons chosen,
+//!   with Ctrl flipped); Ctrl+click adds or takes away one, Shift+click
+//!   takes those between the last one clicked and this one (down the
+//!   columns); Shift+arrows the same from the keyboard, Ctrl+A all, Esc
+//!   none. Open, Cut, Copy, Copy the paths, Move to the trash, Delete and
+//!   a drag act on all of them. Cut and Copy share the clipboard with
+//!   Files (sys::file_clip_set); Paste (Ctrl+V, the desktop's menu) puts
+//!   them in ~/Desktop.
 //! - A right click: on an icon, Open, Open within... (the folder it is
 //!   in, in Files, the icon chosen), Rename, Copy the path, Compress (to
 //!   NAME.tar.gz, or .zip: the Archive Manager), Move to the trash, Properties (Empty the trash for the
@@ -32,9 +41,9 @@
 use rustica_apps::sys;
 use rustica_ui::gfx::Rect;
 use rustica_ui::rustica_window::ROLE_DESKTOP;
-use rustica_ui::ui::keys;
+use rustica_ui::ui::{keys, MOD_CTRL, MOD_SHIFT};
 use rustica_ui::{Control, Icon, Request, Ui};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -361,18 +370,90 @@ const CELL_W: f32 = 96.0;
 const CELL_H: f32 = 92.0;
 const ICON: f32 = 44.0;
 
+/// Files, folders and shortcuts: what can be moved, copied and trashed
+fn movable(k: &Kind) -> bool {
+    matches!(k, Kind::File | Kind::Folder | Kind::App)
+}
+
+/// The icons from a to b, both in, in the order they stand down the
+/// columns (order)
+fn range(order: &[usize], a: usize, b: usize) -> BTreeSet<usize> {
+    let (Some(pa), Some(pb)) = (order.iter().position(|&x| x == a), order.iter().position(|&x| x == b)) else {
+        return [b].into();
+    };
+    order[pa.min(pb)..=pa.max(pb)].iter().copied().collect()
+}
+
+/// The chosen icons' keys, to choose them again once the list is read again
+fn keys_of(list: &[Item], sel: &BTreeSet<usize>) -> Vec<String> {
+    sel.iter().filter_map(|&i| list.get(i)).map(|it| it.key.clone()).collect()
+}
+
+fn select_keys(list: &[Item], keys: &[String]) -> BTreeSet<usize> {
+    list.iter().enumerate().filter(|(_, it)| keys.contains(&it.key)).map(|(i, _)| i).collect()
+}
+
+/// The icons a drag of icon d takes: the chosen files, folders and
+/// shortcuts when d is one of them, else d alone
+fn group_of(list: &[Item], sel: &BTreeSet<usize>, d: usize) -> Vec<usize> {
+    if sel.contains(&d) && movable(&list[d].kind) {
+        sel.iter().copied().filter(|&i| i < list.len() && movable(&list[i].kind)).collect()
+    } else {
+        vec![d]
+    }
+}
+
+/// The files on the clipboard into ~/Desktop: copied, or moved if they
+/// were cut (cut and pasted where they are: nothing); the new icons' keys
+fn paste(clip: &(Vec<PathBuf>, bool)) -> Vec<String> {
+    let (paths, cut) = clip;
+    let d = desktop_dir();
+    let mut out = Vec::new();
+    for p in paths {
+        let r = if *cut {
+            if p.parent() == Some(d.as_path()) {
+                Ok(p.clone())
+            } else {
+                move_into(p, &d)
+            }
+        } else {
+            put_into(p, &d, Mode::Copy)
+        };
+        match r {
+            Ok(to) => out.push(to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+            Err(e) => say(&format!("paste {}: {e}", p.display())),
+        }
+    }
+    if *cut {
+        sys::file_clip_clear();
+    }
+    say(&format!("pasted {}", out.len()));
+    out
+}
+
 fn main() {
     let _ = std::fs::create_dir_all(desktop_dir());
     let mut list = items();
     let mut pos = load_positions();
-    let mut sel: Option<usize> = None;
+    // The icons chosen; the one the keyboard is on; where Shift's range
+    // starts
+    let mut sel: BTreeSet<usize> = BTreeSet::new();
+    let mut focus: Option<usize> = None;
+    let mut anchor: Option<usize> = None;
+    // The selection rectangle being drawn: where it started, the icons
+    // chosen before it (kept with Shift, flipped with Ctrl), whether Ctrl
+    let mut marquee: Option<((f32, f32), BTreeSet<usize>, bool)> = None;
+    // A press on a chosen icon, acted on when it is let go without a drag:
+    // (icon, true) Ctrl+click takes it away, (icon, false) it alone chosen
+    let mut pending: Option<(usize, bool)> = None;
     let mut first = true;
     let mut menu: Option<Menu> = None;
     let mut last_click: Option<(usize, Instant)> = None;
     // A drag: the icon, where the pointer went down, whether it moved
     let mut drag: Option<(usize, (f32, f32), bool)> = None;
-    // The icon handed to the compositor as a drag between windows
-    let mut dnd_from: Option<usize> = None;
+    // The icons handed to the compositor as a drag between windows: the
+    // one held, and all of them
+    let mut dnd_from: Option<(usize, Vec<usize>)> = None;
     let mut scanned = Instant::now();
     let mut trash_n = trash_count();
     // Renaming in place: the icon, its name as typed, the selection to set
@@ -394,8 +475,14 @@ fn main() {
             let keys_now: Vec<&String> = n.iter().map(|i| &i.key).collect();
             let keys_old: Vec<&String> = list.iter().map(|i| &i.key).collect();
             if keys_now != keys_old || n.iter().zip(&list).any(|(a, b)| a.label != b.label) {
+                let keep = keys_of(&list, &sel);
+                let fk = focus.and_then(|i| list.get(i)).map(|it| it.key.clone());
                 list = n;
-                sel = None;
+                sel = select_keys(&list, &keep);
+                focus = fk.and_then(|k| list.iter().position(|it| it.key == k));
+                anchor = focus;
+                pending = None;
+                marquee = None;
                 say(&format!("{} icons", list.len()));
             }
             trash_n = trash_count();
@@ -433,9 +520,15 @@ fn main() {
                 }
             }
         }
+        // The icons in the order they stand down the columns (Shift's
+        // ranges, the arrows)
+        let mut order: Vec<usize> = (0..list.len()).collect();
+        order.sort_by_key(|&i| cells[i]);
         if let Some(k) = rename_new.clone() {
             if let Some(i) = list.iter().position(|it| it.key == k) {
-                sel = Some(i);
+                sel = [i].into();
+                focus = Some(i);
+                anchor = Some(i);
                 renaming = Some((i, list[i].key.clone(), true));
                 rename_new = None;
             }
@@ -450,16 +543,21 @@ fn main() {
         // The icons
         let th = ui.theme;
         let px = ui.font_px();
+        let dragged: Vec<usize> = match drag {
+            Some((d, _, true)) if d < list.len() => group_of(&list, &sel, d),
+            _ => Vec::new(),
+        };
         for (i, it) in list.iter().enumerate() {
             let mut r = rect(cells[i]);
-            if let Some((d, start, true)) = drag {
-                if d == i {
+            if let Some((_, start, true)) = drag {
+                if dragged.contains(&i) {
                     r.x += mx - start.0;
                     r.y += my - start.1;
                 }
             }
-            if sel == Some(i) || (under == Some(i) && menu.is_none()) {
-                let c = if sel == Some(i) { th.selection } else { th.surface };
+            let on = sel.contains(&i);
+            if on || (under == Some(i) && menu.is_none()) {
+                let c = if on { th.selection } else { th.surface };
                 ui.canvas.fill_rounded(r, 8.0 * s, c);
             }
             let icon = match it.kind {
@@ -493,8 +591,13 @@ fn main() {
             let tw = ui.text_width(&label);
             let ty = r.y + 6.0 * s + isz + 6.0 * s;
             let pill = Rect::new(r.x + (r.w - tw) / 2.0 - 6.0 * s, ty - 2.0 * s, tw + 12.0 * s, ui.line_h() + 4.0 * s);
-            ui.canvas.fill_rounded(pill, 5.0 * s, if sel == Some(i) { th.accent } else { th.background });
-            ui.canvas.text(&mut ui.face, pill.x + 6.0 * s, ty, &label, px, if sel == Some(i) { th.accent_text } else { th.text });
+            ui.canvas.fill_rounded(pill, 5.0 * s, if on { th.accent } else { th.background });
+            ui.canvas.text(&mut ui.face, pill.x + 6.0 * s, ty, &label, px, if on { th.accent_text } else { th.text });
+        }
+        if let Some((a, _, _)) = &marquee {
+            if (a.0 - mx).abs() > 3.0 * s || (a.1 - my).abs() > 3.0 * s {
+                ui.draw_marquee(*a, (mx, my));
+            }
         }
 
         // The name being edited, in place of the icon's label
@@ -551,7 +654,9 @@ fn main() {
                         save_positions(&pos);
                     }
                     list = items();
-                    sel = list.iter().position(|x| x.key == name);
+                    sel = select_keys(&list, &[name.clone()]);
+                    focus = sel.iter().next().copied();
+                    anchor = focus;
                 }
             }
         }
@@ -607,9 +712,11 @@ fn main() {
             .collect();
         for (same, mode, text) in drops {
             let from = if same { dnd_from.take() } else { None };
+            let group: Vec<usize> = from.as_ref().map(|f| f.1.clone()).unwrap_or_default();
             let paths: Vec<PathBuf> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).collect();
             let cell = (((mx - 8.0 * s) / cw).floor().max(0.0) as i32, ((my - 8.0 * s) / ch).floor().clamp(0.0, rows as f32 - 1.0) as i32);
-            match under.filter(|&j| Some(j) != from).map(|j| list[j].clone()) {
+            let keep = keys_of(&list, &sel);
+            match under.filter(|j| !group.contains(j)).map(|j| list[j].clone()) {
                 Some(t) if t.kind == Kind::Trash => {
                     for p in &paths {
                         to_trash(p);
@@ -623,12 +730,22 @@ fn main() {
                     }
                 }
                 _ => {
-                    if let (Some(i), Mode::Move) = (from, mode) {
-                        // An icon moved on the desktop
-                        if !cells.iter().enumerate().any(|(j, &cc)| j != i && cc == cell) {
-                            pos.insert(list[i].key.clone(), cell);
+                    if let (Some((i, _)), Mode::Move) = (&from, mode) {
+                        // Icons moved on the desktop: each by as much as the
+                        // one held, where its cell is free
+                        let (dc, dr) = (cell.0 - cells[*i].0, cell.1 - cells[*i].1);
+                        let mut placed: Vec<(i32, i32)> = Vec::new();
+                        for &j in &group {
+                            let c = (cells[j].0 + dc, cells[j].1 + dr);
+                            if c.0 < 0 || c.1 < 0 || c.1 >= rows || placed.contains(&c) || cells.iter().enumerate().any(|(k, &cc)| !group.contains(&k) && cc == c) {
+                                continue;
+                            }
+                            placed.push(c);
+                            pos.insert(list[j].key.clone(), c);
+                            say(&format!("moved {} to {} {}", list[j].key, c.0, c.1));
+                        }
+                        if !placed.is_empty() {
                             save_positions(&pos);
-                            say(&format!("moved {} to {} {}", list[i].key, cell.0, cell.1));
                         }
                     } else {
                         for (k, p) in paths.iter().enumerate() {
@@ -649,36 +766,92 @@ fn main() {
             }
             list = items();
             trash_n = trash_count();
-            sel = None;
+            sel = select_keys(&list, &keep);
+            focus = focus.filter(|&f| f < list.len());
             dnd_from = None;
         }
 
         // The pointer, when no menu is open
         if menu.is_none() && !menu_close && renaming.is_none() {
+            let ctrl = ui.input.mods & MOD_CTRL != 0;
+            let shift = ui.input.mods & MOD_SHIFT != 0;
             if ui.input.pressed {
-                // a click on the name of the icon already chosen: renamed
-                // unless the second click of a double click follows
-                let was = sel;
+                // a click on the name of the icon already chosen (alone):
+                // renamed unless the second click of a double click follows
                 rename_click = match under {
-                    Some(i) if was == Some(i) && matches!(list[i].kind, Kind::File | Kind::Folder | Kind::App) => Some((i, Instant::now())),
+                    Some(i) if !ctrl && !shift && sel.len() == 1 && sel.contains(&i) && movable(&list[i].kind) => Some((i, Instant::now())),
                     _ => None,
                 };
-                sel = under;
                 dnd_from = None;
-                if let Some(i) = under {
-                    drag = Some((i, (mx, my), false));
-                    let now = Instant::now();
-                    if let Some((j, t)) = last_click {
-                        if j == i && t.elapsed() < Duration::from_millis(450) {
-                            open(&list[i]);
-                            last_click = None;
-                            drag = None;
-                            rename_click = None;
+                pending = None;
+                match under {
+                    Some(i) if ctrl => {
+                        // added now, taken away when let go (a Ctrl+drag of
+                        // the chosen ones copies them)
+                        if sel.insert(i) {
+                            say(&format!("chosen {} ({})", list[i].key, sel.len()));
+                        } else {
+                            pending = Some((i, true));
+                        }
+                        focus = Some(i);
+                        anchor = Some(i);
+                        drag = Some((i, (mx, my), false));
+                        last_click = None;
+                    }
+                    Some(i) if shift => {
+                        sel = range(&order, anchor.filter(|&a| a < list.len()).unwrap_or(i), i);
+                        focus = Some(i);
+                        drag = Some((i, (mx, my), false));
+                        last_click = None;
+                        say(&format!("chosen {} ({})", list[i].key, sel.len()));
+                    }
+                    Some(i) => {
+                        if !sel.contains(&i) {
+                            sel = [i].into();
+                        } else if sel.len() > 1 {
+                            pending = Some((i, false));
+                        }
+                        focus = Some(i);
+                        anchor = Some(i);
+                        drag = Some((i, (mx, my), false));
+                        let now = Instant::now();
+                        if let Some((j, t)) = last_click {
+                            if j == i && t.elapsed() < Duration::from_millis(450) {
+                                open(&list[i]);
+                                last_click = None;
+                                drag = None;
+                                rename_click = None;
+                                pending = None;
+                            } else {
+                                last_click = Some((i, now));
+                            }
                         } else {
                             last_click = Some((i, now));
                         }
-                    } else {
-                        last_click = Some((i, now));
+                    }
+                    None => {
+                        // the empty desktop: a selection rectangle
+                        marquee = Some(((mx, my), if ctrl || shift { sel.clone() } else { BTreeSet::new() }, ctrl));
+                        if !ctrl && !shift {
+                            sel.clear();
+                        }
+                        last_click = None;
+                    }
+                }
+            }
+            if let Some((a, base, flip)) = &marquee {
+                let (x0, y0, x1, y1) = (a.0.min(mx), a.1.min(my), a.0.max(mx), a.1.max(my));
+                if x1 - x0 > 3.0 * s || y1 - y0 > 3.0 * s {
+                    let hit: BTreeSet<usize> = (0..list.len())
+                        .filter(|&i| {
+                            let r = rect(cells[i]);
+                            r.x < x1 && r.x + r.w > x0 && r.y < y1 && r.y + r.h > y0
+                        })
+                        .collect();
+                    sel = if *flip { base.symmetric_difference(&hit).copied().collect() } else { base.union(&hit).copied().collect() };
+                    if let Some(&f) = hit.iter().next() {
+                        focus = Some(f);
+                        anchor = Some(f);
                     }
                 }
             }
@@ -686,30 +859,37 @@ fn main() {
                 if !*moved && ((mx - start.0).abs() > 6.0 * s || (my - start.1).abs() > 6.0 * s) {
                     *moved = true;
                     rename_click = None;
+                    pending = None;
                     // Files, folders and shortcuts go through the compositor,
-                    // so they can be dropped on other windows too
-                    if matches!(list[*i].kind, Kind::File | Kind::Folder | Kind::App) {
-                        ctl.requests.push(Request::StartDrag(list[*i].path.display().to_string()));
-                        dnd_from = Some(*i);
-                        say(&format!("drag {}", list[*i].path.display()));
+                    // so they can be dropped on other windows too: all the
+                    // chosen ones when the one held is among them
+                    if movable(&list[*i].kind) {
+                        let group = group_of(&list, &sel, *i);
+                        let text: Vec<String> = group.iter().map(|&j| list[j].path.display().to_string()).collect();
+                        ctl.requests.push(Request::StartDrag(text.join("\n")));
+                        say(&format!("drag {}", text.join(" ")));
+                        dnd_from = Some((*i, group));
                     }
                 }
             }
             if ui.input.released {
+                if let Some((i, take_away)) = pending.take() {
+                    if take_away {
+                        sel.remove(&i);
+                    } else {
+                        sel = [i].into();
+                    }
+                }
+                if marquee.take().is_some() {
+                    say(&format!("rectangle: {} chosen", sel.len()));
+                }
                 if dnd_from.is_some() {
                     // The drop comes as an event
                     drag = None;
                 }
                 if let Some((i, _, true)) = drag {
-                    // Dropped: on the trash, or on a cell of its own
-                    let tgt = under.filter(|&j| j != i);
-                    if tgt.map_or(false, |j| list[j].kind == Kind::Trash) && matches!(list[i].kind, Kind::File | Kind::Folder | Kind::App) {
-                        if to_trash(&list[i].path) {
-                            trash_n = trash_count();
-                            list = items();
-                            sel = None;
-                        }
-                    } else if auto.is_none() {
+                    // Home, the trash or a drive dropped: on a cell of its own
+                    if auto.is_none() {
                         let c = (((mx - 8.0 * s) / cw).floor().max(0.0) as i32, ((my - 8.0 * s) / ch).floor().clamp(0.0, rows as f32 - 1.0) as i32);
                         if !cells.iter().enumerate().any(|(j, &cc)| j != i && cc == c) {
                             pos.insert(list[i].key.clone(), c);
@@ -721,14 +901,33 @@ fn main() {
                 drag = None;
             }
             if ui.input.right_pressed {
-                sel = under;
+                // On a chosen icon the choice stays (the menu is for all)
+                if !under.is_some_and(|i| sel.contains(&i)) {
+                    sel = under.into_iter().collect();
+                }
+                if under.is_some() {
+                    focus = under;
+                    anchor = under;
+                }
+                let many = under.is_some() && sel.len() > 1;
                 let ar = conf().get("arrange").cloned().unwrap_or_default();
                 let mark = |on: bool, l: &str| format!("{}{l}", if on { "\u{2713} " } else { "" });
                 let entries: Vec<String> = match under.map(|i| &list[i].kind) {
+                    _ if many => {
+                        let mut v: Vec<String> = vec![format!("Open {} items", sel.len()), "-".into()];
+                        if sel.iter().any(|&i| movable(&list[i].kind)) {
+                            v.extend(["Cut".into(), "Copy".into()]);
+                        }
+                        v.push("Copy the paths".into());
+                        if sel.iter().any(|&i| movable(&list[i].kind)) {
+                            v.extend(["-".into(), "Move to the trash".into()]);
+                        }
+                        v
+                    }
                     Some(Kind::Trash) => vec!["Open".into(), "Empty the trash".into()],
-                    Some(Kind::Home) | Some(Kind::Drive) => vec!["Open".into(), "Properties".into()],
+                    Some(Kind::Home) | Some(Kind::Drive) => vec!["Open".into(), "Copy the path".into(), "Properties".into()],
                     Some(k) => {
-                        let mut v: Vec<String> = vec!["Open".into(), "Open within...".into(), "-".into(), "Rename...".into(), "Copy the path".into()];
+                        let mut v: Vec<String> = vec!["Open".into(), "Open within...".into(), "-".into(), "Cut".into(), "Copy".into(), "Rename...".into(), "Copy the path".into()];
                         // (2026-12-21, D3: tar.gz the default, zip beside it)
                         if matches!(k, Kind::File | Kind::Folder) {
                             let name = list[under.unwrap()].path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -738,50 +937,109 @@ fn main() {
                         v.extend(["Move to the trash".into(), "-".into(), "Properties".into()]);
                         v
                     }
-                    None => vec![
-                        "New folder".into(),
-                        "New file".into(),
-                        "-".into(),
-                        mark(ar == "name", "Arrange by name"),
-                        mark(ar == "type", "Arrange by type"),
-                        mark(ar == "size", "Arrange by size"),
-                        mark(ar == "date", "Arrange by date"),
-                        mark(!ar.is_empty(), "Keep arranged (auto-arrange)"),
-                        "-".into(),
-                        "Open in Terminal".into(),
-                        "Change background...".into(),
-                        "Display settings...".into(),
-                        "Desktop settings...".into(),
-                    ],
+                    None => {
+                        let mut v: Vec<String> = vec!["New folder".into(), "New file".into()];
+                        if sys::file_clip_get(&ui.clipboard_get()).is_some() {
+                            v.push("Paste".into());
+                        }
+                        v.extend([
+                            "Select all".into(),
+                            "-".into(),
+                            mark(ar == "name", "Arrange by name"),
+                            mark(ar == "type", "Arrange by type"),
+                            mark(ar == "size", "Arrange by size"),
+                            mark(ar == "date", "Arrange by date"),
+                            mark(!ar.is_empty(), "Keep arranged (auto-arrange)"),
+                            "-".into(),
+                            "Open in Terminal".into(),
+                            "Change background...".into(),
+                            "Display settings...".into(),
+                            "Desktop settings...".into(),
+                        ]);
+                        v
+                    }
                 };
                 menu = Some(Menu { x: mx, y: my, item: under, entries });
-                say(if under.is_some() { "icon menu" } else { "desktop menu" });
+                say(if many {
+                    "icons menu"
+                } else if under.is_some() {
+                    "icon menu"
+                } else {
+                    "desktop menu"
+                });
             }
-            // The keyboard: Enter opens, Delete trashes, arrows choose
+            // The keyboard: Enter opens, Delete trashes, arrows choose (with
+            // Shift a range), Ctrl+A all, Ctrl+C, Ctrl+X, Ctrl+V, Esc none
             for k in ui.input.keys.clone() {
+                let chosen: Vec<usize> = sel.iter().copied().filter(|&i| i < list.len()).collect();
                 match k.usage {
                     keys::ENTER | keys::KP_ENTER => {
-                        if let Some(i) = sel {
+                        for &i in &chosen {
                             open(&list[i]);
                         }
                     }
                     keys::DELETE => {
-                        if let Some(i) = sel.filter(|&i| matches!(list[i].kind, Kind::File | Kind::Folder | Kind::App)) {
+                        let mut n = 0;
+                        for &i in chosen.iter().filter(|&&i| movable(&list[i].kind)) {
                             if to_trash(&list[i].path) {
-                                trash_n = trash_count();
-                                list = items();
-                                sel = None;
+                                n += 1;
                             }
+                        }
+                        if n > 0 {
+                            trash_n = trash_count();
+                            list = items();
+                            sel.clear();
+                            focus = None;
                         }
                     }
                     0x3B => {
-                        // F2: rename
-                        if let Some(i) = sel.filter(|&i| matches!(list[i].kind, Kind::File | Kind::Folder | Kind::App)) {
-                            renaming = Some((i, list[i].key.clone(), true));
+                        // F2: rename (one icon)
+                        if let [i] = chosen[..] {
+                            if movable(&list[i].kind) {
+                                renaming = Some((i, list[i].key.clone(), true));
+                            }
                         }
                     }
-                    keys::DOWN | keys::RIGHT if !list.is_empty() => sel = Some(sel.map_or(0, |s| (s + 1).min(list.len() - 1))),
-                    keys::UP | keys::LEFT if !list.is_empty() => sel = Some(sel.map_or(0, |s| s.saturating_sub(1))),
+                    keys::A if k.ctrl() => {
+                        sel = (0..list.len()).collect();
+                        say(&format!("all chosen ({})", sel.len()));
+                    }
+                    keys::C | keys::X if k.ctrl() => {
+                        let paths: Vec<PathBuf> = chosen.iter().filter(|&&i| movable(&list[i].kind)).map(|&i| list[i].path.clone()).collect();
+                        if !paths.is_empty() {
+                            let cut = k.usage == keys::X;
+                            let t = sys::file_clip_set(&paths, cut);
+                            ui.clipboard_set(&t);
+                            say(&format!("{} {}", if cut { "cut" } else { "copied" }, paths.len()));
+                        }
+                    }
+                    keys::V if k.ctrl() => {
+                        if let Some(c) = sys::file_clip_get(&ui.clipboard_get()) {
+                            let new = paste(&c);
+                            list = items();
+                            sel = select_keys(&list, &new);
+                            trash_n = trash_count();
+                        }
+                    }
+                    keys::ESC => {
+                        sel.clear();
+                    }
+                    keys::DOWN | keys::RIGHT | keys::UP | keys::LEFT if !list.is_empty() => {
+                        let at = focus.and_then(|f| order.iter().position(|&x| x == f));
+                        let next = match (at, k.usage) {
+                            (None, _) => 0,
+                            (Some(p), keys::DOWN | keys::RIGHT) => (p + 1).min(order.len() - 1),
+                            (Some(p), _) => p.saturating_sub(1),
+                        };
+                        let n = order[next];
+                        if k.shift() {
+                            sel = range(&order, anchor.filter(|&a| a < list.len()).unwrap_or(n), n);
+                        } else {
+                            sel = [n].into();
+                            anchor = Some(n);
+                        }
+                        focus = Some(n);
+                    }
                     _ => {}
                 }
             }
@@ -806,7 +1064,42 @@ fn main() {
                 save_positions(pos);
                 say(&format!("arranged by {by}"));
             };
+            // What it acts on: all the chosen icons when it was opened on one
+            // of them
+            let targets: Vec<usize> = match item {
+                Some(i) if sel.contains(&i) => sel.iter().copied().filter(|&j| j < list.len()).collect(),
+                Some(i) if i < list.len() => vec![i],
+                _ => Vec::new(),
+            };
             match choice.as_str() {
+                c if c == "Open" || (c.starts_with("Open ") && c.ends_with(" items")) => {
+                    for &i in &targets {
+                        open(&list[i]);
+                    }
+                }
+                "Cut" | "Copy" => {
+                    let paths: Vec<PathBuf> = targets.iter().filter(|&&i| movable(&list[i].kind)).map(|&i| list[i].path.clone()).collect();
+                    if !paths.is_empty() {
+                        let t = sys::file_clip_set(&paths, choice == "Cut");
+                        ui.clipboard_set(&t);
+                        say(&format!("{} {}", if choice == "Cut" { "cut" } else { "copied" }, paths.len()));
+                    }
+                }
+                "Copy the paths" => {
+                    let t: Vec<String> = targets.iter().map(|&i| list[i].path.display().to_string()).collect();
+                    ui.clipboard_set(&t.join("\n"));
+                }
+                "Paste" => {
+                    if let Some(c) = sys::file_clip_get(&ui.clipboard_get()) {
+                        let new = paste(&c);
+                        list = items();
+                        sel = select_keys(&list, &new);
+                    }
+                }
+                "Select all" => {
+                    sel = (0..list.len()).collect();
+                    say(&format!("all chosen ({})", sel.len()));
+                }
                 "Rename..." => {
                     if let Some(i) = item {
                         renaming = Some((i, list[i].key.clone(), true));
@@ -879,17 +1172,17 @@ fn main() {
                         say("auto-arrange by name");
                     }
                 }
-                "Open" => {
-                    if let Some(i) = item {
-                        open(&list[i]);
-                    }
-                }
                 "Move to the trash" => {
-                    if let Some(i) = item {
+                    let mut n = 0;
+                    for &i in targets.iter().filter(|&&i| movable(&list[i].kind)) {
                         if to_trash(&list[i].path) {
-                            list = items();
-                            sel = None;
+                            n += 1;
                         }
+                    }
+                    if n > 0 {
+                        list = items();
+                        sel.clear();
+                        focus = None;
                     }
                 }
                 "Empty the trash" => {
@@ -927,7 +1220,7 @@ fn main() {
             trash_n = trash_count();
         }
         if let Some((i, at)) = rename_click {
-            if sel != Some(i) || drag.map_or(false, |d| d.2) || renaming.is_some() {
+            if !(sel.len() == 1 && sel.contains(&i)) || drag.map_or(false, |d| d.2) || renaming.is_some() {
                 rename_click = None;
             } else if at.elapsed() >= Duration::from_millis(600) {
                 rename_click = None;
@@ -939,7 +1232,7 @@ fn main() {
                 ctl.wake_after = Some(Duration::from_millis(650) - at.elapsed());
             }
         }
-        if menu.is_some() || drag.map_or(false, |d| d.2) || renaming.is_some() {
+        if menu.is_some() || drag.map_or(false, |d| d.2) || renaming.is_some() || marquee.is_some() {
             ctl.wake_after = Some(Duration::from_millis(50));
         }
     });

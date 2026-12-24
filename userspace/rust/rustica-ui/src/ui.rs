@@ -594,6 +594,9 @@ pub struct TableResponse {
     pub hover: Option<usize>,
     /// A column's title was clicked (0.2.61: System Monitor sorts by it)
     pub header: Option<usize>,
+    /// The button went down beside the rows' names or below the rows: a
+    /// selection rectangle, not a drag of the row (0.3.0)
+    pub marquee: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -755,6 +758,14 @@ pub struct Ui {
     /// the row a Shift+click extends from (2026-12-09)
     multi_on: HashSet<Id>,
     multi: HashMap<Id, (std::collections::BTreeSet<usize>, usize)>,
+    /// A table's selection rectangle (0.3.0): the table, where it started
+    /// (x, and y in the rows' own coordinates, scrolled or not), the rows
+    /// chosen before (kept with Shift, flipped with Ctrl), whether Ctrl,
+    /// whether it is drawn yet (the pointer moved)
+    table_marquee: Option<(Id, (f32, f32), std::collections::BTreeSet<usize>, bool, bool)>,
+    /// A press on one of several chosen rows: that row alone chosen if it
+    /// is let go where it went down (else it was a drag of them all)
+    table_pending: Option<(Id, usize, (f32, f32))>,
     /// A list's row right-clicked this frame (list_context)
     list_ctx: Option<(Id, usize)>,
     modal: bool,      // a dialog is up: other widgets get no input
@@ -816,6 +827,8 @@ impl Ui {
             popup_mouse: (-1.0, -1.0),
             multi_on: HashSet::new(),
             multi: HashMap::new(),
+            table_marquee: None,
+            table_pending: None,
             list_ctx: None,
             modal: false,
             modal_now: false,
@@ -2474,6 +2487,25 @@ impl Ui {
         };
         let ctrl = self.input.mods & MOD_CTRL != 0;
         let shift = self.input.mods & MOD_SHIFT != 0;
+        let px = self.font_px();
+        let isz = (self.line_h() * 0.9).round();
+        // Beside a row's name (past its icon and text) or below the rows: a
+        // press there may start a selection rectangle (0.3.0)
+        let on_name = |ui: &mut Ui, i: usize| -> bool {
+            let name = rows[i].cells.first().map(String::as_str).unwrap_or("");
+            let icon = if rows[i].icon != Icon::None { isz + ui.u(8.0) } else { 0.0 };
+            ui.input.mouse.0 < r.x + ui.u(10.0) + icon + ui.face.width(name, px) + ui.u(8.0)
+        };
+        let before_press = set.clone();
+        if self.input.pressed && self.hover(inner) && multi {
+            let i = hit(self);
+            if i.map_or(true, |i| !on_name(self, i)) {
+                let (mx, my) = self.input.mouse;
+                self.table_marquee = Some((id, (mx, my - body.y + scroll), if ctrl || shift { before_press.clone() } else { Default::default() }, ctrl, false));
+            } else {
+                self.table_marquee = None;
+            }
+        }
         if (self.input.pressed || self.input.right_pressed) && self.hover(inner) {
             let i = hit(self);
             if self.input.right_pressed {
@@ -2496,6 +2528,9 @@ impl Ui {
                 anchor = i;
                 *selected = if set.contains(&i) { Some(i) } else { set.iter().next().copied() };
                 self.last_click = None;
+            } else if multi && (ctrl || shift) && i.is_none() {
+                // below the rows with Ctrl or Shift: the choice stays (a
+                // rectangle drawn from here adds to it)
             } else if multi && shift && i.is_some() {
                 let i = i.unwrap();
                 set = (anchor.min(i)..=anchor.max(i)).collect();
@@ -2503,10 +2538,20 @@ impl Ui {
                 self.last_click = None;
             } else {
                 *selected = i;
-                set.clear();
-                if let Some(i) = i {
-                    set.insert(i);
-                    anchor = i;
+                match i {
+                    // one of several chosen: they stay until it is let go
+                    // (a drag takes them all)
+                    Some(i) if multi && set.len() > 1 && set.contains(&i) && on_name(self, i) => {
+                        self.table_pending = Some((id, i, self.input.mouse));
+                        anchor = i;
+                    }
+                    _ => {
+                        set.clear();
+                        if let Some(i) = i {
+                            set.insert(i);
+                            anchor = i;
+                        }
+                    }
                 }
                 if let Some(i) = i {
                     let now = std::time::Instant::now();
@@ -2517,6 +2562,46 @@ impl Ui {
                     }
                     self.last_click = if out.activated.is_some() { None } else { Some((id, i, now)) };
                 }
+            }
+        }
+        // The selection rectangle follows the pointer while the button is down
+        let six = self.u(6.0);
+        if let Some((mid, start, base, flip, shown)) = self.table_marquee.as_mut() {
+            if *mid == id {
+                let (mx, my) = self.input.mouse;
+                let cy = my - body.y + scroll;
+                if !*shown && ((mx - start.0).abs() > six || (cy - start.1).abs() > six) {
+                    *shown = true;
+                    self.last_click = None;
+                }
+                if *shown {
+                    let (y0, y1) = (start.1.min(cy).max(0.0), start.1.max(cy));
+                    let hit: std::collections::BTreeSet<usize> = if y1 <= 0.0 {
+                        Default::default()
+                    } else {
+                        ((y0 / rh) as usize..=((y1 / rh) as usize).min(rows.len().saturating_sub(1))).filter(|&k| k < rows.len()).collect()
+                    };
+                    set = if *flip { base.symmetric_difference(&hit).copied().collect() } else { base.union(&hit).copied().collect() };
+                    *selected = hit.iter().next().copied().or_else(|| set.iter().next().copied());
+                    if let Some(&f) = hit.iter().next() {
+                        anchor = f;
+                    }
+                }
+                out.marquee = true;
+            }
+        }
+        if self.input.released {
+            if let Some((pid, i, at)) = self.table_pending.take() {
+                let (mx, my) = self.input.mouse;
+                if pid == id && (mx - at.0).abs() <= self.u(6.0) && (my - at.1).abs() <= self.u(6.0) && i < rows.len() {
+                    set.clear();
+                    set.insert(i);
+                    anchor = i;
+                    *selected = Some(i);
+                }
+            }
+            if self.table_marquee.as_ref().is_some_and(|m| m.0 == id) {
+                self.table_marquee = None;
             }
         }
         if moved {
@@ -2599,6 +2684,13 @@ impl Ui {
                 };
                 self.draw_text(false, tx, y + self.u(4.0), cell, px, c);
                 self.canvas.pop_clip();
+            }
+        }
+        if let Some((mid, start, _, _, true)) = &self.table_marquee {
+            if *mid == id {
+                let a = (start.0, body.y + start.1 - scroll);
+                let m = self.input.mouse;
+                self.draw_marquee(a, m);
             }
         }
         self.canvas.pop_clip();
@@ -3180,6 +3272,15 @@ impl Ui {
             self.focus = None;
             self.redraw = true;
         }
+    }
+
+    /// The selection rectangle (marquee) between two points, as the
+    /// desktop and the tables draw it (0.3.0)
+    pub fn draw_marquee(&mut self, a: (f32, f32), b: (f32, f32)) {
+        let r = Rect::new(a.0.min(b.0).round(), a.1.min(b.1).round(), (a.0 - b.0).abs().round().max(1.0), (a.1 - b.1).abs().round().max(1.0));
+        let c = self.theme.accent;
+        self.canvas.fill_rect_alpha(r, c, 56);
+        self.canvas.stroke_rounded(r, 0.0, 1.0, c);
     }
 
     pub fn clipboard_get(&mut self) -> String {

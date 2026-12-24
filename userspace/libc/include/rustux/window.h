@@ -178,6 +178,7 @@ typedef struct {
 #define RX_WINDOW_PTR_BUTTON  0x02u  // a button went down or up (see buttons)
 #define RX_WINDOW_PTR_WHEEL   0x04u
 #define RX_WINDOW_PTR_LEAVE   0x08u  // the pointer left the content
+#define RX_WINDOW_PTR_MODS    0x10u  // mods holds the modifiers held now (0.3.0: Ctrl+click and Shift+click in a window without the keyboard)
 
 // Window states
 #define RX_WINDOW_STATE_MAXIMIZED  0x01u

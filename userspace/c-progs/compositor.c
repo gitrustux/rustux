@@ -2929,7 +2929,8 @@ static void pointer_to(int k, uint32_t flags, int32_t wheel) {
     ev.y = cy - w->y;
     ev.buttons = buttons;
     ev.wheel = wheel;
-    ev.flags = flags;
+    ev.flags = flags | RX_WINDOW_PTR_MODS;
+    ev.mods = key_mods;
     send_event(w, &ev);
 }
 

@@ -132,7 +132,13 @@ iced is the fallback to build next (MIT, tiny-skia renderer).
   **Tables that take several rows**: `set_multi(name)` before `table`,
   then Ctrl+click adds or removes a row, Shift+click and Shift+arrows a
   range, Ctrl+A all; `table_selection(name)` lists them; a right click on
-  a chosen row keeps the choice. `list_context(name)`: the row of a list
+  a chosen row keeps the choice. 0.3.0: a drag from beside the rows'
+  names or below them draws a selection rectangle (`TableResponse::marquee`
+  while it is: no drag of a row then); a press on one of several chosen
+  rows keeps them until it is let go unmoved. `draw_marquee(a, b)` draws
+  one (as the desktop does), over `Canvas::fill_rect_alpha`. The
+  modifiers held come with each pointer event (`PTR_MODS`), so Ctrl+click
+  works in a window that does not have the keyboard. `list_context(name)`: the row of a list
   right-clicked this frame.
 - **Running** (`app.rs`): `rustica_ui::run(title, w, h, position, frame)`
   opens the window, turns the compositor's events into input, calls the

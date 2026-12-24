@@ -128,6 +128,17 @@ Ctrl+Alt+F1 throughout.
   (F2, the menu, or a click on the name of the icon already chosen; Enter
   keeps the name, Esc does not; the icon keeps its place). Settings
   > Desktop (`~/.config/rustica/desktop.conf`) hides them or some of them.
+  Several at once (0.3.0): a drag on the empty desktop draws a rectangle
+  that chooses the icons it touches (with Shift added to those chosen,
+  with Ctrl flipped); Ctrl+click adds or takes away one, Shift+click
+  takes those between the last one clicked and this one, down the
+  columns; Shift+arrows the same, Ctrl+A all, Esc none. Their menu (Open
+  N items, Cut, Copy, Copy the paths, Move to the trash), Enter, Delete,
+  Ctrl+C, Ctrl+X and a drag act on all of them (a drag on the desktop
+  moves each by as much as the one held). Cut and Copy share the
+  clipboard with Files (`~/.cache/rustica/files-clipboard`, the paths on
+  the text clipboard too: copied text elsewhere replaces them); Paste
+  (Ctrl+V, the desktop's menu) puts the files in `~/Desktop`.
 - **compositor** (`WINDOWS.md`): the wallpaper, notifications (top
   right of the work area, 5 seconds, three at most: `notify TEXT`, or
   `RX_WINDOW_NOTIFY` from any client), the lock screen, tiling, the
