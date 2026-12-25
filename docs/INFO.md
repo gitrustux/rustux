@@ -162,9 +162,11 @@ What the 0.3.0 notes must say (besides the above):
   sshd until its start limit, then shows it failed (`svc disable sshd`).
   A host key made before 0.2.62 on arm64 or riscv64 came from the weak
   source: remove `/etc/ssh/ssh_host_ed25519_key*` there.
-- Known rough spots: MariaDB's error at every start (the fix
-  unconfirmed), the app hang after the Image Viewer, Gmail and Drive in
-  the browser.
+- Known rough spots: the app hang after the Image Viewer; the browser's
+  Gmail and Drive, and YouTube's freezes and blank search (the PC,
+  2026-12-25: GPU support needed, after 0.3.0). MariaDB's error at
+  every start is gone (the PC on 0.2.63: three warnings only, as
+  below).
 
 ## 0.2.62 (2026-12-24: testing at 01:19Z, promoted to stable the same day; handoffs `_step62`, `_step62b`)
 

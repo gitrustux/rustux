@@ -150,6 +150,15 @@ Items under a hold are marked **(hold: ...)**.
   second run at one commit had none: the owner cleared cargo's
   fingerprint by hand), and the builder's self-test reads only SDK
   folders (it took the tarballs for versions and failed after 0.2.62).
+- [x] The PC on 0.2.63 (2026-12-25, its "all" report
+  20261225-8b531e19a57810c7): updated by itself from 0.2.62 (03:15),
+  restarted into 0.2.63; MariaDB 12.3.4-3 -> 12.3.4-6, nginx 1.30.8-9,
+  php 8.5.13-11, sqlite3 3.54.1-6 upgraded, each started again at once;
+  every service running; MariaDB's start logs three warnings and no
+  error (no MAC address to read; max_open_files held at 1024, its table
+  cache 421 for it). Not in the reports: the databases' contents, the
+  startup sound, choosing several items, the licence folders, the
+  source pages.
 - [x] `_step63` applied (2026-12-25, checked from the files): rustux
   68f8ddfe and rustica 87772f5 in production, the apps published with
   their sources (02:12), 0.2.63 built for all three architectures
@@ -432,8 +441,11 @@ In the release notes, or fixed first:
   until its start limit, then shows it failed (`svc disable sshd` ends
   it). A host key made before 0.2.62 on arm64 or riscv64 came from the
   weak source: remove `/etc/ssh/ssh_host_ed25519_key*` there.
-- [ ] Known rough spots: MariaDB's error at every start (the fix
-  unconfirmed), the app hang after the Image Viewer, Gmail and Drive.
+- [ ] Known rough spots: the app hang after the Image Viewer; the
+  browser's Gmail and Drive, YouTube's freezes and blank search (the
+  owner, 2026-12-25: GPU support needed, not before 0.3.0; three
+  reports in `~/incoming`, 20261225-*). MariaDB's error at every start:
+  gone (below).
 
 ## 2. Waiting for the PC (hold: PC)
 
