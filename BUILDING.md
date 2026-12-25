@@ -180,6 +180,17 @@ build makes. Still different: PHP, TinyCC and MariaDB (their source
 files' paths, by `__FILE__`) and the Rust programs (their paths too):
 path-independent builds come after 0.3.0.
 
+The owner's second Docker run (2026-12-25, the same sources, made at
+e1486ed0): every step built, no download tried; the C library (all
+three architectures), 117 files of `userspace/bin` (the C programs and
+curltest), nginx, sqlite3 and TinyCC's `libc.a` git's byte for byte.
+It found one file missing: `userspace/bin/runtests`, a script committed
+beside the programs, which the tarball left out with them, so the image
+built from it had no `runtests` (build.rs takes what is there). Since
+then `make-sources.sh` leaves out only the built programs, not the
+scripts (`#!`) beside them. Web apps (Guacable) were packaged with
+`git archive`'s 775 folders: `build-apps.sh` copies them first now.
+
 The first try, by hand:
 
 `html/rustica/source/V/rustux-V-src.tar.gz` and the third-party archive

@@ -14,8 +14,8 @@
 #
 #    DIR gets rustux-VERSION-src.tar.gz (this repository at HEAD, git
 #    archive, without the programs built from it: userspace/bin, apps/bin,
-#    server/bin), README.txt (what is where, the third-party archive named
-#    with its SHA-256), PACKAGES.txt (the server packages built from it,
+#    server/bin, but the scripts there), README.txt (what is where, the
+#    third-party archive named with its SHA-256), PACKAGES.txt (the server packages built from it,
 #    NAME VERSION: publish-repo.sh --sources keeps those versions in the
 #    pool) and SHA256SUMS. A server package's programs are committed
 #    (userspace/server/bin) and were built at the commit that last changed
@@ -326,8 +326,19 @@ else
         die "$COMMIT fetched third-party sources (${ports}$crates copyleft crates) other than HEAD's (its ports or Cargo.lock files differ): not made"
     fi
 fi
+# The programs built from the tree, left out of its archive: every file
+# committed in userspace/bin, apps/bin and server/bin but the scripts
+# (#!), which are sources (2026-12-25: runtests, which build.rs puts in
+# the image, was missing from the tarball, so an image built from it had
+# none), as git pathspecs
+built_programs() {   # COMMIT
+    local f
+    git ls-tree -r --name-only "$1" -- userspace/bin userspace/apps/bin userspace/server/bin | while read -r f; do
+        [ "$(git cat-file -p "$1:$f" | head -c 2)" = '#!' ] || echo ":(exclude)$f"
+    done
+}
 P=rustux-$V
-git archive --format=tar --prefix="$P/" "$COMMIT" -- . ':(exclude)userspace/bin' ':(exclude)userspace/apps/bin' ':(exclude)userspace/server/bin' \
+git archive --format=tar --prefix="$P/" "$COMMIT" -- . $(built_programs "$COMMIT") \
     | gzip -n -9 > "$T/$P-src.tar.gz"
 # The server packages built from it (publish-repo.sh --sources)
 for c in $(git ls-tree --name-only "$COMMIT" -- userspace/server/); do
@@ -360,7 +371,7 @@ while read -r name progs; do
     git diff --quiet "$b" "$COMMIT" -- userspace/libc userspace/ports "userspace/rust/$name" ${excl[@]+"${excl[@]}"} && continue
     a=rustux-${b:0:12}-src.tar.gz
     if [ ! -f "$T/$a" ]; then
-        git archive --format=tar --prefix="rustux-${b:0:12}/" "$b" -- . ':(exclude)userspace/bin' ':(exclude)userspace/apps/bin' ':(exclude)userspace/server/bin' \
+        git archive --format=tar --prefix="rustux-${b:0:12}/" "$b" -- . $(built_programs "$b") \
             | gzip -n -9 > "$T/$a"
         EXTRA+=("$a")
     fi

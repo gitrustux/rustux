@@ -160,7 +160,10 @@ Items under a hold are marked **(hold: ...)**.
   `release.sh --version 0.2.63 --arm64 --riscv64`, `--withdraw-testing
   0.2.63`, `--sources 0.2.11`, `--sources 0.2.62`; the PC's checks
   (apply.sh's end). The release checks at d40b40e6 passed (section 1,
-  2026-12-25). Found rehearsing it: a web app
+  2026-12-25). After them, from the owner's second Docker run:
+  `make-sources.sh` keeps the scripts in `userspace/bin` (runtests) in
+  the tarball; the tarball made again and listed (runtests in it, no
+  built program), not a whole `release.sh --test` again. Found rehearsing it: a web app
   (Guacable) was packaged from the checkout's own folder, so a
   development account's umask (775) went into it and publish-apps
   refused Guacable 1.0.1-1 as "published with other contents";

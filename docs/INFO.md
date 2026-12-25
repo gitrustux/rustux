@@ -81,6 +81,9 @@ so far:
   0.3.0). The server packages built again so: nginx 1.30.8-9, sqlite3
   3.54.1-6, php 8.5.13-11, tcc 0.9.28~rc-4, mariadb 12.3.4-6, jstest
   153.8.0-7 (all from the release commit: no older tree needed now).
+  The owner's second Docker run (2026-12-25) gave the same files again,
+  and found `runtests` (a script beside the programs) missing from the
+  tarball: kept in it now.
 - The installer's disk list fits its frame (the owner's laptop: the NVMe
   line and the partitions' types were cut off).
 - **The pre-release review** (`~/incoming/REVIEW-0.3.0.md`, 2026-12-24):
