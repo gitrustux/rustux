@@ -1930,6 +1930,18 @@ workers as `www-data`, php-cgi's parent and four children, a 4-second PHP
 request not holding up a quick one, a worker killed and replaced by the
 master. About 2 minutes.
 
+### MariaDB's upgrade (2026-12-24)
+
+`scripts/run-mariadb-upgrade-test.sh OLD.rpg`: an older mariadb package
+(the pool's 12.3.4-3, or 12.3.4-4 made from an older commit with
+`make-server-packages.sh`) installed in QEMU, databases made in it
+(InnoDB, Aria and MyISAM tables, a user of their own), then this tree's
+package installed over it (`scripts/mariadb-upgrade-test.sh` in the
+guest). Checked: rpg's version changed, the service up again with the new
+`mariadbd`, the rows, the engines and the user kept, root's password
+kept, the socket still `/run/mysqld/mysqld.sock`, a `svc restart` after
+it, no `[ERROR]` in the log. About 4 minutes.
+
 `fork.sh` in `runtests` (2026-12-03) runs `forktest`: a forked child's
 copy of memory, `MAP_SHARED` memory, `getpid`/`getppid` and `waitpid`'s
 status, a pipe, an open file shared with its offset, files the child

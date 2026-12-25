@@ -141,6 +141,15 @@ pool 128 MB (up to 512 MB while running), utf8mb4, the error log
 pages out and stops cleanly (`Shutdown complete`); killed after 60 s, its
 redo log brings it back to the last commit.
 
+**12.3.4-5** (2026-12-24, 0.3.0): rebuilt from the release's commit, so
+its published sources are the ones it was built from (12.3.4-4, never
+published, was built on 2026-12-09 with settings its recipe did not
+have). The same MariaDB; its TLS key, made at the first start, comes
+much sooner (wolfSSL's 64-bit big numbers: minutes in QEMU before). An
+installed 12.3.4-3 or -4 is upgraded in place: the data, the users,
+root's password and the socket are kept, and the service starts again
+with the new `mariadbd` (`run-mariadb-upgrade-test.sh`, `docs/TESTS.md`).
+
 **The socket** (12.3.4-2, UX1): MariaDB also listens on the Unix socket
 `/run/mysqld/mysqld.sock` (`/run/mysqld` is made for it at each start:
 `runtime_dir=mysqld` in its service file). To MySQL clients `localhost`

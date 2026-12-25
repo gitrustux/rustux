@@ -64,7 +64,10 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   library, so their sources are the release's; a server package built
   at an older commit gets that commit's tree beside the build's.
   MariaDB's first start made its TLS key in wolfSSL's 32-bit code
-  (minutes in QEMU): 64-bit now in the recipe.
+  (minutes in QEMU): 64-bit now in the recipe. MariaDB 12.3.4-5 rebuilt
+  from the release commit (an installed -3 or -4 upgrades with its data:
+  `run-mariadb-upgrade-test.sh`); no server package needs an older tree
+  now but jstest.
 - The installer's disk list fits its frame (the owner's laptop: the NVMe
   line and the partitions' types were cut off).
 - **The pre-release review** (`~/incoming/REVIEW-0.3.0.md`, 2026-12-24):

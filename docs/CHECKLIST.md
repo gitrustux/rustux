@@ -108,8 +108,13 @@ Items under a hold are marked **(hold: ...)**.
     big-number code, which MariaDB's bundled build picks on x86-64 (the
     main thread in `sp_2048_*`, read from QEMU's monitor while it ran).
     With `-DHAVE___UINT128_T` (64-bit words): run-server-test passes 3
-    of 3. Not rebuilt into git: the published 12.3.4-4 stays until the
-    owner decides (12.3.4-5 from this recipe, or withdrawn).
+    of 3. The owner's choice: rebuilt from this recipe as 12.3.4-5
+    (12.3.4-4 was only in git, never in the pool: the pool has -1 to -3,
+    and -5 takes -4's place in the next release). run-server-test 10 of
+    10 with it; `run-mariadb-upgrade-test.sh` (new) from the pool's -3
+    and from git's -4: the data (InnoDB, Aria, MyISAM), a user, root's
+    password and the socket kept, the service up again with the new
+    mariadbd, a restart after it, no errors: all checks pass both ways.
     The old archive (a4cdb83e) moved from `~/handoff/src` to the
     scratchpad, the new one and its six 100 MB parts in its place.
   - The third-party archive moved from the scratchpad to
