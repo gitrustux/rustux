@@ -60,7 +60,7 @@
 #    Nothing is published, and no image promoted, unless source/V is
 #    complete (its tarball as SHA256SUMS says, the third-party archive its
 #    README names). A build's sources are kept while one of its images is
-#    (testing, stable, archive)
+#    (testing, stable, archive) or a suite offers its packages
 #    --sources V (0.3.0): the sources of a build published before
 #    builds had them (the owner: stable 0.2.11 and 0.2.62), made from the
 #    rustux commit its BUILDS.txt line names (make-sources.sh --commit),
@@ -322,21 +322,32 @@ sources_complete() {
     [ -n "$t" ] && [ -f "$SOURCES/thirdparty/$t" ] || { echo "release: the third-party archive ${t:-?} $d/README.txt names is not in $SOURCES/thirdparty" >&2; return 1; }
 }
 
+# The system versions the package repository's suites list (rustica-system
+# V): a build whose packages are offered keeps its sources, with or without
+# an image (2026-12-25: the owner removed the stable images by hand; the
+# stable suites still offer 0.2.11's and 0.2.62's packages)
+offered_versions() {
+    find "$REPO_DIR/dists" -name Packages.gz -exec zcat {} + 2>/dev/null |
+        awk '/^Package: / { p = ($2 == "rustica-system") } p && /^Version: / { print $2; p = 0 }' | sort -u
+}
+# One image of v anywhere, or its packages in a suite
+build_published() {   # V
+    local i
+    for i in "$TESTING"/*/rustica-live-*-"$1".img "$STABLE"/*/rustica-live-*-"$1".img "$ARCHIVE"/*/rustica-live-*-"$1".img; do
+        [ -f "$i" ] && return 0
+    done
+    offered_versions | grep -qxF "$1"
+}
+
 sources_prune() {
-    local d v f i keep
+    local d v f
     [ -d "$SOURCES" ] || return 0
     for d in "$SOURCES"/*/; do
         v=$(basename "$d")
         [ "$v" = thirdparty ] && continue
-        # (one image of v anywhere keeps them: not one ls of the three
-        # patterns, which fails when any of them matches nothing, as stable
-        # and archive do for a new build)
-        keep=0
-        for i in "$TESTING"/*/rustica-live-*-"$v".img "$STABLE"/*/rustica-live-*-"$v".img "$ARCHIVE"/*/rustica-live-*-"$v".img; do
-            [ -f "$i" ] && keep=1 && break
-        done
-        [ $keep -eq 1 ] && continue
-        echo "  the sources of $v: no image of it left, removed"
+        # (one image of v anywhere, or its packages in a suite, keeps them)
+        build_published "$v" && continue
+        echo "  the sources of $v: no image of it left and no suite offers it, removed"
         rm -rf "${SOURCES:?}/${v:?}"
     done
     for f in "$SOURCES"/thirdparty/rustux-thirdparty-*.tar.gz; do
@@ -470,11 +481,7 @@ if [ "$MODE" = sources ]; then
     [ -n "$line" ] || die "$V is in neither BUILDS.txt: no such build"
     c=$(awk '{ for (i = 1; i < NF; i++) if ($i == "rustux") { print $(i + 1); exit } }' <<< "$line")
     [ -n "$c" ] || die "$V's BUILDS.txt line names no rustux commit: $line"
-    have=0
-    for i in "$TESTING"/*/rustica-live-*-"$V".img "$STABLE"/*/rustica-live-*-"$V".img "$ARCHIVE"/*/rustica-live-*-"$V".img; do
-        [ -f "$i" ] && have=1 && break
-    done
-    [ $have -eq 1 ] || die "no image of $V is published: its sources would be removed again at once (sources_prune)"
+    build_published "$V" || die "no image of $V is published and no suite offers its packages: its sources would be removed again at once (sources_prune)"
     git -C "$PROD" cat-file -e "$c^{commit}" 2>/dev/null || die "rustux commit $c (of $V) is not in $PROD"
     echo "The sources of $V: rustux $c -> $SOURCES/$V"
     [ $DRY -eq 1 ] && { echo "(--dry-run: nothing made)"; exit 0; }

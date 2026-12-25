@@ -158,17 +158,20 @@ Items under a hold are marked **(hold: ...)**.
   (`source/` 0.2.11, 0.2.62, 0.2.63, thirdparty; each SHA256SUMS
   checks; runtests in 0.2.63's tarball). `step/src`'s archive removed.
 - [ ] The stable images (2026-12-25): the owner removed them by hand at
-  02:43-02:44, meaning 0.2.11's (old, before arm64), and will not remove
-  stable copies by hand again. 0.2.62's went with them (amd64, arm64,
-  riscv64): put back from the owner's snapshot
-  `/var/www/rustux.com/rustica-before-030/stable/` (SHA-256 checked
-  against the stable SHA256SUMS; hard links, same filesystem).
-  Not `release.sh --index` yet: its `sources_prune` keeps a build's
-  sources only while one of its images is published, so it would remove
-  `source/0.2.11` while blackfox and redfox still offer rustica-system
-  0.2.11 (and 0.2.10, which has none). To fix first (`_step63b`):
-  sources kept while any suite lists the build's packages. Until then
-  releases.json lists 0.2.11's image, which is gone.
+  02:43-02:44 (0.2.11, old, before arm64; and 0.2.62's), and will not
+  remove stable copies by hand again; 0.2.62's are not put back (the
+  owner: the download page fixed instead). `release.sh --index` does
+  that, but its `sources_prune` kept a build's sources only while one of
+  its images was published: it would have removed `source/0.2.11` and
+  `source/0.2.62` while blackfox and redfox still offer both builds'
+  packages (and testing 0.2.62's). Fixed: kept while an image is or a
+  suite lists its rustica-system version (`--sources V` takes the same
+  test). Tried on a copy of production's `html/rustica` and suites:
+  releases.json lists 0.2.63 alone, 0.2.11's dead links gone,
+  `rustica-live-amd64.img` to testing's 0.2.63, both sources kept; the
+  release.sh before the fix removed them. In `_step63b`, which runs
+  `--index`. 0.2.10, offered by the stable suites, has no sources: it
+  leaves them when 0.3.0 is promoted.
 - [x] The handoff `_step63` (prepared 2026-12-24, `~/handoff/_step63`):
   release 0.2.63, the candidate for 0.3.0. rustux from 9a3f16ce to this
   commit, rustica's kernel submodule bumped; the third-party archive

@@ -416,7 +416,10 @@ before anything of the build is published):
 
 About 65 MB a build, and the third-party archive once until it changes.
 A build's folder stays while one of its images does (testing, stable or
-the archive); a third-party archive while a build names it
+the archive) or a suite of the package repository offers its packages
+(rustica-system V: 2026-12-25, the stable images removed by hand while
+blackfox still offers 0.2.11 and 0.2.62); a third-party archive while a
+build names it
 (`release.sh`'s index step removes the rest). `releases.json` gives each
 image's `source`.
 
