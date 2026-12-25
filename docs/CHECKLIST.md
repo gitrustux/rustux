@@ -150,7 +150,23 @@ Items under a hold are marked **(hold: ...)**.
   second run at one commit had none: the owner cleared cargo's
   fingerprint by hand), and the builder's self-test reads only SDK
   folders (it took the tarballs for versions and failed after 0.2.62).
-- [ ] The handoff `_step63` (prepared 2026-12-24, `~/handoff/_step63`):
+- [x] `_step63` applied (2026-12-25, checked from the files): rustux
+  68f8ddfe and rustica 87772f5 in production, the apps published with
+  their sources (02:12), 0.2.63 built for all three architectures
+  (BUILDS.txt 2026-12-25T08:32Z), `--withdraw-testing 0.2.63` (testing
+  holds 0.2.63 alone), `--sources 0.2.11` and `--sources 0.2.62`
+  (`source/` 0.2.11, 0.2.62, 0.2.63, thirdparty; each SHA256SUMS
+  checks; runtests in 0.2.63's tarball). `step/src`'s archive removed.
+- [ ] **The stable images are missing** from `html/rustica/stable/`
+  (found 2026-12-25): amd64 0.2.11 and 0.2.62, arm64 and riscv64 0.2.62
+  removed at 02:43-02:44, after release.sh's last step (02:37; it
+  removes no stable image), not by release.sh. releases.json, the
+  download page and `rustica-live-amd64.img` still point at them.
+  The owner's snapshot `/var/www/rustux.com/rustica-before-030/stable/`
+  has all four, their SHA-256 the stable SHA256SUMS': hard-link them
+  back (same filesystem), then `release.sh --index`. Then the PC's
+  checks (`_step63`'s apply.sh end).
+- [x] The handoff `_step63` (prepared 2026-12-24, `~/handoff/_step63`):
   release 0.2.63, the candidate for 0.3.0. rustux from 9a3f16ce to this
   commit, rustica's kernel submodule bumped; the third-party archive
   (613 MB, 24 MB parts: apply.sh joins them, checks git's SHA-256 and

@@ -29,8 +29,9 @@ stable once tried, all architectures with the same number from one run
 
 ## 0.3.0 (in progress: the first public stable release)
 
-The path and the blockers: `CHECKLIST.md` 1b. The candidate, 0.2.63,
-goes to testing with the handoff `_step63` (prepared 2026-12-24). Done
+The path and the blockers: `CHECKLIST.md` 1b. The candidate, 0.2.63, is
+on testing (2026-12-25T08:32Z, handoff `_step63`; the testing images
+before it withdrawn, the stable builds' sources published). Done
 so far:
 - **Several items chosen at once** (the owner's request, 2026-12-24): on
   the desktop a rectangle dragged on empty space, Ctrl+click, Shift+click,
