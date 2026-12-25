@@ -30,8 +30,10 @@
 #    (userspace/ports/thirdparty-sources) either fetched nothing (no
 #    Servo, SpiderMonkey or MariaDB port, no copyleft crate in its
 #    Cargo.lock files: README.txt says so and names no archive) or must
-#    have the same third-party inputs as HEAD (those ports and every
-#    Cargo.lock unchanged), and then shares HEAD's archive; else refused. THIRDPARTY-DIR must hold, or gets,
+#    have the same third-party inputs as HEAD (the Servo and SpiderMonkey
+#    ports and every Cargo.lock unchanged, MariaDB's port fetching the same
+#    archives), and then shares HEAD's archive; else refused.
+#    THIRDPARTY-DIR must hold, or gets,
 #    the third-party archive userspace/ports/thirdparty-sources names:
 #    found there, else in userspace/build/src or /var/www/rustux.com/step/src
 #    (a handoff brings it there, as NAME or NAME.partNN), and used only
@@ -153,6 +155,14 @@ PY
 registry() {
     REG=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/ 2>/dev/null | head -1)
     [ -n "$REG" ] || die "no cargo registry (${CARGO_HOME:-$HOME/.cargo}/registry/src)"
+}
+# What MariaDB's port fetches at a commit: the archive holds MariaDB's and
+# fmt's release archives unchanged, so their version, SHA-256s and
+# addresses are its third-party inputs, not how the recipe builds them
+# (2026-12-24: the recipe's flags changed after 0.2.62, which fetched the
+# same two archives; its patch is in that commit's own tree)
+fetched_by_mariadb() {   # COMMIT
+    git show "$1:userspace/ports/mariadb/recipe.sh" 2>/dev/null | grep -E '^(V|[A-Z_]*SHA)=|https://' || true
 }
 
 if [ "${1:-}" = --check ]; then
@@ -308,7 +318,8 @@ else
     if [ -z "$ports" ] && [ "$crates" = 0 ]; then
         echo "make-sources: $COMMIT fetched no third-party sources (no Servo, SpiderMonkey or MariaDB port, no copyleft crate in its $n Cargo.lock files)"
     elif [ "$(git ls-tree -r "$COMMIT" -- userspace/rust | grep '/Cargo\.lock$')" = "$(git ls-tree -r HEAD -- userspace/rust | grep '/Cargo\.lock$')" ] &&
-         git diff --quiet "$COMMIT" HEAD -- userspace/ports/servo userspace/ports/mozjs userspace/ports/mariadb; then
+         git diff --quiet "$COMMIT" HEAD -- userspace/ports/servo userspace/ports/mozjs &&
+         [ "$(fetched_by_mariadb "$COMMIT")" = "$(fetched_by_mariadb HEAD)" ]; then
         echo "make-sources: $COMMIT has HEAD's third-party inputs (${ports}$crates copyleft crates, the same ports and Cargo.lock files): HEAD's archive"
         thirdparty_in "$TPDIR"
     else

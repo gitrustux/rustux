@@ -448,8 +448,10 @@ scripts/release.sh --sources 0.2.62
 list either fetched nothing (0.2.11: no Servo, SpiderMonkey or MariaDB
 port, no copyleft crate in its Cargo.lock files; its ports' sources are
 in git, and its README says it names no archive) or must have HEAD's
-third-party inputs (0.2.62: the same ports and Cargo.lock files), and then
-shares HEAD's archive; anything else is refused. The testing images
+third-party inputs (0.2.62: the same Servo and SpiderMonkey ports and
+Cargo.lock files, and MariaDB's port fetching the same two archives: its
+recipe's build flags changed after 0.2.62, which the archive does not
+hold), and then shares HEAD's archive; anything else is refused. The testing images
 before the first build with sources (0.2.63, the candidate for 0.3.0)
 are withdrawn once it is built (the stable and archive copies stay, and
 BUILDS.txt keeps their lines):

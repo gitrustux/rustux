@@ -207,7 +207,11 @@ Blockers before 0.3.0:
     fetched nothing (no Servo, SpiderMonkey or MariaDB, no copyleft
     crate; its ports in git): its README names no archive. 0.2.62 has
     HEAD's third-party inputs (the same ports and Cargo.lock files): HEAD's
-    archive. Made into the scratchpad: 38 MB and 65 MB.
+    archive. Made into the scratchpad: 38 MB and 65 MB. Refused again
+    after MariaDB's recipe changed (f1dec006, 82cede8a; found making
+    _step63): the check now compares what MariaDB's port fetches (its
+    version, SHA-256s, addresses), not its build flags; both made again
+    at e1486ed0's successor.
   - the testing images before the first build with sources withdrawn:
     `release.sh --withdraw-testing 0.2.63`, after the 0.2.63 build (the
     owner's plan of 2026-12-24; 0.3.0 before it).
