@@ -62,8 +62,10 @@ Server paths that matter:
    (checks, fast-forward, build, push to GitHub, publish apps), then
    `cd /var/www/rustux.com/prod && scripts/release.sh` (`--arm64`, `--riscv64`: those images too; the next 0.2.N in
    the testing channel; `--promote` later makes it stable).
-4. Versions stay `0.2.N` until the public 0.3.0. The last handoff is
-   `_step63b` (2026-12-25, after `_step63` was applied and 0.2.63
+4. Versions were `0.2.N` until the public 0.3.0 (2026-12-25); now
+   `0.3.N`. The last handoff is `_step64` (2026-12-25, after 0.3.0:
+   `CONTRIBUTING.md` and docs only, pushed). Before it `_step63b`
+   (2026-12-25, after `_step63` was applied and 0.2.63
    published: release.sh keeps a build's sources while a suite offers
    its packages, then `release.sh --index` for the download page, the
    stable images having been removed by hand). Before it `_step63`

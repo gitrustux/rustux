@@ -27,11 +27,15 @@ stable once tried, all architectures with the same number from one run
 
 ---
 
-## 0.3.0 (in progress: the first public stable release)
+## 0.3.0 (2026-12-25: the first public stable release)
 
-The path and the blockers: `CHECKLIST.md` 1b. The candidate, 0.2.63, is
-on testing (2026-12-25T08:32Z, handoff `_step63`; the testing images
-before it withdrawn, the stable builds' sources published). Done
+The path and the blockers: `CHECKLIST.md` 1b. The candidate, 0.2.63, went
+to testing (2026-12-25T08:32Z, handoff `_step63`; the testing images
+before it withdrawn, the stable builds' sources published); 0.3.0 was
+built from b5ea2e6c (`_step63b`) and promoted to stable at 10:59Z, for
+x86-64, arm64 and riscv64, its sources in `source/0.3.0/`.
+`CONTRIBUTING.md` says how to contribute (AI-assisted work welcome, said
+in each commit). Done
 so far:
 - **Several items chosen at once** (the owner's request, 2026-12-24): on
   the desktop a rectangle dragged on empty space, Ctrl+click, Shift+click,

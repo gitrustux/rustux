@@ -85,7 +85,9 @@ delete link (`docs/LAB.md` "Sending a report").
 ## Security problems
 
 Please do not open a public issue for a security problem. Report it
-privately: [CONTACT]. We will answer, fix it, and credit you if you wish.
+privately on GitHub: the repository's **Security** tab, **Report a
+vulnerability** (only the maintainers see it). We will answer, fix it,
+and credit you if you wish.
 
 ## Apps
 

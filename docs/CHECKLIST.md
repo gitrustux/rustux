@@ -150,13 +150,20 @@ Items under a hold are marked **(hold: ...)**.
   second run at one commit had none: the owner cleared cargo's
   fingerprint by hand), and the builder's self-test reads only SDK
   folders (it took the tarballs for versions and failed after 0.2.62).
-- [ ] `CONTRIBUTING.md` (2026-12-25, for the 0.3.0 announcement): the
+- [x] **0.3.0 released** (2026-12-25T10:59Z, the owner's checks):
+  built from b5ea2e6c (rustica da04aac) for all three architectures,
+  promoted to stable; releases.json lists 0.3.0 under stable for amd64,
+  arm64 and riscv64, each with `source/0.3.0/`, and testing's 0.2.63
+  with `source/0.2.63/`; blackfox lists rustica-system 0.2.11, 0.2.62
+  and 0.3.0 (0.2.10 gone). The next build is 0.3.1.
+- [x] `CONTRIBUTING.md` (2026-12-25, for the 0.3.0 announcement): the
   repositories, AI-assisted work permitted and encouraged when each
   commit says so (a trailer naming the model or tool), the licence, what
   a pull request needs (no warnings, the tests, docs in the same commit,
   LF, what was not tested), hardware reports through FoxLabs, apps
-  through foxden-apps. To do: the owner's private contact for security
-  reports (`[CONTACT]`); then in the next handoff.
+  through foxden-apps. Security reports: GitHub's private vulnerability
+  reporting (the owner turns it on in each repository's settings). In
+  `_step64`.
 - [x] The PC on 0.2.63 (2026-12-25, its "all" report
   20261225-8b531e19a57810c7): updated by itself from 0.2.62 (03:15),
   restarted into 0.2.63; MariaDB 12.3.4-3 -> 12.3.4-6, nginx 1.30.8-9,
