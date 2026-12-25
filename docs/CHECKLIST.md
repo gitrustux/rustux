@@ -16,11 +16,10 @@ Items under a hold are marked **(hold: ...)**.
 
 ## 1. Before the next handoff
 
-- [ ] The branch: every release since 0.2.57 was built from `riscv64-r1`
+- [x] The branch: every release since 0.2.57 was built from `riscv64-r1`
   and handed off as the bundles' `main`; the local `main` (in
-  `~/work/rustux`) is at 934ec784, 72 commits behind. Fast-forward it to
-  `riscv64-r1` (no merge, nothing rewritten) when the owner agrees, then
-  build the handoff from `main`.
+  `~/work/rustux`) is fast-forwarded to `riscv64-r1` after each commit
+  (no merge, nothing rewritten), and `_step63` is built from it.
 - [x] Release checks (2026-12-23, at 53a1d385; the commits after it are
   docs only): `release.sh --test` with real images on amd64, arm64 and
   riscv64, 0.2.62 with a boot driver in each; the install test (A1-A4)
@@ -138,11 +137,23 @@ Items under a hold are marked **(hold: ...)**.
   rustux 9a3f16ce), the apps (Web Browser 4.1.0-19 and eleven others),
   jstest 153.8.0-5, the drivers repository's empty indexes. The published
   amd64 image passes the install test (A1-A4).
-- [ ] For the next handoff (fixed, committed at 4366a914): release.sh
+- [x] For the next handoff (fixed, committed at 4366a914; in `_step63`): release.sh
   takes the split kernels' system image from the build's output (the
   second run at one commit had none: the owner cleared cargo's
   fingerprint by hand), and the builder's self-test reads only SDK
   folders (it took the tarballs for versions and failed after 0.2.62).
+- [ ] The handoff `_step63` (prepared 2026-12-24, `~/handoff/_step63`):
+  release 0.2.63, the candidate for 0.3.0. rustux from 9a3f16ce to this
+  commit, rustica's kernel submodule bumped; the third-party archive
+  (613 MB, 24 MB parts: apply.sh joins them, checks git's SHA-256 and
+  puts it in `step/src`); Web Browser 4.1.0-20's program
+  (`netsurf.gz.part*`); the apps published with their sources; the lab
+  builder's setup again (setup.sh changed). Then, by hand:
+  `release.sh --version 0.2.63 --arm64 --riscv64`, `--withdraw-testing
+  0.2.63`, `--sources 0.2.11`, `--sources 0.2.62`; the PC's checks
+  (apply.sh's end). Not yet: the release checks at this commit
+  (section 1: last at 96c210f6, and the C library and every server
+  package were rebuilt since).
 - [x] On the PC: the 7 checks of `_step62`'s apply.sh passed, and
   FoxDen's drivers section found (2026-12-24).
 - [x] Publishing (the owner's): 0.2.62 promoted to stable (2026-12-24):

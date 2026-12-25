@@ -63,7 +63,13 @@ Server paths that matter:
    `cd /var/www/rustux.com/prod && scripts/release.sh` (`--arm64`, `--riscv64`: those images too; the next 0.2.N in
    the testing channel; `--promote` later makes it stable).
 4. Versions stay `0.2.N` until the public 0.3.0. The last handoff is
-   `_step62` (prepared 2026-12-23, for release 0.2.62, all three
+   `_step63` (prepared 2026-12-24, for release 0.2.63, the candidate
+   for 0.3.0, all three architectures from one `release.sh --version
+   0.2.63 --arm64 --riscv64` run; it carries the third-party archive in
+   parts into `step/src`, the browser's 4.1.0-20 program, and says the
+   steps after the build: `--withdraw-testing 0.2.63`, `--sources
+   0.2.11`, `--sources 0.2.62`; the lab builder's setup again). Before
+   it `_step62` (prepared 2026-12-23, for release 0.2.62, all three
    architectures from one `release.sh --version 0.2.62 --arm64 --riscv64`
    run: plan-0.2.62's items, sshd off on the Desktop and refused on
    arm64 and riscv64, Web Browser 4.1.0-19, twelve apps' new versions,

@@ -29,7 +29,9 @@ stable once tried, all architectures with the same number from one run
 
 ## 0.3.0 (in progress: the first public stable release)
 
-The path and the blockers: `CHECKLIST.md` 1b. Done so far:
+The path and the blockers: `CHECKLIST.md` 1b. The candidate, 0.2.63,
+goes to testing with the handoff `_step63` (prepared 2026-12-24). Done
+so far:
 - **Several items chosen at once** (the owner's request, 2026-12-24): on
   the desktop a rectangle dragged on empty space, Ctrl+click, Shift+click,
   Shift+arrows, Ctrl+A; open, cut, copy, trash or drag them together. In
@@ -46,7 +48,10 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   (`html/rustica/source/V/`, and the third-party archive they share),
   `scripts/make-sources.sh` from `release.sh` (`RELEASES.md` "Sources").
   The stable builds before it, 0.2.11 and 0.2.62, got theirs from their
-  commits; the testing images before 0.3.0 are withdrawn. Each app's
+  commits (an older commit shares HEAD's third-party archive when it
+  fetched the same: for MariaDB the same two release archives, whatever
+  the recipe's build flags); the testing images before 0.3.0 are
+  withdrawn. Each app's
   sources are published with it in the apps repository, and an app or
   server-package version without published sources leaves the
   repository (the older versions of each).
