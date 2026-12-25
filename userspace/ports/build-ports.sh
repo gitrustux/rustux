@@ -14,6 +14,12 @@
 # Needs what userspace/build.sh needs (gcc for x86-64, ar), and the C
 # library built by it (build/libc.a).
 set -euo pipefail
+# The C locale (2026-12-24): a glob's order, and so the C library's
+# archive and every program linked with it, followed the builder's locale
+# (en_US.UTF-8 sorts libm's __cos.c beside cos.c, C before the letters);
+# a build from the published sources in Docker, in the C locale, came out
+# different. Now the same everywhere.
+export LC_ALL=C
 cd "$(dirname "$0")"
 U=$(cd .. && pwd)
 CC=${CC:-gcc}

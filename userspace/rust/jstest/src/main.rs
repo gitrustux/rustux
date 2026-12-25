@@ -72,7 +72,7 @@ fn main() {
     });
     check(!global.get().is_null(), "a global object");
 
-    let mut eval = |rt: &mut Runtime, src: &str| -> Option<mozjs::jsapi::Value> {
+    let eval = |rt: &mut Runtime, src: &str| -> Option<mozjs::jsapi::Value> {
         rooted!(&in(rt.cx()) let mut rval = UndefinedValue());
         let options = CompileOptionsWrapper::new(rt.cx_no_gc(), c"jstest.js".to_owned(), 1);
         evaluate_script(rt.cx(), global.handle(), src, rval.handle_mut(), options).ok().map(|_| rval.get())

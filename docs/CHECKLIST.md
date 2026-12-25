@@ -115,6 +115,19 @@ Items under a hold are marked **(hold: ...)**.
     and from git's -4: the data (InnoDB, Aria, MyISAM), a user, root's
     password and the socket kept, the service up again with the new
     mariadbd, a restart after it, no errors: all checks pass both ways.
+  - The owner's Docker run of 0.2.63's sources (at 275924fd): every
+    step built (84), no download. Compared with git's programs: the C
+    library's archive differed only in its members' order (a glob in
+    the builder's locale), so every program linked with it did. Option
+    A, the owner's: `LC_ALL=C` in `userspace/build.sh` and
+    `build-ports.sh`, the ports (all but the browser's) and the server
+    programs built again: the C library, the 116 C programs, nginx,
+    sqlite3, curltest and TinyCC's libc.a are now Docker's byte for
+    byte; PHP, tcc and MariaDB differ only by their build paths (and
+    the Rust programs). New versions: nginx 1.30.8-9, sqlite3 3.54.1-6,
+    php 8.5.13-11, tcc 0.9.28~rc-4, mariadb 12.3.4-6, jstest 153.8.0-7
+    (jstest's own warning, an unneeded `mut`, fixed; mozjs_sys's are
+    upstream's).
     The old archive (a4cdb83e) moved from `~/handoff/src` to the
     scratchpad, the new one and its six 100 MB parts in its place.
   - The third-party archive moved from the scratchpad to

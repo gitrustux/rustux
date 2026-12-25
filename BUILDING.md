@@ -169,6 +169,17 @@ fails; its recipe now looks in the sysroot alone and needs no GnuTLS
 yet pass run-server-test (below in `userspace/ports/mariadb/recipe.sh`);
 the published MariaDB is not rebuilt.
 
+**The same files, not only a build** (2026-12-24, the owner's Docker
+run): the builds run in the C locale (`LC_ALL=C` in `userspace/build.sh`
+and `userspace/ports/build-ports.sh`). Before, a glob's order followed
+the builder's locale, so the C library's archive, and every program
+linked with it, came out different in Docker's C locale than with this
+machine's `en_US.UTF-8`. Since then the C library, the 116 C programs,
+nginx, sqlite3 and TinyCC's `libc.a` are byte for byte what the Docker
+build makes. Still different: PHP, TinyCC and MariaDB (their source
+files' paths, by `__FILE__`) and the Rust programs (their paths too):
+path-independent builds come after 0.3.0.
+
 The first try, by hand:
 
 `html/rustica/source/V/rustux-V-src.tar.gz` and the third-party archive

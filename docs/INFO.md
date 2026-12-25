@@ -66,8 +66,16 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   MariaDB's first start made its TLS key in wolfSSL's 32-bit code
   (minutes in QEMU): 64-bit now in the recipe. MariaDB 12.3.4-5 rebuilt
   from the release commit (an installed -3 or -4 upgrades with its data:
-  `run-mariadb-upgrade-test.sh`); no server package needs an older tree
-  now but jstest.
+  `run-mariadb-upgrade-test.sh`). Then, from the owner's Docker run: the
+  builds follow the C locale (`LC_ALL=C` in `userspace/build.sh` and
+  `build-ports.sh`: a glob's order had put the C library's members in
+  the builder's locale's order). Since then the C library, the 116 C
+  programs, nginx, sqlite3 and TinyCC's library are byte for byte what
+  the Docker build from the published sources makes; PHP, TinyCC and
+  MariaDB still carry their build paths, the Rust programs too (after
+  0.3.0). The server packages built again so: nginx 1.30.8-9, sqlite3
+  3.54.1-6, php 8.5.13-11, tcc 0.9.28~rc-4, mariadb 12.3.4-6, jstest
+  153.8.0-7 (all from the release commit: no older tree needed now).
 - The installer's disk list fits its frame (the owner's laptop: the NVMe
   line and the partitions' types were cut off).
 - **The pre-release review** (`~/incoming/REVIEW-0.3.0.md`, 2026-12-24):

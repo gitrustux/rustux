@@ -14,6 +14,12 @@
 # ARCH=riscv64 (docs/PORTING.md, step R5): the same for RV64GC (lp64d),
 # with the cross libgcc libgcc-13-dev-riscv64-cross, into build/riscv64/.
 set -euo pipefail
+# The C locale (2026-12-24): a glob's order, and so the C library's
+# archive and every program linked with it, followed the builder's locale
+# (en_US.UTF-8 sorts libm's __cos.c beside cos.c, C before the letters);
+# a build from the published sources in Docker, in the C locale, came out
+# different. Now the same everywhere.
+export LC_ALL=C
 cd "$(dirname "$0")"
 
 ARCH=${ARCH:-x86_64}

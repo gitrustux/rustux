@@ -141,7 +141,8 @@ pool 128 MB (up to 512 MB while running), utf8mb4, the error log
 pages out and stops cleanly (`Shutdown complete`); killed after 60 s, its
 redo log brings it back to the last commit.
 
-**12.3.4-5** (2026-12-24, 0.3.0): rebuilt from the release's commit, so
+**12.3.4-5, -6** (2026-12-24, 0.3.0; -6 linked again in the C locale,
+as every build is now: `BUILDING.md`): rebuilt from the release's commit, so
 its published sources are the ones it was built from (12.3.4-4, never
 published, was built on 2026-12-09 with settings its recipe did not
 have). The same MariaDB; its TLS key, made at the first start, comes

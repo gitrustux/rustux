@@ -1,5 +1,5 @@
 Package: mariadb
-Version: 12.3.4-5
+Version: 12.3.4-6
 Architecture: x86_64
 Section: server
 Service-Name: MariaDB
