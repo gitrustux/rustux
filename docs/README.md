@@ -8,6 +8,9 @@ here describes the system as it is (last brought up to date 2026-12-04);
 the plan and its history are in `ROADMAP.md`, `HISTORY.md` and the
 project's checklist.
 
+To contribute (and the rule for AI-assisted work): `CONTRIBUTING.md` at
+the top of the repository.
+
 ## What it is
 
 - **Rustux** is a microkernel in Rust for x86-64 UEFI machines, with

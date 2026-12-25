@@ -150,6 +150,13 @@ Items under a hold are marked **(hold: ...)**.
   second run at one commit had none: the owner cleared cargo's
   fingerprint by hand), and the builder's self-test reads only SDK
   folders (it took the tarballs for versions and failed after 0.2.62).
+- [ ] `CONTRIBUTING.md` (2026-12-25, for the 0.3.0 announcement): the
+  repositories, AI-assisted work permitted and encouraged when each
+  commit says so (a trailer naming the model or tool), the licence, what
+  a pull request needs (no warnings, the tests, docs in the same commit,
+  LF, what was not tested), hardware reports through FoxLabs, apps
+  through foxden-apps. To do: the owner's private contact for security
+  reports (`[CONTACT]`); then in the next handoff.
 - [x] The PC on 0.2.63 (2026-12-25, its "all" report
   20261225-8b531e19a57810c7): updated by itself from 0.2.62 (03:15),
   restarted into 0.2.63; MariaDB 12.3.4-3 -> 12.3.4-6, nginx 1.30.8-9,
