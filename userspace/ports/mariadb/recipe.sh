@@ -75,10 +75,14 @@ mkdir -p "$H"
 # are looked for in the sysroot alone (CMAKE_FIND_ROOT_PATH): before
 # 2026-12-24 PCRE2's header, zstd, bzip2 and lzma were found in the build
 # machine's /usr/include, and that path, ahead of the C library's, broke
-# the build in a clean Ubuntu. (Built so on 2026-12-24 with the C library
-# of that day, mariadbd stopped after InnoDB's start on its first start in
-# run-server-test, and came up when restarted: not yet understood; the
-# published 12.3.4-4, built on 2026-12-09, passes.)
+# the build in a clean Ubuntu. HAVE___UINT128_T: wolfSSL's big numbers in
+# 64-bit words (sp_c64.c). MariaDB's bundled build never says the compiler
+# has a 128-bit integer, so they were in 32-bit words (sp_c32.c), and the
+# TLS key MariaDB makes on its first start (2048-bit RSA, a random search
+# for primes) took minutes in QEMU: in run-server-test it was not ready in
+# the test's two minutes, 3 starts of 5, the main thread found in
+# sp_2048_* (2026-12-24, QEMU's monitor while it ran). With it, ready in
+# time 3 of 3.
 B=$OBJ/rx
 mkdir -p "$B"
 TOOLS=$(cd "$U/ports/tools" && pwd)
@@ -98,7 +102,7 @@ TOOLS=$(cd "$U/ports/tools" && pwd)
         -DPLUGIN_ARCHIVE=STATIC -DPLUGIN_BLACKHOLE=STATIC \
         -DRUSTUX_NO_TLS=ON -DOPENSSL_FOUND=TRUE -DOPENSSL_CRYPTO_LIBRARY="$B/extra/wolfssl/libwolfssl.a" \
         -DOPENSSL_SSL_LIBRARY="$B/extra/wolfssl/libwolfssl.a" \
-        "-DCMAKE_C_FLAGS=-DWOLFSSL_USER_SETTINGS -I$B/extra/wolfssl -I$S/extra/wolfssl/wolfssl -I$S/extra/wolfssl/wolfssl/wolfssl" \
+        "-DCMAKE_C_FLAGS=-DWOLFSSL_USER_SETTINGS -DHAVE___UINT128_T -I$B/extra/wolfssl -I$S/extra/wolfssl/wolfssl -I$S/extra/wolfssl/wolfssl/wolfssl" \
         > "$OBJ/configure.log" 2>&1 || { tail -30 "$OBJ/configure.log"; exit 1; }
     { make -s -j"$JOBS" wolfssl && make -s -j"$JOBS" mariadbd mariadb mariadb-dump; } > "$OBJ/make.log" 2>&1 || { grep -E "error|Error" "$OBJ/make.log" | head -20; exit 1; }
 )

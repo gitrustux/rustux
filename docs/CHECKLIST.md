@@ -101,9 +101,15 @@ Items under a hold are marked **(hold: ...)**.
     `/usr/include` (GnuTLS, PCRE2, zstd found there): its recipe now
     looks in the sysroot alone (`CMAKE_FIND_ROOT_PATH`, `CONC_WITH_SSL`),
     needs no GnuTLS, and names the socket the published one has built in
-    (`/run/mysqld/mysqld.sock`, from a CMake cache before). Open: built
-    so with today's C library, mariadbd stops after InnoDB on its first
-    start in run-server-test and comes up on a restart.
+    (`/run/mysqld/mysqld.sock`, from a CMake cache before). Its first
+    start in run-server-test then often outlasted the test's wait: not a
+    lock (the C library's fcntl locks are unchanged since 2026-12-09) but
+    the TLS key MariaDB makes on its first start, in wolfSSL's 32-bit
+    big-number code, which MariaDB's bundled build picks on x86-64 (the
+    main thread in `sp_2048_*`, read from QEMU's monitor while it ran).
+    With `-DHAVE___UINT128_T` (64-bit words): run-server-test passes 3
+    of 3. Not rebuilt into git: the published 12.3.4-4 stays until the
+    owner decides (12.3.4-5 from this recipe, or withdrawn).
     The old archive (a4cdb83e) moved from `~/handoff/src` to the
     scratchpad, the new one and its six 100 MB parts in its place.
   - The third-party archive moved from the scratchpad to

@@ -50,6 +50,21 @@ The path and the blockers: `CHECKLIST.md` 1b. Done so far:
   sources are published with it in the apps repository, and an app or
   server-package version without published sources leaves the
   repository (the older versions of each).
+- **Built from the published sources alone** (2026-12-24): the
+  third-party archive carries every crate, the original mozjs and Servo
+  crate files and Helix's grammars (585 MB);
+  `scripts/build-from-sources.sh` builds everything from the tarball and
+  that archive with no network, and `scripts/source-build/run.sh` (root)
+  runs it in Docker with `--network none` (`BUILDING.md`). Found by it
+  and fixed: PHP's re2c-made pdo_mysql parser was missing (committed;
+  PHP 8.5.13-10); MariaDB's recipe compiled with the build machine's
+  `/usr/include` and needed GnuTLS (now the sysroot alone), and named
+  no socket (`/run/mysqld/mysqld.sock`, built in). nginx 1.30.8-8,
+  sqlite3 3.54.1-5 and tcc 0.9.28~rc-3 rebuilt with the current C
+  library, so their sources are the release's; a server package built
+  at an older commit gets that commit's tree beside the build's.
+  MariaDB's first start made its TLS key in wolfSSL's 32-bit code
+  (minutes in QEMU): 64-bit now in the recipe.
 - The installer's disk list fits its frame (the owner's laptop: the NVMe
   line and the partitions' types were cut off).
 - **The pre-release review** (`~/incoming/REVIEW-0.3.0.md`, 2026-12-24):
