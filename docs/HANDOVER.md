@@ -63,7 +63,11 @@ Server paths that matter:
    `cd /var/www/rustux.com/prod && scripts/release.sh` (`--arm64`, `--riscv64`: those images too; the next 0.2.N in
    the testing channel; `--promote` later makes it stable).
 4. Versions stay `0.2.N` until the public 0.3.0. The last handoff is
-   `_step63` (prepared 2026-12-24, for release 0.2.63, the candidate
+   `_step63b` (2026-12-25, after `_step63` was applied and 0.2.63
+   published: release.sh keeps a build's sources while a suite offers
+   its packages, then `release.sh --index` for the download page, the
+   stable images having been removed by hand). Before it `_step63`
+   (prepared 2026-12-24, for release 0.2.63, the candidate
    for 0.3.0, all three architectures from one `release.sh --version
    0.2.63 --arm64 --riscv64` run; it carries the third-party archive in
    parts into `step/src`, the browser's 4.1.0-20 program, and says the
