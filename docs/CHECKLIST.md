@@ -153,7 +153,12 @@ Items under a hold are marked **(hold: ...)**.
   0.2.63`, `--sources 0.2.11`, `--sources 0.2.62`; the PC's checks
   (apply.sh's end). Not yet: the release checks at this commit
   (section 1: last at 96c210f6, and the C library and every server
-  package were rebuilt since).
+  package were rebuilt since). Found rehearsing it: a web app
+  (Guacable) was packaged from the checkout's own folder, so a
+  development account's umask (775) went into it and publish-apps
+  refused Guacable 1.0.1-1 as "published with other contents";
+  build-apps.sh now copies it first, as the other apps. Built as rxdev,
+  Guacable is the published file and the eleven others new versions.
 - [x] On the PC: the 7 checks of `_step62`'s apply.sh passed, and
   FoxDen's drivers section found (2026-12-24).
 - [x] Publishing (the owner's): 0.2.62 promoted to stable (2026-12-24):

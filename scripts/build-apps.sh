@@ -32,9 +32,15 @@ for id in "${IDS[@]}"; do
     v=$(sed -n 's/^Version: *//p' "$src/RPG/control")
     a=$(sed -n 's/^Architecture: *//p' "$src/RPG/control")
     f=$OUT/${id}_${v}_${a}.rpg
-    # A web app (docs/WEBAPPS.md): no program; rpg build makes its manifest
+    # A web app (docs/WEBAPPS.md): no program; rpg build makes its manifest.
+    # Built from a copy, as the others are: the checkout's own folder modes
+    # (775 under a development account's umask) went into the package
+    # (2026-12-24: Guacable 1.0.1-1 built as rxdev was not the published file)
     if [ -f "$src/webapp" ]; then
-        "$RPG" build "$src" -o "$f" > /dev/null
+        d=$T/$id
+        rm -rf "$d"
+        cp -r "$src" "$d"
+        "$RPG" build "$d" -o "$f" > /dev/null
         echo "$f"
         continue
     fi
