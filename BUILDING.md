@@ -200,10 +200,10 @@ puts them in place and runs the whole build):
   committed, unlike the port's other generated files; this machine's own
   PHP build tree lacks it too. Taken from PHP 8.5.13's release tarball
   (SHA-256 as php.net gives it; re2c 4.1's, the tree's others are 3.1's).
+  Committed since 2026-12-24 (re2c 3.1, as the others; PHP 8.5.13-10).
 
-What the build machine needs and this one has no longer: `libgnutls28-dev`
-(MariaDB's host step; its own build tree here fails the same way) and
-`re2c` (above). Fixed in the tree: `build-ports.sh` built the browser
+What the build machine needed then: `libgnutls28-dev` (MariaDB's host
+step; no longer since 2026-12-24) and `re2c` (above; no longer either). Fixed in the tree: `build-ports.sh` built the browser
 before the C++ library and SpiderMonkey it needs, and `build-rust.sh`'s
 GitHub size check failed outside a git checkout.
 

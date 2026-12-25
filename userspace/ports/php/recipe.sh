@@ -4,7 +4,10 @@
 # what this build uses (the engine, main, the cli and cgi programs, the
 # extensions below; no tests or other platforms), with what its
 # buildconf, bison and re2c made (configure, the parsers and scanners), so
-# the build needs neither. Sources unchanged. Built by its own configure
+# the build needs neither (ext/pdo_mysql/mysql_sql_parser.c only since
+# 2026-12-24: re2c 3.1, --no-generation-date, as configure gives it and
+# as the tree's others were made; missing, a build from the published
+# sources stopped). Sources unchanged. Built by its own configure
 # and Makefile with tools/rx-cc, in a copy of src/ under build/.
 #
 # Extensions: the core ones (standard, date, hash, json, random,

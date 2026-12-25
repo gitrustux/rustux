@@ -86,8 +86,11 @@ Items under a hold are marked **(hold: ...)**.
     (`make-sources.sh`; MariaDB, not rebuilt: 2fa52056's). nginx,
     SQLite and TinyCC rebuilt with the current C library (nginx
     1.30.8-8, sqlite3 3.54.1-5, tcc 0.9.28~rc-3; run-server-test and
-    run-tcc-test pass). Open: PHP (its parser needs re2c, which this
-    machine still lacks), path-independent builds (after 0.3.0).
+    run-tcc-test pass). PHP: its parser made with re2c 3.1 and
+    committed, PHP rebuilt (8.5.13-10, with zlib, nghttp2, brotli, zstd,
+    mbedtls, curl, sqlite and pcre2 built again: nginx and sqlite3 came
+    out the same); run-server-test passes. Open: path-independent builds
+    (after 0.3.0).
   - `scripts/build-from-sources.sh` and, for the owner as root,
     `scripts/source-build/run.sh` (Docker, `--network none`; BUILDING.md).
     Tried here without Docker (all three architectures, from
