@@ -26,6 +26,14 @@ Items under a hold are marked **(hold: ...)**.
   on all three images; `run-release-migrate-test.sh` from the published
   0.2.11 (old layout, migrated) and 0.2.61 (boot partition). Run again
   if code changes before the handoff.
+- [x] Release checks for 0.2.63 (2026-12-25, at d40b40e6, `_step63`'s
+  code; the commit after it is docs only): `release.sh --test --version
+  0.2.63 --arm64 --riscv64` rc 0 (`source/0.2.63/`, its PACKAGES.txt the
+  rebuilt server packages, the third-party archive from the handoff's
+  copy, releases.json `source` for all three images); the install test
+  on amd64 (all parts), arm64 and riscv64 (A1-A4);
+  `run-release-migrate-test.sh` from the published 0.2.11 and 0.2.62;
+  `run-arm64-test.sh` and `run-riscv64-test.sh`. All passed.
 - [x] Release checks for 0.3.0 (2026-12-24, at 96c210f6): `release.sh
   --test --version 0.3.0 --arm64 --riscv64` rc 0 (`source/0.3.0/` with
   PACKAGES.txt, the third-party archive kept, releases.json `source` for
@@ -151,9 +159,8 @@ Items under a hold are marked **(hold: ...)**.
   builder's setup again (setup.sh changed). Then, by hand:
   `release.sh --version 0.2.63 --arm64 --riscv64`, `--withdraw-testing
   0.2.63`, `--sources 0.2.11`, `--sources 0.2.62`; the PC's checks
-  (apply.sh's end). Not yet: the release checks at this commit
-  (section 1: last at 96c210f6, and the C library and every server
-  package were rebuilt since). Found rehearsing it: a web app
+  (apply.sh's end). The release checks at d40b40e6 passed (section 1,
+  2026-12-25). Found rehearsing it: a web app
   (Guacable) was packaged from the checkout's own folder, so a
   development account's umask (775) went into it and publish-apps
   refused Guacable 1.0.1-1 as "published with other contents";
